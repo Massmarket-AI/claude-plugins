@@ -1,147 +1,129 @@
-// (0.7.87) Remote Control on the pinned threads: how many threads this computer can hold with it, and which ones.
+// (0.7.87, 0.7.91) Remote Control on the pinned threads: how many threads this computer can hold with it, and which ones.
 // Pure, with no `$`: register.tsx (`rcFollowsPin`) reads the computer and the app, asks this file what to do, and does it.
 //
-// ⛔ (Rob, 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much. its supposed
-// to be the most recently used 10 i think", and then "my main concern is computer memory, it would be best if it kept a
-// monitor on memory and 10 was flexible based on the machine") The desktop app never unloads a thread that has Remote
-// Control on, and its memory governor keeps only about max(6, RAM / 3 GB) threads loaded (`appLiveCap`: 16 on a 48 GB
-// Mac). So Remote Control follows the pin on the most recently used pinned threads only, as many as the computer's memory
-// allows: 5 in 8 of the app's live threads (`RC_SHARE`, 10 on Rob's 48 GB Mac), half that while memory is tight, and
-// RC_FLOOR while it is critical. A computer whose memory cannot be read gets RC_MAX_THREADS, Rob's number.
+// ⛔ (Rob, 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much" and "my main concern
+// is computer memory, it would be best if it kept a monitor on memory and 10 was flexible based on the machine"; 2026-11-28: "it
+// should hold as many as need the team member but only have remote control on for the most recently used up to i think a number
+// based on availbable memory on the device") Pins have no limit. The desktop app never unloads a thread that has Remote Control
+// on, so Remote Control follows the pin on the N most recently used pinned threads only, N worked out each pass from this
+// computer's memory (`rcNumber`):
+//   available   the memory the OS can give now. A Mac: (free + inactive + speculative pages) x the page size, from `vm_stat`
+//               (Node's os.freemem() under-counts there). Elsewhere what os.freemem() reads: Linux MemAvailable, Windows
+//               FreePhysicalMemory.
+//   reserve     the larger of 2 GB or 15% of the computer's memory.
+//   per_thread  the measured memory of one desktop thread kept live with Remote Control on (RC_PER_THREAD).
+//   N = max(1, floor((available - reserve) / per_thread)); a new N takes effect only when 2 passes in a row agree (`rcSettle`).
+// A computer whose memory cannot be read keeps the last N, and 1 where it has none yet.
 
-/** A reading of this computer's memory: its size in bytes, the share free (0 to 100) and the system's own pressure level. Each is left out when it could not be read. */
-export type MemRead = { ram?: number; free?: number; level?: 'normal' | 'warn' | 'critical' }
-/** How short memory is: `unread` when neither the share free nor the pressure level could be read. */
-export type MemTier = 'normal' | 'tight' | 'critical' | 'unread'
-/** What the cap is now and why: `full` is the computer's cap with memory normal. */
-export type RcWanted = { cap: number; full: number; tier: MemTier }
-/** The cap the bridge last used (`mm.rccap`): `at`, the last reading that asked for this cap or a lower one. */
-export type RcHeld = { cap: number; at: number; full: number; tier: MemTier; ram?: number }
+/** A reading of this computer's memory in bytes: what the OS can give now, and the computer's total. Each is left out when it could not be read. */
+export type MemRead = { available?: number; total?: number }
+/** What N is and what it was worked out from (`mm.rccap`): `cand` and `agree`, a different N waiting for a second pass to agree; `read`, the last pass could read memory. */
+export type RcHeld = { n: number; cand?: number; agree?: number; at: number; read: boolean; available?: number; reserve?: number; total?: number }
 
-/** (0.7.87) Threads with Remote Control on a computer whose memory cannot be read: Rob's number ("the most recently used 10 i think"). */
-export const RC_MAX_THREADS = 10
-/** (0.7.87) Of the threads the app keeps loaded (`appLiveCap`), at most this share are held by Remote Control, so its governor can still unload the rest: 10 of 16 on a 48 GB Mac. */
-export const RC_SHARE = 5 / 8
-/** (0.7.87) The fewest threads that keep Remote Control on a computer whose memory is critical: the most recently used. */
-export const RC_FLOOR = 2
-/** (0.7.87) Memory is tight below this share free (or at the system's warning level): the cap is halved. */
-export const RC_TIGHT_FREE = 25
-/** (0.7.87) Memory is critical below this share free (or at the system's critical level): the cap is RC_FLOOR. */
-export const RC_CRITICAL_FREE = 12
-/** (0.7.87) A lower cap is raised again only once memory has read better for this long, so a short dip does not switch threads off and on. */
-export const RC_RAISE_MS = 10 * 60_000
+const MIB = 2 ** 20
+const GIB = 2 ** 30
+
+/**
+ * (0.7.91) The measured memory of one desktop thread kept live with Remote Control on: 520 MiB. Measured 2026-11-28 on a 48 GB Mac
+ * with `ps -axo rss`: the desktop app's session processes (`claude --output-format stream-json`), 28 of them, resident size min 446,
+ * median 516, max 801 MiB; the 21 idle ones (under 1% CPU) min 458, median 515, max 615 MiB. Change it only by measuring again.
+ */
+export const RC_PER_THREAD = 520 * MIB
+/** (0.7.91) The least memory kept for everything else, and the share of the computer's memory kept when that is more. */
+export const RC_RESERVE_FLOOR = 2 * GIB
+export const RC_RESERVE_SHARE = 0.15
+/** (0.7.91) Passes in a row that must agree before a new N takes effect. */
+export const RC_AGREE = 2
+
 /**
  * (0.7.87) A thread on record that the bridge saw with Remote Control on no longer ago than this, and now sees off while
  * the thread is in use (running, or used since): the person switched it off. Seen off any other way, it dropped.
  */
 export const RC_SEEN_MS = 3 * 60_000
 
-const GIB = 2 ** 30
+/** (0.7.91) The memory kept for everything else. */
+export const rcReserve = (total: number): number => Math.max(RC_RESERVE_FLOOR, Math.floor(total * RC_RESERVE_SHARE))
 
-/** (0.7.87) The threads the desktop app keeps loaded, as its memory governor counts them: max(6, RAM / 3 GB). 16 on a 48 GB Mac (measured, `[CliGovernor] at cap=16`). */
-export function appLiveCap(ram: number): number {
-  return Math.max(6, Math.floor(ram / (3 * GIB)))
-}
-
-/** (0.7.87) This computer's cap with memory normal: RC_SHARE of the app's live threads, at least RC_FLOOR; RC_MAX_THREADS when its size is not known. */
-export function rcFull(ram?: number): number {
-  return typeof ram === 'number' && ram > 0 ? Math.max(RC_FLOOR, Math.round(appLiveCap(ram) * RC_SHARE)) : RC_MAX_THREADS
-}
-
-/** (0.7.87) How short memory is now, by the system's pressure level where it has one, and the share free. */
-export function memTier(m: MemRead): MemTier {
-  const free = typeof m.free === 'number' ? m.free : undefined
-  if (m.level === 'critical' || (free !== undefined && free < RC_CRITICAL_FREE)) return 'critical'
-  if (m.level === 'warn' || (free !== undefined && free < RC_TIGHT_FREE)) return 'tight'
-  if (m.level === undefined && free === undefined) return 'unread'
-  return 'normal'
-}
-
-/** (0.7.87) The cap this reading asks for: the full cap, half of it while memory is tight, RC_FLOOR while it is critical (never above the full cap). */
-export function rcWanted(m: MemRead): RcWanted {
-  const full = rcFull(m.ram)
-  const tier = memTier(m)
-  const floor = Math.min(full, RC_FLOOR)
-  const cap = tier === 'critical' ? floor : tier === 'tight' ? Math.max(floor, Math.floor(full / 2)) : full
-  return { cap, full, tier }
+/** (0.7.91) N from one reading: max(1, floor((available - reserve) / RC_PER_THREAD)); null with no usable reading. */
+export function rcNumber(m: MemRead): { n: number; available: number; reserve: number; total: number } | null {
+  const { available, total } = m
+  if (typeof available !== 'number' || typeof total !== 'number' || !Number.isFinite(available) || !Number.isFinite(total) || available < 0 || !(total > 0)) return null
+  const reserve = rcReserve(total)
+  return { n: Math.max(1, Math.floor((available - reserve) / RC_PER_THREAD)), available, reserve, total }
 }
 
 /**
- * (0.7.87) The cap to use now, given the one held: a lower cap at once, a higher one only once RC_RAISE_MS have passed since
- * the last reading that asked for the held cap or lower. `write` is the record to store, or null when nothing changed (a
- * computer with memory normal writes nothing pass after pass).
+ * (0.7.91) The N in force, given what the last pass held (`mm.rccap`) and this pass's reading. The first reading is taken at once;
+ * after that a different N takes effect only when RC_AGREE passes in a row give it (any other reading in between starts the count
+ * again). A pass that could not read memory keeps the N held (1 where none is). `write` is the record to store, or null when
+ * nothing /mm status says has changed.
  */
-export function rcHold(want: RcWanted, ram: number | undefined, held: RcHeld | null, now: number): { cap: number; write: RcHeld | null } {
-  const record = (cap: number): RcHeld => ({ cap, at: now, full: want.full, tier: want.tier, ...(typeof ram === 'number' ? { ram } : {}) })
-  if (!held) return { cap: want.cap, write: record(want.cap) }
-  if (want.cap > held.cap && now - held.at < RC_RAISE_MS) {
-    const said = held.tier !== want.tier || held.full !== want.full
-    return { cap: held.cap, write: said ? { ...held, full: want.full, tier: want.tier } : null }
+export function rcSettle(held: RcHeld | null, m: MemRead, now: number): { n: number; write: RcHeld | null } {
+  const got = rcNumber(m)
+  const mem = got ? { available: got.available, reserve: got.reserve, total: got.total } : {}
+  let next: RcHeld
+  if (!got) next = { n: held ? held.n : 1, at: now, read: false, ...(held?.available !== undefined ? { available: held.available, reserve: held.reserve, total: held.total } : {}) }
+  else if (!held || got.n === held.n) next = { n: held ? held.n : got.n, at: now, read: true, ...mem }
+  else {
+    const agree = held.cand === got.n ? (held.agree ?? 1) + 1 : 1
+    next = agree >= RC_AGREE ? { n: got.n, at: now, read: true, ...mem } : { n: held.n, cand: got.n, agree, at: now, read: true, ...mem }
   }
-  // a reading below the full cap is the time a later raise waits from
-  const changed = want.cap !== held.cap || want.tier !== held.tier || want.full !== held.full || ram !== held.ram || want.cap < want.full
-  return { cap: want.cap, write: changed ? record(want.cap) : null }
+  // the time and the memory move every pass; the record is written only when what /mm status says changed
+  const same = held && held.n === next.n && held.cand === next.cand && held.read === next.read && Math.round((held.available ?? -1) / GIB) === Math.round((next.available ?? -1) / GIB) && held.total === next.total
+  return { n: next.n, write: same ? null : next }
 }
 
-/** (0.7.87) A held cap from the store, or null when it is not one. */
+/** (0.7.91) A held N from the store, or null when it is not one (an older version's `cap` record is none). */
 export function heldOf(v: unknown): RcHeld | null {
   const h = v as Partial<RcHeld> | null | undefined
-  if (!h || typeof h !== 'object' || typeof h.cap !== 'number' || typeof h.at !== 'number') return null
-  const tier: MemTier = h.tier === 'normal' || h.tier === 'tight' || h.tier === 'critical' ? h.tier : 'unread'
-  return { cap: h.cap, at: h.at, full: typeof h.full === 'number' ? h.full : h.cap, tier, ...(typeof h.ram === 'number' ? { ram: h.ram } : {}) }
+  if (!h || typeof h !== 'object' || !Number.isInteger(h.n) || (h.n as number) < 1 || typeof h.at !== 'number') return null
+  const num = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : undefined)
+  return {
+    n: h.n as number, at: h.at, read: h.read !== false,
+    ...(Number.isInteger(h.cand) ? { cand: h.cand as number, agree: num(h.agree) ?? 1 } : {}),
+    ...(num(h.available) !== undefined ? { available: num(h.available) as number } : {}),
+    ...(num(h.reserve) !== undefined ? { reserve: num(h.reserve) as number } : {}),
+    ...(num(h.total) !== undefined ? { total: num(h.total) as number } : {}),
+  }
 }
 
-const LEVELS: Record<string, MemRead['level']> = { '1': 'normal', '2': 'warn', '4': 'critical' }
-const percent = (n: number): number | undefined => (Number.isFinite(n) && n >= 0 && n <= 100 ? n : undefined)
+const KB = 1024
 
 /**
- * (0.7.87) A Mac's memory from `sysctl hw.memsize kern.memorystatus_level kern.memorystatus_vm_pressure_level` (names
- * printed, so a name this Mac lacks leaves only its own field out): the size, the share free as `memory_pressure` says it,
- * and the pressure level (1 normal, 2 warning, 4 critical).
+ * (0.7.91) A Mac's memory from `vm_stat` and `sysctl -n hw.memsize` (their two outputs): what the OS can give now is (free +
+ * inactive + speculative pages) x the page size on vm_stat's first line, and the total is hw.memsize.
  */
-export function memOfSysctl(stdout: string): MemRead {
+export function memOfMac(vmStat: string, memsize: string): MemRead {
   const out: MemRead = {}
-  for (const line of String(stdout).split(/\r?\n/)) {
-    const m = /^\s*([\w.]+)\s*[:=]\s*(\d+)\s*$/.exec(line)
-    if (!m) continue
-    const n = Number(m[2])
-    if (m[1] === 'hw.memsize' && n > 0) out.ram = n
-    else if (m[1] === 'kern.memorystatus_level') {
-      const p = percent(n)
-      if (p !== undefined) out.free = p
-    } else if (m[1] === 'kern.memorystatus_vm_pressure_level' && LEVELS[m[2] as string]) out.level = LEVELS[m[2] as string]
+  const total = Number(String(memsize).trim())
+  if (Number.isFinite(total) && total > 0) out.total = total
+  const text = String(vmStat)
+  const size = /page size of (\d+) bytes/.exec(text)
+  if (size) {
+    const pages = ['free', 'inactive', 'speculative'].map(name => new RegExp(`^Pages ${name}:\\s+(\\d+)\\.?\\s*$`, 'm').exec(text))
+    if (pages.every(m => m)) out.available = pages.reduce((a, m) => a + Number((m as RegExpExecArray)[1]), 0) * Number(size[1])
   }
   return out
 }
 
-/** (0.7.87) A Linux computer's memory from /proc/meminfo: MemTotal, and MemAvailable as the share free. */
+/** (0.7.91) A Linux computer's memory from /proc/meminfo: MemTotal, and MemAvailable (what os.freemem() reads there). */
 export function memOfMeminfo(text: string): MemRead {
   const kb = (name: string): number | undefined => {
     const m = new RegExp(`^${name}:\\s*(\\d+)\\s*kB`, 'm').exec(String(text))
-    return m ? Number(m[1]) * 1024 : undefined
+    return m ? Number(m[1]) * KB : undefined
   }
   const total = kb('MemTotal')
   const available = kb('MemAvailable')
-  const out: MemRead = {}
-  if (total && total > 0) {
-    out.ram = total
-    if (available !== undefined) {
-      const p = percent(Math.round((available / total) * 100))
-      if (p !== undefined) out.free = p
-    }
-  }
-  return out
+  return { ...(total && total > 0 ? { total } : {}), ...(available !== undefined ? { available } : {}) }
 }
 
-/** (0.7.87) A Windows computer's memory from Win32_OperatingSystem: `<TotalVisibleMemorySize> <FreePhysicalMemory>`, both in KB. */
+/** (0.7.91) A Windows computer's memory from Win32_OperatingSystem: `<TotalVisibleMemorySize> <FreePhysicalMemory>`, both in KB (what os.freemem() reads there). */
 export function memOfWindows(stdout: string): MemRead {
   const m = /(\d+)\s+(\d+)/.exec(String(stdout))
   if (!m) return {}
-  const total = Number(m[1]) * 1024
-  const free = Number(m[2]) * 1024
-  if (!(total > 0)) return {}
-  const p = percent(Math.round((free / total) * 100))
-  return { ram: total, ...(p !== undefined ? { free: p } : {}) }
+  const total = Number(m[1]) * KB
+  const available = Number(m[2]) * KB
+  return total > 0 ? { total, available } : {}
 }
 
 /**
@@ -150,7 +132,7 @@ export function memOfWindows(stdout: string): MemRead {
  * ones); `dropped`, when a pass first saw it off since the bridge switched it on; `person`, the bridge saw the person switch
  * it off.
  */
-export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true }
+export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string }
 export type RcRecord = Record<string, RcEntry>
 /** A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. */
 export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean }
@@ -247,5 +229,8 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
     } else if (e && t.on) plan.off.push(t.sid)
     else if (e) plan.forget.push(t.sid)
   }
+  // (0.7.91) Switch-offs run least recently used first: when N shrinks, those are the ones that lose Remote Control first (a call limit then cuts the most recent).
+  const used = new Map(threads.map(t => [t.sid, t.activity || '']))
+  plan.off.sort((a, b) => (used.get(a) ?? '').localeCompare(used.get(b) ?? ''))
   return plan
 }

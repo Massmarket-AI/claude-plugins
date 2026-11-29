@@ -1169,7 +1169,6 @@ export const WINDOW_BACK_MS = 3 * DAY
  * never lands does not keep a client off the list. Real time (it is not a client's clock).
  */
 export const CHECK_WAIT_MS = 2 * HOUR
-export const MAX_PINS = 8
 /** The least mail look-back asked of OW, in business hours (Rob, 2026-10-13: "expanding that to 7 days"). */
 export const MAIL_LOOKBACK_MIN_HOURS = 168
 /** The most: OW's `mail_hours` cap from 2026-10-20 (it took 1 to 168 before). */

@@ -1,98 +1,111 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_FLOOR, RC_MAX_THREADS, RC_RAISE_MS, RC_SEEN_MS, appLiveCap, heldOf, memOfMeminfo, memOfSysctl, memOfWindows, memTier, rcFull, rcHold, rcPlan, rcWanted,
+  RC_AGREE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcNumber, rcPlan, rcReserve, rcSettle,
 } from './rc'
-import type { RcPass, RcRecord, RcView } from './rc'
+import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
 
-// (0.7.87, Rob 2026-11-27: "its supposed to be the most recently used 10 i think" and "my main concern is computer memory,
-// it would be best if it kept a monitor on memory and 10 was flexible based on the machine")
+// (0.7.91, Rob 2026-11-28: "it should hold as many as need the team member but only have remote control on for the most
+// recently used up to i think a number based on availbable memory on the device")
 
 const GIB = 2 ** 30
 const NOW = Date.parse('2026-11-27T18:00:00Z')
 
-describe('0.7.87 how many threads this computer can hold with Remote Control', () => {
-  test('the app\'s live threads, as its governor counts them: max(6, RAM / 3 GB); 16 on Rob\'s 48 GB Mac (measured)', () => {
-    expect(appLiveCap(48 * GIB)).toBe(16)
-    expect(appLiveCap(16 * GIB)).toBe(6)
-    expect(appLiveCap(8 * GIB)).toBe(6)
-    expect(appLiveCap(64 * GIB)).toBe(21)
+describe('0.7.91 how many threads this computer can hold with Remote Control', () => {
+  test('the reserve is the larger of 2 GB or 15% of the computer\'s memory', () => {
+    expect(RC_RESERVE_FLOOR).toBe(2 * GIB)
+    expect(rcReserve(8 * GIB)).toBe(2 * GIB)
+    expect(rcReserve(48 * GIB)).toBe(Math.floor(48 * GIB * 0.15))
   })
 
-  test('the full cap is 5 in 8 of those: 10 on 48 GB, Rob\'s number; fewer on a smaller computer, more on a bigger one; 10 when the size is not known', () => {
-    expect(rcFull(48 * GIB)).toBe(10)
-    expect(rcFull(32 * GIB)).toBe(6)
-    expect(rcFull(16 * GIB)).toBe(4)
-    expect(rcFull(8 * GIB)).toBe(4)
-    expect(rcFull(64 * GIB)).toBe(13)
-    expect(rcFull(96 * GIB)).toBe(20)
-    expect(rcFull(undefined)).toBe(RC_MAX_THREADS)
-    expect(rcFull(0)).toBe(RC_MAX_THREADS)
+  test('N = max(1, floor((available - reserve) / per_thread)), with per_thread the measured 520 MiB', () => {
+    expect(RC_PER_THREAD).toBe(520 * 2 ** 20)
+    const total = 48 * GIB
+    const reserve = rcReserve(total)
+    expect(rcNumber({ total, available: reserve + 10 * RC_PER_THREAD })).toEqual({ n: 10, available: reserve + 10 * RC_PER_THREAD, reserve, total })
+    expect(rcNumber({ total, available: reserve + 10 * RC_PER_THREAD - 1 })?.n).toBe(9)
+    expect(rcNumber({ total, available: 0 })?.n).toBe(1)
+    expect(rcNumber({ total, available: reserve - 1 })?.n).toBe(1)
   })
 
-  test('memory: normal, tight below 25% free or at the warning level, critical below 12% or at the critical level; unread with neither', () => {
-    expect(memTier({ free: 63, level: 'normal' })).toBe('normal')
-    expect(memTier({ free: 24 })).toBe('tight')
-    expect(memTier({ free: 60, level: 'warn' })).toBe('tight')
-    expect(memTier({ free: 11 })).toBe('critical')
-    expect(memTier({ free: 60, level: 'critical' })).toBe('critical')
-    expect(memTier({ ram: 48 * GIB })).toBe('unread')
-    expect(memTier({})).toBe('unread')
+  test('no reading, or a nonsense one, is no number', () => {
+    expect(rcNumber({})).toBeNull()
+    expect(rcNumber({ total: 16 * GIB })).toBeNull()
+    expect(rcNumber({ available: 1 })).toBeNull()
+    expect(rcNumber({ available: 1, total: 0 })).toBeNull()
+    expect(rcNumber({ available: -1, total: 16 * GIB })).toBeNull()
+    expect(rcNumber({ available: Number.NaN, total: 16 * GIB })).toBeNull()
   })
 
-  test('the cap a reading asks for: full, half while tight, RC_FLOOR while critical, never above the full cap', () => {
-    expect(rcWanted({ ram: 48 * GIB, free: 63, level: 'normal' })).toEqual({ cap: 10, full: 10, tier: 'normal' })
-    expect(rcWanted({ ram: 48 * GIB, free: 20 })).toEqual({ cap: 5, full: 10, tier: 'tight' })
-    expect(rcWanted({ ram: 48 * GIB, level: 'critical' })).toEqual({ cap: RC_FLOOR, full: 10, tier: 'critical' })
-    expect(rcWanted({ ram: 8 * GIB, free: 20 })).toEqual({ cap: 2, full: 4, tier: 'tight' })
-    expect(rcWanted({})).toEqual({ cap: 10, full: 10, tier: 'unread' })
+  /** A reading that gives exactly `k` threads on a 16 GB computer. */
+  const total = 16 * GIB
+  const reading = (k: number) => ({ total, available: rcReserve(total) + k * RC_PER_THREAD + RC_PER_THREAD / 4 })
+
+  test('the first reading is taken at once; a different N only when 2 passes in a row agree; any other reading starts the count again', () => {
+    expect(RC_AGREE).toBe(2)
+    let held: RcHeld | null = null
+    const step = (k: number, t: number) => {
+      const r = rcSettle(held, reading(k), NOW + t * 60_000)
+      if (r.write) held = r.write
+      return r.n
+    }
+    expect(step(5, 0)).toBe(5)
+    expect(step(5, 1)).toBe(5)
+    expect(step(3, 2)).toBe(5)
+    expect(held).toMatchObject({ n: 5, cand: 3, agree: 1 })
+    expect(step(4, 3)).toBe(5)
+    expect(held).toMatchObject({ n: 5, cand: 4, agree: 1 })
+    expect(step(3, 4)).toBe(5)
+    expect(step(3, 5)).toBe(3)
+    expect(held).toMatchObject({ n: 3 })
+    expect((held as unknown as RcHeld).cand).toBeUndefined()
+    // back to the held number clears a count that was running
+    expect(step(7, 6)).toBe(3)
+    expect(step(3, 7)).toBe(3)
+    expect((held as unknown as RcHeld).cand).toBeUndefined()
   })
 
-  test('a lower cap at once; a higher one only after RC_RAISE_MS since the last low reading; nothing written while memory stays normal', () => {
-    const normal = rcWanted({ ram: 48 * GIB, free: 63 })
-    const tight = rcWanted({ ram: 48 * GIB, free: 20 })
-    const first = rcHold(normal, 48 * GIB, null, NOW)
-    expect(first).toEqual({ cap: 10, write: { cap: 10, at: NOW, full: 10, tier: 'normal', ram: 48 * GIB } })
-    const held = first.write
-    expect(rcHold(normal, 48 * GIB, held, NOW + 60_000)).toEqual({ cap: 10, write: null })
-    const low = rcHold(tight, 48 * GIB, held, NOW + 120_000)
-    expect(low).toEqual({ cap: 5, write: { cap: 5, at: NOW + 120_000, full: 10, tier: 'tight', ram: 48 * GIB } })
-    // tight again a minute on: the time a raise waits from moves
-    const again = rcHold(tight, 48 * GIB, low.write, NOW + 180_000)
-    expect(again.cap).toBe(5)
-    expect(again.write?.at).toBe(NOW + 180_000)
-    // normal: held for RC_RAISE_MS, the record saying memory is normal again
-    const waiting = rcHold(normal, 48 * GIB, again.write, NOW + 180_000 + RC_RAISE_MS - 1)
-    expect(waiting).toEqual({ cap: 5, write: { cap: 5, at: NOW + 180_000, full: 10, tier: 'normal', ram: 48 * GIB } })
-    expect(rcHold(normal, 48 * GIB, waiting.write, NOW + 180_000 + RC_RAISE_MS - 1)).toEqual({ cap: 5, write: null })
-    expect(rcHold(normal, 48 * GIB, waiting.write, NOW + 180_000 + RC_RAISE_MS).cap).toBe(10)
+  test('memory that cannot be read keeps the N held, and gives 1 where none is held', () => {
+    expect(rcSettle(null, {}, NOW)).toEqual({ n: 1, write: { n: 1, at: NOW, read: false } })
+    const held = rcSettle(null, reading(6), NOW).write as RcHeld
+    const unread = rcSettle(held, {}, NOW + 60_000)
+    expect(unread.n).toBe(6)
+    expect(unread.write).toMatchObject({ n: 6, read: false, available: held.available, total })
+    expect(rcSettle(unread.write, {}, NOW + 120_000).write).toBeNull()
   })
 
-  test('a held cap from the store: anything but a record with a cap and a time is none', () => {
+  test('nothing is written while nothing /mm status says has changed (memory moving under a gigabyte)', () => {
+    const held = rcSettle(null, reading(6), NOW).write as RcHeld
+    expect(rcSettle(held, { total, available: (held.available as number) + 100_000 }, NOW + 60_000).write).toBeNull()
+  })
+
+  test('a held N from the store: anything but a record with a whole N and a time is none (an older version\'s cap record included)', () => {
     expect(heldOf(null)).toBeNull()
-    expect(heldOf({ cap: '10', at: 1 })).toBeNull()
-    expect(heldOf({ cap: 10, at: 1 })).toEqual({ cap: 10, at: 1, full: 10, tier: 'unread' })
-    expect(heldOf({ cap: 5, at: 1, full: 10, tier: 'tight', ram: 48 * GIB })).toEqual({ cap: 5, at: 1, full: 10, tier: 'tight', ram: 48 * GIB })
+    expect(heldOf({ cap: 10, at: 1, full: 10, tier: 'normal' })).toBeNull()
+    expect(heldOf({ n: '10', at: 1 })).toBeNull()
+    expect(heldOf({ n: 0, at: 1 })).toBeNull()
+    expect(heldOf({ n: 7, at: 1 })).toEqual({ n: 7, at: 1, read: true })
+    expect(heldOf({ n: 7, at: 1, cand: 4, agree: 1, read: false, available: 5, reserve: 2, total: 16 })).toEqual({ n: 7, at: 1, read: false, cand: 4, agree: 1, available: 5, reserve: 2, total: 16 })
   })
 })
 
-describe('0.7.87 reading this computer\'s memory', () => {
-  test('a Mac, by sysctl with the names printed (measured on Rob\'s Mac, 11-27); a name this Mac lacks leaves only its own field out', () => {
-    expect(memOfSysctl('hw.memsize: 51539607552\nkern.memorystatus_level: 65\nkern.memorystatus_vm_pressure_level: 1\n')).toEqual({ ram: 51539607552, free: 65, level: 'normal' })
-    expect(memOfSysctl('hw.memsize: 51539607552\nkern.memorystatus_vm_pressure_level: 4\n')).toEqual({ ram: 51539607552, level: 'critical' })
-    expect(memOfSysctl('kern.memorystatus_vm_pressure_level: 2')).toEqual({ level: 'warn' })
-    expect(memOfSysctl('kern.memorystatus_level: 140\nkern.memorystatus_vm_pressure_level: 3')).toEqual({})
-    expect(memOfSysctl('')).toEqual({})
+describe('0.7.91 reading this computer\'s memory', () => {
+  test('a Mac: (free + inactive + speculative pages) x the page size from vm_stat, and the total from hw.memsize (measured on a 48 GB Mac, 11-28)', () => {
+    const vm = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                                     9616.\nPages active:                                  883207.\nPages inactive:                                870434.\nPages speculative:                              12186.\nPages throttled:                                    0.\n'
+    expect(memOfMac(vm, '51539607552\n')).toEqual({ total: 51539607552, available: (9616 + 870434 + 12186) * 16384 })
+    expect(memOfMac(vm, '')).toEqual({ available: (9616 + 870434 + 12186) * 16384 })
+    expect(memOfMac('', '51539607552')).toEqual({ total: 51539607552 })
+    expect(memOfMac('Pages free: 1.\n', 'nonsense')).toEqual({})
   })
 
-  test('Linux, by /proc/meminfo: MemTotal, and MemAvailable as the share free', () => {
-    expect(memOfMeminfo('MemTotal:       16777216 kB\nMemFree:         1048576 kB\nMemAvailable:    4194304 kB\n')).toEqual({ ram: 16 * GIB, free: 25 })
-    expect(memOfMeminfo('MemTotal:       16777216 kB\n')).toEqual({ ram: 16 * GIB })
+  test('Linux, by /proc/meminfo: MemTotal and MemAvailable', () => {
+    expect(memOfMeminfo('MemTotal:       16777216 kB\nMemFree:         1048576 kB\nMemAvailable:    4194304 kB\n')).toEqual({ total: 16 * GIB, available: 4 * GIB })
+    expect(memOfMeminfo('MemTotal:       16777216 kB\n')).toEqual({ total: 16 * GIB })
     expect(memOfMeminfo('nothing here')).toEqual({})
   })
 
   test('Windows, by Win32_OperatingSystem: the size and what is free, in KB', () => {
-    expect(memOfWindows('33554432 8388608\r\n')).toEqual({ ram: 32 * GIB, free: 25 })
+    expect(memOfWindows('33554432 8388608\r\n')).toEqual({ total: 32 * GIB, available: 8 * GIB })
     expect(memOfWindows('')).toEqual({})
   })
 })
@@ -186,5 +199,15 @@ describe('0.7.87 which threads keep Remote Control in a pass', () => {
     const plan = rcPlan([view('a', 1, { pinned: false, on: true }), view('b', 1, { pinned: false })], { a: { at: 1 }, b: { at: 1, person: true } }, 10, NOW, P)
     expect(plan.off).toEqual(['a'])
     expect(plan.forget).toEqual(['b'])
+  })
+})
+
+describe('0.7.91 switch-offs run least recently used first', () => {
+  test('past the top, on record: the oldest is switched off first', () => {
+    const view = (sid: string, hoursAgo: number): RcView => ({ sid, pinned: true, on: true, activity: new Date(NOW - hoursAgo * 3_600_000).toISOString(), running: false })
+    const record: RcRecord = { a: { at: 1 }, b: { at: 1 }, c: { at: 1 }, d: { at: 1 } }
+    const plan = rcPlan([view('a', 1), view('b', 2), view('c', 3), view('d', 4)], record, 1, NOW, { refused: new Set<string>(), by: 'p' })
+    expect(plan.top).toEqual(['a'])
+    expect(plan.off).toEqual(['d', 'c', 'b'])
   })
 })

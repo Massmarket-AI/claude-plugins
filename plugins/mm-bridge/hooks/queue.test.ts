@@ -1233,14 +1233,14 @@ describe('the list\'s floor: everything still open since Wed Oct 14 stays on the
     expect(pinsNow(it, NOV2)).toBe(true)
   })
 
-  test('an item overdue since Fri Oct 16 pins (its act-by time is past); nine such clients all pin, as there is no pin cap since 0.5.2 (R1)', async () => {
-    // MAX_PINS (8) caps nothing since 0.5.2 (Rob, 2026-10-13: "A pin means needs you"); register-links-starts.test.ts
-    // pins nine threads
-    const nine = Array.from({ length: 9 }, (_, i) => `4444444${i}-4444-4444-4444-444444444444`)
-    const f = feed({ mail: nine.map((pid, i) => mailAt(pid, `Client ${i}`, `2026-10-16 ${String(8 + i).padStart(2, '0')}:00`)) })
+  test('an item overdue since Fri Oct 16 pins (its act-by time is past); thirty such clients all pin: there is no pin cap (since 0.5.2 (R1); 0.7.91 removed the unused MAX_PINS of 8)', async () => {
+    // (Rob, 2026-10-13: "A pin means needs you"; 2026-11-28: "why only 8? it should hold as many as need the team member")
+    // register-links-starts.test.ts pins nine threads; Remote Control, not the pin, is what memory limits (rc.ts)
+    const thirty = Array.from({ length: 30 }, (_, i) => `${String(i + 1).padStart(8, '0')}-4444-4444-4444-444444444444`)
+    const f = feed({ mail: thirty.map((pid, i) => mailAt(pid, `Client ${i}`, `2026-10-16 ${String(8 + (i % 9)).padStart(2, '0')}:${String(i).padStart(2, '0')}`)) })
     const q = buildQueue(f, NOV2)
-    expect(q.map(i => i.projectId)).toEqual(nine)
-    expect(q.map(i => (i.actBy as number) < NOV2 && pinsNow(i, NOV2))).toEqual(nine.map(() => true))
+    expect(q.map(i => i.projectId).sort()).toEqual([...thirty].sort())
+    expect(q.map(i => (i.actBy as number) < NOV2 && pinsNow(i, NOV2))).toEqual(thirty.map(() => true))
   })
 
   test('before Sat Oct 17 the floor only widened the list: it still reached 3 business days back (WINDOW_BACK_MS)', async () => {
