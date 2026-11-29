@@ -108,6 +108,11 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
   /** (0.5.19) Threads the app answers this state for (on, off, connecting, unavailable), whatever was asked. */
   const rcStates = new Map<string, string>()
   /**
+   * (0.7.92) Threads the app answers in these words, as plain text and not as an error, and leaves as they are (measured
+   * 2026-11-28: an unloaded thread's "was not turned on ... It is off now.").
+   */
+  const wordsRc = new Map<string, string>()
+  /**
    * (0.7.87) What this computer's /proc/meminfo reads (the fake is a Linux computer): set to undefined, it cannot be read. (0.7.91) By
    * default a 16 GB computer with room for exactly 10 threads (15% reserve, 520 MiB a thread, a little over), so a test of something
    * else sees the ten Remote Control threads Rob first asked for.
@@ -178,6 +183,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
                 } })
               })
             }
+            const words = wordsRc.get(id)
+            if (words !== undefined) return { content: [{ type: 'text', text: words }], isError: false }
             const refusal = refuseRc.get(id) ?? (t ? undefined : `Session ${id} not found.`)
             if (refusal !== undefined) return { content: [{ type: 'text', text: refusal }], isError: true }
             const state = rcStates.get(id) ?? (args.enabled ? 'on' : 'off')
@@ -318,6 +325,7 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
     silentRc,
     lateRc,
     rcStates,
+    wordsRc,
     memory,
     rcActivity,
     unarchiving,

@@ -130,9 +130,10 @@ export function memOfWindows(stdout: string): MemRead {
  * (0.5.19) The threads whose Remote Control the bridge switched on (`mm.rc`): when it did. (0.7.87) `seen`, the last pass that
  * saw it on, `act`, the thread's last activity then, and `by`, the bridge process that saw it (a restart of the app starts new
  * ones); `dropped`, when a pass first saw it off since the bridge switched it on; `person`, the bridge saw the person switch
- * it off.
+ * it off. (0.7.92) `kept`, a switch-on the app did not carry out yet but keeps for the thread's next turn (an unloaded thread):
+ * off meanwhile is not a drop, so when the app carries it out the thread is still the bridge's, never the person's.
  */
-export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string }
+export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string; kept?: true }
 export type RcRecord = Record<string, RcEntry>
 /** A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. */
 export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean }
@@ -224,7 +225,8 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
       if (t.on) plan.seen.push(t.sid)
       else {
         plan.on.push(t.sid)
-        if (e && typeof e.dropped !== 'number') plan.dropped.push(t.sid)
+        // (0.7.92) a kept switch-on, still off, has not dropped: it never came on
+        if (e && typeof e.dropped !== 'number' && !e.kept) plan.dropped.push(t.sid)
       }
     } else if (e && t.on) plan.off.push(t.sid)
     else if (e) plan.forget.push(t.sid)

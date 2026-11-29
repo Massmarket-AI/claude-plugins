@@ -2511,6 +2511,78 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(w.calls.filter(c => c.tool === 'get_session' && c.args.session_id === 'local_rc_fpin').length).toBe(before)
   })
 
+  // ---------------------------------------------------------------- (0.7.92) the app's answer in words, and a switch-on that does not hold
+
+  test('(0.7.92) the app answers a switch-on in words, not as an error, that it was not turned on and is kept for the next turn: a refusal, on record as kept, asked once in 15 minutes unused, never dropped; carried out later, the thread is the bridge\'s', async () => {
+    const REASON = 'Remote Control requires an active session. Send a message first.'
+    const WORDS = `Remote Control for session local_rc_w ("local_rc_w") was not turned on: "${REASON}" The app keeps the request and tries to connect it when that session next runs a turn. It is off now.`
+    const { w } = await running([{ sessionId: 'local_rc_w', pinned: true }], { before: w => w.wordsRc.set('local_rc_w', WORDS) })
+    expect(rcCalls(w)).toEqual([['local_rc_w', true]])
+    expect(w.stored('mm.rc')).toEqual({ local_rc_w: { at: NOW + 4_000, title: 'local_rc_w', kept: true } })
+    expect(w.stored('mm.rcwait')).toEqual({ local_rc_w: { until: NOW + 4_000 + WAIT, activity: thread(w, 'local_rc_w').lastActivityAt, why: REASON, title: 'local_rc_w' } })
+    // before 0.7.92 it was asked again on every one of these ticks
+    for (let i = 0; i < 10; i++) await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    expect((w.stored('mm.rc') as Record<string, { dropped?: number }>).local_rc_w.dropped).toBeUndefined()
+    expect(await mm(w.session(HUB), 'status')).toContain(`remote control waiting: local_rc_w · ${REASON} · asked again after`)
+    // the person sends a message there, and the app carries out the request it kept
+    w.wordsRc.delete('local_rc_w')
+    thread(w, 'local_rc_w').lastActivityAt = new Date(w.now()).toISOString()
+    thread(w, 'local_rc_w').remoteControlActive = true
+    await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    const entry = (w.stored('mm.rc') as Record<string, { kept?: true; person?: true; seen?: number }>).local_rc_w
+    expect(entry.kept).toBeUndefined()
+    expect(entry.person).toBeUndefined()
+    expect(typeof entry.seen).toBe('number')
+    // unpinned, the bridge switches it off as one of its own
+    thread(w, 'local_rc_w').pinned = false
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_w', true], ['local_rc_w', false]])
+    expect(thread(w, 'local_rc_w').remoteControlActive).toBe(false)
+  })
+
+  test('(0.7.92) words that say "It is on now" are a switch-on done; words that say "was not turned off" are a refused switch-off', async () => {
+    const { w } = await running([{ sessionId: 'local_rc_wo', pinned: true }], { before: w => w.wordsRc.set('local_rc_wo', 'Remote Control for session local_rc_wo ("local_rc_wo") is on. It is on now.') })
+    expect(rcCalls(w)).toEqual([['local_rc_wo', true]])
+    expect(w.stored('mm.rc')).toEqual({ local_rc_wo: { at: NOW + 4_000, title: 'local_rc_wo' } })
+    expect(w.stored('mm.rcwait')).toBeUndefined()
+    // it holds: the app shows it on
+    thread(w, 'local_rc_wo').remoteControlActive = true
+    await tickOnce(w)
+    // unpinned: the switch-off is refused in words, so it waits and stays on record
+    w.wordsRc.set('local_rc_wo', 'Remote Control for session local_rc_wo ("local_rc_wo") was not turned off: "the session is busy" It is on now.')
+    thread(w, 'local_rc_wo').pinned = false
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_wo', true], ['local_rc_wo', false]])
+    expect(Object.keys(w.stored('mm.rc') as object)).toEqual(['local_rc_wo'])
+    expect((w.stored('mm.rcwait') as Record<string, { why?: string }>).local_rc_wo.why).toBe('the session is busy')
+  })
+
+  test('(0.7.92) a switch-on the app answers as done that stays off, the thread idle and unused (measured 11-28: asked every minute): asked once in 15 minutes, never dropped; once used, asked at once', async () => {
+    const { w } = await running([{ sessionId: 'local_rc_q', pinned: true }], { before: w => w.rcStates.set('local_rc_q', 'connecting') })
+    expect(rcCalls(w)).toEqual([['local_rc_q', true]])
+    await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    expect(w.stored('mm.rc')).toEqual({ local_rc_q: { at: NOW + 4_000, title: 'local_rc_q', kept: true } })
+    expect(w.stored('mm.rcwait')).toEqual({ local_rc_q: { until: NOW + 4_000 + WAIT, activity: thread(w, 'local_rc_q').lastActivityAt, why: 'the app took the switch-on but Remote Control stayed off (the thread is not loaded)', title: 'local_rc_q' } })
+    // ticks at 2 to 15 minutes: the last, at 15:00, is still 4 seconds short of the wait's end
+    for (let i = 0; i < 14; i++) await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    // at 16:00 asked again, at 17:00 found off again: waits again
+    await tickOnce(w)
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_q', true], ['local_rc_q', true]])
+    expect((w.stored('mm.rc') as Record<string, { dropped?: number; kept?: true }>).local_rc_q).toEqual({ at: NOW + 16 * 60_000, title: 'local_rc_q', kept: true })
+    // the person uses the thread, and the app can now: asked on the next tick, and on
+    w.rcStates.delete('local_rc_q')
+    thread(w, 'local_rc_q').lastActivityAt = new Date(w.now()).toISOString()
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_q', true], ['local_rc_q', true], ['local_rc_q', true]])
+    expect(thread(w, 'local_rc_q').remoteControlActive).toBe(true)
+    expect(w.stored('mm.rcwait')).toEqual({})
+  })
+
   // ---------------------------------------------------------------- (0.7.87) the review's cases
 
   test('(0.7.87) a switch-on the app answers "connecting", then off on the next pass with a turn running: a drop, switched on again, never the person\'s', async () => {
