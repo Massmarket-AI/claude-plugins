@@ -86,7 +86,13 @@ export type FeedDraft = {
    */
   still_open?: unknown
   answered?: unknown
-  /** (0.5.2, R17) `null`: the package has no reply time (internal work). Absent: 24 business hours after what it covers, as before. */
+  /**
+   * (0.5.2, R17) `null`: the package has no reply time (internal work). Absent: 24 business hours after what it covers, as before.
+   * A time: the package is due then, trusted over `covers_through`. ⛔ (OW, 2026-11-29, Kevin Gerken's c41064f5: "12d late, due
+   * Nov 11") OW sends one on a package that reopens a client message an earlier package closed with no reply owed (a new rule
+   * made the reply owed again): 24 business hours after the package was stored, never after the old message. See
+   * reopened-clock.test.ts.
+   */
   due_at?: string | null
   /** (0.5.2, R18) The project is internal, when the feed says so. */
   internal?: boolean
