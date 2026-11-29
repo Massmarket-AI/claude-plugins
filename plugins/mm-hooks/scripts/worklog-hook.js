@@ -97,6 +97,11 @@
  * are fetched and cleaned the same way. A file no team version ever held always
  * stays. See STALE TEAM COPIES.
  *
+ * GPT status in the setup report (0.16.1, 2026-11-28): the report carries how
+ * the mm-hooks plugin wired Codex on this machine (the `codex` record of
+ * plugin-sync.json), as states and counts only, so OW can see which machines
+ * have GPT tracked and gated. See GPT (CODEX) IN THE SETUP REPORT.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -226,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.0";
+const HOOK_VERSION = "0.16.1";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -10162,12 +10167,31 @@ function settingsHookCommands() {
   return out;
 }
 
-/** The file a hook command runs, when it names one ending in `fileName`; `~` and $HOME expanded. */
+/**
+ * The file a hook command runs, when it names one ending in `fileName`; `~` and $HOME expanded.
+ * A quoted path is read whole first (0.16.1): on Windows the home folder often has a space
+ * (`node "C:\Users\John Smith\.claude\mm-hooks\send-gate.js"`), and the unquoted reading took only
+ * the part after the space, so a gate that was there read as registered but not present.
+ * Double and single quotes are read apart, so a folder with an apostrophe (C:\Users\O'Brien)
+ * reads whole inside double quotes. When the quoted text is not itself a file (a wrapper such
+ * as `bash -c "node ~/.claude/mm-hooks/send-gate.js"`), the unquoted reading runs on it.
+ */
 function commandFile(command, fileName) {
-  const re = new RegExp(`["']?((?:~|\\$HOME|\\$\\{HOME\\}|%USERPROFILE%|\\$env:USERPROFILE)?[^"'\\s]*${fileName.replace(/[.]/g, "\\.")})["']?`);
-  const m = re.exec(String(command || ""));
-  if (!m) return null;
-  return m[1].replace(/^(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)/, os.homedir());
+  const name = fileName.replace(/[.]/g, "\\.");
+  const cmd = String(command || "");
+  const expand = (p) => p.replace(/^(~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)/, os.homedir());
+  const unquoted = (text) => {
+    const m = new RegExp(`["']?((?:~|\\$HOME|\\$\\{HOME\\}|%USERPROFILE%|\\$env:USERPROFILE)?[^"'\\s]*${name})["']?`).exec(text);
+    return m ? expand(m[1]) : null;
+  };
+  const quoted = new RegExp(`"([^"]*${name})"|'([^']*${name})'`).exec(cmd);
+  if (quoted) {
+    const inner = quoted[1] !== undefined ? quoted[1] : quoted[2];
+    const whole = expand(inner);
+    if (pathKind(whole) !== "missing") return whole;
+    return unquoted(inner) || whole;
+  }
+  return unquoted(cmd);
 }
 
 /**
@@ -10284,6 +10308,89 @@ function rulesFileState() {
   return rec;
 }
 
+// ── GPT (CODEX) IN THE SETUP REPORT (0.16.1, 2026-11-28) ──────────────────
+// The mm-hooks plugin's sync-codex.js (1.0.32 and later) writes how it wired
+// Codex into the `codex` record of ~/.claude/mm-hooks/plugin-sync.json at
+// every Claude start. Until now nobody could see which machines have GPT
+// wired. The report carries that record reduced to states and counts: its
+// action, whether the tracker, the skill check and the rob-ask gate are in
+// place, how many of our entries Codex trusts against how many there are,
+// and pass or fail per gate self-test.
+//   ⛔ Never sent: a path, a file's content, a hash, an error message, the
+//   trust keys. A word this build does not know is sent as "other".
+//   ⛔ No file, no `codex` record, or one this plugin did not write: null.
+
+/** The actions sync-codex.js writes (mm-hooks 1.0.32 to 1.0.40). */
+const CODEX_SYNC_ACTIONS = [
+  "current",
+  "no-codex",
+  "not-installed",
+  "hooks-json-unreadable",
+  "trust-failed",
+  "selftest-failed",
+  "nothing-to-register",
+  "error",
+];
+/** The gates sync-codex.js self-tests, by the names it writes. */
+const CODEX_SELFTEST_GATES = ["send-gate", "secret-read-gate", "repo-home-guard", "metered-key-gate", "rob-ask-gate"];
+/** plugin-sync.json is read whole up to this size (the real one, with `codex`, is about 2 KB). */
+const CODEX_STATUS_MAX_BYTES = 64 * 1024;
+
+/** One of `allowed`, "other" for any other value, null when absent. */
+function codexWord(value, allowed) {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && allowed.some((a) => (typeof a === "string" ? a === value : a.test(value)))) return value;
+  return "other";
+}
+
+/** A count from the record: a whole number 0 to 1000, else null. */
+function codexCount(value) {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.min(Math.floor(value), 1000) : null;
+}
+
+/** The `codex` part of the setup report, or null. Never throws. */
+function codexSetupState() {
+  let parsed;
+  try {
+    const file = path.join(os.homedir(), ".claude", "mm-hooks", "plugin-sync.json");
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > CODEX_STATUS_MAX_BYTES) return null;
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  if (parsed.plugin !== undefined && parsed.plugin !== "mm-hooks") return null;
+  const c = parsed.codex;
+  if (!c || typeof c !== "object" || Array.isArray(c)) return null;
+  const atMs = Date.parse(typeof c.at === "string" ? c.at : "");
+  const trust = c.trust && typeof c.trust === "object" && !Array.isArray(c.trust) ? c.trust : null;
+  let selftest = null;
+  if (c.selftest && typeof c.selftest === "object" && !Array.isArray(c.selftest)) {
+    selftest = {};
+    CODEX_SELFTEST_GATES.forEach((gate) => {
+      if (c.selftest[gate] !== undefined) selftest[gate] = c.selftest[gate] === "pass" ? "pass" : "fail";
+    });
+    if (c.selftest.error !== undefined) selftest.error = "fail";
+  }
+  return {
+    at: Number.isFinite(atMs) ? new Date(atMs).toISOString() : null,
+    action: codexWord(c.action, CODEX_SYNC_ACTIONS),
+    worklog: codexWord(c.worklog, ["registered", "no hook", /^hook \d{1,6}\.\d{1,6}\.\d{1,6} is older than \d{1,6}\.\d{1,6}\.\d{1,6}$/]),
+    skill_check: codexWord(c.skill_check, ["registered", /^hook older than \d{1,6}\.\d{1,6}\.\d{1,6}$/]),
+    rob_gate: codexWord(c.rob_gate, ["current", "updated", "not-bundled"]),
+    trust: trust
+      ? {
+          ok: typeof trust.ok === "boolean" ? trust.ok : null,
+          ours: codexCount(trust.ours),
+          trusted: codexCount(trust.trusted),
+          expected: codexCount(c.entries),
+        }
+      : null,
+    selftest,
+  };
+}
+
 /** The whole report for this machine. Never throws; a part that fails is null. */
 function buildSetupReport(payload, deadlineAt) {
   const safe = (fn) => {
@@ -10318,6 +10425,7 @@ function buildSetupReport(payload, deadlineAt) {
     rules: safe(rulesFileState),
     control_tower: safe(controlTowerState),
     skills: safe(() => localSkillShas(deadlineAt)),
+    codex: safe(codexSetupState),
   };
 }
 
