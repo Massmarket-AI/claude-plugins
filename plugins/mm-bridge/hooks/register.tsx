@@ -5692,6 +5692,13 @@ const RC_PROCESS = `${Date.now().toString(36)}-${Math.random().toString(36).slic
  * straight back in the top (and another out), pass after pass.
  */
 const rcCut = new Map<string, { before: string; at: number; after?: string }>()
+/**
+ * (0.7.92) The switch-ons the app answered as done in this bridge process, by `<session> <thread>`: when (the record's `at`)
+ * and the thread's last activity then. The next pass that finds one off, with the thread neither running nor used since and
+ * the record unchanged, reads it as a switch-on the app did not carry out (an unloaded thread): it waits RC_WAIT_MS as after a
+ * refusal, and its record is marked `kept`, instead of the bridge asking again on every tick.
+ */
+const rcAsked = new Map<string, { at: number; activity: string }>()
 /** (0.7.87) A move of a thread's activity this close to the bridge's own switch-off is read as that switch's (`rcCut`); any other move is real use. */
 const RC_CUT_SLACK_MS = 10_000
 /** (0.7.87) A Windows reading of memory starts PowerShell, so it is reused for this long, in this session. */
@@ -5740,17 +5747,45 @@ function rcThread(raw: unknown): RcThread | null {
  * (0.5.19) The app answers the state afterwards (`remoteControlState`: on, off, connecting, unavailable); "unavailable"
  * is a refusal. A switch on is done when the state is on or connecting, a switch off when it is off; any other state is
  * a refusal. An answer that names no state counts as done.
+ * ⛔ (0.7.92, measured 2026-11-28 on Rob's Mac) The app also answers in words, not as an error and with no state, for a thread
+ * it has unloaded: `Remote Control for session <id> ("<title>") was not turned on: "Remote Control requires an active session.
+ * Send a message first." The app keeps the request and tries to connect it when that session next runs a turn. It is off
+ * now.` (its log: "Cannot toggle remote control for <id>: no active query"). Read as done, that put the thread on record, the
+ * next pass found it off and asked again: six idle pinned threads were asked every minute from 9:09 PM, 748 calls in three
+ * hours, and Rob saw Remote Control "turning on and off for a bunch of threads". Words that say "was not turned on" (or
+ * off) are a refusal; words that say "It is <state> now" are that state; other words still count as done (`rcAsked` then
+ * catches one that does not hold).
  */
 function rcDone(answer: unknown, enabled: boolean): boolean {
+  if (typeof answer === 'string') {
+    if (RC_NOT_TURNED.test(answer)) return false
+    const said = RC_STATE_SAID.exec(answer)
+    if (!said) return true
+    const state = said[1].toLowerCase()
+    return enabled ? state === 'on' || state === 'connecting' : state === 'off'
+  }
   const state = answer && typeof answer === 'object' ? (answer as { remoteControlState?: unknown }).remoteControlState : undefined
   if (typeof state !== 'string') return true
   return enabled ? state === 'on' || state === 'connecting' : state === 'off'
 }
 
+/** (0.7.92) The app's words for a switch it did not make, and for the state afterwards (`rcDone`). */
+const RC_NOT_TURNED = /\bwas not turned (?:on|off)\b/i
+const RC_STATE_SAID = /\bIt is (on|off|connecting|unavailable) now\b/i
+/** (0.7.92) The app's words when it keeps a refused switch-on for the thread's next turn: it may still come on, so it goes on record (`kept`). */
+const RC_KEPT = /\bkeeps the request\b/i
+
+/** (0.7.92) The reason in the app's words: the quoted part of `... was not turned on: "<reason>" ...` where there is one, else the words themselves. */
+function rcReason(text: string): string {
+  const quoted = /\bwas not turned (?:on|off):\s*"([^"]+)"/i.exec(text)
+  return short(quoted ? quoted[1] : text, 160)
+}
+
 /** (0.7.87) Why a call was not done, in the app's own words where it gave some: what `mm.rcwait` keeps for /mm status. */
 function rcWhy(answer: { ok: true; value: unknown } | { ok: false } | null, err?: unknown): string {
-  if (err !== undefined) return short(String((err as Error)?.message ?? err).replace(/^ccd_session_mgmt\.set_remote_control:\s*/, ''), 160) || 'refused'
+  if (err !== undefined) return rcReason(String((err as Error)?.message ?? err).replace(/^ccd_session_mgmt\.set_remote_control:\s*/, '')) || 'refused'
   if (!answer || !answer.ok) return `no answer in ${APP_WAIT_MS / 1000} seconds`
+  if (typeof answer.value === 'string') return rcReason(answer.value) || 'refused'
   const state = answer.value && typeof answer.value === 'object' ? (answer.value as { remoteControlState?: unknown }).remoteControlState : undefined
   return `the app answered ${typeof state === 'string' ? short(state, 40) : 'something else'}`
 }
@@ -5883,6 +5918,26 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
     const cap = await rcCapNow($, now)
     await rcLookUp($, id, threads, record, cap, now)
     const byId = new Map(threads.map(t => [t.sid, t]))
+    // (0.7.92) a switch-on the app answered as done that this pass finds off, the thread neither running nor used since and
+    // its record unchanged: the app did not carry it out. It waits as after a refusal, and its record is the app's kept request.
+    for (const t of threads) {
+      const key = `${id} ${t.sid}`
+      const asked = rcAsked.get(key)
+      if (!asked) continue
+      rcAsked.delete(key)
+      const e = Object.hasOwn(record, t.sid) ? (record[t.sid] as Partial<RcEntry> | null) : undefined
+      if (t.on || !e || typeof e !== 'object' || e.at !== asked.at || t.running || t.activity !== asked.activity) continue
+      if (!(now < asked.at + RC_WAIT_MS)) continue
+      const wait = { until: asked.at + RC_WAIT_MS, activity: t.activity, why: 'the app took the switch-on but Remote Control stayed off (the thread is not loaded)', ...(t.title ? { title: short(t.title, 80) } : {}) }
+      waits[t.sid] = wait
+      record[t.sid] = { ...(e as RcEntry), kept: true }
+      await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => void (fresh[t.sid] = wait))
+      await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
+        const now_ = fresh[t.sid] as Partial<RcEntry> | null | undefined
+        if (!now_ || typeof now_ !== 'object' || now_.at !== asked.at) return false
+        fresh[t.sid] = { ...(now_ as RcEntry), kept: true }
+      })
+    }
     // the threads the app refused and that have not been used since: they take a place only when one is left over
     const refused = new Set(threads.filter(t => Object.hasOwn(waits, t.sid) && waits[t.sid]?.activity === t.activity).map(t => t.sid))
     // a thread switched off for the cap is ranked by its activity before that call until it moves again (`rcCut`)
@@ -5918,7 +5973,9 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         for (const sid of plan.seen) {
           if (Object.hasOwn(fresh, sid)) {
             const title = byId.get(sid)?.title
-            fresh[sid] = { ...fresh[sid], seen: now, act: byId.get(sid)?.activity ?? '', by: `${id} ${RC_PROCESS}`, ...(title ? { title: short(title, 80) } : {}) } as RcEntry
+            // (0.7.92) a kept switch-on seen on has been carried out: from now on it can drop like any other
+            const { kept: _kept, ...entry } = (fresh[sid] ?? {}) as RcEntry
+            fresh[sid] = { ...entry, seen: now, act: byId.get(sid)?.activity ?? '', by: `${id} ${RC_PROCESS}`, ...(title ? { title: short(title, 80) } : {}) } as RcEntry
             changed = true
           }
         }
@@ -5944,14 +6001,19 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       let ok = false
       let why = ''
       let late = false
+      let kept = false
       try {
         const answered = await within($, mcpJson($, 'ccd_session_mgmt', 'set_remote_control', { session_id: sid, enabled }))
         ok = answered.ok && rcDone(answered.value, enabled)
         late = !answered.ok
-        if (!ok) why = rcWhy(answered)
+        if (!ok) {
+          why = rcWhy(answered)
+          kept = answered.ok && typeof answered.value === 'string' && RC_KEPT.test(answered.value)
+        }
       } catch (err) {
         ok = false // refused
         why = rcWhy(null, err)
+        kept = RC_KEPT.test(String((err as Error)?.message ?? err))
       }
       const at = await $.clock.now()
       if (!ok) {
@@ -5959,8 +6021,10 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
           fresh[sid] = { until: at + RC_WAIT_MS, activity: t.activity, why, ...(t.title ? { title: short(t.title, 80) } : {}) }
         })
         // ⛔ a switch-on not answered in time may still happen: it goes on record, so the bridge still switches it off later
-        // (on record and off, it is only asked again). A refusal leaves the record as it was.
-        if (enabled && late) await patchStore<RcRecord>($, 'mm.rc', {}, fresh => void (fresh[sid] = { at, ...(t.title ? { title: short(t.title, 80) } : {}) }))
+        // (on record and off, it is only asked again). (0.7.92) So does one the app refused but keeps for the thread's next
+        // turn (`kept`): it comes on by itself then, and must still be the bridge's to switch off. Any other refusal leaves the
+        // record as it was.
+        if (enabled && (late || kept)) await patchStore<RcRecord>($, 'mm.rc', {}, fresh => void (fresh[sid] = { at, ...(t.title ? { title: short(t.title, 80) } : {}), ...(kept ? { kept: true as const } : {}) }))
         return false
       }
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
@@ -5968,6 +6032,9 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         else if (Object.hasOwn(fresh, sid)) delete fresh[sid]
         else return false
       })
+      // (0.7.92) the next pass checks that it held (`rcAsked`)
+      if (enabled) rcAsked.set(`${id} ${sid}`, { at, activity: t.activity })
+      else rcAsked.delete(`${id} ${sid}`)
       if (wait) {
         await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
           if (!Object.hasOwn(fresh, sid)) return false
@@ -6002,7 +6069,9 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread${held.read ? '' : ' (the last reading; memory could not be read now)'}`
   const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
   const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
-  if (own.length) lines.push(`remote control on, from the bridge: ${own.map(([sid, e]) => (e.title ? `"${e.title}"` : sid)).join(', ')}`)
+  // (0.7.92) a kept switch-on is not on yet: its thread is under "remote control waiting"
+  const onNow = own.filter(([, e]) => !e.kept)
+  if (onNow.length) lines.push(`remote control on, from the bridge: ${onNow.map(([sid, e]) => (e.title ? `"${e.title}"` : sid)).join(', ')}`)
   for (const [sid, w] of Object.entries(waits)) {
     if (!w || typeof w !== 'object' || !(Number(w.until) > now)) continue
     const until = Number(w.until)
