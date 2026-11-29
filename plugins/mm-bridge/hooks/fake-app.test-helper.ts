@@ -39,6 +39,13 @@ function hooksOf(): Record<string, Hook> {
 export const hooks = hooksOf()
 export const next = (e: unknown) => e
 
+/** (0.7.91) /proc/meminfo of a `gb` GB computer with room for `n` Remote Control threads: its 15% reserve, `n` x 520 MiB, and a quarter thread over. */
+export const meminfoFor = (gb: number, n: number): string => {
+  const total = gb * 2 ** 30
+  const available = Math.floor(total * 0.15) + n * 520 * 2 ** 20 + 130 * 2 ** 20
+  return `MemTotal:       ${Math.floor(total / 1024)} kB\nMemFree:        ${Math.floor(available / 2048)} kB\nMemAvailable:   ${Math.floor(available / 1024)} kB\n`
+}
+
 /**
  * The app and its store. `threads` are the app's open threads; `unlisted` ones are open but left out of its
  * list (asked for by id). Each thread's `$` has a session id of its own, `cli:<thread>`.
@@ -100,8 +107,12 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
   const lateRc = new Map<string, number>()
   /** (0.5.19) Threads the app answers this state for (on, off, connecting, unavailable), whatever was asked. */
   const rcStates = new Map<string, string>()
-  /** (0.7.87) What this computer's /proc/meminfo reads (the fake is a Linux computer): unset, it cannot be read. */
-  const memory: { meminfo?: string } = {}
+  /**
+   * (0.7.87) What this computer's /proc/meminfo reads (the fake is a Linux computer): set to undefined, it cannot be read. (0.7.91) By
+   * default a 16 GB computer with room for exactly 10 threads (15% reserve, 520 MiB a thread, a little over), so a test of something
+   * else sees the ten Remote Control threads Rob first asked for.
+   */
+  const memory: { meminfo?: string } = { meminfo: meminfoFor(16, 10) }
   /** (0.7.87) When `touches` is set, the app counts a Remote Control switch as the thread's activity (not measured: a case the bridge guards against). */
   const rcActivity = { touches: false }
   /**

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { readTree } from './card'
 import { SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
-import { ME, NOW, ago, bandButtons, fakeApp, hooks, mm, next, paneButtons, pid, press, tool } from './fake-app.test-helper'
+import { ME, NOW, ago, bandButtons, fakeApp, hooks, meminfoFor, mm, next, paneButtons, pid, press, tool } from './fake-app.test-helper'
 import type { FakeThread } from './fake-app.test-helper'
 import type { Feed } from './queue'
 import { cleanTitle } from './queue'
@@ -2076,7 +2076,7 @@ describe('0.5.13: the cap\'s line in the notice log, once per client per hour in
 // ======================================================================== 0.5.19
 
 describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer where /mm rc is on', () => {
-  const RC_ON = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (10 on a 48 GB Mac, fewer while memory is short), and lose it again when they drop out of those or are unpinned, if the bridge turned it on.'
+  const RC_ON = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
   const RC_OFF = 'Remote Control no longer follows the pin on this computer. Threads keep the Remote Control they have now.'
   const rcSays = (state: 'on' | 'off') => `Remote Control follows the pin: ${state} on this computer. Type /mm rc on or /mm rc off.`
   const HUB = 'local_rc_hub'
@@ -2127,7 +2127,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(w.stored('mm.rcpin')).toEqual({ on: true })
     expect(await mm(hub, 'rc')).toBe(rcSays('on'))
     // (0.7.87) and, while it is on, the cap: no pass has read this computer's memory yet
-    expect(await mm(hub, 'status')).toContain("\nauto-update: on\nremote control follows the pin: on · up to 10 threads (memory size not read, memory not checked yet) · 0 on the bridge's record\nlast error: ")
+    expect(await mm(hub, 'status')).toContain("\nauto-update: on\nremote control follows the pin: on · memory not checked yet · 0 on the bridge's record\nlast error: ")
     expect(await mm(hub, 'rc off')).toBe(RC_OFF)
     expect(w.stored('mm.rcpin')).toEqual({ on: false })
     expect(await mm(hub, 'rc maybe')).toBe(rcSays('off'))
@@ -2143,7 +2143,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const { w } = await running([{ sessionId: 'local_rc_a', pinned: true }, { sessionId: 'local_rc_u' }])
     expect(rcCalls(w)).toEqual([['local_rc_a', true]])
     expect(thread(w, 'local_rc_a').remoteControlActive).toBe(true)
-    expect(w.stored('mm.rc')).toEqual({ local_rc_a: { at: NOW + 4_000 } })
+    expect(w.stored('mm.rc')).toEqual({ local_rc_a: { at: NOW + 4_000, title: 'local_rc_a' } })
     for (let i = 0; i < 3; i++) await tickOnce(w)
     expect(rcCalls(w)).toEqual([['local_rc_a', true]])
     expect(thread(w, 'local_rc_u').remoteControlActive).toBe(false)
@@ -2237,7 +2237,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const { w } = await running([{ sessionId: 'local_rc_o' }], { hub: { pinned: true } })
     expect(rcCalls(w)).toEqual([[HUB, true]])
     expect(thread(w, HUB).remoteControlActive).toBe(true)
-    expect(w.stored('mm.rc')).toEqual({ [HUB]: { at: NOW + 4_000 } })
+    expect(w.stored('mm.rc')).toEqual({ [HUB]: { at: NOW + 4_000, title: HUB } })
   })
 
   test('a refusal writes no record; the thread is not asked again for 15 minutes while it is unused, and is asked again once it is used', async () => {
@@ -2312,7 +2312,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(rcCalls(w).length).toBe(6)
   })
 
-  test('(0.7.87) the cap: twelve pinned threads on a computer whose memory cannot be read, and only the ten most recently used get Remote Control, ever', async () => {
+  test('(0.7.91) twelve pinned threads on a computer with room for ten: only the ten most recently used get Remote Control, ever, and /mm status says why', async () => {
     const ids = Array.from({ length: 12 }, (_, i) => `local_rc_cap${i + 1}`)
     // cap1 is the most recently used, cap12 the least
     const { w } = await running(ids.map((sessionId, i) => ({ sessionId, pinned: true, lastActivityAt: ago(1 + i) })))
@@ -2322,14 +2322,31 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(Object.keys(w.stored('mm.rc') as object).sort()).toEqual(ids.slice(0, 10).sort())
     expect(thread(w, 'local_rc_cap11').remoteControlActive).toBe(false)
     expect(thread(w, 'local_rc_cap12').remoteControlActive).toBe(false)
-    expect(w.stored('mm.rccap')).toEqual({ cap: 10, at: NOW + 4_000, full: 10, tier: 'unread' })
+    expect(thread(w, 'local_rc_cap12').pinned).toBe(true)
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 10, read: true, total: 16 * 2 ** 30, reserve: Math.floor(16 * 2 ** 30 * 0.15) })
+    const hub = w.session('local_rc_hub')
+    const status = await mm(hub, 'status')
+    expect(status).toContain('remote control follows the pin: on · the 10 most recently used pinned threads (')
+    expect(status).toMatch(/GB available now, 2\.4 GB kept back, 520 MB a thread\) · 10 on the bridge's record\nremote control on, from the bridge: "local_rc_cap1", /)
+  })
+
+  test('(0.7.91) memory that cannot be read: the first pass holds 1 thread, the newest', async () => {
+    const ids = ['local_rc_u1', 'local_rc_u2', 'local_rc_u3']
+    const { w } = await running(ids.map((sessionId, i) => ({ sessionId, pinned: true, lastActivityAt: ago(1 + i) })), { before: w => void (w.memory.meminfo = undefined) })
+    expect(rcCalls(w)).toEqual([['local_rc_u1', true]])
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 1, read: false })
+    expect(await mm(w.session('local_rc_hub'), 'status')).toContain('(memory could not be read, so the last number is kept)')
+  })
+
+  test('(0.7.91) pins have no limit: every pinned thread stays pinned while only N have Remote Control', async () => {
+    const threads = Array.from({ length: 30 }, (_, i) => ({ sessionId: `local_rc_p${i + 1}`, pinned: true, lastActivityAt: ago(1 + i) }))
+    const { w } = await running(threads, { before: w => void (w.memory.meminfo = meminfoFor(16, 4)) })
+    expect(threads.every(t => thread(w, t.sessionId).pinned)).toBe(true)
+    expect(rcCalls(w)).toEqual(threads.slice(0, 4).map(t => [t.sessionId, true]))
   })
 
   // ---------------------------------------------------------------- (0.7.87) the cap, the drop, past the 60, the reasons
 
-  const GIB_KB = 1024 * 1024
-  /** /proc/meminfo for a computer of `gb` GB with `free` percent available. */
-  const meminfo = (gb: number, free: number) => `MemTotal:       ${gb * GIB_KB} kB\nMemFree:        ${Math.round((gb * GIB_KB * free) / 200)} kB\nMemAvailable:   ${Math.round((gb * GIB_KB * free) / 100)} kB\nBuffers:          1024 kB\n`
   const onNow = (w: World, ids: readonly string[]) => ids.filter(id => thread(w, id).remoteControlActive)
   const pinnedThreads = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => ({ sessionId: `${prefix}${i + 1}`, pinned: true, lastActivityAt: ago(1 + i) }))
 
@@ -2361,48 +2378,57 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(rcCalls(w).some(([sid]) => sid === 'local_rc_hown')).toBe(false)
   })
 
-  test('(0.7.87) the cap follows the computer\'s memory: 13 on 64 GB, halved while memory is tight, 2 while it is critical, and raised again only after ten minutes of better readings', async () => {
+  test('(0.7.91) N follows the computer\'s memory, and a new N takes effect only when 2 passes in a row agree; the least recently used lose Remote Control first', async () => {
     const threads = pinnedThreads('local_rc_m', 15)
     const ids = threads.map(t => t.sessionId)
-    const { w } = await running(threads, { before: w => void (w.memory.meminfo = meminfo(64, 50)) })
+    const { w } = await running(threads, { before: w => void (w.memory.meminfo = meminfoFor(64, 13)) })
     // ten calls a pass: thirteen over two passes
     expect(onNow(w, ids).length).toBe(10)
     await tickOnce(w)
     expect(onNow(w, ids)).toEqual(ids.slice(0, 13))
-    expect(w.stored('mm.rccap')).toMatchObject({ cap: 13, full: 13, tier: 'normal', ram: 64 * 2 ** 30 })
-    // tight: the seven least recently used are switched off
-    w.memory.meminfo = meminfo(64, 20)
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 13, read: true, total: 64 * 2 ** 30 })
+    // the memory falls to room for 6: one pass at 6 changes nothing
+    w.memory.meminfo = meminfoFor(64, 6)
+    await tickOnce(w)
+    expect(onNow(w, ids).length).toBe(13)
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 13, cand: 6, agree: 1 })
+    // a different reading in between starts the count again
+    w.memory.meminfo = meminfoFor(64, 8)
+    await tickOnce(w)
+    expect(onNow(w, ids).length).toBe(13)
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 13, cand: 8, agree: 1 })
+    w.memory.meminfo = meminfoFor(64, 6)
+    await tickOnce(w)
+    expect(onNow(w, ids).length).toBe(13)
+    // the second pass in a row at 6: the seven least recently used are switched off first
     await tickOnce(w)
     expect(onNow(w, ids)).toEqual(ids.slice(0, 6))
     expect(Object.keys(w.stored('mm.rc') as object).sort()).toEqual(ids.slice(0, 6).sort())
-    expect(w.stored('mm.rccap')).toMatchObject({ cap: 6, tier: 'tight' })
-    // critical: two
-    w.memory.meminfo = meminfo(64, 5)
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 6 })
+    expect((w.stored('mm.rccap') as { cand?: number }).cand).toBeUndefined()
+    const offs = rcCalls(w).filter(([, on]) => on === false).map(([sid]) => sid)
+    expect(offs).toEqual(ids.slice(6, 13).reverse())  // the oldest first
+    // room for 13 again: two passes, then the next most recently used get it
+    w.memory.meminfo = meminfoFor(64, 13)
     await tickOnce(w)
-    expect(onNow(w, ids)).toEqual(ids.slice(0, 2))
-    expect(w.stored('mm.rccap')).toMatchObject({ cap: 2, tier: 'critical' })
-    // normal again: held at two for ten minutes
-    w.memory.meminfo = meminfo(64, 50)
-    for (let i = 0; i < 8; i++) await tickOnce(w)
-    expect(onNow(w, ids)).toEqual(ids.slice(0, 2))
-    for (let i = 0; i < 4; i++) await tickOnce(w)
+    expect(onNow(w, ids).length).toBe(6)
+    await tickOnce(w)
     expect(onNow(w, ids)).toEqual(ids.slice(0, 13))
-    expect(w.stored('mm.rccap')).toMatchObject({ cap: 13, tier: 'normal' })
   })
 
-  test('(0.7.87) a smaller computer gets fewer: 4 threads on 16 GB', async () => {
+  test('(0.7.91) a smaller computer gets fewer: 4 threads on 16 GB', async () => {
     const threads = pinnedThreads('local_rc_sm', 6)
     const ids = threads.map(t => t.sessionId)
-    const { w } = await running(threads, { before: w => void (w.memory.meminfo = meminfo(16, 60)) })
+    const { w } = await running(threads, { before: w => void (w.memory.meminfo = meminfoFor(16, 4)) })
     expect(onNow(w, ids)).toEqual(ids.slice(0, 4))
-    expect(w.stored('mm.rccap')).toEqual({ cap: 4, at: NOW + 4_000, full: 4, tier: 'normal', ram: 16 * 2 ** 30 })
+    expect(w.stored('mm.rccap')).toMatchObject({ n: 4, read: true, total: 16 * 2 ** 30 })
   })
 
   test('(0.7.87) a drop: a thread on record from days ago whose Remote Control is off (the app restarted, or it went idle) is switched on again', async () => {
     const { w } = await running([{ sessionId: 'local_rc_d1', pinned: true }], { before: w => w.put('mm.rc', { local_rc_d1: { at: NOW - 2 * DAY } }) })
     expect(rcCalls(w)).toEqual([['local_rc_d1', true]])
     expect(thread(w, 'local_rc_d1').remoteControlActive).toBe(true)
-    expect(w.stored('mm.rc')).toEqual({ local_rc_d1: { at: NOW + 4_000 } })
+    expect(w.stored('mm.rc')).toEqual({ local_rc_d1: { at: NOW + 4_000, title: 'local_rc_d1' } })
   })
 
   test('(0.7.87) a drop: Remote Control the bridge turned on goes off while the thread sits idle, and is switched on again on the next pass', async () => {
@@ -2490,7 +2516,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   test('(0.7.87) a switch-on the app answers "connecting", then off on the next pass with a turn running: a drop, switched on again, never the person\'s', async () => {
     const { w } = await running([{ sessionId: 'local_rc_cn', pinned: true }], { before: w => w.rcStates.set('local_rc_cn', 'connecting') })
     expect(rcCalls(w)).toEqual([['local_rc_cn', true]])
-    expect(w.stored('mm.rc')).toEqual({ local_rc_cn: { at: NOW + 4_000 } })
+    expect(w.stored('mm.rc')).toEqual({ local_rc_cn: { at: NOW + 4_000, title: 'local_rc_cn' } })
     w.rcStates.delete('local_rc_cn')
     thread(w, 'local_rc_cn').isRunning = true
     await tickOnce(w)

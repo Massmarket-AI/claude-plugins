@@ -155,8 +155,8 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 //    follows the pin on any thread (`rcFollowsPin`). It never switches off Remote Control it did not switch on.
 //    ⛔ (0.7.87, Rob 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much" and
 //    "it would be best if it kept a monitor on memory and 10 was flexible based on the machine") Not on every pinned thread:
-//    on the most recently used ones, as many as this computer's memory allows (`rc.ts`: 10 on a 48 GB Mac, fewer while
-//    memory is short).
+//    on the most recently used ones, as many as this computer's memory allows (`rc.ts`: N from the memory the computer can
+//    give now, less a reserve, over the measured memory of a thread; 0.7.91).
 // ⛔ (0.7.19, measured 2026-11-04: an hour after 0.7.18 was installed, a thread still running 0.7.16 held the lease and
 //    put back the pins 0.7.18 had taken off) THE NEWEST BRIDGE ON THIS MACHINE HOLDS THE SYNC. A thread keeps the code it
 //    started with, so several versions run at once, and the session that holds `mm.lease` pins and names by its own
@@ -250,7 +250,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.90'
+export const VERSION = '0.7.91'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4247,7 +4247,7 @@ import type { Overdue } from './health'
 import { clientDueOf, internalBehindAt } from './queue'
 import type { MmStats, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_MAX_THREADS, heldOf, memOfMeminfo, memOfSysctl, memOfWindows, rcHold, rcPlan, rcWanted } from './rc'
+import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcPlan, rcSettle } from './rc'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 
 /**
@@ -5664,7 +5664,7 @@ const RC_MAX_CALLS = 10
 /** (0.5.19) A thread the app refused Remote Control for, or did not answer for, is not asked again for this long, unless it was used since. */
 const RC_WAIT_MS = 15 * 60_000
 /** (0.7.87) What /mm rc on says. */
-const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (10 on a 48 GB Mac, fewer while memory is short), and lose it again when they drop out of those or are unpinned, if the bridge turned it on.'
+const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
 /**
  * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
  * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
@@ -5700,8 +5700,9 @@ const WINDOWS_MEMORY_EVERY_MS = 5 * 60_000
 const windowsRead = new Map<string, { at: number; read: MemRead }>()
 /** (0.7.87) How long one reading of this computer's memory is given. */
 const MEM_READ_MS = 5_000
-/** (0.7.87) A Mac's memory: its size, the share free and the pressure level, by name (a name this Mac lacks leaves only that one out). By its full path: the app's PATH may leave /usr/sbin out. */
-const MAC_MEMORY = ['/usr/sbin/sysctl', 'hw.memsize', 'kern.memorystatus_level', 'kern.memorystatus_vm_pressure_level']
+/** (0.7.91) A Mac's memory: the pages vm_stat counts, and the size (hw.memsize). By their full paths: the app's PATH may leave /usr/sbin out. */
+const MAC_VM_STAT = ['/usr/bin/vm_stat']
+const MAC_MEMSIZE = ['/usr/sbin/sysctl', '-n', 'hw.memsize']
 /** (0.7.87) A Windows computer's memory: its size and what is free, in KB. */
 const WINDOWS_MEMORY = ['powershell', '-NoProfile', '-NonInteractive', '-Command', '$o = Get-CimInstance Win32_OperatingSystem; "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"']
 
@@ -5755,17 +5756,18 @@ function rcWhy(answer: { ok: true; value: unknown } | { ok: false } | null, err?
 }
 
 /**
- * (0.7.87) This computer's memory, as its own system says it: a Mac by `sysctl`, Linux by /proc/meminfo, Windows by
- * Win32_OperatingSystem. Whatever cannot be read is left out (`rcWanted` then falls back to RC_MAX_THREADS). Never throws.
+ * (0.7.87, 0.7.91) This computer's memory, as its own system says it: a Mac by `vm_stat` (free + inactive + speculative pages; Node's
+ * os.freemem() under-counts there) and `sysctl -n hw.memsize`, Linux by /proc/meminfo (MemAvailable), Windows by Win32_OperatingSystem.
+ * Whatever cannot be read is left out (`rcSettle` then keeps the last N). Never throws.
  */
 async function readMemory($: EngineInterface): Promise<MemRead> {
   try {
     const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })
     if (platform === 'linux') return memOfMeminfo(String(await $.fs.read('/proc/meminfo')))
     if (platform === 'mac') {
-      // sysctl exits 1 when one name is unknown on this Mac, and still prints the others
-      const r = await $.process.run(MAC_MEMORY, { timeoutMs: MEM_READ_MS })
-      return memOfSysctl(r.stdout)
+      const vm = await $.process.run(MAC_VM_STAT, { timeoutMs: MEM_READ_MS })
+      const size = await $.process.run(MAC_MEMSIZE, { timeoutMs: MEM_READ_MS })
+      return memOfMac(vm.exitCode === 0 ? vm.stdout : '', size.exitCode === 0 ? size.stdout : '')
     }
     if (platform === 'windows') {
       const id = await instanceId($)
@@ -5784,16 +5786,14 @@ async function readMemory($: EngineInterface): Promise<MemRead> {
 }
 
 /**
- * (0.7.87, Rob 2026-11-27: "my main concern is computer memory, it would be best if it kept a monitor on memory and 10 was
- * flexible based on the machine") How many threads keep Remote Control now: this computer's cap for its memory, lowered at
- * once while memory is short and raised again only after RC_RAISE_MS of better readings (`rcHold`). Kept in `mm.rccap`,
- * which /mm status reads; written by the thread that polls, and only when it changes.
+ * (0.7.91, Rob 2026-11-28: "only have remote control on for the most recently used up to i think a number based on availbable
+ * memory on the device") How many threads keep Remote Control now: N from this computer's memory, held until 2 passes in a row
+ * agree (`rcSettle`). Kept in `mm.rccap`, which /mm status reads; written by the thread that polls, and only when it changes.
  */
 async function rcCapNow($: EngineInterface, now: number): Promise<number> {
-  const m = await readMemory($)
-  const { cap, write } = rcHold(rcWanted(m), m.ram, heldOf(await $.store.get('mm.rccap')), now)
+  const { n, write } = rcSettle(heldOf(await $.store.get('mm.rccap')), await readMemory($), now)
   if (write) await $.store.set('mm.rccap', write)
-  return cap
+  return n
 }
 
 /**
@@ -5833,8 +5833,7 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
  * off, nothing is asked of the app. Each open thread, as the app answers now (its list leaves this thread out, so
  * `get_session self` too), beside the threads the bridge switched on (`mm.rc`).
  * ⛔ (0.7.87, Rob 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much") Not
- * every pinned thread: at most `rcCapNow` threads keep Remote Control, the cap this computer's memory allows (10 on a 48 GB
- * Mac, fewer while memory is short), and the bridge gives it to the pinned threads most recently used (`rcPlan`):
+ * every pinned thread: at most `rcCapNow` threads keep Remote Control, the N this computer's memory allows (`rcNumber`, held until 2 passes agree), and the bridge gives it to the pinned threads most recently used (`rcPlan`):
  *   - pinned, in the top, off, not on record: switched on, and put on record;
  *   - pinned, in the top, off, on record: Remote Control dropped (the thread went idle, was unloaded, the app restarted,
  *     a switch-on was still connecting) and is switched on again, unless the bridge saw the person switch it off: off
@@ -5918,7 +5917,8 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         }
         for (const sid of plan.seen) {
           if (Object.hasOwn(fresh, sid)) {
-            fresh[sid] = { ...fresh[sid], seen: now, act: byId.get(sid)?.activity ?? '', by: `${id} ${RC_PROCESS}` } as RcEntry
+            const title = byId.get(sid)?.title
+            fresh[sid] = { ...fresh[sid], seen: now, act: byId.get(sid)?.activity ?? '', by: `${id} ${RC_PROCESS}`, ...(title ? { title: short(title, 80) } : {}) } as RcEntry
             changed = true
           }
         }
@@ -5960,11 +5960,11 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         })
         // ⛔ a switch-on not answered in time may still happen: it goes on record, so the bridge still switches it off later
         // (on record and off, it is only asked again). A refusal leaves the record as it was.
-        if (enabled && late) await patchStore<RcRecord>($, 'mm.rc', {}, fresh => void (fresh[sid] = { at }))
+        if (enabled && late) await patchStore<RcRecord>($, 'mm.rc', {}, fresh => void (fresh[sid] = { at, ...(t.title ? { title: short(t.title, 80) } : {}) }))
         return false
       }
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
-        if (enabled) fresh[sid] = { at }
+        if (enabled) fresh[sid] = { at, ...(t.title ? { title: short(t.title, 80) } : {}) }
         else if (Object.hasOwn(fresh, sid)) delete fresh[sid]
         else return false
       })
@@ -5998,10 +5998,11 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const record = shaped(await $.store.get('mm.rc')) as RcRecord
   const waits = shaped(await $.store.get('mm.rcwait')) as RcWait
   const now = await $.clock.now()
-  const size = held?.ram ? `${Math.round(held.ram / 2 ** 30)} GB` : 'memory size not read'
-  const memory = !held ? 'memory not checked yet' : held.tier === 'unread' ? 'memory not read' : `memory ${held.tier}`
-  const onRecord = Object.values(record).filter(e => e && typeof e === 'object' && !e.person).length
-  const lines = [`remote control follows the pin: on · up to ${held?.cap ?? RC_MAX_THREADS} threads (${size}, ${memory}) · ${onRecord} on the bridge's record`]
+  const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
+  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread${held.read ? '' : ' (the last reading; memory could not be read now)'}`
+  const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
+  const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
+  if (own.length) lines.push(`remote control on, from the bridge: ${own.map(([sid, e]) => (e.title ? `"${e.title}"` : sid)).join(', ')}`)
   for (const [sid, w] of Object.entries(waits)) {
     if (!w || typeof w !== 'object' || !(Number(w.until) > now)) continue
     const until = Number(w.until)
