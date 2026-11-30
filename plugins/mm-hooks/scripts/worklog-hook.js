@@ -231,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.1";
+const HOOK_VERSION = "0.16.2";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -12121,15 +12121,77 @@ function stripHeredocs(command) {
 }
 
 /**
+ * A shell line cut at newlines, `;`, `&&`, `||` and `|` that sit OUTSIDE
+ * quotes (0.16.2). Single quotes hold everything; double quotes hold all but
+ * a backslash escape; a backslash outside quotes escapes the next character.
+ * When the quotes do not balance, the old quote-blind cut is used.
+ *
+ * Why (2026-11-30): the quote-blind cut split
+ *   python3 send-client-email.py --to v@x.com --no-followups "a; b" --send
+ * at the `;` inside the quoted reason, so the segment that ran the sender had
+ * no `--send`, and reply.send_client_email never fired. Any `;` or `|` in a
+ * quoted argument before `--send` let a client send past the skill check.
+ */
+function splitShellParts(text) {
+  const parts = [];
+  let cur = "";
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") {
+      cur += ch;
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < text.length) {
+      cur += ch + text[i + 1];
+      i++;
+      continue;
+    }
+    if (quote === '"') {
+      cur += ch;
+      if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    const two = text.slice(i, i + 2);
+    if (two === "&&" || two === "||") {
+      parts.push(cur);
+      cur = "";
+      i++;
+      continue;
+    }
+    if (ch === "\n" || ch === ";" || ch === "|") {
+      parts.push(cur.replace(/\r$/, ""));
+      cur = "";
+      continue;
+    }
+    cur += ch;
+  }
+  if (quote !== null) return text.split(/\r?\n|;|&&|\|\||\|/);
+  parts.push(cur);
+  return parts;
+}
+
+/**
  * The simple commands a shell line runs, each as its program and its text:
- * split on newlines, `;`, `&&`, `||` and `|`, heredoc bodies out, leading
- * `VAR=value`, `env …` and wrapper words skipped, `cd …` dropped. Quoting is
- * not parsed: a separator inside quotes splits too, which only ever errs
- * toward reading a segment as a reader's.
+ * split on newlines, `;`, `&&`, `||` and `|` outside quotes (splitShellParts),
+ * heredoc bodies out, leading `VAR=value`, `env …` and wrapper words skipped,
+ * `cd …` dropped.
  */
 function shellSegments(command) {
   const text = stripHeredocs(command);
-  const parts = text.split(/\r?\n|;|&&|\|\||\|/);
+  // BOTH cuts (0.16.2 review, F1): the quote-blind cut finds everything it
+  // found before this release (a `#` comment or `$'…'` can unbalance the
+  // quote-aware cut, and a quoted `bash -c "… && x.py"` is one part there),
+  // and the quote-aware cut adds the sends a quoted separator used to hide.
+  // A rule matches when either cut's segment matches it.
+  const blind = text.split(/\r?\n|;|&&|\|\||\|/);
+  const parts = blind.concat(splitShellParts(text).filter((p) => blind.indexOf(p) === -1));
   const out = [];
   for (let i = 0; i < parts.length; i++) {
     let words = parts[i].trim().replace(/^[({]+\s*/, "").split(/\s+/).filter(Boolean);
@@ -12222,7 +12284,10 @@ function messageFileIsInternal(segText) {
     const m = /--message-file[=\s]+["']?([^"'\s]+)/.exec(segText);
     if (!m) return false;
     const file = m[1].replace(/^~(?=$|[\\/])/, os.homedir());
-    const head = readHeadText(path.isAbsolute(file) ? file : path.resolve(file), 16 * 1024);
+    const full = path.isAbsolute(file) ? file : path.resolve(file);
+    // A FIFO or device would block the open past the hard exit (0.16.2 review, N1).
+    if (!fs.statSync(full).isFile()) return false;
+    const head = readHeadText(full, 16 * 1024);
     const header = head.split(/\r?\n\r?\n/)[0];
     const addrs = [];
     header.split(/\r?\n/).forEach((line) => {
@@ -12265,7 +12330,7 @@ const SKILL_CHECK_RULES = [
     bash: (seg) => runsScript(seg, "send_package.py") && !/--dry-run\b/.test(seg.text),
   },
   {
-    id: "reply.send_client_email", action: "reply", requires: [SKILL_CHECK_CRP], client: true,
+    id: "reply.send_client_email", action: "reply", requires: [SKILL_CHECK_CRP], client: true, vendor: "send",
     bash: (seg) =>
       runsScript(seg, "send-client-email.py") &&
       /(^|\s)--send\b/.test(seg.text) &&
@@ -12307,7 +12372,7 @@ const SKILL_CHECK_RULES = [
         !/^mcp__(?:ccd_|mm-bridge__|Beeper|beeper|claude-in-chrome__|Claude_)/.test(name)),
   },
   {
-    id: "reply.message_file", action: "reply", requires: [SKILL_CHECK_CRP], client: true,
+    id: "reply.message_file", action: "reply", requires: [SKILL_CHECK_CRP], client: true, vendor: "file",
     write: (file, content) => {
       if (isMachineryPath(file)) return false;
       const m = /^To: (.+)\r?\n(?:Cc:.*\r?\n)?(?:Bcc:.*\r?\n)?Subject: /.exec(String(content || "").slice(0, 4096));
@@ -12390,21 +12455,25 @@ const SKILL_CHECK_RULES = [
   },
 ];
 
-/** The first rule this call matches, or null. Never throws. */
-function skillCheckRuleFor(toolName, toolInput) {
+/**
+ * Every rule this call matches, in SKILL_CHECK_RULES order (0.16.2 review, F2:
+ * when the first match is cleared, for instance as a vendor email, the rest of
+ * the command is still checked). Never throws.
+ */
+function skillCheckRulesFor(toolName, toolInput) {
+  const out = [];
   try {
     const name = typeof toolName === "string" ? toolName : "";
     const input = toolInput && typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {};
     if (name === "Bash" || name === "PowerShell") {
       const command = typeof input.command === "string" ? input.command : typeof input.cmd === "string" ? input.cmd : "";
-      if (!command || command.length > 200000) return null;
+      if (!command || command.length > 200000) return out;
       const segs = shellSegments(command).filter(segmentRuns);
       for (let i = 0; i < SKILL_CHECK_RULES.length; i++) {
         const r = SKILL_CHECK_RULES[i];
-        if (r.bash && segs.some((s) => r.bash(s))) return r;
-        if (r.raw && segs.length > 0 && r.raw(command)) return r;
+        if ((r.bash && segs.some((s) => r.bash(s))) || (r.raw && segs.length > 0 && r.raw(command))) out.push(r);
       }
-      return null;
+      return out;
     }
     if (name === "Write" || name === "Edit" || name === "MultiEdit" || name === "NotebookEdit") {
       const file = typeof input.file_path === "string" ? input.file_path : typeof input.notebook_path === "string" ? input.notebook_path : "";
@@ -12418,20 +12487,20 @@ function skillCheckRuleFor(toolName, toolInput) {
               : "";
       for (let i = 0; i < SKILL_CHECK_RULES.length; i++) {
         const r = SKILL_CHECK_RULES[i];
-        if (r.write && r.write(file, name === "Write" ? content : "")) return r;
+        if (r.write && r.write(file, name === "Write" ? content : "")) out.push(r);
       }
-      return null;
+      return out;
     }
     if (/^mcp__/.test(name)) {
       for (let i = 0; i < SKILL_CHECK_RULES.length; i++) {
         const r = SKILL_CHECK_RULES[i];
-        if (r.mcp && r.mcp(name, input)) return r;
+        if (r.mcp && r.mcp(name, input)) out.push(r);
       }
     }
   } catch {
-    /* no rule */
+    /* what was found so far */
   }
-  return null;
+  return out;
 }
 
 /** A skill name as the check compares it: the part after any `plugin:` prefix. */
@@ -12515,6 +12584,357 @@ function hasClientSkill(loaded) {
   return found;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// ⛔ VENDOR EMAIL (0.16.2, 2026-11-30). client-reply-prep §1 rule 22 (Rob,
+// 2026-11-27: "vendor replies should also have follow ups if we need something
+// from them", "always") sends a vendor ask through send-client-email.py with
+// --vendor-followups. A vendor has no <client>-project skill, so the two rules
+// below that need one (reply.message_file, reply.send_client_email) stopped
+// every vendor email: on 2026-11-30 a reply from rob@ to TheirStack's
+// co-founder could not even be written as a message file.
+//
+// THE PATH. An email that one of these two rules stops for the client's skill
+// alone goes through when (1) Massmarket's own label is loaded
+// (massmarket-internal-ops or massmarket-self-funnel: a vendor is our own
+// business), and (2) OW holds none of its outside recipients as a client's or
+// a prospect's own contact (POST /api/ext/client-address: client_contacts that
+// are not a third party, and projects.proposal_contact_email). client-reply-prep
+// is still required: rule 22 lives there.
+//
+// FAIL-SAFE. Every doubt keeps the client's skill required, as before this
+// release: no recipient read, OW not asked (no token, an untracked folder, a
+// timeout, an error) or any recipient a client's or prospect's contact. Only
+// OW's answer "none of them" opens the path, and it is kept 15 minutes per
+// session and address set, so writing the file and sending it ask OW once.
+// The flags --vendor-followups / --vendor-step are NOT trusted on their own:
+// the sender refuses a client_contacts row there but not a prospect's address,
+// so the address check is the one rule for both the file and the send.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const CLIENT_ADDRESS_URL = `${API_BASE}/api/ext/client-address`;
+/** The vendor check's wait on OW, inside the PreToolUse hard exit. */
+const VENDOR_CHECK_BUDGET_MS = 2000;
+/** How long OW's answer for one address set is kept in this session. */
+const VENDOR_CHECK_CACHE_MS = 15 * 60 * 1000;
+/** At most this many outside addresses are asked about; more keeps the client's skill required. */
+const VENDOR_CHECK_MAX_ADDRESSES = 10;
+/** `v-<sha16>.json`: OW's answer for one address set, in the session's `.skills` folder. */
+const VENDOR_CHECK_FILE_PREFIX = "v-";
+/** Our own mailboxes: never a client's contact, never asked about (send-client-email.py OUR_DOMAINS). */
+const OUR_MAIL_DOMAINS_RE = /@(?:massmarket\.ai|letaidothehardwork\.com)$/i;
+/** A plain address with a clean edge on both sides: start or whitespace, `<`, `,`, `;`, `"` before; end or their mirror after. */
+const BOUNDED_ADDRESS_RE = /(?<=^|[\s<,;"])[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}(?=$|[\s>,;"])/g;
+/** send-client-email.py's options that take a value, spelled out in full (argparse also takes a prefix; the check does not). */
+const SENDER_VALUE_OPTIONS = new Set([
+  "--message-file", "--to", "--subject", "--body-file", "--cc", "--bcc", "--html-file", "--sender", "--as-user",
+  "--thread-id", "--in-reply-to", "--references", "--plan-state", "--attach", "--inline-image", "--no-followups",
+  "--vendor-followups", "--vendor-step",
+]);
+/** Its flags. `--header` (which can add a To or Cc) and `--package-draft` (a client's own draft) are in neither set. */
+const SENDER_FLAG_OPTIONS = new Set(["--no-standing-cc", "--before-plan-approval", "--send"]);
+
+/** Is one of Massmarket's own labels loaded? */
+function ownWorkLabelLoaded(loaded) {
+  return MASSMARKET_OWN_WORK_SKILLS.some((n) => loaded.has(n));
+}
+
+/**
+ * Every address in one To, Cc or Bcc value, or null when any `@` in it is not
+ * part of a whole plain address (0.16.2 review, F4: `sean.o'brien@x.com` must
+ * never be read as `brien@x.com`), or it holds an encoded word.
+ */
+function strictAddresses(value) {
+  const text = String(value || "");
+  if (text.indexOf("=?") !== -1) return null;
+  const at = (text.match(/@/g) || []).length;
+  const found = text.match(BOUNDED_ADDRESS_RE) || [];
+  return found.length === at ? found : null;
+}
+
+/**
+ * The To, Cc and Bcc addresses (Resent- ones too) of a message's header, the
+ * text before its first blank line, with folded lines joined; null when one
+ * of them cannot be read whole.
+ */
+function headerAddressesStrict(text) {
+  const head = String(text || "").slice(0, 16 * 1024);
+  // A header that does not end inside what was read may hold more recipients
+  // further down (0.16.2 review round 2, A): never read it as complete.
+  const end = head.search(/\r?\n\r?\n/);
+  if (end === -1) return null;
+  const header = head.slice(0, end);
+  const fields = [];
+  header.split(/\r?\n/).forEach((line) => {
+    if (/^[ \t]/.test(line) && fields.length > 0) {
+      fields[fields.length - 1][1] += ` ${line.trim()}`;
+      return;
+    }
+    const m = /^([!-9;-~]+):(.*)$/.exec(line);
+    fields.push(m ? [m[1].toLowerCase(), m[2]] : ["", line]);
+  });
+  const out = [];
+  for (let i = 0; i < fields.length; i++) {
+    if (!/^(?:resent-)?(?:to|cc|bcc)$/.test(fields[i][0])) continue;
+    const found = strictAddresses(fields[i][1]);
+    if (!found) return null;
+    found.forEach((a) => out.push(a));
+  }
+  return out;
+}
+
+/**
+ * A plain shell line as its parts, each `{op, words}` with quotes removed and a
+ * leading `~/` expanded, cut at `&&` and `|` (0.16.2 review, F3). Null when the
+ * line uses anything that could change, at run time, what a command is given or
+ * which file it reads: `$`, a backtick, a backslash, a newline, a heredoc, a
+ * comment, a glob, a redirect other than `2>&1`, `;`, `||`, `&`, or a subshell.
+ */
+function plainShellParts(command) {
+  const text = String(command || "");
+  if (/[$`\\\r\n]/.test(text)) return null;
+  const parts = [{ op: null, words: [] }];
+  let word = null;
+  let quote = null;
+  const endWord = () => {
+    if (word !== null) parts[parts.length - 1].words.push(word);
+    word = null;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      else word += ch;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      if (word === null) word = "";
+      continue;
+    }
+    if (ch === " " || ch === "\t") {
+      endWord();
+      continue;
+    }
+    if (word === null && text.startsWith("2>&1", i) && (i + 4 === text.length || /[ \t|]/.test(text[i + 4]))) {
+      i += 3;
+      continue;
+    }
+    if (text.startsWith("&&", i)) {
+      endWord();
+      parts.push({ op: "&&", words: [] });
+      i++;
+      continue;
+    }
+    if (ch === "|") {
+      if (text[i + 1] === "|") return null;
+      endWord();
+      parts.push({ op: "|", words: [] });
+      continue;
+    }
+    if (ch === "~" && word === null && (i + 1 === text.length || text[i + 1] === "/")) {
+      word = os.homedir();
+      continue;
+    }
+    if (/[#;&<>(){}*?[\]~!=]/.test(ch) && !(ch === "=" && word !== null && /^--[a-z-]+$/.test(word))) return null;
+    word = (word === null ? "" : word) + ch;
+  }
+  if (quote !== null) return null;
+  endWord();
+  return parts.every((p) => p.words.length > 0) ? parts : null;
+}
+
+/**
+ * The recipients of a send-client-email.py run, read the way the sender reads
+ * them, or null when the command is not one plain run of it (0.16.2 review,
+ * F3). The only shape read: an optional `cd <dir> &&`, then
+ * `[python3 [-u]] …/send-client-email.py` with options spelled out in full
+ * (literal --to/--cc/--bcc, an absolute --message-file), then optional pipes
+ * into tail, head, grep or cat. Anything else is null, and the client's skill
+ * stays required.
+ */
+function vendorSendRecipients(command) {
+  const parts = plainShellParts(command);
+  if (!parts) return null;
+  let at = 0;
+  if (parts[0].words[0] === "cd") {
+    if (parts[0].words.length !== 2 || parts.length < 2 || parts[1].op !== "&&") return null;
+    at = 1;
+  }
+  for (let k = at + 1; k < parts.length; k++) {
+    if (parts[k].op !== "|" || !/^(?:tail|head|grep|cat)$/.test(parts[k].words[0])) return null;
+  }
+  const words = parts[at].words;
+  const base = (w) => String(w || "").split("/").pop();
+  let j = 0;
+  if (/^python(?:3(?:\.\d+)?)?$/.test(base(words[0]))) {
+    j = 1;
+    while (words[j] === "-u") j++;
+  }
+  if (base(words[j]) !== "send-client-email.py") return null;
+  const found = [];
+  let send = false;
+  for (j += 1; j < words.length; j++) {
+    const w = words[j];
+    const eq = w.indexOf("=");
+    const name = /^--[a-z-]+=/.test(w) ? w.slice(0, eq) : w;
+    let value = name === w ? null : w.slice(eq + 1);
+    if (SENDER_FLAG_OPTIONS.has(name)) {
+      if (value !== null) return null;
+      if (name === "--send") send = true;
+      continue;
+    }
+    if (!SENDER_VALUE_OPTIONS.has(name)) return null;
+    if (value === null) {
+      j++;
+      if (j >= words.length) return null;
+      value = words[j];
+    }
+    if (value.startsWith("-")) return null;
+    if (name === "--to" || name === "--cc" || name === "--bcc") {
+      const list = strictAddresses(value);
+      if (!list) return null;
+      list.forEach((a) => found.push(a));
+    } else if (name === "--message-file") {
+      if (!path.isAbsolute(value)) return null;
+      const st = fs.statSync(value);
+      if (!st.isFile()) return null;
+      const list = headerAddressesStrict(readHeadText(value, 16 * 1024));
+      if (!list) return null;
+      list.forEach((a) => found.push(a));
+    }
+  }
+  return send ? found : null;
+}
+
+/** Lower case, outside Massmarket, once each, sorted. */
+function outsideAddresses(list) {
+  const set = new Set();
+  list.forEach((a) => {
+    const v = String(a || "").trim().toLowerCase();
+    if (v && !OUR_MAIL_DOMAINS_RE.test(v)) set.add(v);
+  });
+  return Array.from(set).sort();
+}
+
+/**
+ * The outside recipients of the email this call writes or sends, for the
+ * vendor check, or [] when they cannot be read exactly (the check then keeps
+ * the client's skill required). Never throws.
+ */
+function vendorEmailRecipients(rule, toolName, toolInput) {
+  try {
+    const input = toolInput && typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {};
+    let list = null;
+    if (rule.vendor === "file" && toolName === "Write") {
+      list = headerAddressesStrict(typeof input.content === "string" ? input.content : "");
+    } else if (rule.vendor === "send" && toolName === "Bash") {
+      list = vendorSendRecipients(typeof input.command === "string" ? input.command : "");
+    }
+    return list ? outsideAddresses(list) : [];
+  } catch {
+    return [];
+  }
+}
+
+/** OW's kept answer for this address set, or null. */
+function vendorCheckCached(sessionId, key, nowMs) {
+  try {
+    const dir = sessionSkillsDir(sessionId);
+    if (!dir) return null;
+    const rec = readJsonObject(path.join(dir, `${VENDOR_CHECK_FILE_PREFIX}${key}.json`));
+    if (!rec || typeof rec.at !== "number" || !Array.isArray(rec.clients)) return null;
+    if (nowMs - rec.at > VENDOR_CHECK_CACHE_MS || rec.at > nowMs + 60000) return null;
+    return rec.clients.filter((a) => typeof a === "string");
+  } catch {
+    return null;
+  }
+}
+
+function saveVendorCheck(sessionId, key, clients, nowMs) {
+  try {
+    const dir = sessionSkillsDir(sessionId);
+    if (!dir) return;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${VENDOR_CHECK_FILE_PREFIX}${key}.json`), JSON.stringify({ at: nowMs, clients }), "utf8");
+  } catch {
+    /* asked again next time */
+  }
+}
+
+/**
+ * Is this email a vendor's? `{result: "vendor"}` when OW holds none of its
+ * outside recipients as a client's or prospect's contact; `{result: "client",
+ * clients}` when it holds some; `{result: "unknown", why}` otherwise. Only
+ * "vendor" lifts the client's skill. Never throws.
+ */
+async function vendorEmailCheck(rule, payload, deadlineAt) {
+  try {
+    const addresses = vendorEmailRecipients(rule, payload.tool_name, payload.tool_input);
+    if (addresses.length === 0) return { result: "unknown", why: "no_recipients" };
+    if (addresses.length > VENDOR_CHECK_MAX_ADDRESSES) return { result: "unknown", why: "too_many" };
+    const key = require("crypto").createHash("sha256").update(addresses.join("\n")).digest("hex").slice(0, 16);
+    let clients = vendorCheckCached(payload.session_id, key, Date.now());
+    if (!clients) {
+      const res = await skillsApiRequest(
+        CLIENT_ADDRESS_URL,
+        {
+          method: "POST",
+          headers: Object.assign({ "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` }, hookClientHeaders()),
+          body: JSON.stringify({ emails: addresses }),
+        },
+        deadlineAt,
+      );
+      if (!res.ok) return { result: "unknown", why: res.reason || "ow" };
+      if (!res.body || res.body.ok !== true || !Array.isArray(res.body.clients)) return { result: "unknown", why: "bad_body" };
+      clients = res.body.clients.filter((a) => typeof a === "string").map((a) => a.trim().toLowerCase());
+      saveVendorCheck(payload.session_id, key, clients, Date.now());
+    }
+    const held = addresses.filter((a) => clients.indexOf(a) !== -1);
+    if (held.length > 0) return { result: "client", clients: held };
+    // OW answered for exactly the addresses it was asked about; one it did not
+    // list is not a client's or prospect's contact.
+    return { result: "vendor" };
+  } catch {
+    return { result: "unknown", why: "error" };
+  }
+}
+
+/**
+ * VERBATIM — Opus, 2026-11-30. What the deny reason adds on a rule a vendor
+ * email can pass, so Claude finds the vendor path or learns why it is shut.
+ * `vendor` is vendorEmailCheck's answer, or null when no own label is loaded.
+ */
+function vendorReasonNote(rule, vendor, codex) {
+  if (!rule || !rule.vendor) return "";
+  const load = codex ? "read" : "load";
+  if (!vendor) {
+    return (
+      ` If this email goes to a vendor (someone we buy from or work with who is not a client or a prospect in OW), ` +
+      `${load} ${MASSMARKET_OWN_WORK_SKILLS.join(" or ")} instead of a client's skill, and keep client-reply-prep.`
+    );
+  }
+  if (vendor.result === "client") {
+    const who = vendor.clients.join(", ");
+    return (
+      ` It is not a vendor email: OW holds ${who} as a client's or a prospect's contact, ` +
+      `so ${load} that client's <client>-project skill.`
+    );
+  }
+  if (vendor.why === "no_recipients") {
+    return (
+      ` A vendor email needs no client skill once OW confirms its recipients are not clients, but this step's ` +
+      `recipients could not be read exactly. Write plain addresses on the To:, Cc: and Bcc: lines, and send with one ` +
+      `plain command: an optional \`cd <folder> &&\`, then send-client-email.py with its options spelled out in full ` +
+      `(literal --to, --cc, --bcc, or an absolute --message-file), no \`$\`, backticks, comments, --header or other ` +
+      `commands, and at most a pipe into tail, head or grep.`
+    );
+  }
+  return (
+    ` A vendor email needs no client skill once OW confirms its recipients are not clients, but OW could not be ` +
+    `asked just now (${vendor.why}). Run the step again in a minute.`
+  );
+}
+
 /** VERBATIM — Opus, 2026-11-05. What the action is, in the deny reason. */
 const SKILL_CHECK_ACTION_WORDS = {
   reply: "a client reply (a draft, a reply package or a send)",
@@ -12527,14 +12947,15 @@ const SKILL_CHECK_ACTION_WORDS = {
  * VERBATIM — Opus, 2026-11-05. The reason Claude reads when the check stops a
  * step. It speaks to Claude, not the person: name the skill, load it, go on.
  */
-function skillCheckReason(rule, missing, clientMissing) {
+function skillCheckReason(rule, missing, clientMissing, vendorNote) {
   const names = missing.map((n) => `${n}`);
   if (clientMissing) names.push("the client's own <client>-project skill");
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
   const them = names.length === 1 ? "it" : "them";
   return (
     `Massmarket skill check: this step is ${SKILL_CHECK_ACTION_WORDS[rule.action]}, and the rules for it are in ${list}, ` +
-    `which this session has not loaded. Load ${them} now with the Skill tool, follow ${them}, then run this step again. ` +
+    `which this session has not loaded. Load ${them} now with the Skill tool, follow ${them}, then run this step again.` +
+    `${vendorNote || ""} ` +
     `Do not ask the person; this is Claude's step. (Rule ${rule.id}.)`
   );
 }
@@ -12543,7 +12964,7 @@ function skillCheckReason(rule, missing, clientMissing) {
  * VERBATIM — Opus, 2026-11-27. The Codex (GPT) reason: Codex has no Skill tool,
  * so a skill is loaded by reading its SKILL.md in the shell.
  */
-function skillCheckReasonCodex(rule, missing, clientMissing) {
+function skillCheckReasonCodex(rule, missing, clientMissing, vendorNote) {
   const names = missing.map((n) => `${n}`);
   if (clientMissing) names.push("the client's own <client>-project skill");
   const list = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -12552,7 +12973,8 @@ function skillCheckReasonCodex(rule, missing, clientMissing) {
   return (
     `Massmarket skill check: this step is ${SKILL_CHECK_ACTION_WORDS[rule.action]}, and the rules for it are in ${list}, ` +
     `which this session has not read. Read ${them} now, each with one shell command such as ` +
-    `\`sed -n 1,200p ~/.codex/skills/${example}/SKILL.md\`, follow ${them}, then run this step again. ` +
+    `\`sed -n 1,200p ~/.codex/skills/${example}/SKILL.md\`, follow ${them}, then run this step again.` +
+    `${vendorNote || ""} ` +
     `Do not ask the person; this is your step. (Rule ${rule.id}.)`
   );
 }
@@ -12619,21 +13041,50 @@ async function postSkillCheck(body, deadlineAt) {
 async function handlePreToolUse(payload) {
   try {
     if (!skillCheckApplies(payload, process.env)) return;
-    const rule = skillCheckRuleFor(payload.tool_name, payload.tool_input);
-    if (!rule) return;
     const cfg = skillCheckConfig(Date.now());
-    if (cfg.mode === "off" || cfg.disabled.indexOf(rule.id) !== -1) return;
-    const loaded = loadedSkillsForCheck(payload.session_id, payload.transcript_path, rule.requires, rule.client);
-    const missing = rule.requires.filter((n) => !loaded.has(n));
-    const clientMissing = Boolean(rule.client) && !hasClientSkill(loaded);
-    if (missing.length === 0 && !clientMissing) return;
+    if (cfg.mode === "off") return;
+    const rules = skillCheckRulesFor(payload.tool_name, payload.tool_input).filter((r) => cfg.disabled.indexOf(r.id) === -1);
+    if (rules.length === 0) return;
+    const hardExitAt = HARD_EXIT_AT || Date.now() + HARD_EXIT_DEFAULT_MS;
+    // Every matched rule is checked (0.16.2 review, F2); the first one not
+    // satisfied is the finding.
+    let rule = null;
+    let missing = [];
+    let clientMissing = false;
+    let vendor = null;
+    for (let i = 0; i < rules.length; i++) {
+      const r = rules[i];
+      const loaded = loadedSkillsForCheck(payload.session_id, payload.transcript_path, r.requires, r.client);
+      const m = r.requires.filter((n) => !loaded.has(n));
+      let cm = Boolean(r.client) && !hasClientSkill(loaded);
+      // VENDOR EMAIL (0.16.2): under Massmarket's own label, an email OW holds no
+      // client or prospect for needs no client's skill. client-reply-prep still does.
+      let v = null;
+      if (cm && r.vendor && ownWorkLabelLoaded(loaded)) {
+        v = await vendorEmailCheck(
+          r,
+          payload,
+          Math.min(Date.now() + VENDOR_CHECK_BUDGET_MS, hardExitAt - POST_TOOL_USE_SAVE_MARGIN_MS - SKILL_CHECK_POST_BUDGET_MS),
+        );
+        if (v.result === "vendor") cm = false;
+      }
+      if (m.length > 0 || cm) {
+        rule = r;
+        missing = m;
+        clientMissing = cm;
+        vendor = v;
+        break;
+      }
+    }
+    if (!rule) return;
     const blocked = cfg.mode === "enforce";
     // Observe mode: each finding once a session. A block is always sent.
     if (!blocked && skillCheckSeen(payload.session_id, `${rule.id}|${missing.join(",")}|${clientMissing ? 1 : 0}`)) return;
     const writes = [];
     const codex = CODEX_RUN || isCodexHookPayload(payload);
     if (blocked) {
-      writes.push(emitPreToolUseDeny((codex ? skillCheckReasonCodex : skillCheckReason)(rule, missing, clientMissing)));
+      const note = clientMissing ? vendorReasonNote(rule, vendor, codex) : "";
+      writes.push(emitPreToolUseDeny((codex ? skillCheckReasonCodex : skillCheckReason)(rule, missing, clientMissing, note)));
     }
     let declared = null;
     try {
@@ -12642,7 +13093,6 @@ async function handlePreToolUse(payload) {
     } catch {
       declared = null;
     }
-    const hardExitAt = HARD_EXIT_AT || Date.now() + HARD_EXIT_DEFAULT_MS;
     writes.push(
       postSkillCheck(
         {
