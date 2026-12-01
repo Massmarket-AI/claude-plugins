@@ -2251,15 +2251,17 @@ const CLI_SESSION = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4
  * being the session's working folder with every character but a letter or a digit made `-`
  * (`/Users/rob/Projects` → `-Users-rob-Projects`). Undefined when a part is not what a record holds (an absolute folder,
  * a uuid session) or the folder's name is longer than Claude Code keeps whole (200: it shortens longer ones).
+ * (0.7.94) `config`: Claude Code's own folder where CLAUDE_CONFIG_DIR names one (`<config>/projects/...`), else `<home>/.claude`.
  */
-export function transcriptPath(home: string, cwd: unknown, cli: unknown): string | undefined {
+export function transcriptPath(home: string, cwd: unknown, cli: unknown, config?: string): string | undefined {
   if (!home || typeof cwd !== 'string' || typeof cli !== 'string' || !CLI_SESSION.test(cli)) return undefined
   // eslint-disable-next-line no-control-regex
   if (cwd.length > 1000 || /[\u0000-\u001f]/.test(cwd) || !/^(\/|[A-Za-z]:[\\/])/.test(cwd)) return undefined
   const folder = cwd.replace(/[^A-Za-z0-9]/g, '-')
   if (folder.length > 200) return undefined
   const sep = /^[A-Za-z]:\\/.test(home) ? '\\' : '/'
-  return [home.replace(/[\\/]+$/, ''), '.claude', 'projects', folder, `${cli}.jsonl`].join(sep)
+  const base = config ? [config.replace(/[\\/]+$/, '')] : [home.replace(/[\\/]+$/, ''), '.claude']
+  return [...base, 'projects', folder, `${cli}.jsonl`].join(sep)
 }
 
 /**

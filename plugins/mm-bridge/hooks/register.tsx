@@ -250,7 +250,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.93'
+export const VERSION = '0.7.94'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4460,7 +4460,7 @@ const lineOfCall = new Map<string, string>()
 const callOfLine = new Map<string, string>()
 
 /** (0.7.48) Keep a row map to ROWS_MAX, the oldest dropped first. */
-function trimRows(map: Map<string, string>): void {
+function trimRows<V>(map: Map<string, V>): void {
   for (const old of [...map.keys()].slice(0, Math.max(0, map.size - ROWS_MAX))) map.delete(old)
 }
 
@@ -4669,33 +4669,210 @@ const lineWrittenOf = new Map<string, 'after' | 'before'>()
 const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
 /**
- * (0.7.79) Where this reply was written against the call `toolUseId` (`LineWritten`). The whole reply's text is looked for in the
- * transcript's assistant messages; where the surface drew it otherwise than the transcript holds it, the words leading up to the tag
- * stand for it, and those found on both sides of the call (two lines that end alike) count as before: no card, so the check tells the
- * thread to print the page. Reads only. Never throws.
+ * (0.7.79) Where this reply was written against the call `toolUseId` (`LineWritten`). (0.7.94) First by the row's own place in the
+ * transcript (`rowPlace`): a row written after the call is after it, whatever its words. Where the row cannot be placed, by its words: the
+ * whole reply's text is looked for in the transcript's assistant messages; where the surface drew it otherwise than the transcript holds
+ * it, the words leading up to the tag stand for it, and those found on both sides of the call (two lines that end alike) count as before:
+ * no card, so the check tells the thread to print the page. Reads only. Never throws.
  */
-async function lineWritten($: EngineInterface, toolUseId: string, label: string, text: string): Promise<LineWritten> {
-  try {
-    const messages = await $.session.messages()
-    if (!Array.isArray(messages)) return 'unread'
-    const at = messages.findIndex(m => m.role === 'assistant' && (m.toolUses ?? []).some(u => u.tool_use_id === toolUseId))
-    if (at < 0) return 'unread'
-    const said = messages.map(m => (m.role === 'assistant' ? flat(String(m.text ?? '')) : ''))
+async function lineWritten($: EngineInterface, toolUseId: string, label: string, text: string, requestId = ''): Promise<{ written: LineWritten; final: boolean }> {
+  const whole = flat(text)
+  const tag = `Package ${label}`
+  const end = whole.lastIndexOf(tag)
+  const tail = end >= 0 ? whole.slice(Math.max(0, end - 120), end + tag.length) : ''
+  // the words as the 0.7.79 rule reads them: the whole reply, or else the words leading up to the tag
+  const sidesOf = (said: string[], at: number) => {
     const sides = (words: string) => ({
       before: said.slice(0, at + 1).some(s => s.includes(words)),
       after: said.slice(at + 1).some(s => s.includes(words)),
     })
-    const whole = flat(text)
-    let found = whole ? sides(whole) : { before: false, after: false }
-    if (!found.before && !found.after) {
-      const tag = `Package ${label}`
-      const end = whole.lastIndexOf(tag)
-      if (end >= 0) found = sides(whole.slice(Math.max(0, end - 120), end + tag.length))
-    }
-    if (found.before) return 'before'
-    return found.after ? 'after' : 'pending'
+    const found = whole ? sides(whole) : { before: false, after: false }
+    return !found.before && !found.after && tail ? sides(tail) : found
+  }
+  let found: { before: boolean; after: boolean } | null = null
+  try {
+    const messages = await $.session.messages()
+    const at = Array.isArray(messages) ? messages.findIndex(m => m.role === 'assistant' && (m.toolUses ?? []).some(u => u.tool_use_id === toolUseId)) : -1
+    if (at >= 0) found = sidesOf(messages.map(m => (m.role === 'assistant' ? flat(String(m.text ?? '')) : '')), at)
   } catch {
-    return 'unread'
+    // the session's own record could not be read: the row's place may still say
+  }
+  const place = await rowPlace($, toolUseId, requestId, sidesOf)
+  if (place === 'after' || place === 'before') return { written: place, final: true }
+  // (0.7.94) a verdict of the words for a row the file does not show yet is not kept: a later draw, once the file holds it, places it
+  const final = place !== 'unwritten'
+  if (place === 'unwritten') {
+    // not in the file after the call: still being written while the turn is under way (its end draws the rows again), or the file is behind
+    // what the session holds (looked at again shortly); past those looks, the words decide as they did before 0.7.94
+    if (turnOpen) return { written: 'pending', final: false }
+    if (found?.after !== false && lookAgainSoon($, `${requestId}\n${toolUseId}`)) return { written: 'pending', final: false }
+  }
+  if (!found) return { written: 'unread', final }
+  if (found.before) return { written: 'before', final }
+  return { written: found.after ? 'after' : 'pending', final }
+}
+
+/**
+ * (0.7.94) A desktop reply row's id: `msg_<id>-t<n>`, the n-th text block of the model's message `msg_<id>` (as the bridge's own record of
+ * the rows that took a card holds them, 2026-11-30). The transcript Claude Code writes holds that id on each of the message's lines.
+ */
+const ROW_OF_MESSAGE = /^(msg_[A-Za-z0-9]{1,128})-t\d{1,4}$/
+/** (0.7.94) A row named by its transcript line's uuid, as the terminal names a reply row. */
+const ROW_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/**
+ * (0.7.94) How much of the transcript's end is read for the live call's line: the last 1 MiB, then the last 4 MiB (the most one `$.fs.read`
+ * returns in Claude Code 2.1.331). Past that, the words decide.
+ */
+export const TAIL_READS = [1 << 20, 4 << 20]
+/** (0.7.94) How many times, a second apart, a row the session holds after the call but the file does not yet is drawn again. */
+export const LOOK_AGAIN_MAX = 5
+export const LOOK_AGAIN_MS = 1_000
+/**
+ * (0.7.94) By `<requestId>\n<tool_use_id>`: how many looks were scheduled for that row for a file not yet written, and whether one is
+ * still to come (`waiting`): draws in between neither schedule nor count another.
+ */
+const lookedAgain = new Map<string, { n: number; waiting: boolean }>()
+
+/**
+ * (0.7.94) Where a reply row was written against the live call, by the row's own place in the session's transcript file, never its words
+ * (Rob's pinned threads, 2026-11-30: a thread asked `mm card` again for a package already shown and ended with the same line as before;
+ * that line's words were also above the call, so the 0.7.79 rule read it as an older line, `card ready` drew no card, and Rob was asked for
+ * the page). The row's message (`ROW_OF_MESSAGE`, or its line's uuid) is looked for among the lines after the call's own line:
+ * - `after`: one of its lines comes after the call's line; `before`: at or before it;
+ * - `unwritten`: none of the file after the call is that row, and no other line after the call holds its words (`sidesOf`): still being
+ *   written, or written before what was read (`lineWritten` looks again, then lets the words decide);
+ * - `null`: the row cannot be placed (no id of a message, no transcript file found, the call not in the end that was read): the words decide.
+ * A line after the call that holds the row's words but is another message's means this row is an older one that ends alike: `before`.
+ * Reads only. Never throws.
+ */
+async function rowPlace(
+  $: EngineInterface,
+  toolUseId: string,
+  requestId: string,
+  sidesOf: (said: string[], at: number) => { before: boolean; after: boolean },
+): Promise<'after' | 'before' | 'unwritten' | null> {
+  try {
+    const key = ROW_OF_MESSAGE.exec(requestId)?.[1] ?? (ROW_UUID.test(requestId) ? requestId : '')
+    if (!key || !toolUseId) return null
+    const file = await sessionTranscript($)
+    if (!file) return null
+    const size = Number((await $.fs.stat(file))?.size)
+    if (!(size > 0)) return null
+    for (const span of TAIL_READS) {
+      const offset = Math.max(0, size - span)
+      const rows = await tailRows($, file, offset, size)
+      let call = rows.length - 1
+      while (call >= 0 && !rows[call]?.toolUses.includes(toolUseId)) call--
+      if (call < 0) {
+        if (offset === 0) return null
+        continue
+      }
+      // the call's own message was written before its answer, whatever of it comes after the call's line (another call beside it)
+      if (rows[call]?.message === key) return 'before'
+      // a reply row is a text block: a message's lines that hold no text (its calls) do not place it
+      const isRow = (r: TranscriptLine | null) => !!r && ((r.message === key && r.text !== '') || r.uuid === key)
+      if (rows.slice(call + 1).some(isRow)) return 'after'
+      if (rows.slice(0, call + 1).some(isRow)) return 'before'
+      // another message after the call ends with this row's words: this row is an older line, written before the call
+      const said = [flat(rows[call]?.text ?? ''), ...rows.slice(call + 1).map(r => flat(r?.text ?? ''))]
+      return sidesOf(said, 0).after ? 'before' : 'unwritten'
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/** (0.7.94) One assistant line of a transcript file: its message's id, its own uuid, its text and the tool calls it makes. */
+type TranscriptLine = { message: string; uuid: string; text: string; toolUses: string[] }
+
+/** (0.7.94) An assistant line of the main conversation as `rowPlace` reads it; null for any other line or one that does not parse. */
+function lineOf(line: string): TranscriptLine | null {
+  try {
+    const r = JSON.parse(line) as { type?: unknown; isSidechain?: unknown; uuid?: unknown; message?: { id?: unknown; content?: unknown } }
+    if (r?.type !== 'assistant' || r.isSidechain === true) return null
+    const content = Array.isArray(r.message?.content) ? (r.message.content as Array<{ type?: unknown; text?: unknown; id?: unknown }>) : []
+    return {
+      message: typeof r.message?.id === 'string' ? r.message.id : '',
+      uuid: typeof r.uuid === 'string' ? r.uuid : '',
+      text: content.map(b => (b?.type === 'text' && typeof b.text === 'string' ? b.text : '')).join(''),
+      toolUses: content.flatMap(b => (b?.type === 'tool_use' && typeof b.id === 'string' ? [b.id] : [])),
+    }
+  } catch {
+    return null
+  }
+}
+
+/** (0.7.94) The tail reads of the file at its last size, by offset (one a window): read again only once the file has grown. */
+let tailRead: { file: string; size: number; rows: Map<number, Array<TranscriptLine | null>> } | null = null
+
+/** (0.7.94) The file's assistant lines from `offset` to `size`, a line cut by the offset left out; other lines are null. */
+async function tailRows($: EngineInterface, file: string, offset: number, size: number): Promise<Array<TranscriptLine | null>> {
+  if (tailRead?.file !== file || tailRead.size !== size) tailRead = { file, size, rows: new Map() }
+  // this size's own record: a read that finishes after the file has grown never lands in the newer size's
+  const cache = tailRead
+  const kept = cache.rows.get(offset)
+  if (kept) return kept
+  const lines = String(await $.fs.read(file, { offset, length: size - offset })).split('\n')
+  if (offset > 0) lines.shift()
+  const rows = lines.map(l => (l.includes('"assistant"') ? lineOf(l) : null))
+  cache.rows.set(offset, rows)
+  return rows
+}
+
+/** (0.7.94) This session's transcript file, by session id: once found, kept for the process. */
+let transcriptFound: { sid: string; file: string } | null = null
+
+/**
+ * (0.7.94) The file Claude Code writes this session's transcript to (`transcriptPath`): under CLAUDE_CONFIG_DIR where it is set, else
+ * `~/.claude`, in the folder of the session's start (`$.session.root()`) or its working folder now. '' when none of those exists.
+ */
+async function sessionTranscript($: EngineInterface): Promise<string> {
+  const sid = String((await $.session.id()) ?? '')
+  if (transcriptFound?.sid === sid) return transcriptFound.file
+  const config = (await $.env.get('CLAUDE_CONFIG_DIR')) || undefined
+  const h = await home($)
+  for (const where of [() => $.session.root(), () => $.session.cwd()]) {
+    const cwd = await Promise.resolve()
+      .then(where)
+      .catch(() => '')
+    const file = transcriptPath(h, cwd, sid, config)
+    if (file && (await $.fs.exists(file).catch(() => false)) === true) {
+      transcriptFound = { sid, file }
+      return file
+    }
+  }
+  return ''
+}
+
+/**
+ * (0.7.94) Draw the rows again in LOOK_AGAIN_MS, at most LOOK_AGAIN_MAX times for this row and call: false once those are spent (or the
+ * clock refused), so the row's words then decide.
+ */
+function lookAgainSoon($: EngineInterface, key: string): boolean {
+  const was = lookedAgain.get(key) ?? { n: 0, waiting: false }
+  if (was.waiting) return true
+  if (was.n >= LOOK_AGAIN_MAX) return false
+  const it = { n: was.n + 1, waiting: true }
+  lookedAgain.set(key, it)
+  trimRows(lookedAgain)
+  try {
+    void Promise.resolve(
+      $.clock.after(LOOK_AGAIN_MS, () => {
+        it.waiting = false
+        try {
+          $.ui.invalidate('ui.render')
+        } catch {
+          // the row draws at its next draw
+        }
+      }),
+    ).catch(() => {
+      it.waiting = false
+    })
+    return true
+  } catch {
+    it.waiting = false
+    return false
   }
 }
 /** (0.7.48) When a surface last drew this thread: its band, or one of its reply rows. */
@@ -4899,6 +5076,9 @@ export function resetShown(): void {
   drawnRows.clear()
   drawFailTold.clear()
   lineWrittenOf.clear()
+  lookedAgain.clear()
+  transcriptFound = null
+  tailRead = null
 }
 
 /** (0.7.40) This row fell back to the engine's: unlisted, and a row that was listed asks for one redraw, so its answer shows again. */
@@ -13622,12 +13802,14 @@ export const register: Register = on => {
     try {
       const asked = await liveAsked($)
       if (!asked || !text.includes(`Package ${asked.label}`)) return next(e)
-      // (0.7.79) only a reply written after the live call takes its card: an older reply of the same tag never does (`lineWritten`)
+      // (0.7.79) only a reply written after the live call takes its card: an older reply of the same tag never does (`lineWritten`);
+      // (0.7.94) placed by the row's own message in the transcript, so a line after the call that repeats an older one's words takes it
       const placed = `${row}\n${asked.toolUseId}`
       let written: LineWritten | undefined = lineWrittenOf.get(placed)
       if (!written) {
-        written = await lineWritten($, asked.toolUseId, asked.label, text)
-        if (written === 'after' || written === 'before') {
+        const read = await lineWritten($, asked.toolUseId, asked.label, text, String(e.requestId ?? ''))
+        written = read.written
+        if (read.final && (written === 'after' || written === 'before')) {
           lineWrittenOf.set(placed, written)
           trimRows(lineWrittenOf)
         }
