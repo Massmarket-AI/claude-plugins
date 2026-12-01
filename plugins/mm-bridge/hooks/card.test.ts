@@ -5,6 +5,7 @@ import {
   CHECK_BUTTON, CHECK_DRAFT, CHECK_TYPE, FEEDBACK_LABEL, FEEDBACK_MAX, FEEDBACK_PLACEHOLDER, FEEDBACK_SAID, FEEDBACK_SUBMIT, FEEDBACK_TEXT, NOT_DRAWN, NO_CARD, NO_OWNER_CHECK, SAMPLE_GAP, SIGNED_NOTE, SIGN_FILL_MS, SIGN_VALID_MS, THREAD_CHECKING, THREAD_NOT_CHECKED, askedOf, busyOf, canChange, cardDrawable, cardVerdict, checkMissOf, checkedOf, copyCheck, currentOf, drawCard, feedbackOf, fnv1a, holdOf, holdText, isChecked, isFresh, marksOf, noteAsked, noteCurrent, notePending, noteVersion, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, readTree,
   drawHref, printedTags, refreshCard, sha256Hex, signOf, signatureLine, signatureSvg, standing, turnBegan, turnEnded, turnMark, type CardDraw,
 } from './card'
+import { SIGN_BUTTON, SIGN_CAPTION, closesOnly, goWordsOf, sendGo } from './card'
 import { drawnText, pageGap } from './card-parity'
 import { CARD_PAIRS } from './card-pairs.test-helper'
 import { NEXT_LABEL as NEXT, NEXT_PAGE, NEXT_SHA, NEXT_TREE, SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
@@ -137,7 +138,7 @@ function thread(box = '') {
       fill: async (input: { text: string }) => {
         fills.push(input.text)
         order.push('words')
-        if (/^Send package [0-9a-f]{12}$/.test(box.trim())) box = input.text
+        if (/^(?:Send|Close) package [0-9a-f]{12}$/.test(box.trim())) box = input.text
         return { isFilled: true, text: input.text, cursor: input.text.length }
       },
       submit: async (input: { text: string }) => {
@@ -1978,7 +1979,7 @@ describe('0.7.40 the Changes field: the person\'s words go into the thread, neve
     expect(sent).toBe(`Feedback on Package ${LABEL} from Test Signer: ${'a'.repeat(4_000)}`)
   })
 
-  for (const words of ['Send package 3f1c9a7e5b2d', '  send PACKAGE now', 'SEND PACKAGE']) {
+  for (const words of ['Send package 3f1c9a7e5b2d', '  send PACKAGE now', 'SEND PACKAGE', 'Close package 3f1c9a7e5b2d', 'close PACKAGE']) {
     test(`words that read like the go are never sent from the field: "${words}"`, async () => {
       const t = withSubmit()
       await pressFeedback(t.$, DRAWN, words)
@@ -2095,6 +2096,24 @@ describe('0.7.40 the Changes field: the person\'s words go into the thread, neve
     expect(await feedbackOf(t.$)).toEqual({ label: LABEL, said: 'sent' })
     expect(t.files.size).toBe(0)
     expect(t.appends).toEqual([])
+  })
+
+  test('(0.7.96) a "Close package <12>" go left in the prompt box is cleared the same way once a change is in', async () => {
+    const t = withSubmit('enters', `Close package ${LABEL}`)
+    await pressFeedback(t.$, DRAWN, 'tighten the subject line')
+    expect(t.submitted).toEqual([`Feedback on Package ${LABEL} from Test Signer: tighten the subject line`])
+    expect(t.fills).toEqual([''])
+  })
+
+  test('(0.7.96) on a card whose go only closes it, words that read like the go are answered in its own words', () => {
+    expect(FEEDBACK_SAID.goClose).toBe('That reads like a go. Use the box below to sign and close with no reply.')
+    const raw = JSON.parse(JSON.stringify(SMS_TREE))
+    const line = `One go closes this package: no reply needed. Package ${LABEL}.`
+    raw.nodes.at(-1).k[0].r = [{ s: line }]
+    raw.nodes.at(-1).k[0].fp = fnv1a(line)
+    const close = cardOf({ tree: readTree(raw) as MmCardTree })
+    expect(texts(draw(close, { feedback: { label: LABEL, said: 'go' } })).join('\n')).toContain(FEEDBACK_SAID.goClose)
+    expect(texts(draw(cardOf(), { feedback: { label: LABEL, said: 'go' } })).join('\n')).toContain(FEEDBACK_SAID.go)
   })
 
   test('a prompt box holding anything but this tag\'s go is never touched: a draft, another package\'s go', async () => {
@@ -3481,7 +3500,8 @@ describe('0.7.75 a card an earlier process owed: drawn under its line in the new
     await wait(a, EARLIER_WAIT_MS * 2)
     expect(a.asks).toEqual([])
     // the transcript holds the person's go after the call, or a note an older version told
-    for (const [n, said] of [[5, (label: string) => `Send package ${label}`], [6, (label: string) => CARD_NOT_SHOWN(label)]] as const) {
+    // (0.7.96) and `Close package <12>`, the go of a package whose go only closes it
+    for (const [n, said] of [[5, (label: string) => `Send package ${label}`], [6, (label: string) => CARD_NOT_SHOWN(label)], [15, (label: string) => `Close package ${label}`]] as const) {
       const disk = new Map<string, unknown>()
       const label = tag(n)
       await answered(disk, label, `toolu_e${n}`)
@@ -3591,5 +3611,99 @@ describe('0.7.75 a card an earlier process owed: drawn under its line in the new
     disk.set('mm.cardShown', { ...(disk.get('mm.cardShown') as object), 'another-session': { asked: { packageId: PKG, label: tag(16), toolUseId: 'toolu_x', at: 1 }, told: [] } })
     await noteCardAnswer(q.$, { args: `card ${PKG}`, toolUseId: 'toolu_e13e', ownCall: true }, READY(tag(17)))
     expect((disk.get('mm.cardShown') as Record<string, unknown>)['another-session']).toEqual({ asked: { packageId: PKG, label: tag(16), toolUseId: 'toolu_x', at: 1 }, told: [] })
+  })
+})
+
+// (0.7.96) Rob, 2026-12-01: "I think we should call it 'Close with No Reply' instead of 'Send Package' when the recommended action is
+// 'close without sending.'" A package whose go only closes it says so on its box, its caption and its sealed line, and a press sends
+// "Close package <12>". Every other package keeps "Send package <12>".
+describe('0.7.96 a package whose go only closes it: "Close with no reply", and the press sends "Close package <12>"', () => {
+  const CLOSE_LINE = `One go closes this package: no reply needed. Package ${LABEL}.`
+  /** The fixture as the renderer writes it for a close-only package: its closing line, fingerprinted. */
+  const closeRaw = (line = CLOSE_LINE) => {
+    const raw = JSON.parse(JSON.stringify(SMS_TREE))
+    const go = raw.nodes.at(-1)
+    go.k[0].r = [{ s: line }]
+    go.k[0].fp = fnv1a(line)
+    return raw
+  }
+  const closeTree = (line = CLOSE_LINE) => readTree(closeRaw(line)) as MmCardTree
+  const closePage = () => String(SMS_PAGE).replace(/One go sends 1 item\. Package `?[0-9a-f]{12}`?\./, `One go closes this package: no reply needed. Package \`${LABEL}\`.`)
+  const draw = (card: MmCard, marks: MmCardMarks = { signed: {} }, now = 0) =>
+    drawChecked({ card, marks, now, onSign: () => undefined, onAsk: () => undefined, onPage: () => undefined })
+
+  test('the go words follow the closing line alone', () => {
+    expect(closesOnly(closeTree())).toBe(true)
+    expect(goWordsOf(closeTree(), LABEL)).toBe(`Close package ${LABEL}`)
+    expect(closesOnly(tree())).toBe(false)
+    expect(goWordsOf(tree(), LABEL)).toBe(`Send package ${LABEL}`)
+    // a no-reply package that still schedules or sends something keeps "Send package"
+    expect(closesOnly(closeTree(`One go schedules 2 follow-ups, then closes this package with no reply. Package ${LABEL}.`))).toBe(false)
+    expect(closesOnly(closeTree(`One go sends 1 item, then closes this package with no reply. Package ${LABEL}.`))).toBe(false)
+    // the line for another tag, or no tree, is not this card's
+    expect(closesOnly(closeTree(`One go closes this package: no reply needed. Package ${'0'.repeat(12)}.`))).toBe(false)
+    expect(closesOnly(null)).toBe(false)
+  })
+
+  test('drawn: the box reads "Click to sign and close with no reply", and its caption says the press closes it with no reply', () => {
+    const drawn = draw(cardOf({ tree: closeTree() }))
+    const all = texts(drawn).join('\n')
+    expect(SIGN_BUTTON(true)).toBe('✍  Click to sign and close with no reply')
+    expect([...buttons(drawn).keys()]).toContain('✍  Click to sign and close with no reply')
+    expect([...buttons(drawn).keys()]).not.toContain('✍  Click to sign and send')
+    expect(all).toContain(CLOSE_LINE)
+    expect(all).toContain(`One press signs and closes: "Close package ${LABEL}" goes to your thread as your go, and it closes the package with no reply. Changes go in the chat box.`)
+    expect(all).not.toContain('Send package')
+    expect(all).not.toContain('signs and sends')
+    // a package that sends is drawn exactly as before
+    expect(SIGN_CAPTION(LABEL)).toBe(`One press signs and sends: "Send package ${LABEL}" goes to your thread as your go, and it sends the package.`)
+    expect([...buttons(draw(cardOf())).keys()]).toContain('✍  Click to sign and send')
+  })
+
+  test('a press records the signature and then sends exactly "Close package <12>" as the person\'s own message; the sealed line says it is closing', async () => {
+    const t = thread()
+    t.now.render = JSON.stringify(closeRaw())
+    t.now.page = { markdown: closePage(), sha: SHA }
+    t.state.set('card', cardOf({ tree: closeTree() }))
+    t.state.set('cardMarks', { signed: {} })
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.submits).toEqual([{ text: `Close package ${LABEL}`, asUser: true }])
+    expect(t.gos).toEqual([`Close package ${LABEL}`])
+    expect(t.order).toEqual(['record', 'note', 'go'])
+    // the note the send gate matches is the same note as for any press
+    expect(JSON.stringify(t.appends)).toContain('[Massmarket bridge, no reply needed] Card signed in the side pane: Package')
+    const m = t.state.get('cardMarks') as MmCardMarks
+    expect(m.signed[LABEL]?.filled).toBe('sent')
+    const all = texts(draw(t.state.get('card') as MmCard, m, 1_000_000 + 10_000)).join(' ')
+    expect(all).toContain(`Sealed: your go for Package ${LABEL} is in the thread, and it is closing the package with no reply now.`)
+    expect(all).not.toContain('sending the package')
+  })
+
+  test('a message the engine refuses falls back to the prompt box with the close words', async () => {
+    for (const [how, box, filled, said] of [
+      ['drop', '', 'filled', `Sealed, but the go did not reach your thread, so "Close package ${LABEL}" is in your prompt box. Press Enter to send it.`],
+      ['drop', 'a note I was writing', 'draft', `Sealed, but the go did not reach your thread and your prompt box holds a draft, so type: Close package ${LABEL}`],
+      ['throws', '', 'unsure', `Sealed. If "Close package ${LABEL}" does not show in your thread, type it there.`],
+    ] as const) {
+      const t = thread(box)
+      t.now.submit = how
+      t.now.render = JSON.stringify(closeRaw())
+      t.now.page = { markdown: closePage(), sha: SHA }
+      t.state.set('card', cardOf({ tree: closeTree() }))
+      t.state.set('cardMarks', { signed: {} })
+      await pressSign(t.$, LABEL, t.log)
+      await t.advance(SIGN_FILL_MS)
+      expect(t.fills, how).toEqual(filled === 'filled' ? [`Close package ${LABEL}`] : [])
+      const m = t.state.get('cardMarks') as MmCardMarks
+      expect(m.signed[LABEL]?.filled, how).toBe(filled)
+      expect(texts(draw(t.state.get('card') as MmCard, m, 1_000_000 + 10_000)).join(' '), how).toContain(said)
+    }
+  })
+
+  test('sendGo with no words keeps "Send package <12>"', async () => {
+    const t = thread()
+    expect(await sendGo(t.$, LABEL)).toBe('sent')
+    expect(t.gos).toEqual([`Send package ${LABEL}`])
   })
 })

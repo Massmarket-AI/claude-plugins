@@ -250,7 +250,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.95'
+export const VERSION = '0.7.96'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4989,7 +4989,8 @@ async function owedFromEarlier($: EngineInterface): Promise<void> {
 }
 
 /**
- * (0.7.75) Whether the transcript shows this ready answer settled after its call: the person's go (`Send package <12>`, the words the box
+ * (0.7.75) Whether the transcript shows this ready answer settled after its call: the person's go (`Send package <12>`, or 0.7.96
+ * `Close package <12>`, the words the box
  * sends) or the bridge's note for its tag (DRAW_FAILED, CARD_NOT_SHOWN), told by a version before 0.7.75 kept any record of it. A transcript
  * that cannot be read, or no longer holds the call, settles nothing. Reads only. Never throws.
  */
@@ -4999,11 +5000,12 @@ async function settledAfter($: EngineInterface, asked: MmCardAsked): Promise<boo
     if (!Array.isArray(messages)) return false
     const at = messages.findIndex(m => m?.role === 'assistant' && (m.toolUses ?? []).some(u => u?.tool_use_id === asked.toolUseId))
     if (at < 0) return false
-    const go = `Send package ${asked.label}`
+    // (0.7.96) or `Close package <12>`, the go of a package that only closes
+    const gos = [`Send package ${asked.label}`, `Close package ${asked.label}`]
     const notes = [DRAW_FAILED(asked.label), CARD_NOT_SHOWN(asked.label)]
     return messages.slice(at + 1).some(m => {
       const text = String(m?.text ?? '').trim()
-      return text === go || notes.some(n => text.includes(n))
+      return gos.includes(text) || notes.some(n => text.includes(n))
     })
   } catch {
     return false
@@ -5354,8 +5356,8 @@ function notInTime(args: unknown): string {
   return /^\s*card(?:\s|$)/.test(String(args ?? '')) ? cardNotReady('the card could not be checked') : NOT_IN_TIME
 }
 
-/** (0.7.33) The words the signature box puts in the prompt box, as the person sends them. */
-const SIGNED_GO = /^Send package [0-9a-f]{12}$/
+/** (0.7.33) The words the signature box puts in the prompt box, as the person sends them. (0.7.96) `Close package <12>` for a package whose go only closes it. */
+const SIGNED_GO = /^(?:Send|Close) package [0-9a-f]{12}$/
 /** (0.7.33) How many seconds `mm card` waits for the pane to draw a card it just set: a pane that is shown draws at once. */
 const CARD_DRAW_WAIT_S = 3
 /**
