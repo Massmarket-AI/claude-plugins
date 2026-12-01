@@ -3086,13 +3086,15 @@ describe('0.7.79 the card goes under the newest line', () => {
       t.messages.push(asked('', `toolu_g${n}a`, ready(label)), said(OLD(label)), person('Can you show the package if there is one?'))
       t.messages.push(asked("Package is still unsent, so I'm asking the bridge to draw it again:", `toolu_g${n}b`, ready(label)), said(NEW(label)))
       t.write(jsonl.call(`msg_01G${n}first`, `toolu_g${n}a`), jsonl.answer(`toolu_g${n}a`, label), jsonl.said(`msg_01G${n}old`, OLD(label)), jsonl.person('Can you show the package if there is one?'))
-      t.write(jsonl.said(`msg_01G${n}again`, "Package is still unsent, so I'm asking the bridge to draw it again:"), jsonl.call(`msg_01G${n}again`, `toolu_g${n}b`), jsonl.answer(`toolu_g${n}b`, label), jsonl.said(`msg_01G${n}new`, NEW(label)))
+      // the call's own message also runs a Bash call beside it, written after the call's line (review of #151)
+      const beside = JSON.stringify({ type: 'assistant', uuid: `u-bash-${n}`, message: { id: `msg_01G${n}again`, role: 'assistant', content: [{ type: 'tool_use', id: `toolu_g${n}c`, name: 'Bash', input: { command: 'date' } }] } })
+      t.write(jsonl.said(`msg_01G${n}again`, "Package is still unsent, so I'm asking the bridge to draw it again:"), jsonl.call(`msg_01G${n}again`, `toolu_g${n}b`), beside, jsonl.answer(`toolu_g${n}b`, label), jsonl.answer(`toolu_g${n}c`, label), jsonl.said(`msg_01G${n}new`, NEW(label)))
       await begin(t)
       await t.advance(1_000)
       await noteAsked(t.$, { packageId: PKG, label, toolUseId: `toolu_g${n}b` })
       const oldRow = () => lineHook(t.$, row(`msg_01G${n}old`, OLD(label)), engine)
       const newRow = async () => texts(await lineHook(t.$, row(`msg_01G${n}new`, NEW(label)), engine)).join('\n')
-      // the call's own message, text before the call: never after it
+      // the call's own message, text before the call: never after it, though another call of that message comes after the call's line
       expect(await lineHook(t.$, row(`msg_01G${n}again`, "Package is still unsent, so I'm asking the bridge to draw it again: Package " + label), engine), `${n}`).toBe(ENGINE)
       if (oldFirst) expect(await oldRow(), `${n}`).toBe(ENGINE)
       expect(await newRow(), `${n}`).toContain(CARD)
@@ -3147,6 +3149,64 @@ describe('0.7.79 the card goes under the newest line', () => {
     expect(t.invalidated.length).toBeGreaterThan(before)
     expect(texts(await lineHook(t.$, row('msg_01R3new', SAME(label)), engine)).join('\n')).toContain(CARD)
     expect(await lineHook(t.$, row('msg_01R3old', SAME(label)), engine)).toBe(ENGINE)
+  })
+
+  test('draws while the file is behind spend no look: one look at a time, and the row takes the card once the file holds it', async () => {
+    const label = tag(14)
+    const t = onDisk(label)
+    t.messages.push(asked('', 'toolu_r5a', ready(label)), said(SAME(label)), person('Once more.'), asked('', 'toolu_r5b', ready(label)), said(SAME(label)))
+    t.write(jsonl.call('msg_01R5first', 'toolu_r5a'), jsonl.answer('toolu_r5a', label), jsonl.said('msg_01R5old', SAME(label)), jsonl.person('Once more.'))
+    t.write(jsonl.call('msg_01R5again', 'toolu_r5b'), jsonl.answer('toolu_r5b', label))
+    await begin(t)
+    await t.advance(1_000)
+    await noteAsked(t.$, { packageId: PKG, label, toolUseId: 'toolu_r5b' })
+    await end(t)
+    // more quick draws than there are looks, before any look comes: none decides the row was written before the call
+    for (let i = 0; i < LOOK_AGAIN_MAX + 3; i++) expect(await lineHook(t.$, row('msg_01R5new', SAME(label)), engine)).toBe(ENGINE)
+    t.write(jsonl.said('msg_01R5new', SAME(label)))
+    await t.advance(LOOK_AGAIN_MS)
+    expect(texts(await lineHook(t.$, row('msg_01R5new', SAME(label)), engine)).join('\n')).toContain(CARD)
+  })
+
+  test('a transcript over 1 MiB, the call between 1 and 4 MiB from its end: read by byte ranges, the second window finds the call', async () => {
+    const label = tag(15)
+    const t = onDisk(label)
+    // the engine's read: bytes from offset, length bytes; the size in bytes
+    const fs = (t.$ as unknown as { fs: Record<string, unknown> }).fs
+    const reads: Array<{ offset: number; length: number }> = []
+    fs.read = async (path: string, opts?: { offset?: number; length?: number }) => {
+      const text = t.files.get(path)
+      if (text === undefined) throw new Error('ENOENT')
+      const bytes = new TextEncoder().encode(text)
+      const offset = opts?.offset ?? 0
+      reads.push({ offset, length: opts?.length ?? bytes.length - offset })
+      return new TextDecoder().decode(bytes.subarray(offset, offset + (opts?.length ?? bytes.length)))
+    }
+    fs.stat = async (path: string) => {
+      const text = t.files.get(path)
+      if (text === undefined) throw new Error('ENOENT')
+      return { kind: 'file', size: new TextEncoder().encode(text).length, mtimeMs: 0, isLink: false }
+    }
+    // lines of other work after the reply, with letters of two and four bytes, about 2 MiB in all
+    const filler = (n: number) => JSON.stringify({ type: 'system', uuid: `s-${n}`, content: `café ✓ 😀 ${'x'.repeat(2000)}` })
+    t.messages.push(asked('', 'toolu_r6a', ready(label)), said(SAME(label)), person('Show it again.'), asked('', 'toolu_r6b', ready(label)), said(SAME(label)))
+    t.write(jsonl.call('msg_01R6first', 'toolu_r6a'), jsonl.answer('toolu_r6a', label), jsonl.said('msg_01R6old', SAME(label)), jsonl.person('Show it again.'))
+    t.write(jsonl.call('msg_01R6again', 'toolu_r6b'), jsonl.answer('toolu_r6b', label), jsonl.said('msg_01R6new', SAME(label)), ...Array.from({ length: 1100 }, (_, i) => filler(i)))
+    const size = new TextEncoder().encode(t.files.get(FILE) as string).length
+    expect(size).toBeGreaterThan(1 << 21)
+    await begin(t)
+    await t.advance(1_000)
+    await noteAsked(t.$, { packageId: PKG, label, toolUseId: 'toolu_r6b' })
+    await end(t)
+    expect(await lineHook(t.$, row('msg_01R6old', SAME(label)), engine)).toBe(ENGINE)
+    expect(texts(await lineHook(t.$, row('msg_01R6new', SAME(label)), engine)).join('\n')).toContain(CARD)
+    expect(reads).toEqual([
+      { offset: size - (1 << 20), length: 1 << 20 },
+      { offset: size - (4 << 20) > 0 ? size - (4 << 20) : 0, length: Math.min(size, 4 << 20) },
+    ])
+    // drawn again with the file as it was: both windows come from what was read
+    expect(await lineHook(t.$, row('msg_01R6old', SAME(label)), engine)).toBe(ENGINE)
+    expect(reads).toHaveLength(2)
   })
 
   test('a row the file never shows after the call: once the turn is over and the looks are spent, its words decide as before 0.7.94', async () => {

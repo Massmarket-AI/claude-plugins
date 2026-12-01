@@ -4675,7 +4675,7 @@ const flat = (text: string): string => text.replace(/\s+/g, ' ').trim()
  * it, the words leading up to the tag stand for it, and those found on both sides of the call (two lines that end alike) count as before:
  * no card, so the check tells the thread to print the page. Reads only. Never throws.
  */
-async function lineWritten($: EngineInterface, toolUseId: string, label: string, text: string, requestId = ''): Promise<LineWritten> {
+async function lineWritten($: EngineInterface, toolUseId: string, label: string, text: string, requestId = ''): Promise<{ written: LineWritten; final: boolean }> {
   const whole = flat(text)
   const tag = `Package ${label}`
   const end = whole.lastIndexOf(tag)
@@ -4698,16 +4698,18 @@ async function lineWritten($: EngineInterface, toolUseId: string, label: string,
     // the session's own record could not be read: the row's place may still say
   }
   const place = await rowPlace($, toolUseId, requestId, sidesOf)
-  if (place === 'after' || place === 'before') return place
+  if (place === 'after' || place === 'before') return { written: place, final: true }
+  // (0.7.94) a verdict of the words for a row the file does not show yet is not kept: a later draw, once the file holds it, places it
+  const final = place !== 'unwritten'
   if (place === 'unwritten') {
     // not in the file after the call: still being written while the turn is under way (its end draws the rows again), or the file is behind
     // what the session holds (looked at again shortly); past those looks, the words decide as they did before 0.7.94
-    if (turnOpen) return 'pending'
-    if (found?.after !== false && lookAgainSoon($, `${requestId}\n${toolUseId}`)) return 'pending'
+    if (turnOpen) return { written: 'pending', final: false }
+    if (found?.after !== false && lookAgainSoon($, `${requestId}\n${toolUseId}`)) return { written: 'pending', final: false }
   }
-  if (!found) return 'unread'
-  if (found.before) return 'before'
-  return found.after ? 'after' : 'pending'
+  if (!found) return { written: 'unread', final }
+  if (found.before) return { written: 'before', final }
+  return { written: found.after ? 'after' : 'pending', final }
 }
 
 /**
@@ -4725,8 +4727,11 @@ export const TAIL_READS = [1 << 20, 4 << 20]
 /** (0.7.94) How many times, a second apart, a row the session holds after the call but the file does not yet is drawn again. */
 export const LOOK_AGAIN_MAX = 5
 export const LOOK_AGAIN_MS = 1_000
-/** (0.7.94) By `<requestId>\n<tool_use_id>`: how many times that row was asked to draw again for a file not yet written. */
-const lookedAgain = new Map<string, number>()
+/**
+ * (0.7.94) By `<requestId>\n<tool_use_id>`: how many looks were scheduled for that row for a file not yet written, and whether one is
+ * still to come (`waiting`): draws in between neither schedule nor count another.
+ */
+const lookedAgain = new Map<string, { n: number; waiting: boolean }>()
 
 /**
  * (0.7.94) Where a reply row was written against the live call, by the row's own place in the session's transcript file, never its words
@@ -4762,7 +4767,10 @@ async function rowPlace(
         if (offset === 0) return null
         continue
       }
-      const isRow = (r: TranscriptLine | null) => !!r && (r.message === key || r.uuid === key)
+      // the call's own message was written before its answer, whatever of it comes after the call's line (another call beside it)
+      if (rows[call]?.message === key) return 'before'
+      // a reply row is a text block: a message's lines that hold no text (its calls) do not place it
+      const isRow = (r: TranscriptLine | null) => !!r && ((r.message === key && r.text !== '') || r.uuid === key)
       if (rows.slice(call + 1).some(isRow)) return 'after'
       if (rows.slice(0, call + 1).some(isRow)) return 'before'
       // another message after the call ends with this row's words: this row is an older line, written before the call
@@ -4795,16 +4803,20 @@ function lineOf(line: string): TranscriptLine | null {
   }
 }
 
-/** (0.7.94) The last tail read and parsed: read again only when the file has grown (or another part of it is asked for). */
-let tailRead: { file: string; offset: number; size: number; rows: Array<TranscriptLine | null> } | null = null
+/** (0.7.94) The tail reads of the file at its last size, by offset (one a window): read again only once the file has grown. */
+let tailRead: { file: string; size: number; rows: Map<number, Array<TranscriptLine | null>> } | null = null
 
 /** (0.7.94) The file's assistant lines from `offset` to `size`, a line cut by the offset left out; other lines are null. */
 async function tailRows($: EngineInterface, file: string, offset: number, size: number): Promise<Array<TranscriptLine | null>> {
-  if (tailRead && tailRead.file === file && tailRead.offset === offset && tailRead.size === size) return tailRead.rows
+  if (tailRead?.file !== file || tailRead.size !== size) tailRead = { file, size, rows: new Map() }
+  // this size's own record: a read that finishes after the file has grown never lands in the newer size's
+  const cache = tailRead
+  const kept = cache.rows.get(offset)
+  if (kept) return kept
   const lines = String(await $.fs.read(file, { offset, length: size - offset })).split('\n')
   if (offset > 0) lines.shift()
   const rows = lines.map(l => (l.includes('"assistant"') ? lineOf(l) : null))
-  tailRead = { file, offset, size, rows }
+  cache.rows.set(offset, rows)
   return rows
 }
 
@@ -4838,22 +4850,28 @@ async function sessionTranscript($: EngineInterface): Promise<string> {
  * clock refused), so the row's words then decide.
  */
 function lookAgainSoon($: EngineInterface, key: string): boolean {
-  const n = lookedAgain.get(key) ?? 0
-  if (n >= LOOK_AGAIN_MAX) return false
-  lookedAgain.set(key, n + 1)
+  const was = lookedAgain.get(key) ?? { n: 0, waiting: false }
+  if (was.waiting) return true
+  if (was.n >= LOOK_AGAIN_MAX) return false
+  const it = { n: was.n + 1, waiting: true }
+  lookedAgain.set(key, it)
   trimRows(lookedAgain)
   try {
     void Promise.resolve(
       $.clock.after(LOOK_AGAIN_MS, () => {
+        it.waiting = false
         try {
           $.ui.invalidate('ui.render')
         } catch {
           // the row draws at its next draw
         }
       }),
-    ).catch(() => {})
+    ).catch(() => {
+      it.waiting = false
+    })
     return true
   } catch {
+    it.waiting = false
     return false
   }
 }
@@ -13789,8 +13807,9 @@ export const register: Register = on => {
       const placed = `${row}\n${asked.toolUseId}`
       let written: LineWritten | undefined = lineWrittenOf.get(placed)
       if (!written) {
-        written = await lineWritten($, asked.toolUseId, asked.label, text, String(e.requestId ?? ''))
-        if (written === 'after' || written === 'before') {
+        const read = await lineWritten($, asked.toolUseId, asked.label, text, String(e.requestId ?? ''))
+        written = read.written
+        if (read.final && (written === 'after' || written === 'before')) {
           lineWrittenOf.set(placed, written)
           trimRows(lineWrittenOf)
         }
