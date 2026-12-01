@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { fakeApp, mm, pid as appPid } from './fake-app.test-helper'
 import type { FakeThread } from './fake-app.test-helper'
 import {
-  NO_REPLY_WHAT, afterPackage, buildLists, checkNow, clientInTitle, clientMarkdown, clockAndDue, committedCount, draftsLine, etaAsksOf, fastState, goWithMail, holdBanner, keptPace, mayStart, needsYouNow, noDateGroup, noReplyNow, noteText, owesNoReply, paceOf, pastCutClients, pinReason, pinsFor, pinTitle, rowLine, shownDue, statusOf, teamLate, threadTitle, threadTitleShort, threadWhy, titleFor, titleNames, undatedCount, undatedOnly, waitingOnClient, withTeammate,
+  NO_REPLY_WHAT, afterPackage, buildLists, checkNow, clientInTitle, clientMarkdown, clockAndDue, committedCount, draftsLine, etaAsksOf, fastState, goWithMail, holdBanner, keptPace, mayStart, needsYouNow, noDateGroup, noReplyNow, noteText, owesNoReply, paceOf, parkedWait, pastCutClients, pinReason, pinsFor, pinTitle, rowLine, shownDue, statusOf, teamLate, threadTitle, threadTitleShort, threadWhy, titleFor, titleNames, undatedCount, undatedOnly, waitingOnClient, withTeammate,
 } from './queue'
 import type { Feed, FeedAsk, FeedDraft, FeedMail, FeedPace, FeedTicket, QueueItem } from './queue'
 import { asksForPrep, autoUpdatable, draftsComing, kickoffText, pinReport, rowExtra, signatureOf, waitingText } from './threads'
@@ -149,6 +149,22 @@ describe("Rob's pin and clock rules, one test each (0.7.25)", () => {
     expect(teamLate(all(feed({ member: ROB, role: 'founder', tickets: { overdue: [{ ...theirs, internal: true }] } })))).toEqual([])
     // the same ticket with the client's move done (OW clears `waiting_on`) is late again
     expect(pins(feed({ tickets: { overdue: [{ ...waiting, waiting_on: null }] } }))).toBe(true)
+  })
+
+  test('P9b (12-01, Asif\'s ask 97c20242, Rob: "Yes, do it"): a ticket waiting on a third party, with its note, never lists, pins or counts late; with no note, or "other", it does', () => {
+    const third = ticket(1, NOW - 5 * H, { waiting_on: 'third_party', waiting_on_note: 'Bista: verify the Odoo import' })
+    expect(parkedWait(third)).toBe(true)
+    expect(waitingOnClient(third)).toBe(false)
+    expect(all(feed({ tickets: { overdue: [third] } }))).toEqual([])
+    const theirs = { ...third, assignee_email: ASIF }
+    expect(all(feed({ member: 'h9@example.com', role: 'pm', tickets: { overdue: [theirs] } }))).toEqual([])
+    expect(teamLate(all(feed({ member: ROB, role: 'founder', tickets: { overdue: [{ ...theirs, internal: true }] } })))).toEqual([])
+    // no note: not parked (OW lists it too), and there is no "other" wait
+    expect(pins(feed({ tickets: { overdue: [{ ...third, waiting_on_note: null }] } }))).toBe(true)
+    expect(pins(feed({ tickets: { overdue: [{ ...third, waiting_on_note: '  ' }] } }))).toBe(true)
+    expect(pins(feed({ tickets: { overdue: [{ ...third, waiting_on: 'other' }] } }))).toBe(true)
+    // the wait taken off (OW deletes both keys): late again
+    expect(pins(feed({ tickets: { overdue: [{ ...third, waiting_on: null, waiting_on_note: null }] } }))).toBe(true)
   })
 
   test('P10 (10-26: "He sent us an email. I\'m not sure why this thread still says 23 hours left"): a message that needs no reply starts no clock', () => {
