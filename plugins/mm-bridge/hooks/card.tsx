@@ -360,13 +360,15 @@ export function canChange(tree: MmCardTree): boolean {
 /**
  * (0.7.96) Whether this card's go only closes the package: its closing line is exactly `One go closes this package: no reply needed.
  * Package <12>.` for its own tag (client-reply-prep render_pickup.py `closing_lines`, OW's closingLines), so nothing is sent or scheduled.
- * Read from the renderer's closing line alone (`settleLines`), never from client words. A no-reply package that still sends or schedules
+ * Read from the renderer's last closing line alone (`rp-closing`), never from client words. A no-reply package that still sends or schedules
  * something ("..., then closes this package with no reply.") is not one.
  */
 export function closesOnly(tree: MmCardTree | null): boolean {
   if (!tree || !LABEL.test(tree.label)) return false
-  const line = `One go closes this package: no reply needed. Package ${tree.label}.`
-  return settleLines(tree).some(text => text === line)
+  // the LAST closing line, the one the go is about, as render_visual.py `go_words` and the send gate judge it (review of 0.7.96)
+  let last = ''
+  for (const n of walk(tree.nodes)) if (/\brp-closing\b/.test(n.c ?? '')) last = (n.r ?? []).map(r => r.s).join('')
+  return last.replace(/\s+/g, ' ').trim() === `One go closes this package: no reply needed. Package ${tree.label}.`
 }
 
 /** (0.7.96) The go a press sends for this card: `Close package <12>` when its go only closes it (`closesOnly`), else `Send package <12>`. */

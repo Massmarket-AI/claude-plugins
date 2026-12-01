@@ -3643,6 +3643,14 @@ describe('0.7.96 a package whose go only closes it: "Close with no reply", and t
     // the line for another tag, or no tree, is not this card's
     expect(closesOnly(closeTree(`One go closes this package: no reply needed. Package ${'0'.repeat(12)}.`))).toBe(false)
     expect(closesOnly(null)).toBe(false)
+    // (review of 0.7.96) only the last closing line counts: the close-only line above a sending one is not this card's go
+    const two = closeRaw()
+    two.nodes.at(-1).k.splice(1, 0, { c: 'rp-closing', r: [{ s: `One go sends 1 item. Package ${LABEL}.` }] })
+    expect(closesOnly(readTree(two) as MmCardTree)).toBe(false)
+    // nor does the same words in a banner or a foot
+    const banner = JSON.parse(JSON.stringify(SMS_TREE))
+    banner.nodes.at(-1).k.splice(1, 0, { c: 'rp-banner rp-warn', r: [{ s: CLOSE_LINE }] })
+    expect(closesOnly(readTree(banner) as MmCardTree)).toBe(false)
   })
 
   test('drawn: the box reads "Click to sign and close with no reply", and its caption says the press closes it with no reply', () => {
