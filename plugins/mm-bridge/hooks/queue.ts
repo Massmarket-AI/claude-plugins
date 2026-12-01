@@ -169,8 +169,14 @@ export type FeedTicket = {
    * is the client's, set by a reply package's `waiting` outcome and cleared by the next one. Such a ticket is skipped
    * (`waitingOnClient`). Absent on a server that does not send it yet: read as before. (0.7.32) Since every undated
    * ticket lists undated and never pins, `owner_when_ready` (0.7.31) needs no reading of its own: it reads as any other value.
+   * (0.7.95) `third_party` too, when `waiting_on_note` says who (`parkedWait`).
    */
   waiting_on?: string | null
+  /**
+   * (0.7.95) OW's `details.waiting_on_note` (src/lib/team-ops/eta.ts `waitingOnNoteOf`): who a `third_party` wait is on
+   * and for what, a teammate's note; null on any other ticket. Absent on a server that does not send it yet.
+   */
+  waiting_on_note?: string | null
 }
 
 /**
@@ -181,6 +187,20 @@ export type FeedTicket = {
  */
 export const waitingOnClient = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
   typeof tk.waiting_on === 'string' && tk.waiting_on.trim().toLowerCase() === 'client'
+
+/**
+ * (0.7.95, Rob 2026-12-01, "Yes, do it", to Claude's recommendation for Asif's ask 97c20242: "Let a ticket wait on a third
+ * party the way it waits on a client?") A ticket parked on a third party (a client's vendor, a platform, a partner) is
+ * nobody's late work either. OW's rule (src/lib/team-ops/eta.ts `isParkedWait`): `waiting_on` exactly `third_party` WITH a
+ * `waiting_on_note`. With no note it is not parked and lists as before; there is no `other` wait, so our own work always
+ * keeps its clock. Skipped wherever {@link waitingOnClient} is.
+ */
+export const waitingOnThirdParty = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>): boolean =>
+  tk.waiting_on === 'third_party' && typeof tk.waiting_on_note === 'string' && tk.waiting_on_note.trim() !== ''
+
+/** (0.7.95) The client's move or a third party's: no row, no pin, no late count, for anyone. */
+export const parkedWait = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>): boolean =>
+  waitingOnClient(tk) || waitingOnThirdParty(tk)
 
 /**
  * One of the caller's own Claude Code sessions that declared a client: the feed's `threads` field. The
@@ -2921,8 +2941,9 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
   const lists: [FeedTicket[] | undefined, '' | 'undated'][] = [[t.overdue, ''], [t.due_today, ''], [t.due_soon, ''], [t.start_now, ''], [t.undated, 'undated']]
   for (const [list, k] of lists) {
     for (const tk of list ?? []) {
-      // (0.7.25) the client's move, not ours: no row, no pin, no late count, for the viewer, the PM or the founder
-      if (!tk || waitingOnClient(tk)) continue
+      // (0.7.25) the client's move, not ours: no row, no pin, no late count, for the viewer, the PM or the founder.
+      // (0.7.95) A third party's move, with its note, the same.
+      if (!tk || parkedWait(tk)) continue
       // (R17) a ticket with no due time (internal work nobody dated) has no due source either: it lists, undated
       const undatedRow = tk.due_at === null
       if (tk.due_source !== 'commitment' && !(undatedRow && (tk.due_source === null || tk.due_source === undefined))) continue
