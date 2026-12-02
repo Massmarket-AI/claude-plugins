@@ -1029,7 +1029,16 @@ export const goOnly = (it: QueueItem): boolean =>
 export function goWithMail(it: QueueItem): boolean {
   const g = goOf(it)
   const through = g?.coversThrough
-  if (!g || typeof through !== 'number' || !Number.isFinite(through)) return false
+  if (!g || typeof through !== 'number') return false
+  return coversCounted(it, through)
+}
+
+/**
+ * (0.7.97) The client messages counted on an item (one or more) are all ones a follow-ups-only package covering through
+ * `through` (ms) already covers, and the client has no other package: `goWithMail`'s test, before the go is on the item.
+ */
+export function coversCounted(it: QueueItem | undefined, through: number): boolean {
+  if (!it || !Number.isFinite(through)) return false
   return it.messages > 0 && !it.packageId && !(it.open ?? null) && it.mail.every(m => !(ms(m.at) > through))
 }
 
@@ -3113,11 +3122,13 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     if (!usable(p.project_id, p.name)) continue
     const by = typeof f.go_by === 'string' ? f.go_by.trim().toLowerCase() : ''
     const mineGo = by !== '' ? by === me : founder
-    if (!mineGo && !watchesGo) continue
+    const covers = ms(f.go_covers_through)
+    // ⛔ (0.7.97) A named teammate's go whose package covers every client message the viewer was counted to answer: any viewer
+    // takes it, so those messages are read as the package's and the teammate's (`goTheirs`, below), never as the viewer's reply
+    if (!mineGo && !watchesGo && !(by !== '' && coversCounted(byProject.get(p.project_id), covers))) continue
     const first = ms(f.go_first_at)
     if (Number.isFinite(first) && !inWindow(first)) continue
     const it = item(p.project_id, p.name)
-    const covers = ms(f.go_covers_through)
     it.go = { packageId: f.go_package_id, steps, firstAt: Number.isFinite(first) ? first : null, firstKind: typeof f.go_first_kind === 'string' && /^[a-z_]{1,24}$/.test(f.go_first_kind) ? f.go_first_kind : '', by: mineGo ? '' : holderName(by), mine: mineGo, ...(Number.isFinite(covers) ? { coversThrough: covers } : {}) }
     if (Number.isFinite(first)) {
       it.dueAt = Math.min(it.dueAt, first)
@@ -3228,10 +3239,21 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
 
   // (0.7.24, for the founder) A teammate's go on follow-up steps, where nothing of the viewer's own lists the
   // client: it lists under With a teammate, named for whose it is, as their late tickets do above.
+  // ⛔ (0.7.97, Rob 2026-11-30, Taylor Peables: "Why has this surfaced for me to send a message?") The client messages its
+  // package covers (`goWithMail`) are the teammate's too, whoever OW names the message's owner (its "Sent to Rob" rule sees
+  // reply drafts only, never a follow-ups-only package): the go is the reply, and the go is theirs. Their reply clock is
+  // never the viewer's (`goTheirs`: out of `own`, so it never pins), and with nothing else of the viewer's the client lists
+  // under With a teammate. The global rule (2026-11-11): the team never routes a send to Rob; he is flagged only for a
+  // problem, and that still reaches him as before: a teammate's ask about the client, a package flagged for his OK, a task
+  // of his, or a message after what the package covers.
+  const goTheirs = new Set<string>()
   for (const it of byProject.values()) {
     const g = goOf(it)
-    if (!g || g.mine || it.theirs) continue
-    const nothingOwn = (it.kind === 'task' || it.kind === 'go') && tasksBesidesUndated(it) === 0 && it.messages === 0 && !it.packageId && !it.open && openAsks(it).length === 0 && queuedOf(it).length === 0
+    if (!g || g.mine) continue
+    const covered = it.messages > 0 && goWithMail(it)
+    if (covered) goTheirs.add(it.projectId)
+    if (it.theirs) continue
+    const nothingOwn = (it.kind === 'task' || it.kind === 'go' || (it.kind === 'reply' && covered)) && tasksBesidesUndated(it) === 0 && (it.messages === 0 || covered) && !it.packageId && !it.open && openAsks(it).length === 0 && queuedOf(it).length === 0
     if (nothingOwn) it.theirs = g.by
   }
 
@@ -3262,7 +3284,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
   for (const it of byProject.values()) {
     const pid = it.projectId
     const o = it.open ?? null
-    const mailTheirs = o?.state === 'held_by_other' || staleTheirs.has(pid) || heldTheirs.has(pid)
+    const mailTheirs = o?.state === 'held_by_other' || staleTheirs.has(pid) || heldTheirs.has(pid) || goTheirs.has(pid)
     const okIsTheirs = it.kind === 'ok' && Boolean(it.theirs)
     const mail = mailAct.get(pid) ?? Infinity
     const ok = okAct.get(pid) ?? Infinity
