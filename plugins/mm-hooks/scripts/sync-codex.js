@@ -22,10 +22,20 @@
 //     him with no ask filed), on PreToolUse and Stop, as `node "<home>/.claude/mm-hooks/codex/rob-ask-gate.js" --codex`.
 //     It ships in this plugin, not in ~/.claude/mm-hooks/, so it is copied next to codex-gate.js and registered on
 //     every computer with Codex. It skips Rob's own computer by itself, as it does in Claude.
+//   - the self-heal (codex-heal.js, 2026-12-02), FIRST on SessionStart, as `node "<home>/.claude/mm-hooks/codex/
+//     codex-heal.js"` (timeout 10, no matcher), on every computer with Codex. At each Codex session start it checks a
+//     few local files against what this step recorded last (plugin_version, hook_version, hooks_json_sha, trust_sig,
+//     gates under `codex` in plugin-sync.json) and, when the hook or these entries are stale or untrusted, runs this
+//     step again from Codex, detached. So a day spent only in Codex heals too. ⛔ Its entry is frozen (HEAL_ENTRY):
+//     Codex trusts an entry by a hash of its command, timeout and matcher AT ITS POSITION (`session_start:0:0`), so it
+//     stays trusted only while it is first and unchanged; it is then the one entry that can re-trust the others after
+//     a release moves them (measured on Codex 0.155.1, 2026-12-02: an entry added after a trusted one leaves it
+//     trusted; one that moves to a new position reads untrusted).
 //
 // What it never does:
-//   - touch an entry in hooks.json that is not ours, or trust one (ours = its command runs worklog-hook.js --codex or
-//     codex-gate.js from ~/.claude/mm-hooks/); rewrite a hooks.json it cannot read (it records that and stops);
+//   - touch an entry in hooks.json that is not ours, or trust one (ours = its command runs worklog-hook.js --codex, or
+//     codex-gate.js, rob-ask-gate.js --codex or codex-heal.js from ~/.claude/mm-hooks/codex/); rewrite a hooks.json it
+//     cannot read (it records that and stops);
 //   - install anything on a computer without Codex (no ~/.codex folder) or without the Massmarket hook folder;
 //   - print anything. SessionStart output is shown to the model, so it records what it did in
 //     ~/.claude/mm-hooks/plugin-sync.json under `codex`, like sync-hook.js does under the top-level fields;
@@ -37,6 +47,13 @@ const os = require("os");
 const path = require("path");
 const childProcess = require("child_process");
 const { updateStatus } = require("./plugin-status");
+// The self-heal's helpers (the fingerprints it compares). Without them this step works as it did before the self-heal.
+let heal = null;
+try {
+  heal = require("./codex-heal");
+} catch (_) {
+  heal = null;
+}
 
 const HOME = process.env.MM_HOOK_HOME || os.homedir();
 const HOOK_DIR = path.join(HOME, ".claude", "mm-hooks");
@@ -51,6 +68,11 @@ const BUNDLED_ROB_GATE = path.join(__dirname, "rob-ask-gate.js");
 /** The rob-ask gate's events in Codex, and its hook timeout (seconds). */
 const ROB_GATE_EVENTS = ["PreToolUse", "Stop"];
 const ROB_GATE_TIMEOUT_S = 10;
+const HEAL = path.join(GATE_DIR, "codex-heal.js");
+const BUNDLED_HEAL = path.join(__dirname, "codex-heal.js");
+const CONFIG_TOML = path.join(CODEX_HOME, "config.toml");
+/** ⛔ FROZEN. The self-heal's entry, first on SessionStart. Never change its event, matcher (none) or timeout. */
+const HEAL_ENTRY = Object.freeze({ event: "SessionStart", matcher: null, timeout: 10 });
 const UNINSTALLED_MARK = "// Massmarket worklog hook: uninstalled.";
 
 /** The first worklog hook that knows Codex (OW, CODEX SESSIONS). */
@@ -115,13 +137,22 @@ function atLeast(v, min) {
 function isOurs(command) {
   const c = String(command || "").replace(/\\/g, "/");
   if (!/\.claude\/mm-hooks\//.test(c)) return false;
-  return /worklog-hook\.js"? --codex(\s|$)/.test(c) || /\/codex\/codex-gate\.js"? /.test(c) || /\/codex\/rob-ask-gate\.js"? --codex(\s|$)/.test(c);
+  return (
+    /worklog-hook\.js"? --codex(\s|$)/.test(c) ||
+    /\/codex\/codex-gate\.js"? /.test(c) ||
+    /\/codex\/rob-ask-gate\.js"? --codex(\s|$)/.test(c) ||
+    /\/codex\/codex-heal\.js"?\s*$/.test(c)
+  );
 }
 
-/** The Massmarket entries this computer should have, in a fixed order: `[{event, matcher, command, timeout}]`. */
+/**
+ * The Massmarket entries this computer should have, in a fixed order: `[{event, matcher, command, timeout}]`. The
+ * self-heal comes first of all, so mergeHooks puts it first on SessionStart (key `session_start:0:0`) for good.
+ */
 function desiredEntries(opts) {
   const o = opts || {};
   const out = [];
+  if (o.heal) out.push({ event: HEAL_ENTRY.event, matcher: HEAL_ENTRY.matcher, command: `node ${q(HEAL)}`, timeout: HEAL_ENTRY.timeout });
   if (o.worklog) {
     for (const [event, timeout] of WORKLOG_EVENTS) {
       out.push({ event, matcher: event === "PostToolUse" ? "*" : null, command: `node ${q(WORKLOG_HOOK)} --codex`, timeout });
@@ -360,6 +391,15 @@ function selfTest(gates) {
   return out;
 }
 
+/** This release's version (plugin.json beside scripts/), or null. */
+function pluginVersion() {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, "..", ".claude-plugin", "plugin.json"), "utf8")).version || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 async function sync() {
   const out = { at: new Date().toISOString() };
   if (!fs.existsSync(CODEX_HOME)) return Object.assign(out, { action: "no-codex" });
@@ -373,6 +413,12 @@ async function sync() {
   out.wrapper = gates.length ? syncWrapper() : "not-needed";
   const robGate = fs.existsSync(BUNDLED_ROB_GATE);
   out.rob_gate = robGate ? syncWrapper(BUNDLED_ROB_GATE, ROB_GATE) : "not-bundled";
+  const healed = Boolean(heal) && fs.existsSync(BUNDLED_HEAL);
+  out.heal = healed ? syncWrapper(BUNDLED_HEAL, HEAL) : "not-bundled";
+  // What codex-heal.js compares at each Codex session start (with hooks_json_sha and trust_sig, below).
+  out.plugin_version = pluginVersion();
+  out.hook_version = version ? version.join(".") : null;
+  out.gates_checked = GATE_EVENTS.map(([g]) => g);
 
   const before = readText(HOOKS_JSON);
   let current = {};
@@ -385,10 +431,15 @@ async function sync() {
   }
   const skillCheck = Boolean(worklog && atLeast(version, MIN_CODEX_SKILL_CHECK_HOOK));
   out.skill_check = skillCheck ? "registered" : "hook older than 0.16.0";
-  const entries = desiredEntries({ worklog, gates, robGate, skillCheck });
+  const entries = desiredEntries({ worklog, gates, robGate, skillCheck, heal: healed });
   out.entries = entries.length;
   out.hooks_json = writeHooksJson(mergeHooks(current, entries), before);
   out.trust = entries.length ? await trustOurs() : { ok: true, ours: 0, trusted: 0, wrote: 0 };
+  // Read after the trust step, which writes config.toml: the state the next Codex session starts from.
+  if (heal) {
+    out.hooks_json_sha = heal.fileSha(HOOKS_JSON);
+    out.trust_sig = heal.trustSig(readText(CONFIG_TOML), HOOKS_JSON);
+  }
   const tested = robGate ? gates.concat(["rob-ask-gate"]) : gates;
   out.selftest = tested.length ? selfTest(tested) : {};
   const failed = Object.values(out.selftest).some((v) => String(v).startsWith("FAIL")) || Boolean(out.selftest.error);
@@ -409,4 +460,4 @@ async function main() {
 }
 
 if (require.main === module) main();
-module.exports = { desiredEntries, installedHookVersion, isOurs, mergeHooks, SELF_TESTS, MIN_CODEX_HOOK, MIN_CODEX_SKILL_CHECK_HOOK };
+module.exports = { desiredEntries, installedHookVersion, isOurs, mergeHooks, SELF_TESTS, HEAL_ENTRY, MIN_CODEX_HOOK, MIN_CODEX_SKILL_CHECK_HOOK };

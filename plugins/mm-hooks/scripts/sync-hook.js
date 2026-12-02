@@ -73,10 +73,11 @@ try {
 }
 // The status file is a convenience; never fail the session over it. sync-extension.js keeps its own record
 // in the same file, under `extension`, update-plugins.js under `self_update`, revision-insights-notice.js under
-// `revision_insights_notice` and sync-codex.js under `codex`; this step carries all four over.
+// `revision_insights_notice`, sync-codex.js under `codex`, sync-gates.js under `team_gates` and codex-heal.js under
+// `codex_heal`; this step carries them all over.
 updateStatus(HOOK_DIR, (current) => {
   const kept = {};
-  for (const key of ["extension", "self_update", "revision_insights_notice", "codex", "team_gates"]) if (current[key]) kept[key] = current[key];
+  for (const key of ["extension", "self_update", "revision_insights_notice", "codex", "team_gates", "codex_heal"]) if (current[key]) kept[key] = current[key];
   return Object.assign({}, result, kept);
 });
 process.exit(0);
