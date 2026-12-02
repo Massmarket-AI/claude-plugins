@@ -894,9 +894,19 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
 
   test('(0.7.14; 0.7.78 says why) the paragraph: the context and how long it sat, kickoffs by the client\'s name, a card that waits (own_initiative), never a second one', async () => {
     const r = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 320_000 }, undefined, NOW)!
-    expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 320K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread would save about 53% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt, background and cwd it gives, but with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above.')
+    expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 320K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread would save about 53% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above.')
     const warm = { tokens: 500_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(500_000, false) }
     expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 500K tokens on every step, so a fresh thread would save about 42% of what comes next. Unless')).toBe(true)
+  })
+
+  test('⛔ (0.7.98, Rob 2026-12-02) the paragraph never asks for the cwd kickoffs gives: the app refuses a proposal card that carries a folder', async () => {
+    const cold = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 320_000 }, undefined, NOW)!
+    const warm = { tokens: 500_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(500_000, false) }
+    for (const r of [cold, warm]) {
+      const p = freshParagraph('Acme Roofing Pat', r)
+      expect(p).not.toContain('background and cwd')
+      expect(p).toContain('leaving out its cwd (the app refuses a proposal card that carries a folder)')
+    }
   })
 
   test('no thread yet: none ((0.7.6) and nothing is started by itself: the row waits for the person\'s Start)', async () => {
