@@ -899,7 +899,7 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
     expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 500K tokens on every step, so a fresh thread would save about 42% of what comes next. Unless')).toBe(true)
   })
 
-  test('⛔ (0.7.98, Rob 2026-12-02) the paragraph never asks for the cwd kickoffs gives: the app refuses a proposal card that carries a folder', async () => {
+  test('⛔ (0.7.98, 2026-12-02: 19 proposals allowed that put up no card) the paragraph never asks for the cwd kickoffs gives: the app refuses a proposal card that carries a folder', async () => {
     const cold = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 320_000 }, undefined, NOW)!
     const warm = { tokens: 500_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(500_000, false) }
     for (const r of [cold, warm]) {
