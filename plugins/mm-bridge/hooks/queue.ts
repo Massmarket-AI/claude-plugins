@@ -1034,7 +1034,7 @@ export function goWithMail(it: QueueItem): boolean {
 }
 
 /**
- * (0.7.96) The client messages counted on an item (one or more) are all ones a follow-ups-only package covering through
+ * (0.7.97) The client messages counted on an item (one or more) are all ones a follow-ups-only package covering through
  * `through` (ms) already covers, and the client has no other package: `goWithMail`'s test, before the go is on the item.
  */
 export function coversCounted(it: QueueItem | undefined, through: number): boolean {
@@ -3123,7 +3123,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     const by = typeof f.go_by === 'string' ? f.go_by.trim().toLowerCase() : ''
     const mineGo = by !== '' ? by === me : founder
     const covers = ms(f.go_covers_through)
-    // ⛔ (0.7.96) A named teammate's go whose package covers every client message the viewer was counted to answer: any viewer
+    // ⛔ (0.7.97) A named teammate's go whose package covers every client message the viewer was counted to answer: any viewer
     // takes it, so those messages are read as the package's and the teammate's (`goTheirs`, below), never as the viewer's reply
     if (!mineGo && !watchesGo && !(by !== '' && coversCounted(byProject.get(p.project_id), covers))) continue
     const first = ms(f.go_first_at)
@@ -3239,7 +3239,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
 
   // (0.7.24, for the founder) A teammate's go on follow-up steps, where nothing of the viewer's own lists the
   // client: it lists under With a teammate, named for whose it is, as their late tickets do above.
-  // ⛔ (0.7.96, Rob 2026-11-30, Taylor Peables: "Why has this surfaced for me to send a message?") The client messages its
+  // ⛔ (0.7.97, Rob 2026-11-30, Taylor Peables: "Why has this surfaced for me to send a message?") The client messages its
   // package covers (`goWithMail`) are the teammate's too, whoever OW names the message's owner (its "Sent to Rob" rule sees
   // reply drafts only, never a follow-ups-only package): the go is the reply, and the go is theirs. Their reply clock is
   // never the viewer's (`goTheirs`: out of `own`, so it never pins), and with nothing else of the viewer's the client lists
