@@ -114,6 +114,30 @@ describe('R1: existing threads link themselves', () => {
     expect(w.threads.get('local_a')).toMatchObject({ pinned: false, title: '✓ Acme Roofing · clear 11 AM' })
     expect(w.stored['mm.pins']).toEqual({})
   })
+
+  // ⛔ (0.7.98) Rob, 2026-12-02: "ive also seen threads unpin before the last approval click and i want to make sure message fully
+  // sent before unpin"
+  test('a client clears while its thread is mid-turn (a send waiting on its click, or still running): the pin stays until the turn ends', async ($, on) => {
+    const w = world(on, {
+      feed: feed({ threads: [declared(ACME, 'cli-acme', 30)] }),
+      threads: [thread('local_a', 'Roof quote', 30, { pinned: true })],
+      store: { 'mm.threads': PAIRS },
+    })
+    await mm($, '')
+    expect(w.stored['mm.pins']).toEqual({ local_a: { projectId: ACME, client: 'Acme Roofing', byUs: false } })
+    // the server has the approval and the feed calls the client clear, while the thread's send turn is still running
+    Object.assign(w.threads.get('local_a') as Thread, { isRunning: true })
+    w.setFeed(feed({ drafts: [], threads: [declared(ACME, 'cli-acme', 30)] }))
+    await mm($, '')
+    expect(w.threads.get('local_a')).toMatchObject({ pinned: true })
+    expect(w.writes().filter(x => x.startsWith('set_pinned | local_a | false'))).toEqual([])
+    expect(w.stored['mm.pins']).toEqual({ local_a: { projectId: ACME, client: 'Acme Roofing', byUs: false } })
+    // the turn ends with the send read back: the next sync takes the pin off, the person's too (R14)
+    Object.assign(w.threads.get('local_a') as Thread, { isRunning: false })
+    await mm($, '')
+    expect(w.threads.get('local_a')).toMatchObject({ pinned: false, title: '✓ Acme Roofing · clear 11 AM' })
+    expect(w.stored['mm.pins']).toEqual({})
+  })
 })
 
 describe('unlinking is final for linking by itself, and the thread gets its own name back', () => {
