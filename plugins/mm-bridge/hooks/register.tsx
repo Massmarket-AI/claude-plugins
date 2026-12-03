@@ -19,7 +19,7 @@ import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
   newerThreadFor, openCommand, ownerOf, platformOf, recommend,
   HANDLER_QUERY, HANDLER_WAIT_MS, OPENERS, handlerOf, detailLine, openFailureFor, openRejection, openWhyWords, rowButtons, rowDetail, rowFor, rowGroups, sharedThreads, signatureOf, secondThreadSentence, startKickoff, threadLink, titleLooksLike, titleSuggestion,
-  REFRESH_FAILED, asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, bandText, chipTitle, ownPackage, readyPackage, seenNow, selfUpdateAt, selfUpdateText, updatePace, waitingText,
+  REFRESH_FAILED, asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, bandText, chipTitle, newPackageFor, ownPackage, readyPackage, seenNow, selfUpdateAt, selfUpdateText, updatePace, waitingText,
   FRESH_SAVING, draftsComing, freshParagraph, freshReading, prepDue, replacedBy,
   buildHeading, buildMore, buildOf, buildShown,
   teamCount, teamHeading, teamOf, teamPane, teamPerson,
@@ -78,7 +78,9 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 //    go in as a second update when ready; a thread they never reach is asked for prep AUTO_NO_DRAFTS_MS after the mail
 //    was first seen; (0.7.76) and a reply package the thread lacks, its drafts stored and finished, goes at once, set off
 //    by OW's drafts pulse within a minute: `updatePace`, `pulsePass`), within AUTO_UPDATES_PER_SYNC from one sync and AUTO_UPDATES_PER_HOUR and AUTO_UPDATES_PER_DAY
-//    on this computer, never into a thread the person used in the last AUTO_IDLE_MS, never from a thread into itself,
+//    on this computer ((0.7.99) except an arrival, once each: a reply package the thread was never given, or a new pin for the
+//    person, goes past the hour's and the day's caps and still counts toward them: `capExemptKeys`; a capped client is logged and
+//    the pass goes on to the next), never into a thread the person used in the last AUTO_IDLE_MS, never from a thread into itself,
 //    and only where the time-tracking hook counts it as automatic (`autoUpdates`). It stamps nothing and claims
 //    nothing: an automatic send is nobody's act (R11).
 //    (0.5.23, Rob 2026-10-21: "change auto-starts to update the older thread") A linked thread older than 7 business
@@ -250,7 +252,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.97'
+export const VERSION = '0.7.99'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -426,6 +428,12 @@ const AUTO_UPDATES_PER_DAY = 40
  * notice log at most once per client in this long, across every running thread (`capNotice`, `mm.capLogged`).
  */
 const CAP_LOG_EVERY_MS = 3_600_000
+/**
+ * ⛔ (0.7.99) What updates by itself let past the hour's and the day's caps have used up (`mm.capExempt`, key → when: a reply
+ * package's id or a new pin, each once, `capExemptKeys`), kept this long, and the most kept.
+ */
+const CAP_EXEMPT_KEEP_MS = 30 * DAY_MS
+const CAP_EXEMPT_MAX = 500
 /** (0.5.11) An update a session is about to send by itself is that session's alone this long (`mm.updating`). */
 const UPDATING_MS = 2 * 60_000
 /** (0.5.11, review of PR #15, F1) The most updates sent by itself from one sync: the rest wait for the next sync. */
@@ -7003,8 +7011,10 @@ async function logAuto($: EngineInterface, line: string): Promise<void> {
  * that sync's time), and whether it went (`ok`: null while it is being sent). ⛔ One on record for a client, a
  * signature and a thread is never sent again, whatever became of it: a send the thread did not take waits for
  * something new for the client.
+ * (0.7.99) `exempt`: the keys past the hour's and the day's caps the update carried (`capExemptKeys`), used by it whether it
+ * went or not: none of them lets another update past the caps.
  */
-type AutoUpdate = { at: number; pid: string; client: string; sig: string; sid: string; by: string; ok: boolean | null; reason: string; from?: number }
+type AutoUpdate = { at: number; pid: string; client: string; sig: string; sid: string; by: string; ok: boolean | null; reason: string; from?: number; exempt?: string[] }
 
 /** (0.5.11) A session's claim on an update it is about to send (`mm.updating`): whose, until when, and (F1) from which sync. */
 type UpdateClaim = { owner?: string; until?: number; from?: number }
@@ -7075,12 +7085,65 @@ function countedUpdates(tries: readonly AutoUpdate[], claims: Readonly<Record<st
 /**
  * (0.5.11) The cap one more update would pass, or null: AUTO_UPDATES_PER_HOUR in the last hour, AUTO_UPDATES_PER_DAY in
  * the last day, or (review of PR #15, F1) AUTO_UPDATES_PER_SYNC from the sync it was chosen from (`from`).
+ * ⛔ (0.7.99) `past`: the update carries an arrival not used yet (`capExemptKeys`), so only AUTO_UPDATES_PER_SYNC holds it.
  */
-function capOf(counted: ReadonlyArray<{ at: number; from: number | undefined }>, now: number, from: number): 'hour' | 'day' | 'sync' | null {
-  if (counted.filter(t => now - t.at < 3_600_000).length >= AUTO_UPDATES_PER_HOUR) return 'hour'
-  if (counted.filter(t => now - t.at < DAY_MS).length >= AUTO_UPDATES_PER_DAY) return 'day'
+function capOf(counted: ReadonlyArray<{ at: number; from: number | undefined }>, now: number, from: number, past = false): 'hour' | 'day' | 'sync' | null {
+  if (!past && counted.filter(t => now - t.at < 3_600_000).length >= AUTO_UPDATES_PER_HOUR) return 'hour'
+  if (!past && counted.filter(t => now - t.at < DAY_MS).length >= AUTO_UPDATES_PER_DAY) return 'day'
   if (counted.filter(t => t.from === from).length >= AUTO_UPDATES_PER_SYNC) return 'sync'
   return null
+}
+
+/**
+ * ⛔ (0.7.99, John David Kabel 2026-12-01: his reply package 805e8c3f landed at 18:58Z, after this computer's 40th update by itself
+ * that day, and his thread was never given it nor named in the notice log: the day's cap held it, and the pass stopped at the first
+ * capped client) What lets one update by itself go past the hour's and the day's caps, never past AUTO_UPDATES_PER_SYNC: an arrival
+ * for the client, each used once. The keys, for client `pid` and its linked thread `sid`:
+ *   <pid>\npkg:<id>        a reply package ready for the person whose id the thread was never given (`newPackageFor`)
+ *   <pid>\npin:<sig>@<at>  the client is on Needs you (`needsYouSet`), and its newest new pin on this computer (the alerts' record
+ *                          on the sync, `Alerted.pins`: the bridge pinned its thread for something new, alerts.ts) came after the
+ *                          thread was last given anything (`mm.sent`)
+ * less every one used already (`used`, `mm.capExempt`, or on an update on record, `AutoUpdate.exempt`). An update past the caps
+ * still counts toward them, and everything else that holds an update back still does (the thread in use, not due yet, a claim).
+ */
+function capExemptKeys(
+  it: QueueItem,
+  sid: string,
+  given: Sent | undefined,
+  o: { needs: ReadonlySet<string>; pins: Readonly<Record<string, { sig: string; at: number }>>; used: Readonly<Record<string, number>>; tries: readonly AutoUpdate[] },
+): string[] {
+  const pid = it.projectId
+  const keys: string[] = []
+  const pkg = newPackageFor(it, given, sid)
+  if (pkg) keys.push(`${pid}\npkg:${pkg}`)
+  const pin = Object.hasOwn(o.pins, pid) ? o.pins[pid] : undefined
+  if (pin && o.needs.has(pid) && !(given && given.sid === sid && Number(given.at) >= pin.at)) keys.push(`${pid}\npin:${pin.sig}@${pin.at}`)
+  return keys.filter(k => !exemptUsed(k, o.used, o.tries))
+}
+
+/** (0.7.99) Whether a key past the caps is used: on record in `mm.capExempt`, or carried by an update on record. */
+const exemptUsed = (k: string, used: Readonly<Record<string, number>>, tries: readonly AutoUpdate[]): boolean =>
+  Object.hasOwn(used, k) || tries.some(t => Array.isArray(t.exempt) && t.exempt.includes(k))
+
+/** (0.7.99) The keys past the caps an update carried, in words, for its record and the notice log. */
+function exemptWords(keys: readonly string[]): string {
+  const words = keys.map(k => {
+    const what = k.slice(k.indexOf('\n') + 1)
+    return what.startsWith('pkg:') ? `reply package ${what.slice(4, 12)} is new to the thread` : 'newly pinned for you'
+  })
+  return [...new Set(words)].join(' and ')
+}
+
+/** (0.7.99) The keys an update past the caps used, on record for CAP_EXEMPT_KEEP_MS whatever became of the update. */
+async function useExempt($: EngineInterface, keys: readonly string[], now: number): Promise<void> {
+  await patchStore<Record<string, number>>($, 'mm.capExempt', {}, all => {
+    for (const [k, v] of Object.entries(all)) if (!(now - Number(v) < CAP_EXEMPT_KEEP_MS)) delete all[k]
+    for (const k of keys) {
+      delete all[k]
+      all[k] = now
+    }
+    capped(all, CAP_EXEMPT_MAX)
+  })
 }
 
 /** (0.5.11) Whether one is on record for this client, signature and thread. */
@@ -7223,9 +7286,12 @@ async function ownWork($: EngineInterface, it: QueueItem, sid: string, signature
  * has (`mm.sent`, `sentHere`); a thread the sync could not see has no row to update (its row carries no thread).
  * (F3) The package a thread was asked to build by itself is its own work (`ownWork`): nothing is sent for it.
  * Each one is claimed (`mm.updating`, a lease per client and signature, as `mm.starting` is) and sent once the claim
- * has held (`autoUpdate`): two threads never both send it. At a cap (the hour's, the day's, or AUTO_UPDATES_PER_SYNC
- * from this sync), nothing more from this sync. (F4) Nothing at all where the time-tracking hook would count it as
- * the person's time (`hookCountsAuto`).
+ * has held (`autoUpdate`): two threads never both send it. At AUTO_UPDATES_PER_SYNC from this sync, nothing more from
+ * this sync. (F4) Nothing at all where the time-tracking hook would count it as the person's time (`hookCountsAuto`).
+ * ⛔ (0.7.99, John David Kabel 2026-12-01) At the hour's or the day's cap, the client's line goes to the notice log (once per
+ * client per hour, `capNotice`) and the pass goes on to the next client: until 0.7.99 it stopped at the first capped client,
+ * and every client after it was skipped with no line. An arrival goes past those two caps, once (`capExemptKeys`: a reply
+ * package the thread was never given, or a new pin for the person), and such clients are asked first, soonest due first.
  */
 async function autoUpdates($: EngineInterface): Promise<void> {
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
@@ -7248,7 +7314,18 @@ async function autoUpdates($: EngineInterface): Promise<void> {
   let knows: boolean | undefined
   const paceOf = async (it: QueueItem, given: Sent | undefined, sid: string) =>
     readyPackage(it) ? updatePace(it, given, sid, (knows ??= await knowsBuilding($, now))) : updatePace(it, given, sid, false)
-  for (const it of last.items.slice().sort(byDue)) {
+  // ⛔ (0.7.99) an arrival goes past the hour's and the day's caps, once (`capExemptKeys`): those clients first, then the rest,
+  // each group soonest due first
+  const exemptFrom = {
+    needs: needsYouSet(last.items, last.rowPins, last.at),
+    pins: alertedOf(last.alerted)?.pins ?? {},
+    used: await storeGet<Record<string, number>>($, 'mm.capExempt', {}),
+    tries: await autoUpdatesOf($),
+  }
+  const ranked = last.items
+    .map(it => ({ it, exempt: isUuid(it.projectId) && links[it.projectId] ? capExemptKeys(it, links[it.projectId] as string, sent[it.projectId], exemptFrom) : [] }))
+    .sort((a, b) => Number(b.exempt.length > 0) - Number(a.exempt.length > 0) || byDue(a.it, b.it))
+  for (const { it, exempt } of ranked) {
     const pid = it.projectId
     // (0.7.14) the thread has this, sent while its drafts could still come, and none came: it is asked for prep now
     const prep = prepDue(sent[pid], links[pid] ?? '', it, now, seenOf(seen, pid, signatureOf(it)))
@@ -7284,13 +7361,14 @@ async function autoUpdates($: EngineInterface): Promise<void> {
       }
       return
     }
-    const r = await autoUpdateClaim($, it, sid, signature, me, now, last.at, prep)
+    const r = await autoUpdateClaim($, it, sid, signature, me, now, last.at, prep, exempt)
     // the rest of this sync's clients wait for the next sync
     if (r === 'sync') return
     if (r !== 'capped') continue
     // (0.5.13) once per client per hour, across every running thread
     await capNotice($, pid, `not updated ${cleanName(it.client)} (${pid}) sig ${sigHash(signature)}: this computer updated ${AUTO_UPDATES_PER_HOUR} threads in the last hour or ${AUTO_UPDATES_PER_DAY} in the last day`)
-    return
+    // ⛔ (0.7.99) and on to the next client: until 0.7.99 the pass stopped here, and every client after this one was skipped with
+    // no line in the log (John David Kabel's new package on 2026-12-01). Each capped client has its own line, once an hour.
   }
 }
 
@@ -7306,7 +7384,8 @@ const autoSig = (signature: string, prep: boolean): string => `${sigHash(signatu
  *   skip     it is on record for this thread already, or being sent (here, or by another session: its claim in
  *            `mm.updating`)
  *   capped   this machine updated AUTO_UPDATES_PER_HOUR threads by itself in the last hour, or AUTO_UPDATES_PER_DAY
- *            in the last day, counting the claims not on record yet (F1)
+ *            in the last day, counting the claims not on record yet (F1); (0.7.99) never one that carries `exempt`, the keys
+ *            past those two caps it was chosen with (`capExemptKeys`): they are asked again before the send
  *   sync     (F1) AUTO_UPDATES_PER_SYNC are claimed or sent from this sync already: the rest wait for the next sync
  *   claimed  claimed here, and sent once the claim has held (`autoUpdate`)
  * ((0.5.23 to 0.7.5: `older`, the row's reason when it said Start for an old linked thread, carried to the log. (0.7.6) No
@@ -7314,7 +7393,7 @@ const autoSig = (signature: string, prep: boolean): string => `${sigHash(signatu
  * ⛔ (Review of PR #15, F1) The caps are asked of the claims and the records as read, and again inside the write that
  * claims, over the store's fresh claims: a burst of due clients is never claimed past a cap.
  */
-async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, signature: string, me: string, now: number, from: number, prep = false): Promise<'skip' | 'capped' | 'sync' | 'claimed'> {
+async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, signature: string, me: string, now: number, from: number, prep = false, exempt: readonly string[] = []): Promise<'skip' | 'capped' | 'sync' | 'claimed'> {
   const pid = it.projectId
   const sig = autoSig(signature, prep)
   const key = `${pid}\n${sig}`
@@ -7325,7 +7404,7 @@ async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, s
   const held = claims[key]
   if (held && held.owner !== me && Number(held.until) > now) return 'skip'
   const cap = (c: Readonly<Record<string, UpdateClaim>>): 'capped' | 'sync' | null => {
-    const at = capOf(countedUpdates(tries, c, now, key), now, from)
+    const at = capOf(countedUpdates(tries, c, now, key), now, from, exempt.length > 0)
     return at === null ? null : at === 'sync' ? 'sync' : 'capped'
   }
   const before = cap(claims)
@@ -7345,7 +7424,7 @@ async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, s
   if (!mine) return 'skip'
   autoUpdating.add(key)
   try {
-    $.clock.after(settleMs(`${me}#update#${key}`), () => void autoUpdate($, it, sid, signature, me, key, from, prep).finally(() => autoUpdating.delete(key)))
+    $.clock.after(settleMs(`${me}#update#${key}`), () => void autoUpdate($, it, sid, signature, me, key, from, prep, exempt).finally(() => autoUpdating.delete(key)))
   } catch {
     // no timer here: the claim runs out, and a later sync claims it again
     autoUpdating.delete(key)
@@ -7379,7 +7458,7 @@ async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, s
  * (0.5.23 to 0.7.5: `older`, the row's `last thread is from Oct 2` when it said Start for an old linked thread, went
  * into the record and the notice log. (0.7.6) No row says Start for a thread's age, so every record reads alike.)
  */
-async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signature: string, me: string, key: string, from: number, prep = false): Promise<void> {
+async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signature: string, me: string, key: string, from: number, prep = false, exempt: readonly string[] = []): Promise<void> {
   const pid = it.projectId
   const sig = autoSig(signature, prep)
   const client = cleanName(it.client)
@@ -7408,7 +7487,10 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     const now = await $.clock.now()
     // checked again, now that the claim has held
     const tries = await autoUpdatesOf($)
-    if (triedHere(tries, pid, sig, sid) || capOf(countedUpdates(tries, await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {}), now, key), now, from)) return
+    // (0.7.99) its keys past the caps that no update has used meanwhile (`capExemptKeys`)
+    const usedNow = await storeGet<Record<string, number>>($, 'mm.capExempt', {})
+    const free = exempt.filter(k => !exemptUsed(k, usedNow, tries))
+    if (triedHere(tries, pid, sig, sid) || capOf(countedUpdates(tries, await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {}), now, key), now, from, free.length > 0)) return
     const links = await storeGet<Record<string, string>>($, 'mm.links', {})
     if (links[pid] !== sid || ownerOf(sid, links) !== pid) return
     const found = await lookup($, sid)
@@ -7448,17 +7530,27 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     let full: string | null = null
     /** (0.5.13) The hour's or the day's cap refused it: its line is written once per client per hour (`capNotice`). */
     let atCap = false as boolean
+    /** (0.7.99) The keys past the caps this update uses (`capExemptKeys`): on its record, then in `mm.capExempt`. */
+    let past: string[] = []
     await oneAtATime(() =>
       patchStore<AutoUpdate[]>($, 'mm.autoupdates', [], list => {
         if (triedHere(list, pid, sig, sid)) {
           full = 'it is on record already'
           return false
         }
-        const at = capOf(countedUpdates(list, {}, now), now, from)
+        // ⛔ (0.7.99) asked again over the store's fresh list: a key another update has used since lets nothing past
+        past = free.filter(k => !exemptUsed(k, {}, list))
+        const counted = countedUpdates(list, {}, now)
+        const at = capOf(counted, now, from, past.length > 0)
         if (at) {
           atCap = at !== 'sync'
           full = at === 'sync' ? `${AUTO_UPDATES_PER_SYNC} updated from this sync already` : `this computer updated ${AUTO_UPDATES_PER_HOUR} threads in the last hour or ${AUTO_UPDATES_PER_DAY} in the last day`
           return false
+        }
+        // (0.7.99) the update carries its keys, used whatever becomes of it; past a cap that held, its record and line say why
+        if (past.length) {
+          made.exempt = [...past]
+          if (capOf(counted, now, from) !== null) made.reason = `${made.reason}; past the hour's and the day's caps: ${exemptWords(past)}`
         }
         list.push({ ...made })
         list.splice(0, list.length, ...list.filter(t => t && now - Number(t.at) <= DAY_MS).slice(-200))
@@ -7469,6 +7561,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
       else if (full !== 'it is on record already') await logAuto($, `not updated ${client} (${pid}) sig ${sig} in ${sid}: ${full}`)
       return
     }
+    if (past.length) await useExempt($, past, now).catch(err => noteFailure($, 'auto update: the keys past the caps', err))
     entry = made
     // ⛔ (F2) read again right before the send: the record is still there (no other write took it), the client's
     // link is still this thread and the thread no other client's, and the claim is still this session's

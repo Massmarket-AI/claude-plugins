@@ -2036,9 +2036,12 @@ describe('0.5.13: the cap\'s line in the notice log, once per client per hour in
     }]
     const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts, mail: [] }
     const ids = Array.from({ length: 15 }, (_, i) => `local_cap_${i + 1}`)
-    const w = fakeApp(feed, ids.map(sessionId => ({ sessionId })), [], { every: true })
+    // (0.7.99) the client's thread was pinned before the bridge started (no new pin), and its package used its one update past
+    // the caps already: this one is an ordinary update, which the day's cap holds
+    const w = fakeApp(feed, ids.map((sessionId, i) => ({ sessionId, ...(i === 14 ? { pinned: true } : {}) })), [], { every: true })
     const LINKED = ids[14] as string
     w.put('mm.links', { [pid(94)]: LINKED })
+    w.put('mm.capExempt', { [`${pid(94)}\npkg:aaaaaaaa-bbbb-4ccc-8ddd-000000000094`]: NOW - 3_600_000 })
     // the thread that polls is none of theirs: each chooses from the sync on record (a /mm in one of them, every five
     // minutes, stands in for the poller's syncs)
     w.put('mm.lease', { owner: 'cli:local_nobody', until: NOW + 24 * 3_600_000, version: VERSION })
