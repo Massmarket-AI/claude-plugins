@@ -253,7 +253,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.100'
+export const VERSION = '0.7.101'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -441,6 +441,12 @@ const UPDATING_MS = 2 * 60_000
 const AUTO_UPDATES_PER_SYNC = 3
 /** (0.5.11, review of PR #15, F5) A thread the person used this recently is not updated by itself: the next sync tries again. */
 const AUTO_IDLE_MS = 10 * 60_000
+/**
+ * ⛔ (0.7.101, the speed pass, 2026-12-03) How long after a thread's last activity its prompt cache still holds, less a margin: Claude
+ * Code keeps a desktop thread's context in a one-hour cache. An update whose news is tasks and tickets alone (`quietNews`) goes only
+ * into a thread used within it.
+ */
+const WARM_MS = 55 * 60_000
 /** (0.5.11, review of PR #15, F4) A session reads what the time-tracking hook is no more often than this. */
 const HOOK_CHECK_MS = 10 * 60_000
 /** (0.5.7) A band note (what a Start all came to; 0.5.7 to 0.5.23 also a thread started by itself) shows in every thread this long. */
@@ -844,6 +850,8 @@ const minting = new Set<string>()
  * (the 1 to 3 second check, and every tick), never minted again, and still withdrawn. Forgotten once withdrawn.
  */
 const ownChips = new Map<string, Chip>()
+/** (0.7.101) The chips on record as each thread's last 15-second pass read them (`chipsPass`): its band is worked out again when they move. */
+const chipsSeen = new Map<string, string>()
 const chipKey = (c: Chip): string => `${c.threadId}\n${c.projectId}\n${c.taskId}\n${c.at}`
 /**
  * R10, by session: no chip is minted by itself before `until` (the app did not answer one, or refused it), and
@@ -4256,7 +4264,7 @@ import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, 
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
 import type { Overdue } from './health'
-import { clientDueOf, internalBehindAt } from './queue'
+import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
 import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcPlan, rcSettle } from './rc'
@@ -5560,7 +5568,7 @@ async function refreshSelf($: EngineInterface, force: boolean): Promise<string> 
   }
   const sig = partSig(it)
   const noted = await storeGet<Record<string, string>>($, 'mm.noted', {})
-  if (!force && noted[me] === sig) {
+  if (!force && notedSame(noted[me], sig)) {
     // (0.7.42) the same package, but perhaps not the same version of it: the part follows the newest
     await freshenPackage($, it, true)
     // (0.7.41) a package already noted before this version still gets its line in the chat, once
@@ -5573,7 +5581,7 @@ async function refreshSelf($: EngineInterface, force: boolean): Promise<string> 
   const finish = await beginClient($, it, true, force)
   if (force) await openPane($, await paneTitle($))
   await finish()
-  if (noted[me] !== sig) {
+  if (!notedSame(noted[me], sig)) {
     const body = noteText(it, last?.member ?? '')
     // (0.7.9, Rob 10-29) and when this thread is due to be updated by itself: nothing for the person to press meanwhile
     const self = (await selfLiner($, now))(it, storedRec(last, pid))
@@ -5581,7 +5589,11 @@ async function refreshSelf($: EngineInterface, force: boolean): Promise<string> 
       message: { type: 'user', content: [{ type: 'text', text: `[Massmarket bridge, no reply needed] ${it.projectName}: ${titleFor(it, now)}. ${body}${self ? ` This thread ${self}.` : ''} Nothing has been sent.` }] },
     })
     await patchStore<Record<string, string>>($, 'mm.noted', {}, fresh => {
-      fresh[me] = sig
+      // (0.7.101) newest last, the rest capped, and every long signature kept as its hash (`notedForm`)
+      for (const [k, v] of Object.entries(fresh)) if (typeof v === 'string' && v.length > NOTED_SIG_MAX) fresh[k] = notedForm(v)
+      delete fresh[me]
+      fresh[me] = notedForm(sig)
+      capped(fresh)
     })
   }
   await tellWaiting($, me, it)
@@ -7106,6 +7118,17 @@ async function autoStartOn($: EngineInterface): Promise<boolean> {
   return v?.on !== false
 }
 
+/**
+ * ⛔ (0.7.101, the speed pass, 2026-12-03) How `mm.noted` keeps the client part each thread was last told about. It held every
+ * signature in full, with no cap: 383 threads and 290 KB on Rob's Mac, one entry 28.6 KB, in a store every open thread re-reads in
+ * full about 190 times a minute. A signature longer than NOTED_SIG_MAX is kept as `h:` and its hash (`sigHash`); a short one (a
+ * package's) is kept as it is. Only ever compared for equality (`notedSame`), so an entry an older version wrote in full still
+ * matches, and is rewritten as its hash at the next write. The map is capped at REMEMBER_MAX threads, newest kept.
+ */
+const NOTED_SIG_MAX = 200
+const notedForm = (sig: string): string => (sig.length > NOTED_SIG_MAX ? `h:${sigHash(sig)}` : sig)
+const notedSame = (kept: string | undefined, sig: string): boolean => kept !== undefined && (kept === sig || kept === notedForm(sig))
+
 /** (0.5.7) A short, stable name for a signature (FNV-1a, 32 bits): what the log says a kickoff or an update carried. */
 function sigHash(s: string): string {
   let h = 0x811c9dc5
@@ -7658,6 +7681,12 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     }
     const cur = buildLists(read, now).queue.find(i => i.projectId === pid)
     if (!cur || !autoUpdatable(cur, now) || signatureOf(cur) !== signature) return
+    // ⛔ (0.7.101, the speed pass) tasks and tickets alone (`quietNews`) go only into a thread used within WARM_MS, whose prompt
+    // cache still holds: into a colder one they cost a rewrite of its whole context. Nothing is on record, so each sync asks again:
+    // it goes once the person has used the thread (past AUTO_IDLE_MS, before WARM_MS), or at once when something more comes for the
+    // client. A new pin of tasks alone waits too: the pin, its name and its notification (0.7.71) already tell the person, and its
+    // key past the caps (`capExemptKeys`) stays unused until the update goes. The follow-up asking for prep goes as before.
+    if (!prep && quietNews(cur) && Number.isFinite(active) && now - active >= WARM_MS) return
     const was = seenOf(await storeGet<Record<string, FirstSeen>>($, 'mm.firstSeen', {}), pid, signature)
     // (0.7.76) still due as the feed has it now: a package whose build began meanwhile waits for it (`updatePace`)
     const given = (await storeGet<Record<string, Sent>>($, 'mm.sent', {}))[pid]
@@ -9338,10 +9367,24 @@ async function chipsPass($: EngineInterface): Promise<void> {
     if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
     // (0.5.4) a band and a list drawn from an older sync than the store holds: drawn again from it
     await catchUp($)
-    if (!(await knownSelf($)) || (await $.store.get('mm.paused'))) return
-    await withdrawChips($, await storedNeeds($, await $.clock.now()), true)
-    // (0.5.4, C2/C3) the band says where each client's chip is: drawn again from the store, as chips come and go
-    await refreshBand($)
+    const me = await knownSelf($)
+    if (!me || (await $.store.get('mm.paused'))) return
+    const now = await $.clock.now()
+    const chips = await chipsOf($, now)
+    // ⛔ (0.7.101, the speed pass, 2026-12-03) Every `$.store.get` reads and parses the whole store file (1.8 MB on Rob's Mac), and
+    // this pass runs every 15 seconds in every open thread: 31 threads there read the store about 190 times a minute each. A thread
+    // withdraws only the chips it minted (`withdrawNow`), so one with none of its own on record or in memory skips the dozen reads
+    // of what it should hold (`storedNeeds`), as `withdrawNow` would have returned at once.
+    const own = chips.some(c => c.threadId === me) || [...ownChips.values()].some(c => c.threadId === me)
+    if (own) await withdrawChips($, await storedNeeds($, now), true)
+    // (0.5.4, C2/C3) the band says where each client's chip is: drawn again from the store, as chips come and go. (0.7.101) Only
+    // when they came or went since this thread's last pass, or it withdrew its own: anything else the band shows is drawn again by
+    // the minute's tick, and by `catchUp` above for a newer sync.
+    const seen = JSON.stringify(chips)
+    if (own || chipsSeen.get(me) !== seen) {
+      chipsSeen.set(me, seen)
+      await refreshBand($)
+    }
     await drawTeam($)
     await drawStats($)
     await drawBrowser($)
@@ -13273,8 +13316,6 @@ export const register: Register = on => {
     const origin = (e.origin as { kind?: string } | undefined)?.kind
     let sentence: string | undefined
     try {
-      // (0.5.4, C3) the person is working in this thread now
-      if (origin && PERSON_ORIGINS.has(origin)) await noteSeen($, true).catch(() => {})
       // (0.5.3) the person going on in a client's thread while a chip to replace it waits: a claim in place
       // (before the marker is read: a kickoff never claims, and the link is as it was)
       await claimInPlace($, text, origin).catch(() => {})
@@ -13293,11 +13334,18 @@ export const register: Register = on => {
     } catch {
       // a marker that cannot be acted on never holds a prompt back
     }
-    // (0.6.0) the Tracking part, the status line and the band, after the prompt is on its way
-    void drawTrack($, 'prompt').catch(() => {})
     // R5: a kickoff for a client another linked thread already has carries Rob's sentence, last; (0.7.11) and the first
     // prompt after a switch of Claude profiles, its one line
-    return next(sentence ? { ...e, text: `${text}\n\n${sentence}` } : e)
+    const entered = await next(sentence ? { ...e, text: `${text}\n\n${sentence}` } : e)
+    // ⛔ (0.7.101, the speed pass, 2026-12-03) Bookkeeping that changes nothing the prompt carries runs once the prompt is on its way:
+    // each store read is a read of the whole store file, and noting the person's prompt was four of them, two folder files and a
+    // write ahead of every prompt. In order: (0.5.4, C3) the person is working in this thread now; (0.6.0) the Tracking part, the
+    // status line and the band.
+    void (async () => {
+      if (origin && PERSON_ORIGINS.has(origin)) await noteSeen($, true).catch(() => {})
+      await drawTrack($, 'prompt').catch(() => {})
+    })()
+    return entered
   })
 
   // R10: a chip the app did not answer outside a turn is tried again at the start of this thread's next turn
