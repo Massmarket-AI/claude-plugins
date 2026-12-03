@@ -197,6 +197,19 @@ describe('0.7.100: mm cards puts up every start of the switch routine at once', 
     expect(said).toContain('- task_00000001 "Lane: Bridge": a lane: pin it when it starts')
   })
 
+  test('a card the app has not answered in 15 seconds: named as waiting; once the app answers it is on record, so the routine run again puts up no second one', async ($, on) => {
+    const w = world(on, withCards({ cards: [laneEntry('Bridge')] }, { cardTakesMs: 20_000 }))
+    const said = tool($, `cards ${CARDS_FILE}`)
+    await w.clock.advance(16_000)
+    expect((await said).split('\n')[1]).toBe('- "Lane: Bridge": the app has not answered yet, so its card may still show; a lane: pin it when it starts')
+    await w.clock.advance(5_000)
+    await drain()
+    expect(Object.values(w.stored['mm.cardsUp'] as Record<string, { taskId: string }>).map(c => c.taskId)).toEqual(['task_00000001'])
+    const again = await tool($, `cards ${CARDS_FILE}`)
+    expect(again).toContain('- task_00000001 "Lane: Bridge": already up from this thread since ')
+    expect(proposals(w)).toHaveLength(1)
+  })
+
   test('a tool listing that names neither tool: spawn_task is refused as missing, and the card goes up with start_session, as do the rest', async ($, on) => {
     const w = world(on, withCards({ cards: [laneEntry('Bridge'), laneEntry('Security')] }, { toolsUnlisted: true }))
     const said = await tool($, `cards ${CARDS_FILE}`)

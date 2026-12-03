@@ -33,7 +33,7 @@ import {
   HANDOFF_TOLD_MAX, handoffNoteFor,
   CARDS_BACKGROUND, CARDS_MAX, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
-import type { CacheLife, CardResult, CostSeen, RunState, RunWait } from './threads'
+import type { CacheLife, CardResult, CostSeen, RunState, RunWait, SwitchPlanFiles } from './threads'
 import type { OpenWhy, RowPin, AppThread, AwayClient, Declared, Fold, Kickoff, LookupSeen, Pairs, PinReport, Recommendation, Replaced, Row, RowButton, RowState, FirstSeen, Sent } from './threads'
 import {
   INTERNAL_NAME, INTERNAL_NOTE, NUDGE_AFTER, NUDGE_INTERNAL, NUDGE_NONE, NUDGE_TEXT, SKILL_KEY, afterPersonClose, clientName, displayName, kindOf, mergeCurrent, mergeTime, opensBySelf,
@@ -6993,7 +6993,8 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
     }
     inFile.add(key)
     const had = up[key]
-    if (!again && had && typeof had.at === 'number' && now - had.at < CARDS_KEEP_MS) {
+    // (with no id for this thread the record cannot say whose a card was: none is held back)
+    if (!again && me && had && had.by === me && typeof had.at === 'number' && now - had.at < CARDS_KEEP_MS) {
       results.push({ title, state: 'already', taskId: had.taskId, at: had.at, ...kind })
       continue
     }
@@ -12797,8 +12798,19 @@ async function precomputeSwitchPlan($: EngineInterface, at: number): Promise<Swi
     Object.assign(fresh, { since: at, at: now, state: 'running', ...(key ? { key } : {}), ...(me ? { by: me } : {}) })
     mine = true
   })
-  if (mine) void runSwitchPlan($, h, script, at).catch(err => noteFailure($, 'switch plan', err))
+  if (mine) {
+    // "running" is on disk before any line names the file: never a status an earlier switch left there
+    await writeSwitchStatus($, switchPlanFiles(h), at, now, { state: 'running' })
+    void runSwitchPlan($, h, script, at, now).catch(err => noteFailure($, 'switch plan', err))
+  }
   return rec as SwitchPlanRec
+}
+
+/** (0.7.100) The status file the routine reads first: for which switch (`at`), how it stands, and where its two files are. */
+async function writeSwitchStatus($: EngineInterface, files: SwitchPlanFiles, at: number, started: number, body: Record<string, unknown>): Promise<void> {
+  await $.fs
+    .write(files.status, `${JSON.stringify({ at, ...body, plan: files.plan, triage: files.triage, started: new Date(started).toISOString(), made_by: `mm-bridge ${VERSION}, before the person typed; the profile-switch routine reads it at Step 1` }, null, 1)}\n`)
+    .catch(err => noteFailure($, 'switch plan: the status file', err))
 }
 
 /**
@@ -12808,15 +12820,8 @@ async function precomputeSwitchPlan($: EngineInterface, at: number): Promise<Swi
  * record with it. ⛔ It reads the app's records and transcripts and writes only these files and the packets: it sends, starts,
  * pins and unpins nothing.
  */
-async function runSwitchPlan($: EngineInterface, h: string, script: string, at: number): Promise<void> {
+async function runSwitchPlan($: EngineInterface, h: string, script: string, at: number, started: number): Promise<void> {
   const files = switchPlanFiles(h)
-  const started = await $.clock.now()
-  const status = async (body: Record<string, unknown>): Promise<void> => {
-    await $.fs
-      .write(files.status, `${JSON.stringify({ at, ...body, plan: files.plan, triage: files.triage, started: new Date(started).toISOString(), made_by: `mm-bridge ${VERSION}, before the person typed; the profile-switch routine reads it at Step 1` }, null, 1)}\n`)
-      .catch(err => noteFailure($, 'switch plan: the status file', err))
-  }
-  await status({ state: 'running' })
   const run = async (args: string[]): Promise<{ ok: boolean; out: string; why: string }> => {
     try {
       const r = await $.process.run(['python3', script, '--at', String(Math.round(at)), ...args], { timeoutMs: SWITCH_PLAN_RUN_MS })
@@ -12851,7 +12856,13 @@ async function runSwitchPlan($: EngineInterface, h: string, script: string, at: 
   const state: SwitchPlanRec['state'] = p.ok && t.ok ? 'ready' : 'failed'
   const why = [p.ok ? '' : `plan: ${p.why}`, t.ok ? '' : `triage: ${t.why}`].filter(Boolean).join('; ')
   const done = await $.clock.now()
-  await status({ state, plan_ok: p.ok, triage_ok: t.ok, finished: new Date(done).toISOString(), ...(why ? { why } : {}) })
+  // a later switch's run owns the files now: this one's outcome stays in the log
+  const current = await storeGet<Partial<SwitchPlanRec> | null>($, SWITCH_PLAN_KEY, null)
+  if (current?.since !== at) {
+    await logAuto($, `switch plan for --at ${at}: ${state}, not written over the plan of a later switch`)
+    return
+  }
+  await writeSwitchStatus($, files, at, started, { state, plan_ok: p.ok, triage_ok: t.ok, finished: new Date(done).toISOString(), ...(why ? { why } : {}) })
   await patchStore<Partial<SwitchPlanRec>>($, SWITCH_PLAN_KEY, {}, fresh => {
     if (fresh.since !== at) return false
     Object.assign(fresh, { state, done, plan: p.ok, triage: t.ok, ...(why ? { why } : {}) })
