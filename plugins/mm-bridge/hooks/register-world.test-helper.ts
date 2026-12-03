@@ -221,8 +221,19 @@ export function world(on: On, opts: WorldOptions = {}) {
   // A terminal session has no desktop app behind it: its session tools are not there to call.
   mock.env(on, opts.env ?? { CLAUDE_CODE_ENTRYPOINT: opts.terminal ? 'cli' : 'claude-desktop', HOME: '/home/someone' })
   const stored: Record<string, unknown> = JSON.parse(JSON.stringify({ ...(opts.firstRun ? {} : { 'mm.viewSet': { at: 0, version: '0.5.2' } }), ...(opts.store ?? {}) }))
-  on('store.get', (_$, e) => ({ value: stored[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(stored[e.key])) }))
+  /** (0.7.101, the speed pass) Every store call this session made: gets, sets, and sets that left the key's value as it was. */
+  const storeCalls = { gets: 0, sets: 0, unchanged: 0, unchangedKeys: {} as Record<string, number>, getKeys: {} as Record<string, number> }
+  on('store.get', (_$, e) => {
+    storeCalls.gets++
+    storeCalls.getKeys[e.key] = (storeCalls.getKeys[e.key] ?? 0) + 1
+    return { value: stored[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(stored[e.key])) }
+  })
   on('store.set', (_$, e) => {
+    storeCalls.sets++
+    if (stored[e.key] !== undefined && JSON.stringify(stored[e.key]) === JSON.stringify(e.value)) {
+      storeCalls.unchanged++
+      storeCalls.unchangedKeys[e.key] = (storeCalls.unchangedKeys[e.key] ?? 0) + 1
+    }
     stored[e.key] = JSON.parse(JSON.stringify(e.value))
     return { value: undefined }
   })
@@ -620,7 +631,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    clock, stored, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, gitRuns,
+    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, and withdrawing a chip, change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
     /** The chips this session asked the app to withdraw, by their ids. */

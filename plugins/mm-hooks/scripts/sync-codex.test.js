@@ -3,8 +3,9 @@
 //   node --test plugins/mm-hooks/scripts/sync-codex.test.js
 //
 // Every home, Codex folder, gate and Codex CLI here is fabricated in a temporary directory: MM_HOOK_HOME points the
-// scripts at it, CODEX_HOME at its .codex, and MM_CODEX_BIN at a fake `codex app-server` that answers hooks/list and
-// config/batchWrite the way Codex 0.155.1 does (keys `<hooks.json>:<event>:<group>:<handler>`, trust by hash).
+// scripts at it, CODEX_HOME at its .codex, and MM_CODEX_BIN at a fake `codex app-server` (codex-fake.test-helper.js)
+// that answers hooks/list and config/batchWrite the way Codex 0.155.1 does (keys `<hooks.json>:<event>:<group>:
+// <handler>`, trust by hash in config.toml).
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -17,72 +18,7 @@ const sc = require("./sync-codex.js");
 const gate = require("./codex-gate.js");
 
 const SCRIPTS = __dirname;
-const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-
-const FAKE_CODEX = `#!/usr/bin/env node
-"use strict";
-const fs = require("fs"), crypto = require("crypto"), path = require("path");
-const home = process.env.CODEX_HOME;
-const file = path.join(home, "hooks.json");
-const stateFile = path.join(home, "fake-trust.json");
-const snake = (e) => e.replace(/[A-Z]/g, (c, i) => (i ? "_" : "") + c.toLowerCase());
-const camel = (e) => e[0].toLowerCase() + e.slice(1);
-const state = () => { try { return JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch (_) { return {}; } };
-function list() {
-  let doc = {};
-  try { doc = JSON.parse(fs.readFileSync(file, "utf8")); } catch (_) {}
-  const st = state();
-  const hooks = [];
-  for (const [event, groups] of Object.entries(doc.hooks || {})) {
-    groups.forEach((g, gi) => (g.hooks || []).forEach((h, hi) => {
-      const key = file + ":" + snake(event) + ":" + gi + ":" + hi;
-      const currentHash = "sha256:" + crypto.createHash("sha256").update(JSON.stringify([h.command, h.timeout, g.matcher || null])).digest("hex");
-      const t = st[key] && st[key].trusted_hash;
-      hooks.push({ key, eventName: camel(event), handlerType: "command", command: h.command, sourcePath: file, source: "user", enabled: true, isManaged: false, displayOrder: 0, timeoutSec: h.timeout, currentHash, trustStatus: t === currentHash ? "trusted" : t ? "modified" : "untrusted" });
-    }));
-  }
-  return { data: [{ cwd: process.cwd(), hooks, errors: [], warnings: [] }] };
-}
-let buf = "";
-process.stdin.on("data", (c) => {
-  buf += c;
-  let i;
-  while ((i = buf.indexOf("\\n")) !== -1) {
-    const m = JSON.parse(buf.slice(0, i)); buf = buf.slice(i + 1);
-    if (m.id === undefined) continue;
-    let result = {};
-    if (m.method === "hooks/list") result = list();
-    if (m.method === "config/batchWrite") {
-      const st = state();
-      for (const e of m.params.edits) if (e.keyPath === "hooks.state") Object.assign(st, e.value);
-      fs.writeFileSync(stateFile, JSON.stringify(st));
-      fs.appendFileSync(path.join(home, "fake-writes.log"), JSON.stringify(m.params) + "\\n");
-    }
-    process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }) + "\\n");
-  }
-});
-`;
-
-const ASK_GATE = `let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const p=JSON.parse(s);const c=(p.tool_input&&p.tool_input.command)||"";
-if(/discord\\.com/.test(c)){process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:"Outbound send (discord-message)."+(p.agent_id?" agent":"")}}))}process.exit(0)})`;
-const DENY_GATE = `let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{const p=JSON.parse(s);const c=(p.tool_input&&p.tool_input.command)||"";
-if(/mm-hooks\\/token/.test(c)){process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:"Blocked by the secret-read gate."}}))}process.exit(0)})`;
-const BROKEN_GATE = `process.exit(0)`;
-
-/** A fabricated home: ~/.claude/mm-hooks with a hook of `hookVersion` and the named gates, and ~/.codex. */
-function machine({ hookVersion = "0.14.0", gates = { "send-gate": ASK_GATE, "secret-read-gate": DENY_GATE }, codex = true, hooksJson } = {}) {
-  const home = tmp("mm-codex-home-");
-  const hookDir = path.join(home, ".claude", "mm-hooks");
-  fs.mkdirSync(hookDir, { recursive: true });
-  if (hookVersion) fs.writeFileSync(path.join(hookDir, "worklog-hook.js"), `#!/usr/bin/env node\nconst HOOK_VERSION = "${hookVersion}";\n`);
-  for (const [name, src] of Object.entries(gates)) fs.writeFileSync(path.join(hookDir, `${name}.js`), src);
-  const codexHome = path.join(home, ".codex");
-  if (codex) fs.mkdirSync(codexHome, { recursive: true });
-  if (codex && hooksJson !== undefined) fs.writeFileSync(path.join(codexHome, "hooks.json"), typeof hooksJson === "string" ? hooksJson : JSON.stringify(hooksJson));
-  const fake = path.join(home, "fake-codex");
-  fs.writeFileSync(fake, FAKE_CODEX, { mode: 0o755 });
-  return { home, hookDir, codexHome, fake };
-}
+const { ASK_GATE, BROKEN_GATE, DENY_GATE, listTrust, machine, tmp, trustAll } = require("./codex-fake.test-helper.js");
 
 function runSync(m) {
   const r = spawnSync(process.execPath, [path.join(SCRIPTS, "sync-codex.js")], {
@@ -97,12 +33,15 @@ function runSync(m) {
 const hooksOf = (m) => JSON.parse(fs.readFileSync(path.join(m.codexHome, "hooks.json"), "utf8")).hooks;
 const commands = (hooks, event) => (hooks[event] || []).flatMap((g) => g.hooks.map((h) => h.command));
 
-test("isOurs knows our two commands, on any platform, and nothing else", () => {
+test("isOurs knows our commands, on any platform, and nothing else", () => {
   assert.equal(sc.isOurs('node "/Users/a/.claude/mm-hooks/worklog-hook.js" --codex'), true);
   assert.equal(sc.isOurs('node "C:\\Users\\a\\.claude\\mm-hooks\\worklog-hook.js" --codex'), true);
   assert.equal(sc.isOurs('node "/Users/a/.claude/mm-hooks/codex/codex-gate.js" send-gate'), true);
   assert.equal(sc.isOurs('node "C:\\Users\\a\\.claude\\mm-hooks\\codex\\codex-gate.js" metered-key-gate'), true);
   assert.equal(sc.isOurs('node "/Users/a/.claude/mm-hooks/worklog-hook.js"'), false, "the Claude registration is not ours to touch");
+  assert.equal(sc.isOurs('node "/Users/a/.claude/mm-hooks/codex/codex-heal.js"'), true);
+  assert.equal(sc.isOurs('node "C:\\Users\\a\\.claude\\mm-hooks\\codex\\codex-heal.js"'), true);
+  assert.equal(sc.isOurs('node "/Users/a/tools/codex/codex-heal.js"'), false);
   assert.equal(sc.isOurs("node /tmp/probe-hook.js PreToolUse"), false);
   assert.equal(sc.isOurs('node "/Users/a/tools/worklog-hook.js" --codex'), false);
 });
@@ -172,7 +111,7 @@ test("sync: registers the hook and the gates, trusts exactly ours, and the self-
   assert.deepEqual(codex.selftest, { "send-gate": "pass", "secret-read-gate": "pass", "rob-ask-gate": "pass" });
   assert.equal(codex.rob_gate, "updated");
   assert.equal(codex.trust.ok, true);
-  assert.equal(codex.trust.ours, 7);
+  assert.equal(codex.trust.ours, 8);
   const hooks = hooksOf(m);
   assert.deepEqual(commands(hooks, "PreToolUse").slice(-1), ["node /x/mine.js"]);
   assert.ok(fs.existsSync(path.join(m.hookDir, "codex", "codex-gate.js")));
@@ -186,7 +125,7 @@ test("sync: registers the hook and the gates, trusts exactly ours, and the self-
   assert.ok(commands(hooks, "Stop").includes(robCmd));
   const writes = fs.readFileSync(path.join(m.codexHome, "fake-writes.log"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   const trustedKeys = Object.keys(writes[0].edits[0].value);
-  assert.equal(trustedKeys.length, 7);
+  assert.equal(trustedKeys.length, 8);
   assert.ok(trustedKeys.every((k) => !k.includes(":pre_tool_use:3:")), "the person's own hook is never trusted by us");
   // Second run: nothing to write, nothing to trust.
   const again = runSync(m).codex;
@@ -199,7 +138,7 @@ test("sync: an older worklog hook is not registered in Codex, the gates still ar
   const { codex } = runSync(m);
   assert.match(codex.worklog, /older than 0\.14\.0/);
   const hooks = hooksOf(m);
-  assert.equal(hooks.SessionStart, undefined);
+  assert.deepEqual(commands(hooks, "SessionStart"), [`node "${path.join(m.hookDir, "codex", "codex-heal.js")}"`], "only the self-heal");
   assert.equal(commands(hooks, "PreToolUse").length, 3, "the two gates and the rob-ask gate");
 });
 
@@ -214,7 +153,7 @@ test("sync: a 0.16.0 hook is also registered on PreToolUse for the skill check; 
   assert.equal(r2.skill_check, "registered");
   assert.equal(r2.action, "current", JSON.stringify(r2));
   assert.ok(commands(hooksOf(m), "PreToolUse").includes(hookCmd(m)));
-  assert.equal(r2.trust.ours, 8);
+  assert.equal(r2.trust.ours, 9);
 });
 
 test("sync: a gate that lets the known-bad command through fails the self-test", () => {
@@ -236,6 +175,93 @@ test("sync: no Codex on this computer means nothing is written there", () => {
   const { codex } = runSync(m);
   assert.equal(codex.action, "no-codex");
   assert.equal(fs.existsSync(m.codexHome), false);
+});
+
+const heal = require("./codex-heal.js");
+const healCmd = (m) => `node "${path.join(m.hookDir, "codex", "codex-heal.js")}"`;
+
+test("desiredEntries: the self-heal comes first of all, on SessionStart, with its frozen timeout and no matcher", () => {
+  const e = sc.desiredEntries({ worklog: true, gates: ["send-gate"], robGate: true, skillCheck: true, heal: true });
+  assert.deepEqual(e[0].event, "SessionStart");
+  assert.equal(e[0].matcher, null);
+  assert.equal(e[0].timeout, 10);
+  assert.match(e[0].command, /^node "[^"]+[\\/]\.claude[\\/]mm-hooks[\\/]codex[\\/]codex-heal\.js"$/, "no arguments: the command is part of the trust hash");
+  assert.deepEqual(sc.HEAL_ENTRY, { event: "SessionStart", matcher: null, timeout: 10 }, "⛔ frozen: changing it un-trusts it on every computer");
+  assert.ok(Object.isFrozen(sc.HEAL_ENTRY));
+  const merged = sc.mergeHooks({ hooks: { SessionStart: [{ hooks: [{ type: "command", command: "node /x/mine.js", timeout: 5 }] }] } }, e);
+  assert.equal(merged.hooks.SessionStart[0].hooks[0].command, e[0].command, "first on SessionStart: key session_start:0:0");
+  assert.equal(merged.hooks.SessionStart[0].matcher, undefined);
+  assert.equal(merged.hooks.SessionStart.at(-1).hooks[0].command, "node /x/mine.js");
+  assert.equal(sc.desiredEntries({ worklog: true, gates: [] }).some((x) => /codex-heal/.test(x.command)), false, "only with heal");
+});
+
+test("sync: the self-heal is registered first and trusted, copied byte for byte, and what it compares is recorded", () => {
+  const m = machine({ hookVersion: "0.16.0" });
+  const { codex } = runSync(m);
+  assert.equal(codex.action, "current", JSON.stringify(codex));
+  assert.equal(codex.heal, "updated");
+  assert.equal(fs.readFileSync(path.join(m.hookDir, "codex", "codex-heal.js"), "utf8"), fs.readFileSync(path.join(SCRIPTS, "codex-heal.js"), "utf8"));
+  const hooks = hooksOf(m);
+  assert.deepEqual(hooks.SessionStart[0], { hooks: [{ type: "command", command: healCmd(m), timeout: 10 }] });
+  const listed = listTrust(m);
+  const h = listed.find((x) => x.command === healCmd(m));
+  assert.ok(h.key.endsWith(":session_start:0:0"));
+  assert.equal(h.trustStatus, "trusted");
+  assert.ok(listed.every((x) => x.trustStatus === "trusted"));
+  // The stamp codex-heal.js compares at each Codex session start.
+  assert.equal(codex.plugin_version, JSON.parse(fs.readFileSync(path.join(SCRIPTS, "..", ".claude-plugin", "plugin.json"), "utf8")).version);
+  assert.equal(codex.hook_version, "0.16.0");
+  assert.deepEqual(codex.gates_checked, ["send-gate", "secret-read-gate", "repo-home-guard", "metered-key-gate"]);
+  assert.equal(codex.hooks_json_sha, heal.fileSha(path.join(m.codexHome, "hooks.json")));
+  assert.match(codex.trust_sig, /^sha256:[0-9a-f]{64}$/);
+  assert.notEqual(codex.trust_sig, heal.trustSig("", path.join(m.codexHome, "hooks.json")), "the trust it wrote is in the fingerprint");
+  const again = runSync(m).codex;
+  assert.equal(again.heal, "current");
+  assert.equal(again.trust_sig, codex.trust_sig);
+  assert.equal(again.hooks_json_sha, codex.hooks_json_sha);
+});
+
+test("sync: upgrading from the release before the self-heal moves the old first entry and trusts both in the same run", () => {
+  // What mm-hooks 1.0.42 wrote and trusted: the worklog hook first on SessionStart.
+  const m = machine({ hookVersion: "0.16.0" });
+  const old = sc.desiredEntries({ worklog: true, gates: ["send-gate", "secret-read-gate"], robGate: true, skillCheck: true });
+  for (const x of old) x.command = x.command.replace(/^node "[^"]*?[\\/]\.claude/, `node "${m.home}/.claude`);
+  fs.writeFileSync(path.join(m.codexHome, "hooks.json"), JSON.stringify(sc.mergeHooks({}, old), null, 2) + "\n");
+  trustAll(m);
+  const was = listTrust(m);
+  assert.ok(was.every((x) => x.trustStatus === "trusted"));
+  assert.match(was.find((x) => x.key.endsWith(":session_start:0:0")).command, /worklog-hook\.js" --codex$/);
+  const { codex } = runSync(m);
+  assert.equal(codex.action, "current", JSON.stringify(codex));
+  const listed = listTrust(m);
+  assert.ok(listed.every((x) => x.trustStatus === "trusted"), JSON.stringify(listed.map((x) => [x.key, x.trustStatus])));
+  assert.equal(listed.find((x) => x.key.endsWith(":session_start:0:0")).command, healCmd(m));
+  assert.match(listed.find((x) => x.key.endsWith(":session_start:1:0")).command, /worklog-hook\.js" --codex$/);
+});
+
+test("trust by position (the fake app-server, as Codex 0.155.1): entries a later release adds never un-trust the self-heal", () => {
+  const m = machine({ hookVersion: "0.14.0", gates: {} });
+  assert.equal(runSync(m).codex.action, "current");
+  const before = listTrust(m);
+  const healBefore = before.find((x) => x.command === healCmd(m));
+  // A later release adds entries everywhere (here: the 0.16.0 skill check first on PreToolUse, and two gates), written
+  // by a step whose trust did not run.
+  fs.writeFileSync(path.join(m.hookDir, "worklog-hook.js"), 'const HOOK_VERSION = "0.16.0";\n');
+  fs.writeFileSync(path.join(m.hookDir, "send-gate.js"), ASK_GATE);
+  fs.writeFileSync(path.join(m.hookDir, "metered-key-gate.js"), BROKEN_GATE);
+  const entries = sc.desiredEntries({ worklog: true, gates: ["send-gate", "metered-key-gate"], robGate: true, skillCheck: true, heal: true }).map((x) =>
+    Object.assign({}, x, { command: x.command.replace(/^node "[^"]*?[\\/]\.claude/, `node "${m.home}/.claude`) }),
+  );
+  const extra = { event: "SessionStart", matcher: null, command: `node "${m.hookDir}/codex/some-future-step.js"`, timeout: 10 };
+  const doc = sc.mergeHooks(JSON.parse(fs.readFileSync(path.join(m.codexHome, "hooks.json"), "utf8")), entries);
+  doc.hooks.SessionStart.push({ hooks: [{ type: "command", command: extra.command, timeout: 10 }] });
+  fs.writeFileSync(path.join(m.codexHome, "hooks.json"), JSON.stringify(doc, null, 2));
+  const after = listTrust(m);
+  const healAfter = after.find((x) => x.command === healCmd(m));
+  assert.equal(healAfter.key, healBefore.key);
+  assert.equal(healAfter.currentHash, healBefore.currentHash);
+  assert.equal(healAfter.trustStatus, "trusted", "the self-heal still runs, so it can re-trust the rest");
+  assert.ok(after.some((x) => x.trustStatus !== "trusted"), "and the moved and new entries are what it has to heal");
 });
 
 test("codex-gate: ask becomes deny with the reason, deny stays deny, block passes, a bare allow is dropped", () => {

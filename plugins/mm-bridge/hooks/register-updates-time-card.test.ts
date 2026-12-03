@@ -305,7 +305,8 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   })
 
   test('a task alone: it goes 10 minutes after this bridge first saw it (its due time is not asked)', async ($, on) => {
-    const w = world(on, { feed: feed({ drafts: [], mail: [] }), threads: [thread('local_c', 'Dental intake', 20)], store: { 'mm.links': { [CEDAR]: 'local_c' } } })
+    // ((0.7.101) into a thread used half an hour ago, whose prompt cache still holds: tasks alone wait for one, store-traffic.test.ts)
+    const w = world(on, { feed: feed({ drafts: [], mail: [] }), threads: [thread('local_c', 'Dental intake', 0.5)], store: { 'mm.links': { [CEDAR]: 'local_c' } } })
     await tickOnce($, w)
     await seenTen(w)
     expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_c', markerFirst(`New since this thread last worked on this client: 1 task due.\n${CEDAR_KICKOFF}`)]])
