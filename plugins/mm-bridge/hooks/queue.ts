@@ -1890,6 +1890,21 @@ export function whoseLate(refs: readonly Pick<MateRef, 'by'>[]): string {
  * so its thread is named `🟡 with <teammate> · <client> · no ETA` and never pinned by the bridge, but the pane draws it under
  * Team · late only, never under With a teammate. An item a 0.7.20 bridge stored is read the same way.
  */
+/**
+ * ⛔ (0.7.101, the speed pass, Rob 2026-12-03: "We need to see what we can do to increase the speed and efficiency there.") Whether
+ * everything an update by itself would carry into a client's thread is the viewer's own work list: committed tasks due, tasks with no
+ * date, the viewer's internal queue, the viewer's pace. Nothing from the client or for anyone to answer: no client message, no
+ * package of any kind, no OK, no follow-up step waiting for a go, no internal ask, no ETA or owner asked for, no teammate late.
+ * Such an update goes only into a thread whose prompt cache is still warm (`autoUpdate`, WARM_MS). On Rob's Mac (Nov 30 to Dec 3)
+ * 52 of 106 updates by themselves landed in a thread idle over an hour, each rewriting about 239K tokens of cache at twice the input
+ * rate, and in 58 of the 106 the person never typed in that thread afterwards.
+ */
+export const quietNews = (it: QueueItem): boolean => {
+  if (it.open || it.packageId || it.noReply === true || it.kind === 'ok' || it.messages > 0 || it.flagged || it.theirs || it.okLate || it.check) return false
+  if (goOf(it) || openAsks(it).length || etaAsksOf(it).length || assignAsksOf(it).length || matesOf(it).length) return false
+  return committedCount(it) + undatedCount(it) + queuedOf(it).length > 0 || paceOf(it) !== null
+}
+
 export const lateOnly = (it: QueueItem): boolean =>
   matesOf(it).length > 0 && it.kind === 'task' && it.tasks === 0 && it.messages === 0 && !it.packageId && !(it.open ?? null) && openAsks(it).length === 0 && queuedOf(it).length === 0
 

@@ -4370,7 +4370,7 @@ describe('B1: a pass writes only what it changed, over a fresh copy; what the pe
     }
     const w = world(on, {
       threads: [
-        thread('local_a', ACME_TITLE, 3, { pinned: true }), thread('local_b', BOLT_TITLE, 2, { pinned: true }), thread('local_c', CEDAR_TITLE, 4, { pinned: true }),
+        thread('local_a', ACME_TITLE, 3, { pinned: true }), thread('local_b', BOLT_TITLE, 2, { pinned: true }), thread('local_c', CEDAR_TITLE, 0.5, { pinned: true }),
         thread('local_z', '✓ Zed Plumbing · clear 9 AM', 50), thread('local_u', 'Unlinked notes', 6),
       ],
       store,
@@ -4396,7 +4396,8 @@ describe('B1: a pass writes only what it changed, over a fresh copy; what the pe
     expect(w.acted()).toEqual([])
     // (0.5.11) once it has seen them for 10 minutes: Acme's, Bolt's and Cedar's linked threads get their update by itself,
     // once, which stamps nothing and claims nothing (`mm.acted` and Cedar's `mm.auto` record above are as they were);
-    // (0.7.14) Bolt's, mail with no drafts ready, too: its drafts follow
+    // (0.7.14) Bolt's, mail with no drafts ready, too: its drafts follow. ((0.7.101) Cedar's carries one task alone, so its thread was
+    // used half an hour ago: such an update goes only into a thread whose prompt cache still holds, `quietNews`.)
     for (let i = 0; i < 11; i++) await w.clock.advance(60_000)
     expect(w.acted().map(c => `${c.tool} ${String(c.args.session_id)}`).sort()).toEqual(['send_message local_a', 'send_message local_b', 'send_message local_c'])
     expect(w.stored['mm.acted']).toEqual(store['mm.acted'])
@@ -8175,7 +8176,8 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
   })
 
   test('linked to another thread: the queue goes there by itself once, with no clock; the total or a ticket below the top changes nothing; a new top ticket goes once more', LONG, async ($, on) => {
-    const w = world(on, { feed: queueFeed(), threads: [thread('local_ops', 'Tracker', 30, { pinned: true })], store: { 'mm.links': { [OPS]: 'local_ops' } } })
+    // ((0.7.101) the queue alone goes only into a thread whose prompt cache still holds, `quietNews`: this one was used half an hour ago)
+    const w = world(on, { feed: queueFeed(), threads: [thread('local_ops', 'Tracker', 0.5, { pinned: true })], store: { 'mm.links': { [OPS]: 'local_ops' } } })
     await tickOnce($, w)
     await after(w, 11)
     await w.clock.advance(3_000)
