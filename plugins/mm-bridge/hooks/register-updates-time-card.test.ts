@@ -2896,7 +2896,7 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     const line = routineOf(w.prompts[0]?.text)
     expect(line.startsWith('[mm-bridge] You switched Claude profiles (this one since ')).toBe(true)
     expect(line).toContain(`Standing rule (Rob, 2026-10-30): before anything else on this turn, load the profile-switch skill and run its "Automatic switch routine" with --at ${profile.since}.`)
-    expect(line).toContain('It unpins every thread pinned here before the switch, starts and pins only the threads left unfinished in the 24 hours before it (one session for threads that belong together), and starts the client threads that need you with the mm tool\'s kickoffs (1 client that needs you has its thread in the other profile: Acme Roofing (reply due Tue 8 AM ET)).')
+    expect(line).toContain('It unpins every thread pinned here before the switch and puts up one start card for each piece of work left unfinished in the 48 hours before it (one lane for threads that belong together) and for each client thread that needs you (the mm tool\'s kickoffs: 1 client that needs you has its thread in the other profile: Acme Roofing (reply due Tue 8 AM ET)), all at once with the mm tool\'s cards, so nothing waits on a press (Rob, 2026-12-02: "the approvals come like one chunk at a time over a long period of time").')
     expect(line.endsWith('Then answer the message above. Where start_session or that skill is not available, start nothing and say so in one line.')).toBe(true)
     expect(w.prompts[1]?.text).toBe('and this')
     // the person went to A and came back: the sync finds this thread in B's folder again, after one in A's
@@ -2921,7 +2921,7 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     })
     await tickOnce($, w)
     await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } })
-    expect(routineOf(w.prompts[0]?.text)).toContain('starts the client threads that need you with the mm tool\'s kickoffs (no client that needs you has its thread in the other profile).')
+    expect(routineOf(w.prompts[0]?.text)).toContain('for each client thread that needs you (the mm tool\'s kickoffs: no client that needs you has its thread in the other profile), all at once with the mm tool\'s cards')
     expect(starts(w)).toEqual([])
   })
 

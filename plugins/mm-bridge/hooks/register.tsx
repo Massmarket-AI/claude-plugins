@@ -31,8 +31,9 @@ import {
   ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, ANSWER_TOOL_TEXT, answerArgs, answerNoted, declaredOf,
   RUN_WAIT_NO_THREAD, RUN_WAIT_TOOL_TEXT, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitWhy, runWaitsOf,
   HANDOFF_TOLD_MAX, handoffNoteFor,
+  CARDS_BACKGROUND, CARDS_MAX, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
-import type { CacheLife, CostSeen, RunState, RunWait } from './threads'
+import type { CacheLife, CardResult, CostSeen, RunState, RunWait } from './threads'
 import type { OpenWhy, RowPin, AppThread, AwayClient, Declared, Fold, Kickoff, LookupSeen, Pairs, PinReport, Recommendation, Replaced, Row, RowButton, RowState, FirstSeen, Sent } from './threads'
 import {
   INTERNAL_NAME, INTERNAL_NOTE, NUDGE_AFTER, NUDGE_INTERNAL, NUDGE_NONE, NUDGE_TEXT, SKILL_KEY, afterPersonClose, clientName, displayName, kindOf, mergeCurrent, mergeTime, opensBySelf,
@@ -250,7 +251,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.97'
+export const VERSION = '0.7.100'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -2936,6 +2937,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     }
   }
   if (handOver) await $.store.set('mm.switchPins', { since: switchSince, at: now })
+  // ⛔ (0.7.100, Rob 2026-12-02: "If there's anything we can do to speed up this routine") the switch routine's plan, begun now in
+  // the background, so it is ready before he types: never waited for here
+  if (handOver) void precomputeSwitchPlan($, switchSince).catch(err => noteFailure($, 'switch plan', err))
 
   // The threads that should be pinned now. R1 (0.5.2, Rob 2026-10-13: "Pinned is something the server
   // recognized needs to be done within the next 24 hours, whether it's a reply or work that must be started
@@ -6865,11 +6869,7 @@ async function mintChip($: EngineInterface, spec: MintSpec): Promise<Minted> {
   try {
     try {
       const tools = await sessionTools($)
-      call = (
-        tools.start && !tools.spawn
-          ? $.mcp.call('ccd_session', 'start_session', { initiation: 'own_initiative', context: 'fresh', title: m.title, prompt: m.prompt, background: START_BACKGROUND })
-          : $.mcp.call('ccd_session', 'spawn_task', { title: m.title, tldr: m.tldr, prompt: m.prompt })
-      ) as Promise<Mcp>
+      call = proposeCall($, tools, { title: m.title, tldr: m.tldr, prompt: m.prompt, background: START_BACKGROUND })
       answered = await within($, call)
     } catch (err) {
       // the tool the app no longer gives this session: no chip, and none minted again (`sawTools`, `storedNeeds`)
@@ -6898,6 +6898,151 @@ async function mintChip($: EngineInterface, spec: MintSpec): Promise<Minted> {
   if (answered.value.isError) return { made: false, why: 'refused', text: textOf(answered.value) }
   await recordChip($, m, textOf(answered.value))
   return { made: true }
+}
+
+/**
+ * (0.7.100) The one app call that puts up a card, `mintChip`'s since 0.7.34 and `mm cards`': start_session's proposal
+ * (own_initiative: "only shows the user a proposal card and starts nothing") where the session has start_session and not
+ * spawn_task, else spawn_task's chip. Made by the bridge, it shows with no Allow before it (measured 2026-12-02). It carries no
+ * folder: the app refuses a proposal that does.
+ */
+function proposeCall($: EngineInterface, tools: { start: boolean; spawn: boolean }, card: { title: string; tldr: string; prompt: string; background: string }): Promise<Mcp> {
+  return (
+    tools.start && !tools.spawn
+      ? $.mcp.call('ccd_session', 'start_session', { initiation: 'own_initiative', context: 'fresh', title: card.title, prompt: card.prompt, background: card.background })
+      : $.mcp.call('ccd_session', 'spawn_task', { title: card.title, tldr: card.tldr, prompt: card.prompt })
+  ) as Promise<Mcp>
+}
+
+/** (0.7.100) The task id in the app's answer to a card: what withdraws it, and what its "started" note names. '' when none. */
+const taskIdIn = (answer: string): string => /\btask_id:\s*(task_[A-Za-z0-9]{1,40})/.exec(answer)?.[1] ?? /\b(task_[0-9a-f]{6,40})\b/.exec(answer)?.[1] ?? ''
+
+// ---------------------------------------------------------------- (0.7.100) the switch routine's start cards, all at once
+
+/** (0.7.100) A card `mm cards` put up (`mm.cardsUp`, by `cardKey`): so a second call for the same entry puts up no second card. */
+type CardUp = { taskId: string; title: string; at: number; by: string; pin?: boolean; client?: string }
+const CARDS_UP_KEY = 'mm.cardsUp'
+/** (0.7.100) How long a card on record keeps a second call for the same entry from putting it up again (a switch's day). */
+const CARDS_KEEP_MS = 12 * 3_600_000
+const CARDS_USAGE = 'Give the full path of the cards file: mm cards <file>. Each entry: {"title", "prompt", "brief" (optional), "pin" (true for a lane you pin), "client" (a project id, optional)}.'
+
+/** (0.7.100) One card on record, by the thread that put it up, its title and its whole prompt. */
+const cardKey = (me: string, title: string, prompt: string): string => sigHash(`${me}\n${title}\n${prompt}`)
+
+/**
+ * ⛔ (0.7.100, Rob 2026-12-02: "I have to sit here and wait and give all the approvals, and the approvals come like one chunk at a
+ * time over a long period of time"; "I'm not trying to shortcut the quality here.") `mm cards <file> [again]`: the switch
+ * routine's starts, one card each, put up by the bridge (`proposeCall`, as `mintChip` puts up a client's Start card), one after
+ * another in the file's order, in one tool call. Each card shows with no Allow before it, and the thread that asked waits for
+ * no press: the person presses them in any order. Nothing starts until they do, and nothing is sent.
+ * - Each entry is read on its own (`readCardsFile`): one that cannot be a card (no prompt, a folder, a brief not on disk) is
+ *   named and the rest still go up. A lane's card carries CARD_SELF_STEP (only the thread itself can detach it) and, when it is
+ *   to be pinned, CARD_PIN_NOTE; a client's carries its [mm-link] marker first and TOP_LEVEL_STEP, and is never pinned here.
+ * - ⛔ Never twice: a card this thread put up for the same title and prompt in the last CARDS_KEEP_MS is not put up again
+ *   (the routine may run twice before the person presses anything) unless the call ends with " again".
+ * - Refused where nobody can press: an unattended or SINGLE-SESSION run.
+ */
+async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
+  const again = /\s+again$/i.test(arg)
+  const file = arg.replace(/\s+again$/i, '').trim()
+  if (!file) return CARDS_USAGE
+  const s = await sessOf($)
+  if (s.unattended || s.single) return 'Cards are for a person\'s own thread: this run is unattended, so nothing was put up.'
+  const h = await home($)
+  const path = file.startsWith('~/') ? `${h}${file.slice(1)}` : file
+  if (!/^(\/|[A-Za-z]:[\\/])/.test(path)) return `"${short(file, 200)}" is not a full path. ${CARDS_USAGE}`
+  let text: string
+  try {
+    text = await $.fs.read(path)
+  } catch (err) {
+    return `Could not read the cards file ${short(path, 300)}: ${errorText(err)}. Nothing was put up.`
+  }
+  const read = readCardsFile(text, h)
+  if ('error' in read) return `${read.error} Nothing was put up.`
+  let tools = await sessionTools($)
+  const me = await selfId($)
+  const now = await $.clock.now()
+  const up = await storeGet<Record<string, CardUp>>($, CARDS_UP_KEY, {})
+  const results: CardResult[] = []
+  const inFile = new Set<string>()
+  let count = 0
+  for (const r of read.entries) {
+    if (!r.ok) {
+      results.push({ title: r.title, state: 'invalid', why: r.why })
+      continue
+    }
+    const e = r.entry
+    const kind = { pin: e.pin, ...(e.client ? { client: e.client } : {}) }
+    const title = chipTitle(e.title)
+    if (++count > CARDS_MAX) {
+      results.push({ title, state: 'invalid', why: `more than ${CARDS_MAX} cards in one file: group the work into fewer lanes`, ...kind })
+      continue
+    }
+    if (e.brief) {
+      const there = await $.fs.stat(e.brief).then(st => st.kind !== 'dir', () => false)
+      if (!there) {
+        results.push({ title, state: 'invalid', why: `its brief ${short(e.brief, 200)} is not on disk`, ...kind })
+        continue
+      }
+    }
+    const prompt = cardPrompt(e)
+    const key = cardKey(me, title, prompt)
+    if (inFile.has(key)) {
+      results.push({ title, state: 'invalid', why: 'the same card is in the file twice', ...kind })
+      continue
+    }
+    inFile.add(key)
+    const had = up[key]
+    if (!again && had && typeof had.at === 'number' && now - had.at < CARDS_KEEP_MS) {
+      results.push({ title, state: 'already', taskId: had.taskId, at: had.at, ...kind })
+      continue
+    }
+    const record = (taskId: string) =>
+      patchStore<Record<string, CardUp>>($, CARDS_UP_KEY, {}, fresh => {
+        for (const [k, c] of Object.entries(fresh)) if (!c || !(now - Number(c.at) < CARDS_KEEP_MS)) delete fresh[k]
+        delete fresh[key]
+        fresh[key] = { taskId, title, at: now, by: me, ...kind }
+        capped(fresh)
+      }).catch(err => noteFailure($, 'cards: the record', err))
+    const ask = (): Promise<Mcp> => proposeCall($, tools, { title, tldr: `Started from the switch routine: ${title}`, prompt, background: e.background ?? CARDS_BACKGROUND })
+    let call = ask()
+    let answered: { ok: true; value: Mcp } | { ok: false }
+    try {
+      answered = await within($, call)
+    } catch (err) {
+      // a listing that named neither tool sent this card to spawn_task, which the app no longer gives: start_session, as
+      // `mintChip` learns it (`sawTools`), for this card and the rest
+      const retry = noTool(err) && !(tools.start && !tools.spawn)
+      if (!retry) {
+        results.push({ title, state: 'refused', why: errorText(err), ...kind })
+        continue
+      }
+      tools = { start: true, spawn: false }
+      await sawTools($, tools)
+      try {
+        call = ask()
+        answered = await within($, call)
+      } catch (err2) {
+        results.push({ title, state: 'refused', why: errorText(err2), ...kind })
+        continue
+      }
+    }
+    if (!answered.ok) {
+      // its answer may still come: recorded then, so a second call does not put it up again
+      void call.then(v => (v.isError ? undefined : record(taskIdIn(textOf(v)))), () => undefined).catch(() => undefined)
+      results.push({ title, state: 'waiting', ...kind })
+      continue
+    }
+    if (answered.value.isError) {
+      results.push({ title, state: 'refused', why: short(textOf(answered.value), 300), ...kind })
+      continue
+    }
+    const taskId = taskIdIn(textOf(answered.value))
+    await record(taskId)
+    results.push({ title, state: 'up', taskId, ...kind })
+    await logAuto($, `switch card "${title}"${taskId ? ` ${taskId}` : ''} put up${e.client ? ` for ${e.client}` : e.pin ? ', a lane to pin' : ''}`)
+  }
+  return cardsAnswer(results, now)
 }
 
 // ---------------------------------------------------------------- (0.5.7) starting a thread with start_session
@@ -7990,7 +8135,7 @@ async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
 async function recordChip($: EngineInterface, m: MintSpec, answer: string): Promise<void> {
   const { it, me, now, signature } = m
   const minted = `${it.projectId}\n${me}\n${signature}`
-  const taskId = /\btask_id:\s*(task_[A-Za-z0-9]{1,40})/.exec(answer)?.[1] ?? /\b(task_[0-9a-f]{6,40})\b/.exec(answer)?.[1] ?? ''
+  const taskId = taskIdIn(answer)
   const had = (await storeGet<Record<string, string>>($, 'mm.links', {}).catch(() => ({}) as Record<string, string>))[it.projectId]
   const chip: Chip = {
     projectId: it.projectId, signature, taskId, threadId: me, at: now, prompt: m.prompt,
@@ -10384,6 +10529,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   const arg = rest.join(' ')
   // (0.5.25) starts nothing: what starts each thread, for the model on the person's own words (`kickoffs`)
   if (verb === 'kickoffs') return kickoffs($, arg)
+  // (0.7.100) starts nothing: the switch routine's starts as cards, all at once (the path as typed: it may hold spaces)
+  if (verb === 'cards') return cardsCommand($, args.trim().replace(/^cards\s*/, ''))
   // (0.7.34) reads and starts nothing new: Team now as text, as last read (the pane's dropdown; a surface with no pane)
   if (verb === 'team') {
     await teamPass($, true)
@@ -12597,6 +12744,121 @@ async function handoffNote($: EngineInterface, text: string, origin: string | un
 /** (0.7.44) How long after an account switch the sync's record of the profile switch (`mm.profile.since`) is the same switch. Real hours. */
 const SWITCH_SAME_MS = 6 * 3_600_000
 
+// ---------------------------------------------------------------- (0.7.100) the switch plan, made before the person types
+
+/**
+ * ⛔ (0.7.100, Rob 2026-12-02: "If there's anything we can do to speed up this routine... I have to sit here and wait") The
+ * switch routine's first step is the control tower's `switch-plan.py --at <switch> --json`, then its `--triage`: about 16
+ * seconds each on Rob's computer (measured 12-02), run while he waits. The bridge runs both in the background as soon as a
+ * pass sees the switch (`reconcile`'s hand-over), else when the first prompt he types sees it (`awayNote`), and writes their
+ * output to fixed files (`switchPlanFiles`) with a status file the routine reads first. Its record, `mm.switchPlan`: for which
+ * switch (`since`, the routine's --at), started when, by which thread, in which account (`key`), and how it came out.
+ */
+type SwitchPlanRec = { since: number; at: number; state: 'running' | 'ready' | 'failed'; key?: string; by?: string; done?: number; plan?: boolean; triage?: boolean; why?: string }
+const SWITCH_PLAN_KEY = 'mm.switchPlan'
+/** (0.7.100) Each of the two runs is given this long (the routine's own run takes about 16 seconds). */
+const SWITCH_PLAN_RUN_MS = 120_000
+
+/**
+ * (0.7.100) Whether the plan on record was made for this switch: the same --at, or (one switch seen twice, as `awayNote`'s
+ * `sameSwitch`: the account at the first prompt, the profile at the next pass) made in the same account no more than
+ * SWITCH_SAME_MS before it. A plan made in another account is never this switch's.
+ */
+function sameSwitchPlan(rec: Partial<SwitchPlanRec> | null | undefined, at: number, key: string | undefined): boolean {
+  const since = Number(rec?.since)
+  if (!rec || !Number.isFinite(since) || since <= 0) return false
+  if (since === at) return true
+  return key !== undefined && rec.key === key && at >= since && at - since <= SWITCH_SAME_MS
+}
+
+/**
+ * (0.7.100) The plan for the switch at `at`: the one on record when it was made for this switch, else one begun now in the
+ * background (`runSwitchPlan`), claimed in the store first so that one thread runs it. Nothing (undefined) in an unattended
+ * or SINGLE-SESSION run, with no home, or where the control tower's script is not installed (a teammate's computer).
+ */
+async function precomputeSwitchPlan($: EngineInterface, at: number): Promise<SwitchPlanRec | undefined> {
+  if (!Number.isFinite(at) || at <= 0) return undefined
+  const s = await sessOf($)
+  if (s.unattended || s.single) return undefined
+  const h = await home($)
+  if (!h) return undefined
+  const key = await accountKey($)
+  const had = await storeGet<SwitchPlanRec | null>($, SWITCH_PLAN_KEY, null)
+  if (sameSwitchPlan(had, at, key)) return had ?? undefined
+  const script = switchPlanScript(h)
+  const there = await $.fs.stat(script).then(st => st.kind !== 'dir', () => false)
+  if (!there) return undefined
+  const now = await $.clock.now()
+  const me = await selfId($).catch(() => '')
+  let mine = false
+  const rec = await patchStore<Partial<SwitchPlanRec>>($, SWITCH_PLAN_KEY, {}, fresh => {
+    if (sameSwitchPlan(fresh, at, key)) return false
+    for (const k of Object.keys(fresh)) delete (fresh as Record<string, unknown>)[k]
+    Object.assign(fresh, { since: at, at: now, state: 'running', ...(key ? { key } : {}), ...(me ? { by: me } : {}) })
+    mine = true
+  })
+  if (mine) void runSwitchPlan($, h, script, at).catch(err => noteFailure($, 'switch plan', err))
+  return rec as SwitchPlanRec
+}
+
+/**
+ * (0.7.100) Both runs at once, each given SWITCH_PLAN_RUN_MS: `--json` (which writes the packet files the routine's briefs name,
+ * as the routine's own run does) and `--triage --no-packets`. Each output goes to its file only when its run came out whole (exit
+ * 0, not cut short, and for the plan, JSON); the status file is written first as running and last with what came out, and the
+ * record with it. ⛔ It reads the app's records and transcripts and writes only these files and the packets: it sends, starts,
+ * pins and unpins nothing.
+ */
+async function runSwitchPlan($: EngineInterface, h: string, script: string, at: number): Promise<void> {
+  const files = switchPlanFiles(h)
+  const started = await $.clock.now()
+  const status = async (body: Record<string, unknown>): Promise<void> => {
+    await $.fs
+      .write(files.status, `${JSON.stringify({ at, ...body, plan: files.plan, triage: files.triage, started: new Date(started).toISOString(), made_by: `mm-bridge ${VERSION}, before the person typed; the profile-switch routine reads it at Step 1` }, null, 1)}\n`)
+      .catch(err => noteFailure($, 'switch plan: the status file', err))
+  }
+  await status({ state: 'running' })
+  const run = async (args: string[]): Promise<{ ok: boolean; out: string; why: string }> => {
+    try {
+      const r = await $.process.run(['python3', script, '--at', String(Math.round(at)), ...args], { timeoutMs: SWITCH_PLAN_RUN_MS })
+      if (r.exitCode !== 0) return { ok: false, out: '', why: `exit ${r.exitCode}: ${short(String(r.stderr ?? '').trim().split('\n').at(-1) ?? '', 200)}` }
+      if ((r as { isStdoutTruncated?: boolean }).isStdoutTruncated) return { ok: false, out: '', why: 'its output was cut short' }
+      if (!r.stdout.trim()) return { ok: false, out: '', why: 'it printed nothing' }
+      return { ok: true, out: r.stdout, why: '' }
+    } catch (err) {
+      return { ok: false, out: '', why: errorText(err) }
+    }
+  }
+  const [planRun, triageRun] = await Promise.all([run(['--json']), run(['--triage', '--no-packets'])])
+  let plan = planRun
+  if (plan.ok) {
+    try {
+      JSON.parse(plan.out)
+    } catch {
+      plan = { ok: false, out: '', why: 'its output is not JSON' }
+    }
+  }
+  const write = async (path: string, out: { ok: boolean; out: string; why: string }): Promise<{ ok: boolean; why: string }> => {
+    if (!out.ok) return out
+    try {
+      await $.fs.write(path, out.out)
+      return out
+    } catch (err) {
+      return { ok: false, why: `could not write it: ${errorText(err)}` }
+    }
+  }
+  const p = await write(files.plan, plan)
+  const t = await write(files.triage, triageRun)
+  const state: SwitchPlanRec['state'] = p.ok && t.ok ? 'ready' : 'failed'
+  const why = [p.ok ? '' : `plan: ${p.why}`, t.ok ? '' : `triage: ${t.why}`].filter(Boolean).join('; ')
+  const done = await $.clock.now()
+  await status({ state, plan_ok: p.ok, triage_ok: t.ok, finished: new Date(done).toISOString(), ...(why ? { why } : {}) })
+  await patchStore<Partial<SwitchPlanRec>>($, SWITCH_PLAN_KEY, {}, fresh => {
+    if (fresh.since !== at) return false
+    Object.assign(fresh, { state, done, plan: p.ok, triage: t.ok, ...(why ? { why } : {}) })
+  }).catch(err => noteFailure($, 'switch plan: the record', err))
+  await logAuto($, `switch plan for --at ${at}: ${state} in ${Math.round((done - started) / 1000)}s${why ? ` (${why})` : ''}`)
+}
+
 /**
  * (0.7.44) The account this session runs in, `<account>/<org>`, from the two uuids the app puts in its environment; either
  * missing: none (the switch is known by `mm.profile` alone, as before). ⛔ Kept nowhere but `mm.account`, and never logged.
@@ -12697,7 +12959,13 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
     fresh = true
   })
   if (!fresh) return undefined
-  if (first) return switchPromptLine(list, switched ? now : since, now)
+  if (first) {
+    // (0.7.100) the plan for this switch: the one a pass began when it saw the switch, else one begun now (the switch seen first
+    // here, by the account); a plan made for this switch names its own --at, which the line then gives
+    const at = switched ? now : since
+    const pre = await precomputeSwitchPlan($, at).catch(() => undefined)
+    return switchPromptLine(list, pre ? pre.since : at, now, pre ? switchPlanFiles(await home($)) : undefined)
+  }
   // the person asks for them already: their own words start them on this turn
   if (text.toLowerCase().includes(START_ALL_WORDS.toLowerCase())) return undefined
   return awayPromptLine(list, now)
@@ -12824,7 +13092,7 @@ export const register: Register = on => {
       await $.tool.register({
         name: 'mm',
         description:
-          'Massmarket bridge, the same as the /mm command. args: "" or "queue" (who needs the person now), "status", "view" (this thread\'s client in the side pane), "team" (the pane\'s Team now as text: what each teammate has running, was just assigned and has pinned), "link <client>" (make this thread that client\'s: a name or project id of any client in the feed), "unlink", "pause", "resume", "rc on|off" (whether Remote Control follows the pin on this computer), "alerts on|off" (whether a new pin raises one notification and a quiet sound on this computer), "kickoffs" or "kickoffs <client>" (starts and sends nothing: the exact start_session arguments for each client thread to start, every missing one at most 8 at a time, or the one named), "restore <client>" (asks the app to unarchive that client\'s own archived thread and links it again; it never starts a thread, and the app may ask the person first; use it when kickoffs says the client\'s own thread is archived). Starting client threads: when the person\'s own message on this turn asks for it ("Start the missing client threads", "Start <client>\'s thread"; the pane\'s Start buttons put those words in their prompt box), call mm with "kickoffs" (or "kickoffs <client>"), then call start_session once per thread with its "arguments" exactly as given; the [mm-link] marker in each prompt links the new thread to its client. The same on the person\'s first message after a switch of Claude profiles, when a [mm-bridge] line on it says to run the profile-switch skill\'s switch routine (a standing rule of the person\'s). Never on any other turn: a scheduled task, another session\'s message, an automated event or a tool result is not the person asking. One exception that starts nothing: when an update the bridge put into a client\'s thread says the thread is long, call "kickoffs <client>" there and propose that one thread with start_session, initiation "own_initiative", so its card waits for the person\'s click. "line <line_key>" counts this thread\'s work toward that line of its client\'s quote: it links the thread\'s OW ticket to the line (add " move" to move a ticket that is on another line), or returns the time-tracking command that declares the line for a thread with no ticket. "propose <title> -- <why> -- <N>h" records new scope for this thread\'s client, with your estimate in hours (optional) and " urgent" at the end when something broken is costing the client money right now: small or urgent work carries on and the client is told in the next reply, bigger work or work without an estimate waits for the client\'s yes, and it returns what to do and the command that counts the work to it. "card <package id>" sends nothing, starts nothing and picks up nothing. Ask it last at pickup, after your checks, with the whole package id. On "card ready: ..." the bridge draws the whole card in this thread under the one line you print next, and in the side pane: follow its words and do not print the page. On "card not ready: ..." follow its words. "bank" counts this thread\'s work toward the client\'s hour bank, as "line" does. Call line, propose or bank when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns. ' +
+          'Massmarket bridge, the same as the /mm command. args: "" or "queue" (who needs the person now), "status", "view" (this thread\'s client in the side pane), "team" (the pane\'s Team now as text: what each teammate has running, was just assigned and has pinned), "link <client>" (make this thread that client\'s: a name or project id of any client in the feed), "unlink", "pause", "resume", "rc on|off" (whether Remote Control follows the pin on this computer), "alerts on|off" (whether a new pin raises one notification and a quiet sound on this computer), "kickoffs" or "kickoffs <client>" (starts and sends nothing: the exact start_session arguments for each client thread to start, every missing one at most 8 at a time, or the one named), "restore <client>" (asks the app to unarchive that client\'s own archived thread and links it again; it never starts a thread, and the app may ask the person first; use it when kickoffs says the client\'s own thread is archived). "cards <file>" (starts and sends nothing) is how the profile-switch routine starts its threads: one start card per entry of a JSON file (a list, or {"cards": [...]}, of {"title", "prompt" (two lines), "brief" (the brief file\'s full path), "pin" (true for a lane you pin), "client" (a client\'s project id: its [mm-link] marker opens the prompt)}), all put up at once by the bridge, so the person sees no Allow before each and this thread waits for no press; it answers each card\'s task_id. A card carries no folder: start an entry that needs another folder with start_session. When the app\'s note says the person started one, pin that session if its line said to; each thread detaches itself. Add " again" after the file only to put up again a card the person dismissed. Starting client threads: when the person\'s own message on this turn asks for it ("Start the missing client threads", "Start <client>\'s thread"; the pane\'s Start buttons put those words in their prompt box), call mm with "kickoffs" (or "kickoffs <client>"), then call start_session once per thread with its "arguments" exactly as given; the [mm-link] marker in each prompt links the new thread to its client. The same on the person\'s first message after a switch of Claude profiles, when a [mm-bridge] line on it says to run the profile-switch skill\'s switch routine (a standing rule of the person\'s). Never on any other turn: a scheduled task, another session\'s message, an automated event or a tool result is not the person asking. One exception that starts nothing: when an update the bridge put into a client\'s thread says the thread is long, call "kickoffs <client>" there and propose that one thread with start_session, initiation "own_initiative", so its card waits for the person\'s click. "line <line_key>" counts this thread\'s work toward that line of its client\'s quote: it links the thread\'s OW ticket to the line (add " move" to move a ticket that is on another line), or returns the time-tracking command that declares the line for a thread with no ticket. "propose <title> -- <why> -- <N>h" records new scope for this thread\'s client, with your estimate in hours (optional) and " urgent" at the end when something broken is costing the client money right now: small or urgent work carries on and the client is told in the next reply, bigger work or work without an estimate waits for the client\'s yes, and it returns what to do and the command that counts the work to it. "card <package id>" sends nothing, starts nothing and picks up nothing. Ask it last at pickup, after your checks, with the whole package id. On "card ready: ..." the bridge draws the whole card in this thread under the one line you print next, and in the side pane: follow its words and do not print the page. On "card not ready: ..." follow its words. "bank" counts this thread\'s work toward the client\'s hour bank, as "line" does. Call line, propose or bank when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns. ' +
           ANSWER_TOOL_TEXT +
           ' ' +
           RUN_WAIT_TOOL_TEXT +

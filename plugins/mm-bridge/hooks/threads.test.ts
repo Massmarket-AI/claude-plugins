@@ -2198,9 +2198,10 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     expect(kickoffsAnswer([], [], 0)).not.toContain('detach_session')
   })
 
-  test('the switch routine\'s line keeps its sentence and names the top-level rule right after the kickoffs clients', async () => {
+  // (0.7.100, Rob 2026-12-02: "the approvals come like one chunk at a time over a long period of time") its starts go up as cards
+  test('the switch routine\'s line: its starts as cards all at once, and the top-level rule right after the kickoffs clients', async () => {
     const line = switchPromptLine([], NOW, NOW)
-    expect(line).toContain('It unpins every thread pinned here before the switch, starts and pins only the threads left unfinished in the 24 hours before it (one session for threads that belong together), and starts the client threads that need you with the mm tool\'s kickoffs (no client that needs you has its thread in the other profile). Every thread it or the mm tool\'s kickoffs starts is detached to top level right after start_session (detach_session), so a pinned thread carries only its own work (Rob, 2026-11-10: "It\'s better if it\'s a fresh project thread so that anything it generates that also needs to be finished before I unpin it is underneath it in the pinned section."). Then answer the message above.')
+    expect(line).toContain('It unpins every thread pinned here before the switch and puts up one start card for each piece of work left unfinished in the 48 hours before it (one lane for threads that belong together) and for each client thread that needs you (the mm tool\'s kickoffs: no client that needs you has its thread in the other profile), all at once with the mm tool\'s cards, so nothing waits on a press (Rob, 2026-12-02: "the approvals come like one chunk at a time over a long period of time"). Every thread a card starts detaches itself to top level, so a pinned thread carries only its own work (Rob, 2026-11-10: "It\'s better if it\'s a fresh project thread so that anything it generates that also needs to be finished before I unpin it is underneath it in the pinned section."). Then answer the message above.')
   })
 
   test('isChildThread: a parent named (by id or by the list) and not detached', async () => {
