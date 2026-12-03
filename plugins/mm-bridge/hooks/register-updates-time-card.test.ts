@@ -646,9 +646,12 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   /** `n` clients, each with drafts ready and its own linked thread: all due at the same sync. */
   const many = (n: number): WorldOptions => {
     const drafts = Array.from({ length: n }, (_, i) => packageFor(pidOf(i), `Client ${i}`, { package_id: `aaaaaaaa-bbbb-4ccc-8ddd-${String(i).padStart(12, '0')}` }))
-    const threads = Array.from({ length: n }, (_, i) => thread(`local_t${i}`, `Topic ${i}`, 20))
+    // (0.7.99) each thread pinned before (no new pin), and each package used its one update past the caps already: these are
+    // ordinary updates, which the hour's cap holds (a burst of new packages is tested on its own below)
+    const threads = Array.from({ length: n }, (_, i) => thread(`local_t${i}`, `Topic ${i}`, 20, { pinned: true }))
     const links = Object.fromEntries(Array.from({ length: n }, (_, i) => [pidOf(i), `local_t${i}`]))
-    return { feed: feed({ drafts, mail: [], tickets: {}, threads: [] }), threads, store: { 'mm.links': links } }
+    const used = Object.fromEntries(drafts.map(d => [`${d.project_id}\npkg:${d.package_id}`, NOW - HOUR]))
+    return { feed: feed({ drafts, mail: [], tickets: {}, threads: [] }), threads, store: { 'mm.links': links, 'mm.capExempt': used } }
   }
   /** The most updates on record that went in any one hour, and from any one sync. */
   const most = (list: Rec[]) => {
@@ -705,6 +708,10 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     const others: Rec[] = Array.from({ length: 12 }, (_, i) => ({ at: NOW + 9 * 60_000, pid: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, client: `Client ${i}`, sig: '00000000', sid: `local_x${i}`, by: 'local_y', ok: true, reason: 'x' }))
     let wrote = false
     const w = linkedWorld(on, {
+      // (0.7.99) Acme's package used its one update past the caps already, and its thread was pinned before (no new pin): this one
+      // is an ordinary update
+      threads: [thread('local_a', 'Roof quote', 30, { pinned: true })],
+      store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.capExempt': { [`${ACME}\npkg:${PKG}`]: NOW - HOUR } },
       during: (call, stored) => {
         if (wrote || call.tool !== 'get_session' || call.args.session_id !== 'local_a' || !Object.keys((stored['mm.updating'] as object) ?? {}).length) return
         wrote = true
@@ -723,7 +730,9 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     const earlier = (count: number, startMin: number, stepMin: number, ok: boolean | null = true): Rec[] =>
       Array.from({ length: count }, (_, i) => ({ at: NOW - (startMin + i * stepMin) * 60_000, pid: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, client: `Client ${i}`, sig: '00000000', sid: `local_x${i}`, by: 'local_y', ok, reason: 'x' }))
     // (0.5.13, Rob 10-15: "12 updates an hour") the hour: twelve in the last hour, 4 to 15 minutes ago
-    const hour = linkedWorld(on, { store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.autoupdates': earlier(12, 4, 1) } })
+    // (0.7.99) Acme's package used its one update past the caps already, and its thread was pinned before (no new pin): this one
+    // is an ordinary update
+    const hour = linkedWorld(on, { threads: [thread('local_a', 'Roof quote', 30, { pinned: true })], store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.autoupdates': earlier(12, 4, 1), 'mm.capExempt': { [`${ACME}\npkg:${PKG}`]: NOW - HOUR } } })
     await tickOnce($, hour)
     await after(hour, 30)
     expect(sends(hour)).toEqual([])
@@ -739,7 +748,9 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   test('the day\'s cap: forty in the last day, none of them in the last hour: nothing goes', LONG, async ($, on) => {
     const earlier = (count: number, ok: boolean | null): Rec[] =>
       Array.from({ length: count }, (_, i) => ({ at: NOW - (2 * 60 + i * 10) * 60_000, pid: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, client: `Client ${i}`, sig: '00000000', sid: `local_x${i}`, by: 'local_y', ok, reason: 'x' }))
-    const day = linkedWorld(on, { store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.autoupdates': earlier(40, true) } })
+    // (0.7.99) Acme's package used its one update past the caps already, and its thread was pinned before (no new pin): this one
+    // is an ordinary update
+    const day = linkedWorld(on, { threads: [thread('local_a', 'Roof quote', 30, { pinned: true })], store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.autoupdates': earlier(40, true), 'mm.capExempt': { [`${ACME}\npkg:${PKG}`]: NOW - HOUR } } })
     await tickOnce($, day)
     await after(day, 30)
     expect(sends(day)).toEqual([])
@@ -754,7 +765,9 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     const dayFull: Rec[] = Array.from({ length: 40 }, (_, i) => ({ at: NOW - (2 * 60 + i * 10) * 60_000, pid: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, client: `Client ${i}`, sig: '00000000', sid: `local_x${i}`, by: 'local_y', ok: true, reason: 'x' }))
     // another running thread (a process of its own: nothing of this one's memory) wrote Acme's line 10 minutes ago;
     // Bolt's is two hours old
-    const w = linkedWorld(on, { store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.autoupdates': dayFull, 'mm.capLogged': { [ACME]: NOW - 10 * 60_000, [BOLT]: NOW - 2 * HOUR } } })
+    // (0.7.99) Acme's package used its one update past the caps already, and its thread was pinned before (no new pin): this one
+    // is an ordinary update
+    const w = linkedWorld(on, { threads: [thread('local_a', 'Roof quote', 30, { pinned: true })], store: { 'mm.links': { [ACME]: 'local_a' }, 'mm.autoupdates': dayFull, 'mm.capLogged': { [ACME]: NOW - 10 * 60_000, [BOLT]: NOW - 2 * HOUR }, 'mm.capExempt': { [`${ACME}\npkg:${PKG}`]: NOW - HOUR } } })
     const acme = () => noticeLines(w, /not updated Acme Roofing/)
     await tickOnce($, w)
     // Acme is due from the sync at 11 minutes and capped at every sync after it: not written while the other thread's
@@ -782,6 +795,162 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     expect(sends(w)).toEqual([])
     expect(records(w).filter(r => r.pid === ACME)).toEqual([])
     expect(w.stored['mm.updating'] ?? {}).toEqual({})
+  })
+
+  // ---- ⛔ (0.7.99, John David Kabel 2026-12-01) an arrival goes past the hour's and the day's caps, once, and the pass never stops at
+  // a capped client. His reply package 805e8c3f landed at 18:58Z after this computer's 40th update by itself that day: the day's cap
+  // held it, and the pass returned at the first capped client, so nothing after it was tried or named in the log.
+  /** Forty updates by itself in the last day, none of them in the last hour: the day's cap holds for hours. */
+  const dayFull = (): Rec[] =>
+    Array.from({ length: 40 }, (_, i) => ({ at: NOW - (2 * 60 + i * 10) * 60_000, pid: `99999999-9999-4999-8999-${String(i).padStart(12, '0')}`, client: `Client ${i}`, sig: '00000000', sid: `local_x${i}`, by: 'local_y', ok: true, reason: 'x' }))
+  /** Bolt's mail, its reply due in two hours: due sooner than Acme's package, so before 0.7.99 it was asked first. */
+  const boltSoon = () => mailFor(BOLT, 'Bolt Staffing (Sam)', 1, { reply_due_at: new Date(NOW + 2 * HOUR).toISOString() })
+  /** Acme's package (new to its thread) and Bolt's mail, each client with its own linked thread. */
+  const twoWorld = (on: On, more: WorldOptions = {}) =>
+    world(on, {
+      feed: feed({ mail: [boltSoon()], tickets: {}, threads: [] }),
+      // pinned before the bridge started: no new pin, so the package is the only arrival here
+      threads: [thread('local_a', 'Roof quote', 30, { pinned: true }), thread('local_b', 'Staffing plan', 20, { pinned: true })],
+      ...more,
+      store: { 'mm.links': { [ACME]: 'local_a', [BOLT]: 'local_b' }, 'mm.autoupdates': dayFull(), ...(more.store ?? {}) },
+    })
+  const PKG_KEY = `${ACME}\npkg:${PKG}`
+  const capLine = 'this computer updated 12 threads in the last hour or 40 in the last day'
+
+  test('⛔ (0.7.99) (a) the day\'s cap used up: a client with a new reply package still gets its update, though a capped client due sooner comes before it; that client\'s line is written', LONG, async ($, on) => {
+    const w = twoWorld(on)
+    await tickOnce($, w)
+    await seenTen(w)
+    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_a', ACME_UPDATE]])
+    const acme = records(w).filter(r => r.pid === ACME)
+    expect(acme.map(r => [r.sid, r.ok])).toEqual([['local_a', true]])
+    // its record carries the key it used, and says why it went past the cap
+    expect((acme[0] as Rec & { exempt?: string[] }).exempt).toEqual([PKG_KEY])
+    expect(acme[0]?.reason).toBe(`something new for the client: drafts ready; past the hour's and the day's caps: reply package ${PKG.slice(0, 8)} is new to the thread`)
+    expect(Object.keys((w.stored['mm.capExempt'] ?? {}) as object)).toEqual([PKG_KEY])
+    const went = noticeLines(w, /updated Acme Roofing/)
+    expect(went.length).toBe(1)
+    expect(went[0]).toContain(`past the hour's and the day's caps: reply package ${PKG.slice(0, 8)} is new to the thread`)
+    // Bolt: capped, not sent, and named in the log
+    expect(records(w).filter(r => r.pid === BOLT)).toEqual([])
+    const bolt = noticeLines(w, /not updated Bolt Staffing/)
+    expect(bolt.length).toBe(1)
+    expect(bolt[0]).toContain(capLine)
+    // it still counts toward the caps: forty-one in the day
+    expect(records(w).filter(r => r.ok !== false).length).toBe(41)
+  })
+
+  test('⛔ (0.7.99) (b) at the cap every client is tried: each capped client gets its own line in the same pass, none goes, and the pass does not stop at the first', LONG, async ($, on) => {
+    // Acme's package used its key already: Acme, Bolt and Cedar are all ordinary updates now
+    const w = world(on, {
+      feed: feed({ mail: [boltSoon()] }),
+      // pinned before the bridge started: no new pin for any of them
+      threads: [thread('local_a', 'Roof quote', 30, { pinned: true }), thread('local_b', 'Staffing plan', 20, { pinned: true }), thread('local_c', 'Intake', 10, { pinned: true })],
+      store: { 'mm.links': { [ACME]: 'local_a', [BOLT]: 'local_b', [CEDAR]: 'local_c' }, 'mm.autoupdates': dayFull(), 'mm.capExempt': { [PKG_KEY]: NOW - HOUR } },
+    })
+    await tickOnce($, w)
+    await seenTen(w)
+    expect(sends(w)).toEqual([])
+    // one line each, from the same sync (the first one due, Bolt, is not the only one named)
+    const named = ['Bolt Staffing', 'Cedar Dental', 'Acme Roofing'].map(n => noticeLines(w, new RegExp(`not updated ${n} `)))
+    expect(named.map(l => l.length)).toEqual([1, 1, 1])
+    for (const l of named) expect(l[0]).toContain(capLine)
+    expect(Object.keys(w.stored['mm.capLogged'] as object).sort()).toEqual([ACME, BOLT, CEDAR].sort())
+    // ⛔ nothing else changed: nothing recorded for them, nothing claimed, no key used
+    expect(records(w).filter(r => [ACME, BOLT, CEDAR].includes(r.pid))).toEqual([])
+    expect(w.stored['mm.updating'] ?? {}).toEqual({})
+    expect(w.stored['mm.capExempt']).toEqual({ [PKG_KEY]: NOW - HOUR })
+    // another hour of capped syncs: one more line each, and still nothing sent
+    await after(w, 66)
+    expect(named.map((_, i) => noticeLines(w, new RegExp(`not updated ${['Bolt Staffing', 'Cedar Dental', 'Acme Roofing'][i]} `)).length)).toEqual([2, 2, 2])
+    expect(sends(w)).toEqual([])
+  })
+
+  test('⛔ (0.7.99) (c) once per package: the same package rebuilt is an ordinary update, and the cap holds it', LONG, async ($, on) => {
+    const w = twoWorld(on, { feed: acmeOnly() })
+    await tickOnce($, w)
+    await seenTen(w)
+    expect(sends(w).map(c => c.args.session_id)).toEqual(['local_a'])
+    // the package is rebuilt (the same id, new drafts): something new for the thread, but no arrival
+    w.setFeed(acmeOnly({ updated_at: new Date(w.clock.now()).toISOString() }))
+    await after(w, 40)
+    expect(sends(w).length).toBe(1)
+    expect(records(w).filter(r => r.pid === ACME).length).toBe(1)
+    const capped = noticeLines(w, /not updated Acme Roofing/)
+    expect(capped.length).toBe(1)
+    expect(capped[0]).toContain(capLine)
+  })
+
+  test('⛔ (0.7.99) (c) once per package whatever became of it: a send the thread did not take used the key, so the package rebuilt waits for the cap', LONG, async ($, on) => {
+    const w = twoWorld(on, { feed: acmeOnly(), sendFails: 'that session did not accept it' })
+    await tickOnce($, w)
+    await seenTen(w)
+    expect(sends(w).length).toBe(1)
+    expect(records(w).filter(r => r.pid === ACME).map(r => [r.ok, (r as Rec & { exempt?: string[] }).exempt])).toEqual([[false, [PKG_KEY]]])
+    expect(Object.keys((w.stored['mm.capExempt'] ?? {}) as object)).toEqual([PKG_KEY])
+    // the thread never got the package; it is rebuilt, and the day's cap holds it now
+    w.setFeed(acmeOnly({ updated_at: new Date(w.clock.now()).toISOString() }))
+    await after(w, 40)
+    expect(sends(w).length).toBe(1)
+    expect(noticeLines(w, /not updated Acme Roofing/).some(l => l.includes(capLine))).toBe(true)
+  })
+
+  test('⛔ (0.7.99) a second package with a new id is an arrival of its own: it goes past the cap too', LONG, async ($, on) => {
+    const w = twoWorld(on, { feed: acmeOnly() })
+    await tickOnce($, w)
+    await seenTen(w)
+    expect(sends(w).length).toBe(1)
+    const NEXT = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000002'
+    w.setFeed(acmeOnly({ package_id: NEXT, covers_through: new Date(w.clock.now()).toISOString() }))
+    await after(w, 20)
+    expect(sends(w).map(c => c.args.session_id)).toEqual(['local_a', 'local_a'])
+    expect(String(sends(w)[1]?.args.message)).toContain(`package ${NEXT}`)
+    expect(Object.keys(w.stored['mm.capExempt'] as object)).toEqual([PKG_KEY, `${ACME}\npkg:${NEXT}`])
+  })
+
+  test('⛔ (0.7.99) a client newly pinned for the person (no package) goes past the day\'s cap once; something newer while it stays pinned waits for the cap', LONG, async ($, on) => {
+    const w = world(on, {
+      feed: feed({ drafts: [], tickets: {}, mail: [boltSoon()] }),
+      threads: [thread('local_b', 'Staffing plan', 20)],
+      store: { 'mm.links': { [BOLT]: 'local_b' }, 'mm.autoupdates': dayFull() },
+    })
+    // a person's session, so the sync keeps the alerts' record of new pins (alerts.ts)
+    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+    await w.clock.advance(4_000)
+    expect(w.threads.get('local_b')?.pinned).toBe(true)
+    const pin = (w.stored['mm.last'] as { alerted?: { pins: Record<string, { sig: string; at: number }> } }).alerted?.pins[BOLT]
+    expect(typeof pin?.at).toBe('number')
+    await seenTen(w)
+    expect(sends(w).map(c => c.args.session_id)).toEqual(['local_b'])
+    const key = `${BOLT}\npin:${pin?.sig}@${pin?.at}`
+    expect(records(w).filter(r => r.pid === BOLT).map(r => [r.ok, (r as Rec & { exempt?: string[] }).exempt])).toEqual([[true, [key]]])
+    expect(records(w).find(r => r.pid === BOLT)?.reason).toContain("past the hour's and the day's caps: newly pinned for you")
+    // a second message while the thread stays pinned: no new pin, so an ordinary update, and the day's cap holds it
+    w.setFeed(feed({ drafts: [], tickets: {}, mail: [boltSoon(), mailFor(BOLT, 'Bolt Staffing (Sam)', 0, { message_id_key: 'bolt-new', reply_due_at: new Date(NOW + 3 * HOUR).toISOString() })] }))
+    await after(w, 30)
+    expect(sends(w).length).toBe(1)
+    expect(noticeLines(w, /not updated Bolt Staffing/).some(l => l.includes(capLine))).toBe(true)
+  })
+
+  test('⛔ (0.7.99) a burst of fifteen new packages at the day\'s cap: all fifteen go, each once, never more than 3 from one sync', LONG, async ($, on) => {
+    const pidOf = (i: number) => `44444444-4444-4444-8444-${String(i).padStart(12, '0')}`
+    const drafts = Array.from({ length: 15 }, (_, i) => packageFor(pidOf(i), `Client ${i}`, { package_id: `aaaaaaaa-bbbb-4ccc-8ddd-${String(i).padStart(12, '0')}` }))
+    // pinned before the bridge started: the packages are the only arrivals
+    const threads = Array.from({ length: 15 }, (_, i) => thread(`local_t${i}`, `Topic ${i}`, 20, { pinned: true }))
+    const links = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [pidOf(i), `local_t${i}`]))
+    const w = world(on, { feed: feed({ drafts, mail: [], tickets: {}, threads: [] }), threads, store: { 'mm.links': links, 'mm.autoupdates': dayFull() } })
+    await tickOnce($, w)
+    await after(w, 40)
+    expect(sends(w).length).toBe(15)
+    expect(new Set(sends(w).map(c => c.args.session_id)).size).toBe(15)
+    const went = records(w).filter(r => r.pid.startsWith('44444444'))
+    const bySync = new Map<number, number>()
+    for (const r of went) bySync.set(Number(r.from), (bySync.get(Number(r.from)) ?? 0) + 1)
+    expect(Math.max(...bySync.values())).toBeLessThanOrEqual(3)
+    expect(Object.keys(w.stored['mm.capExempt'] as object).length).toBe(15)
+    // and once each: half an hour more, nothing again
+    await after(w, 30)
+    expect(sends(w).length).toBe(15)
   })
 
   test('sends the threads did not take do not count toward the caps', async ($, on) => {

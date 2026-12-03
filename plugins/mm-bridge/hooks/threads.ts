@@ -770,6 +770,19 @@ export function packageGiven(had: string, it: QueueItem): boolean {
 }
 
 /**
+ * ⛔ (0.7.99, John David Kabel 2026-12-01: package 805e8c3f landed at 18:58Z, with 40 updates by itself in the last day on this
+ * computer, and his thread was never given it) The reply package `it` carries, ready for the viewer (`readyPackage`), when thread
+ * `sid` has never been given that package id (`given`: what the bridge last gave the client's thread, `mm.sent`): the package's
+ * id, else null. Its id alone, whatever its `covers_through` or `updated_at`: a package revised in place is one the thread was
+ * given (`packageGiven` reads it as not given, for the pace). An update by itself that brings it goes past the hour's and the
+ * day's caps, once per package id (`autoUpdates`).
+ */
+export function newPackageFor(it: QueueItem, given: Sent | undefined, sid: string): string | null {
+  if (!readyPackage(it) || !it.packageId) return null
+  return given && given.sid === sid && given.sig.includes(`package ${it.packageId}`) ? null : it.packageId
+}
+
+/**
  * (0.7.76) How soon an update by itself goes into thread `sid` for `it` (`Pace`). `given`: what the bridge last gave the
  * client's thread (`mm.sent`). `knows`: this computer has a fresh answer from an OW that says when a package is still being
  * built (`GET /drafts-pulse`, the same release as the feed's `building`). ⛔ Without it, every update waits AUTO_QUIET_MS, as

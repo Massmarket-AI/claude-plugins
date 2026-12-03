@@ -4,7 +4,7 @@ import { HANDOFF_TICKETS_MAX, askHandoff, buildLists, buildQueue, handoffOf, ope
 import type { AskRef, Feed, FeedAsk, FeedQueueTicket, FeedThread, QueueItem } from './queue'
 import {
   AUTO_NO_DRAFTS_MS, AUTO_QUIET_MS, LABEL, NEW_MARK, OPENERS, THREAD_ID,
-  asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, draftsComing, ownPackage, prepDue, seenNow, selfUpdateAt, selfUpdateText,
+  asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, draftsComing, newPackageFor, ownPackage, prepDue, seenNow, selfUpdateAt, selfUpdateText,
   FRESH_SAVING, freshParagraph, freshReading, freshSaving,
   autoLinkFate, autoLinkFor, bandWords, clientThreads, declaredOther, dueText, foldGroups, handoverText, hasWaiting, isNewRow, kickoffText, onlyClients, openCommand, ownerOf, paneText, platformOf, recommend, rowButtons, rowDetail,
   rowFor, rowGroups, sharedThreads, signatureOf, soleClient, threadLink, titleLooksLike, titleSuggestion, waitingText,
@@ -749,6 +749,24 @@ describe('(0.5.11) a client\'s thread updated by itself: which clients, and when
     expect(ownPackage({ ...sent, prep: undefined }, 'local_b', built)).toBe(false)
     expect(ownPackage(undefined, 'local_b', built)).toBe(false)
     expect(ownPackage(sent, 'local_b', { ...built, newest: { mail: NOW - 5 * MIN, pkg: NOW - 60 * MIN, task: 0 } })).toBe(false)
+  })
+
+  test('⛔ (0.7.99) a reply package new to the thread: its id, until the thread is given that id; a package revised in place is not new, a new id is', async () => {
+    const acme = item(ACME)
+    expect(newPackageFor(acme, undefined, 'local_a')).toBe(PKG)
+    // given to this thread: not new, and not when it is revised in place (the same id, newer drafts)
+    const given = { sid: 'local_a', sig: signatureOf(acme), at: NOW - 20 * MIN }
+    expect(newPackageFor(acme, given, 'local_a')).toBeNull()
+    expect(newPackageFor({ ...acme, packageUpdatedAt: new Date(NOW).toISOString() }, given, 'local_a')).toBeNull()
+    // given to another thread of the client's: new to this one
+    expect(newPackageFor(acme, given, 'local_other')).toBe(PKG)
+    // another package: new
+    const NEXT = 'aaaaaaaa-bbbb-4ccc-8ddd-000000000002'
+    expect(newPackageFor({ ...acme, packageId: NEXT }, given, 'local_a')).toBe(NEXT)
+    // no package ready for the person: none (mail alone, a task, a package the person picked up)
+    expect(newPackageFor(item(BOLT), undefined, 'local_b')).toBeNull()
+    expect(newPackageFor(item(CEDAR), undefined, 'local_c')).toBeNull()
+    expect(newPackageFor({ ...acme, open: pkg('held_by_me') }, undefined, 'local_a')).toBeNull()
   })
 
   test('which clients: never one a teammate has, a package someone else holds, an internal project, or one being checked or still open', async () => {
