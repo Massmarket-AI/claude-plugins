@@ -2246,14 +2246,159 @@ export function awayPromptLine(list: readonly AwayClient[], now: number): string
  * first prompt the person types after a switch of Claude profiles carries for Claude, in place of `awayPromptLine`: run
  * the profile-switch skill's switch routine on this turn. The app starts a thread (start_session `user_asked`) only on a
  * turn the person typed, so the routine rides on that turn; the bridge itself still starts nothing. `since` is when the
- * sync first ran in this profile: the plan's switch time (`--at`), the end of its 24 hours.
+ * sync first ran in this profile: the plan's switch time (`--at`), the end of its window (48 hours since 2026-11-22).
+ * ⛔ (0.7.100, Rob 2026-12-02: "I have to sit here and wait and give all the approvals, and the approvals come like one chunk
+ * at a time over a long period of time") Its starts go up as cards, all at once, through the mm tool's `cards` (`cardsAnswer`):
+ * a card the bridge puts up shows with no Allow before it, and this thread waits for no press. And `pre`: the plan the bridge
+ * began making for this switch before the person typed (`precomputeSwitchPlan`), whose status file the routine reads first.
  */
-export function switchPromptLine(list: readonly AwayClient[], since: number, now: number): string {
+export function switchPromptLine(list: readonly AwayClient[], since: number, now: number, pre?: SwitchPlanFiles): string {
   const clients = list.length
     ? `${list.length} client${list.length === 1 ? ' that needs you has its' : 's that need you have their'} thread in the other profile: ${awayNames(list, now)}`
     : 'no client that needs you has its thread in the other profile'
-  // (0.7.44, Rob 2026-11-10: "It's better if it's a fresh project thread") and every thread it starts is detached to top level
-  return `[mm-bridge] You switched Claude profiles (this one since ${clockText(since, now)} ET). Standing rule (Rob, 2026-10-30): before anything else on this turn, load the profile-switch skill and run its "Automatic switch routine" with --at ${since}. It unpins every thread pinned here before the switch, starts and pins only the threads left unfinished in the 24 hours before it (one session for threads that belong together), and starts the client threads that need you with the mm tool's kickoffs (${clients}). Every thread it or the mm tool's kickoffs starts is detached to top level right after start_session (detach_session), so a pinned thread carries only its own work (Rob, 2026-11-10: "It's better if it's a fresh project thread so that anything it generates that also needs to be finished before I unpin it is underneath it in the pinned section."). Then answer the message above. Where start_session or that skill is not available, start nothing and say so in one line.`
+  // (0.7.100) the plan already being made: the status file first, then its two files in place of running the script
+  const plan = pre
+    ? ` Its plan for this switch is already being made: read ${pre.status} first. While it says "running", wait for it (at most 3 minutes); once it says "ready" with "at" ${since}, use ${pre.plan} as Step 1's plan (switch-plan.py --json) and ${pre.triage} as its triage (--triage) instead of running the script. Otherwise run the script as the skill says.`
+    : ''
+  // (0.7.44, Rob 2026-11-10: "It's better if it's a fresh project thread") and every thread a card starts detaches itself to top level
+  return `[mm-bridge] You switched Claude profiles (this one since ${clockText(since, now)} ET). Standing rule (Rob, 2026-10-30): before anything else on this turn, load the profile-switch skill and run its "Automatic switch routine" with --at ${since}. It unpins every thread pinned here before the switch and puts up one start card for each piece of work left unfinished in the 48 hours before it (one lane for threads that belong together) and for each client thread that needs you (the mm tool's kickoffs: ${clients}), all at once with the mm tool's cards, so nothing waits on a press (Rob, 2026-12-02: "the approvals come like one chunk at a time over a long period of time"). Every thread a card starts detaches itself to top level, so a pinned thread carries only its own work (Rob, 2026-11-10: "It's better if it's a fresh project thread so that anything it generates that also needs to be finished before I unpin it is underneath it in the pinned section.").${plan} Then answer the message above. Where start_session or that skill is not available, start nothing and say so in one line.`
+}
+
+/**
+ * ⛔ (0.7.100, Rob 2026-12-02: "If there's anything we can do to speed up this routine... I have to sit here and wait") Where the
+ * bridge writes the switch routine's plan, made in the background when a pass first sees a switch (`precomputeSwitchPlan`): the
+ * plan (`switch-plan.py --json`), the triage (`--triage`), and the status file the routine reads first, which says for which
+ * switch (`at`) they were made and whether each came out. Fixed names: the status file tells one switch's files from another's.
+ */
+export type SwitchPlanFiles = { plan: string; triage: string; status: string }
+export function switchPlanFiles(home: string): SwitchPlanFiles {
+  const dir = `${home.replace(/[\\/]+$/, '')}/.claude/mm-hooks`
+  return { plan: `${dir}/switch-plan.json`, triage: `${dir}/switch-triage.txt`, status: `${dir}/switch-plan-status.json` }
+}
+
+/** (0.7.100) The control tower's switch plan script, as the skills install links it: `~/.claude/skills/profile-switch/switch-plan.py`. */
+export const switchPlanScript = (home: string): string => `${home.replace(/[\\/]+$/, '')}/.claude/skills/profile-switch/switch-plan.py`
+
+// ---------------------------------------------------------------- (0.7.100) the switch routine's start cards (`mm cards`)
+
+/**
+ * ⛔ (0.7.100, Rob 2026-12-02: "I have to sit here and wait and give all the approvals, and the approvals come like one chunk at
+ * a time over a long period of time", and "I do also want to increase the accuracy, though. I'm not trying to shortcut the
+ * quality here.") Measured that day from the app's own log: every start_session Claude makes shows the app's consent card (61
+ * of 61 in 72 hours, even in bypass mode), a start holds its thread until that card is answered, and nine starts sent in one
+ * message still came up one at a time. A proposal the bridge itself makes (`mintChip`'s path) shows its card with no Allow
+ * before it, every card at once, pressable in any order or from the phone, and the thread does not wait. So the switch routine
+ * hands its starts to the bridge: one entry per start in a JSON file, `mm cards <file>`. The card stays the person's: a card
+ * starts nothing until they press it.
+ */
+export type CardEntry = { title: string; prompt: string; brief?: string; pin: boolean; client?: string; background?: string }
+export type CardRead = { ok: true; entry: CardEntry } | { ok: false; title: string; why: string }
+/** (0.7.100) The most entries one `mm cards` puts up: a routine with more has not grouped its work into lanes. */
+export const CARDS_MAX = 30
+/** (0.7.100) A client's [mm-link] marker at the very start of a prompt, as the bridge reads it (`linkFromMarker`). */
+const CARD_MARKER = /^\[mm-link ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\]/
+/** (0.7.100) What a proposal cannot carry (the app: "A proposal card cannot carry a host, folder, environment or preset"). */
+const CARD_PLACES = ['cwd', 'host', 'environment', 'preset', 'repository'] as const
+export const CARD_NO_FOLDER = 'a card carries no folder (the app refuses a proposal with cwd, host, environment, preset or repository): start this one with start_session, initiation "user_asked", with its cwd'
+
+/**
+ * (0.7.100) The step every lane's card prompt carries: the thread a card starts sits under the thread that put the card up, and
+ * the app lets only the thread itself detach it ("Refusing to detach session ...: detach_session only moves a session this session
+ * started"). A client's card carries TOP_LEVEL_STEP instead, as every client thread the bridge opens does. Verbatim.
+ */
+export const CARD_SELF_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). Only this thread can do that: the thread that put up its card cannot. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
+
+/** (0.7.100) And a lane the routine pins: who pins it, and when. Verbatim. */
+export const CARD_PIN_NOTE = `The thread that put up this card pins this thread when the app tells it you started (its note "The user started your proposal"). Leave that pin as it is: your brief says when it comes off.`
+
+/** (0.7.100) What a card's start_session carries as `background` (a "fresh" proposal needs at least 80 characters) when its entry gives none. */
+export const CARDS_BACKGROUND =
+  'Put up by the Massmarket bridge (mm-bridge) for the profile-switch routine: one card for each piece of work left unfinished across a switch of Claude profiles. The prompt names the brief this thread follows; everything it needs is in that file.'
+
+/** (0.7.100) One `mm cards` file as the routine writes it: a list of entries, or `{"cards": [...]}`. Each entry read on its own. */
+export function readCardsFile(text: string, home: string): { entries: CardRead[] } | { error: string } {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return { error: 'The cards file is not JSON.' }
+  }
+  const list = Array.isArray(data) ? data : data && typeof data === 'object' && Array.isArray((data as { cards?: unknown }).cards) ? (data as { cards: unknown[] }).cards : null
+  if (!list) return { error: 'The cards file holds no list of cards (a JSON list, or {"cards": [...]}).' }
+  if (!list.length) return { error: 'The cards file lists no cards.' }
+  return { entries: list.map((x, i) => readCard(x, i, home)) }
+}
+
+/** (0.7.100) A card's title on one line for an answer: as given, its quotes made single (it is shown in double quotes). */
+const cardTitleLine = (t: string): string => t.replace(/\s+/g, ' ').replace(/"/g, "'").trim()
+
+function readCard(x: unknown, i: number, home: string): CardRead {
+  const o = x && typeof x === 'object' && !Array.isArray(x) ? (x as Record<string, unknown>) : null
+  const named = o && typeof o.title === 'string' && o.title.trim() ? cardTitleLine(o.title) : `entry ${i + 1}`
+  if (!o) return { ok: false, title: named, why: 'not an object' }
+  if (typeof o.title !== 'string' || !o.title.trim()) return { ok: false, title: named, why: 'no title' }
+  if (typeof o.prompt !== 'string' || !o.prompt.trim()) return { ok: false, title: named, why: 'no prompt' }
+  if (CARD_PLACES.some(k => o[k] !== undefined && o[k] !== null && o[k] !== '')) return { ok: false, title: named, why: CARD_NO_FOLDER }
+  let prompt = o.prompt.trim()
+  const marked = CARD_MARKER.exec(prompt)?.[1]
+  let client: string | undefined
+  if (o.client !== undefined && o.client !== null && o.client !== '') {
+    if (!isUuid(o.client)) return { ok: false, title: named, why: 'its "client" is not a full project id' }
+    if (marked && marked !== o.client) return { ok: false, title: named, why: 'its prompt opens with another client\'s [mm-link] marker' }
+    client = o.client
+    if (!marked) prompt = `[mm-link ${client}]\n${prompt}`
+  } else if (marked) client = marked
+  let brief: string | undefined
+  if (o.brief !== undefined && o.brief !== null && o.brief !== '') {
+    if (typeof o.brief !== 'string') return { ok: false, title: named, why: 'its "brief" is not a path' }
+    const b = o.brief.trim().startsWith('~/') ? `${home.replace(/[\\/]+$/, '')}${o.brief.trim().slice(1)}` : o.brief.trim()
+    if (!/^(\/|[A-Za-z]:[\\/])/.test(b)) return { ok: false, title: named, why: 'its "brief" is not a full path' }
+    brief = b
+  }
+  const background = typeof o.background === 'string' && o.background.trim().length >= 80 ? o.background.trim() : undefined
+  // a client's thread is the bridge's to pin (2026-11-03): never the routine's
+  const pin = o.pin === true && client === undefined
+  return { ok: true, entry: { title: o.title.trim(), prompt, pin, ...(brief ? { brief } : {}), ...(client ? { client } : {}), ...(background ? { background } : {}) } }
+}
+
+/**
+ * (0.7.100) The prompt a card carries: the entry's prompt, its brief named on a line of its own when the prompt does not name it
+ * (`Read and follow your brief: <path>`, as the routine writes it and switch-plan.py reads it back to count the thread carried),
+ * then the detach step: a client's TOP_LEVEL_STEP after its marker paragraph (`withTopLevelStep`), a lane's CARD_SELF_STEP, and
+ * for a lane the routine pins, CARD_PIN_NOTE.
+ */
+export function cardPrompt(e: CardEntry): string {
+  const body = e.brief && !e.prompt.includes(e.brief) ? `${e.prompt}\nRead and follow your brief: ${e.brief}` : e.prompt
+  if (e.client) return withTopLevelStep(body)
+  return `${body}\n\n${CARD_SELF_STEP}${e.pin ? `\n\n${CARD_PIN_NOTE}` : ''}`
+}
+
+/** (0.7.100) What became of one entry: put up now, already up from this thread, not answered yet, refused by the app, or not put up. */
+export type CardResult = { title: string; state: 'up' | 'already' | 'waiting' | 'refused' | 'invalid'; taskId?: string; why?: string; pin?: boolean; client?: string; at?: number }
+
+/** (0.7.100) `mm cards`' answer: how many went up, one line per entry in the file's order, then what to do when one starts. */
+export function cardsAnswer(results: readonly CardResult[], now: number): string {
+  const up = results.filter(r => r.state === 'up').length
+  const already = results.filter(r => r.state === 'already').length
+  const kind = (r: CardResult): string => (r.client ? 'a client\'s thread: the bridge links and pins it' : r.pin ? 'a lane: pin it when it starts' : 'not pinned')
+  const lines = results.map(r => {
+    const t = `"${cardTitleLine(r.title)}"`
+    if (r.state === 'up') return `- ${r.taskId || '(no task id given)'} ${t}: ${kind(r)}`
+    if (r.state === 'already') return `- ${r.taskId || '(no task id given)'} ${t}: already up from this thread since ${clockText(r.at ?? now, now)} ET, not put up again (${kind(r)}). Add " again" after the file only if the person dismissed it.`
+    if (r.state === 'waiting') return `- ${t}: the app has not answered yet, so its card may still show; ${kind(r)}`
+    if (r.state === 'refused') return `- ${t}: the app refused it: ${r.why ?? 'no reason given'}`
+    return `- ${t}: not put up: ${r.why ?? 'not readable'}`
+  })
+  const head =
+    up || already
+      ? `Put up ${up} start card${up === 1 ? '' : 's'} at once${already ? ` (${already} already up)` : ''}: nothing started and nothing sent, and this thread waits for none of them. The person presses each one, in any order, here or from the phone.`
+      : 'No card was put up.'
+  const out = [head, ...lines]
+  if (results.some(r => (r.state === 'up' || r.state === 'already' || r.state === 'waiting') && r.pin)) {
+    out.push('When the app\'s note says "The user started your proposal <task_id> (...) as session <id>", pin that session with mcp__ccd_sidebar__set_pinned (pinned true) if its line above says "a lane: pin it". Detach nothing: each thread detaches itself, and the app refuses a detach from here. A client\'s thread is the bridge\'s to pin.')
+  }
+  if (results.some(r => r.state === 'invalid' && r.why === CARD_NO_FOLDER)) out.push('Start each entry that needs another folder with start_session after this, all in one message.')
+  return out.join('\n')
 }
 
 /** (0.7.11) A Claude Code session id as a record names it: a uuid. */

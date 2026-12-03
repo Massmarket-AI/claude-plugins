@@ -114,6 +114,8 @@ export type WorldOptions = {
   handler?: string
   /** A shell command in this thread: it runs (left out), it runs and fails (`error`), or it is refused before it runs (`deny`). */
   bash?: 'error' | 'deny'
+  /** (0.7.100) What the switch routine's plan script answers each run (its argv given); left out, exit 2. */
+  switchPlan?: (argv: string[]) => { exitCode: number; stdout?: string; stderr?: string; truncated?: boolean } | 'throws'
   /** The feed's HTTP status for each fetch (200 when left out). */
   feedStatus?: () => number
   /** (0.7.14) `size`: what a stat says of a file whose text is not given in full (a long transcript). */
@@ -509,6 +511,13 @@ export function world(on: On, opts: WorldOptions = {}) {
       return { value: { exitCode: r.exitCode, stdout: r.stdout ?? '', stderr: r.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     ran.push(JSON.stringify(e))
+    // (0.7.100) the switch routine's plan script, as the bridge runs it before the person types (`precomputeSwitchPlan`)
+    if (e.argv.some(a => String(a).endsWith('/profile-switch/switch-plan.py'))) {
+      const said = opts.switchPlan?.(e.argv.map(String))
+      if (said === 'throws') return { deny: 'spawn python3 ENOENT' }
+      const r = said ?? { exitCode: 2, stderr: 'switch-plan.py: not set up in this test' }
+      return { value: { exitCode: r.exitCode, stdout: r.stdout ?? '', stderr: r.stderr ?? '', isStdoutTruncated: r.truncated === true, isStderrTruncated: false } }
+    }
     // (0.7.80) the one question the bridge asks a Linux system after its opener failed
     if (e.argv[0] === 'xdg-mime') {
       if (opts.handler === 'missing') return { deny: 'spawn xdg-mime ENOENT' }
