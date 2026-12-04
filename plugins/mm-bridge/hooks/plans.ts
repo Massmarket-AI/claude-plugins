@@ -173,7 +173,9 @@ function accountLine(a: MmPlanAccount, p: MmPlans, now: number, tz?: string): Us
   const weekPct = live?.weekPct ?? a.weekPct
   const weekResetsAt = live?.weekPct !== null && live?.weekPct !== undefined ? live.weekResetsAt : a.weekResetsAt
   const age = a.checkedAt === null ? Infinity : now - a.checkedAt
-  if (!live && age > READ_GONE_MS) return { text: `${name}: no reading in the last day`, tone: 'dim' }
+  // the weekly figure is the alerter's unless the card gave one: then its age counts
+  const fromAlerter = !live || live.weekPct === null
+  if (fromAlerter && age > READ_GONE_MS) return { text: `${name}: no reading in the last day`, tone: 'dim' }
   if (weekPct === null) return null
   if (weekResetsAt !== null && weekResetsAt <= now) return { text: `${name}: its week just reset${SEP}a new reading comes within 15 minutes`, tone: 'dim' }
   const resets = resetWords(weekResetsAt, now, tz)
@@ -190,7 +192,7 @@ function accountLine(a: MmPlanAccount, p: MmPlans, now: number, tz?: string): Us
     const fresh = seen && (seen.resetsAt === null || seen.resetsAt > now) && now - seen.at >= 0 && now - seen.at <= FABLE_KEPT_MS
     if (seen && fresh) fablePart = `${SEP}Fable ${whole(seen.pct)}% used, seen ${agoWords(now - seen.at)}`
   }
-  const readPart = !live && age > READ_STALE_MS ? `${SEP}read ${agoWords(age)}` : ''
+  const readPart = fromAlerter && age > READ_STALE_MS ? `${SEP}read ${agoWords(age)}` : ''
   if (weekPct >= 100) return { text: `${name}: used up${resetPart}${fablePart}${readPart}`, tone: 'error' }
   const left = Math.max(0, 100 - Math.round(weekPct))
   return { text: `${name}: ${left}% left${resetPart}${fivePart}${fablePart}${readPart}`, tone: left <= 10 ? 'warning' : 'dim' }
