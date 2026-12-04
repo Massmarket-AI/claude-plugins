@@ -286,6 +286,21 @@ export type MmDayStats = { at: number; day: string; me: MmStatsPerson | null; te
 /** (0.7.85) The pane's stats, from the store (`drawStats`): OW's last read and when it was read. */
 export type MmStats = { stats?: MmDayStats; got?: number }
 
+/** (0.7.103) A lane of the usage portions, as OW's `GET /api/ext/usage-portions` names it. */
+export type MmUsageLane = 'on' | 'low' | 'off'
+/**
+ * (0.7.103) OW's usage portions, checked (usage.ts `portionsFrom`): the person's share of the Claude API credits this month and
+ * of the shared GPT plan this week, or, for a plan-only member, the team's totals. A piece OW could not read is null.
+ */
+export type MmUsagePortions = {
+  planOnly: boolean
+  credits: { lane: MmUsageLane | null; shareUsd: number | null; leftUsd: number | null; resetsOn: string | null } | null
+  gpt: { lane: MmUsageLane | null; leftPctOfShare: number | null; weekResetsAt: string | null; limitReached: boolean; planUsedPct: number | null } | null
+  team: { poolUsd: number | null; poolUsedUsd: number | null; gptPlanUsedPct: number | null } | null
+}
+/** (0.7.103) The pane's usage band, from the store (`drawUsage`): the last read's portions (none when it failed) and when it ended. */
+export type MmUsage = { portions?: MmUsagePortions; at?: number }
+
 /**
  * (0.7.80) The one press a failed Open thread offers under its line: Update for that client's row, into the thread the row
  * showed, sent even though the thread already had it. Drawn only while that row still reads Open thread for `target`.
@@ -615,6 +630,8 @@ declare module 'claude-code' {
       you: MmYou
       /** (0.7.85) Today's numbers: the person's line under the You section's dots, and the team's at the top of Team now. */
       stats: MmStats
+      /** (0.7.103) The usage band at the very top of the pane: the person's GPT and Claude credit portions. */
+      usage: MmUsage
     }
   }
 }

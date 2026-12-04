@@ -177,6 +177,11 @@ export type WorldOptions = {
   draftsPulse?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.85) How OW answers `GET /day-stats`. Left out, 404: an OW without the route yet. */
   dayStats?: () => { status: number; body?: unknown } | 'network'
+  /**
+   * (0.7.103) How OW answers `GET /usage-portions`, and (`takesMs`) how long it takes to. Left out, 404: an OW without the route
+   * yet.
+   */
+  usagePortions?: () => { status: number; body?: unknown; takesMs?: number } | 'network'
   /** (0.7.53) How OW answers `GET /browser-now`. Left out, 404: an OW without the route yet. */
   browserNow?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.53) How OW answers `POST /browser-answer`. Left out, 404. */
@@ -360,6 +365,8 @@ export function world(on: On, opts: WorldOptions = {}) {
   const pinPosts: Array<{ method: string; headers: Record<string, string>; body: PinReport }> = []
   /** (0.7.53) Every answer to a browser question the bridge sent, as it was sent. */
   const browserPosts: Array<{ method: string; headers: Record<string, string>; body: Record<string, unknown> }> = []
+  /** (0.7.103) Every read of OW's usage portions, as it was made. */
+  const portionAsks: Array<{ url: string; method: string; headers: Record<string, string> }> = []
   on('http.fetch', async (_$, e) => {
     fetched.push(e.url)
     if (e.url.endsWith('/api/ext/browser-now') || e.url.endsWith('/api/ext/browser-answer')) {
@@ -382,6 +389,13 @@ export function world(on: On, opts: WorldOptions = {}) {
       const answer = opts.draftsPulse ? opts.draftsPulse() : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
+    if (e.url.endsWith('/api/ext/usage-portions')) {
+      portionAsks.push({ url: e.url, method: String(e.init?.method ?? 'GET'), headers: { ...(e.init?.headers ?? {}) } })
+      const answer = opts.usagePortions ? opts.usagePortions() : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      if (answer.takesMs) await clock.sleep(answer.takesMs)
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body ?? {}) } }
     }
     if (e.url.endsWith('/api/ext/day-stats')) {
       const answer = opts.dayStats ? opts.dayStats() : { status: 404, body: { error: 'not_found' } }
@@ -631,7 +645,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, gitRuns,
+    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, and withdrawing a chip, change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
     /** The chips this session asked the app to withdraw, by their ids. */
@@ -1099,7 +1113,7 @@ export const trackPart = (drawn: string[]): string[] => {
 // (0.7.76) and the drafts pulse (`/drafts-pulse`): a key, nothing else
 // (0.7.85) and today's numbers (`/day-stats`), read-only
 export const onlyReads = (w: { fetched: string[] }) =>
-  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|team-now$|browser-now$|drafts-pulse$|day-stats$)/.test(u))
+  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|team-now$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
 export const skill = async ($: Engine, name: string, over: Record<string, unknown> = {}) => $.tool.call({ tool: 'Skill', skill: name, ...over } as never)
 export const person = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
 /** Everything a mounted drawing shows, in order: each Text, and each Button as `[label]`. */

@@ -253,7 +253,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.102'
+export const VERSION = '0.7.103'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -280,6 +280,8 @@ const NUDGE = { plugin: 'mm-bridge', key: 'nudge' } as const
 const YOU = { plugin: 'mm-bridge', key: 'you' } as const
 /** (0.7.85) Today's numbers, from the store (`drawStats`). */
 const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
+/** (0.7.103) The usage band at the very top of the pane, from the store (`drawUsage`). */
+const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
 /** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
 const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
 const PANE_VIEW = 'mm-view'
@@ -406,6 +408,15 @@ const TEAM_MISSING = 'Team now is not available yet.'
 const STATS_EVERY_MS = 10 * 60_000
 /** (0.7.85) How long an OW without `GET /day-stats` is not asked again: an hour, so the numbers come soon after OW has the route. */
 const STATS_MISSING_MS = 60 * 60_000
+/** (0.7.103) How often the usage portions are read while a pane is open (`usageWanted`): every 10 minutes, one read for the computer. */
+const USAGE_EVERY_MS = 10 * 60_000
+/** (0.7.103) How long a read of the usage portions is waited for: past it, the band is hidden until the next read. */
+const USAGE_WAIT_MS = 5_000
+/**
+ * (0.7.103) The pane opening wants the portions read again (`usageWanted` 'open'), unless a read was asked this recently, and no
+ * two reads are asked closer than this (`usagePass`): the app opening thirty threads' panes together makes one read, not thirty.
+ */
+const USAGE_OPEN_GAP_MS = 60_000
 /** (0.7.34) How long a client's mail with no package holds back the chip for a client with no thread: then it comes without one. */
 const CHIP_NO_DRAFTS_MS = 2 * 60 * 60_000
 /** (0.5.4, C3) A no-thread client's chip moves to the thread the person works in once they have worked elsewhere this long. */
@@ -4261,6 +4272,8 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import type { DayStats } from './stats'
+import { portionsFrom, usageLines } from './usage'
+import type { UsageLine, UsagePortions } from './usage'
 import { ANSWER_INTERNAL, ANSWER_PERSONAL, ASK_HEADING, BROWSER_HEADING, CONFIRM_NOTE, PROFILE_TIP, SAVING, askText, blockLineText, confirmHeading, confirmText, parseBrowserNow, rowLineText, savedText, withoutAnswered } from './browser'
 import type { BrowserRead } from './browser'
 import type { TeamNow, TeamSeen } from './team'
@@ -4272,7 +4285,7 @@ import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
 import type { Overdue } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
-import type { MmStats, MmYou, MmYouRow, MmYouWait } from '../types'
+import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
 import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcPlan, rcSettle } from './rc'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
@@ -6570,6 +6583,8 @@ async function tick($: EngineInterface): Promise<void> {
     await noteSeen($, false).catch(() => {})
     // (0.5.5) a later mod installed on this machine than the one this thread runs
     await checkVersions($).catch(() => {})
+    // (0.7.103) the usage band: this thread wants a read when its pane is open and the last is 10 minutes old; drawn from the store
+    await usageWanted($, 'tick')
     const now = await $.clock.now()
     const id = await instanceId($)
     // ⛔ (0.7.19) the newest bridge on this machine holds the sync: a session behind a later one that has run here
@@ -6604,6 +6619,8 @@ async function tick($: EngineInterface): Promise<void> {
       await teamPass($)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
+      // (0.7.103) the usage portions, when a thread wants them: not waited for
+      void usagePass($).catch(() => {})
       // (0.7.53) Working manually in browser, for every thread here
       await browserPass($)
       // (0.5.19, Rob 10-20) Remote Control follows the pin while /mm rc is on: off, it asks the app nothing
@@ -11575,6 +11592,131 @@ async function drawStats($: EngineInterface): Promise<void> {
   }
 }
 
+/**
+ * (0.7.103) What the bridge keeps of OW's usage portions (`mm.usage`), for every thread on this computer: when a read was last
+ * asked, when the last one ended (`at`) and what it said (`portions`, absent when it failed); while a request is still
+ * unanswered, when it was sent (`flight`); and when a thread last wanted a read (`want`: its pane opened, or it is open and the
+ * last read is 10 minutes old). A want newer than the last ask is still to be read.
+ */
+type UsageKept = { asked?: number; at?: number; portions?: UsagePortions; flight?: number; want?: number }
+
+/** (0.7.103) A usage read is running in this process (the store's `flight` covers the other processes). */
+let usageBusy = false
+
+/** (0.7.103) How long ago the last read was asked: Infinity with none, or one ahead of the clock. */
+const usageSince = (kept: UsageKept, now: number): number => {
+  const since = now - (Number(kept.asked) || 0)
+  return Number(kept.asked) > 0 && since >= 0 ? since : Infinity
+}
+/** (0.7.103) A want no read has answered yet (a last ask ahead of the clock answers none). */
+const usageWantPending = (kept: UsageKept, now: number): boolean => {
+  const asked = Number(kept.asked) || 0
+  return Number(kept.want) > 0 && (Number(kept.want) > asked || asked > now)
+}
+
+/**
+ * (0.7.103) A thread wants the usage portions read again: its pane opened ('open', unless a read was asked in the last
+ * USAGE_OPEN_GAP_MS), or it is open and the last read was asked USAGE_EVERY_MS ago ('tick'). Written once: a want already
+ * pending is left as it is. Then this thread's band is drawn from the store. The thread that holds the sync reads it
+ * (`usagePass`): a press, and a thread that does not sync, never fetch anything for it. ⛔ Never throws.
+ */
+async function usageWanted($: EngineInterface, why: 'open' | 'tick'): Promise<void> {
+  try {
+    const kept = await storeGet<UsageKept>($, 'mm.usage', {})
+    const now = await $.clock.now()
+    const due = !usageWantPending(kept, now) && usageSince(kept, now) >= (why === 'tick' ? USAGE_EVERY_MS - TEAM_SLACK_MS : USAGE_OPEN_GAP_MS)
+    // (the tick asks the app whether this thread's pane is open only when a read would be due)
+    if (due && (why === 'open' || (await $.ui.panes()).some(p => p.id === PANE_QUEUE && p.isPlaced !== false))) {
+      await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+        if (usageWantPending(u, now)) return false
+        u.want = now
+      })
+    }
+    await drawUsage($, kept)
+  } catch {
+    // the next tick wants it again
+  }
+}
+
+/**
+ * (0.7.103) One read of `GET /api/ext/usage-portions` with the person's tracker token, waited for USAGE_WAIT_MS: its portions,
+ * or null (a 404 or any other status, no token, a failed request, no answer in time, `ok: false`, an answer of another shape).
+ * `answered` is false only when the request is still out: when it ends, its `flight` mark goes (`sent` is the mark's time), and
+ * what it says is not drawn. ⛔ Never throws.
+ */
+async function usageRead($: EngineInterface, sent: number): Promise<{ portions: UsagePortions | null; answered: boolean }> {
+  try {
+    const request = $.http.fetch(`${EXT}/usage-portions`, { headers: await authHeaders($) })
+    const asked = await within($, request, USAGE_WAIT_MS)
+    if (!asked.ok) {
+      const ended = () => {
+        patchStore<UsageKept>($, 'mm.usage', {}, u => {
+          if (u.flight !== sent) return false
+          delete u.flight
+        }).catch(() => {})
+      }
+      request.then(ended, ended)
+      return { portions: null, answered: false }
+    }
+    const r = asked.value
+    if (r.status < 200 || r.status >= 300) return { portions: null, answered: true }
+    return { portions: portionsFrom(JSON.parse(r.text)), answered: true }
+  } catch {
+    return { portions: null, answered: true }
+  }
+}
+
+/**
+ * (0.7.103, Rob 2026-12-04: "It could be useful to have an indicator of how much they have left on their portions of GPT and
+ * Claude API tokens at the top of their bridge on the side panel.") OW's usage portions (`GET /api/ext/usage-portions`, read-only,
+ * the same host and token as every other read), read on the lease holder's tick when a thread wants them (`usageWanted`: a pane
+ * opened, or one is open and the last read is 10 minutes old) and USAGE_OPEN_GAP_MS have passed since the last ask, into the
+ * store for every thread here, then drawn in this thread's pane (`drawUsage`; every other thread draws it on its next tick).
+ * One request in flight at a time: none goes while this process reads, or while another's request is unanswered (`flight`, for
+ * at most USAGE_EVERY_MS). A read that fails in any way, or is not answered in USAGE_WAIT_MS, hides the band in every thread
+ * until one works. ⛔ Never throws; the tick does not wait on it; never sends, pins or sounds anything.
+ */
+async function usagePass($: EngineInterface): Promise<void> {
+  if (usageBusy) return
+  usageBusy = true
+  try {
+    const now = await $.clock.now()
+    const kept = await storeGet<UsageKept>($, 'mm.usage', {})
+    const flight = now - (Number(kept.flight) || 0)
+    if (flight >= 0 && flight < USAGE_EVERY_MS) return
+    if (!usageWantPending(kept, now) || usageSince(kept, now) < USAGE_OPEN_GAP_MS) return
+    await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+      u.asked = now
+      u.flight = now
+    })
+    const read = await usageRead($, now)
+    const at = await $.clock.now()
+    await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+      u.at = at
+      if (read.portions) u.portions = read.portions
+      else delete u.portions
+      if (read.answered && u.flight === now) delete u.flight
+    })
+    await drawUsage($)
+  } catch {
+    // the want stays: the next tick reads it
+  } finally {
+    usageBusy = false
+  }
+}
+
+/** (0.7.103) This thread's pane catches up with the store's usage portions: a redraw only when a read ended since (or never drawn). */
+async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
+  try {
+    const kept = given ?? (await storeGet<UsageKept>($, 'mm.usage', {}))
+    const { value: was } = await $.state.get(USAGE)
+    if (was && (was.at ?? 0) === (kept.at ?? 0)) return
+    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
+  } catch {
+    // the next tick draws it
+  }
+}
+
 /** (0.7.34) This thread's pane catches up with the store's Team now: a redraw only when a newer read is there. */
 async function drawTeam($: EngineInterface): Promise<void> {
   try {
@@ -13138,10 +13280,13 @@ async function rememberClose($: EngineInterface): Promise<void> {
  * (0.7.49) Every open of the pane by the bridge (the band's buttons, /mm, /mm view, a row's Drafts, `mm card`, Track to, by
  * itself): the open as before, its answer handed back untouched, and then `paneOpened`. An open that throws ends nothing.
  * (A `ui.open` hook of the bridge's own does not see the bridge's opens from a press or a timer, so the opens call it here.)
+ * (0.7.103) And the usage band: drawn from the store, and a read wanted (`usageWanted` 'open'), not waited for.
  */
 async function openPane($: EngineInterface, title: string): ReturnType<EngineInterface['ui']['open']> {
   const opened = await $.ui.open({ id: PANE_QUEUE, title })
   await paneOpened($)
+  // (0.7.103) the usage band: drawn from the store at once, and a read wanted as the pane opens; nothing waits on it
+  void usageWanted($, 'open').catch(() => {})
   return opened
 }
 
@@ -13620,7 +13765,33 @@ export const register: Register = on => {
     const tracking = track && track.pid && Array.isArray(track.lines) && track.lines.length ? track : undefined
     // Nothing synced yet, or a value an older version of this plugin left in this session.
     const hasList = Boolean(queue && Array.isArray(queue.rows))
-    if (!hasList && !client.text && !tracking) return <Text dimColor>{CHECKING}</Text>
+    // ⛔ (0.7.103) the usage band, at the very top: the person's Claude credit and GPT portions, one quiet line a piece; nothing at
+    // all while there is no good read (a failed or late read hides it). Anything wrong in it draws no band and nothing else.
+    let usage: UsageLine[] = []
+    try {
+      usage = usageLines((await $.state.get(USAGE)).value?.portions)
+    } catch {
+      usage = []
+    }
+    const usageBand = usage.length ? (
+      <Box key="mm-usage" flexDirection="column" marginBottom={1}>
+        {usage.map((l, n) => (
+          <Text key={`mm-usage-line:${n}`} {...(l.tone === 'dim' ? { dimColor: true } : { color: l.tone })}>
+            {l.text}
+          </Text>
+        ))}
+      </Box>
+    ) : null
+    // (0.7.103) nothing synced yet: the band over the one line, when there is a band
+    if (!hasList && !client.text && !tracking)
+      return usageBand ? (
+        <Box flexDirection="column">
+          {usageBand}
+          <Text dimColor>{CHECKING}</Text>
+        </Box>
+      ) : (
+        <Text dimColor>{CHECKING}</Text>
+      )
     // (0.5.5) the thread drawing this pane, as the timer already learnt it: a row says "this thread" only of it
     const here = await knownSelf($)
     // (0.5.12) the Start all button, from what is stored: two or more clients that need a new thread
@@ -13923,6 +14094,7 @@ export const register: Register = on => {
     ) : null
     const drawn = (
       <Box flexDirection="column">
+        {usageBand}
         {tracking?.second ? <Text dimColor>{tracking.second}</Text> : null}
         {packageFirst ? clientBox : null}
         {youSection}
