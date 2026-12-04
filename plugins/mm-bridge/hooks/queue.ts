@@ -107,6 +107,13 @@ export type FeedDraft = {
    * answers `GET /drafts-pulse`; absent otherwise, and on a server that does not send it yet.
    */
   building?: boolean
+  /**
+   * ⛔ (0.7.102, OW `picked_time`; Claude's recommendation, approved by Rob 2026-12-03: "Yes to all seven", "Approve all
+   * nine") The time the client picked for a call, ISO, while the package holds a picked time that is not booked yet
+   * (client-reply-prep playbooks/scheduling.md section 8 item 2). Such a client is listed first (`byDue`). LDO Consulting's
+   * slot passed on 12/1 while its package waited on a go. Absent otherwise, and on a server that does not send it yet.
+   */
+  picked_time?: string | null
   checked_at?: string | null
   checked_send_at?: string | null
   last_outbound_at?: string | null
@@ -679,6 +686,12 @@ export type QueueItem = {
    * (`signatureOf`): it only says when an update goes by itself (`updatePace`).
    */
   building?: true
+  /**
+   * ⛔ (0.7.102) The time, in ms, the client picked for a call that is not booked yet, on the package the viewer is to work
+   * (the feed's `picked_time`). The client is listed first, the soonest slot first (`byDue`). Absent otherwise, and on an
+   * item an older version stored.
+   */
+  pickedAt?: number
   /** (0.7.27) The viewer's own pace on this client (the row they hold). Absent with none, and on an item an older version stored: read `paceOf(it)`. */
   pace?: PaceRef
   /** (0.7.27) The earliest start-by of the viewer's own tickets here whose work has not started (OW status `in_progress` is the one sign it has). Past it, the client is `behind · not started`. */
@@ -1140,8 +1153,20 @@ export function mayStart(it: QueueItem, lastFrom: number | undefined, now: numbe
 /** (0.7.11) A time inside the active window (a time ahead of now counts: a clock a little off is no reason to drop a client). */
 export const isRecent = (at: number | undefined, now: number): boolean => typeof at === 'number' && Number.isFinite(at) && at > 0 && now - at <= ACTIVE_WINDOW_MS
 
-/** Soonest due first; a client with no due time last (R17). */
-export const byDue = (a: Pick<QueueItem, 'dueAt'>, b: Pick<QueueItem, 'dueAt'>): number => {
+/** (0.7.102) The picked slot of a client whose package holds a time not booked yet (`pickedAt`), or Infinity. */
+export function pickedOf(it: Pick<QueueItem, 'pickedAt'>): number {
+  return typeof it.pickedAt === 'number' && Number.isFinite(it.pickedAt) ? it.pickedAt : Infinity
+}
+
+/**
+ * Soonest due first; a client with no due time last (R17). ⛔ (0.7.102; approved by Rob 2026-12-03, client-reply-prep
+ * playbooks/scheduling.md section 8 item 2) Before that, a client whose package holds a picked time that is not booked yet
+ * (`pickedAt`), the soonest slot first: a slot that passes while the package waits is lost.
+ */
+export const byDue = (a: Pick<QueueItem, 'dueAt' | 'pickedAt'>, b: Pick<QueueItem, 'dueAt' | 'pickedAt'>): number => {
+  const p = pickedOf(a)
+  const q = pickedOf(b)
+  if (p !== q) return p < q ? -1 : 1
   const x = hasDue(a) ? a.dueAt : Infinity
   const y = hasDue(b) ? b.dueAt : Infinity
   return x === y ? 0 : x < y ? -1 : 1
@@ -2884,6 +2909,10 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // (0.7.76) the build helper may still rewrite its drafts: an update by itself waits for it (`updatePace`)
       if (d.building === true) it.building = true
       else delete it.building
+      // ⛔ (0.7.102) a picked time not booked yet: the client is listed first (`byDue`)
+      const picked = typeof d.picked_time === 'string' ? ms(d.picked_time) : NaN
+      if (Number.isFinite(picked)) it.pickedAt = picked
+      else delete it.pickedAt
       // (R8) what the server's check of our latest send found on this package
       it.check = checkOf(d)
       if (inReach) {

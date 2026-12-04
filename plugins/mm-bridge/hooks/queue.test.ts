@@ -76,6 +76,22 @@ describe('what is listed and what pins (Rob, 2026-10-20: everything still open s
     expect(q[0]?.kind).toBe('ready')
     expect(q[0]?.client).toBe('Northwind Dental')
   })
+
+  test('(0.7.102, approved by Rob 2026-12-03) a package holding a picked time not booked yet lists its client first, the soonest slot first', async () => {
+    const d = (pid: string, coversH: number, picked?: string) => ({
+      package_id: pid.replace(/^.{8}/, 'aaaaaaaa'), project_id: pid, project_name: `Client ${pid.slice(0, 1)} — Building`, status: 'prepared',
+      covers_through: iso(coversH), drafts_ready: 1, project_owner_email: 'builder-a@example.com', ...(picked ? { picked_time: picked } : {}),
+    })
+    // P1's reply is the oldest, so due first; P2 and P3 hold picked times, P3's the sooner
+    const q = buildQueue(feed({ drafts: [d(P1, -20), d(P2, -1, iso(48)), d(P3, -2, iso(30))] }), NOW)
+    expect(q.map(i => i.projectId)).toEqual([P3, P2, P1])
+    expect(q[0]?.pickedAt).toBe(Date.parse(iso(30)))
+    expect(q[2]?.pickedAt).toBeUndefined()
+    // none picked: soonest due first, as before
+    expect(buildQueue(feed({ drafts: [d(P2, -1), d(P1, -20)] }), NOW).map(i => i.projectId)).toEqual([P1, P2])
+    // a time that does not parse is no picked time
+    expect(buildQueue(feed({ drafts: [d(P1, -20), d(P2, -1, 'Monday 10 AM')] }), NOW).map(i => i.projectId)).toEqual([P1, P2])
+  })
 })
 
 describe('feed text is data: ids must be uuids, names and titles are cleaned', () => {
