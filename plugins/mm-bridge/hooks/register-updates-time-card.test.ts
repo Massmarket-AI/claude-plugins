@@ -224,7 +224,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     const reading = { tokens: 320_000, idleMs: 30 * HOUR, isCold: true, life: '1h' as const, saving: freshSaving(320_000, true) }
     expect(String(sends(w)[0]?.args.message)).toBe(`${ACME_UPDATE}\n\n${freshParagraph('Acme Roofing Pat', reading)}`)
     expect(String(sends(w)[0]?.args.message)).toContain('This thread re-reads 320K tokens on every step and has sat 30 hours since it last worked')
-    expect(String(sends(w)[0]?.args.message)).toContain('call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt, background and cwd it gives, but with initiation "own_initiative"')
+    expect(String(sends(w)[0]?.args.message)).toContain('call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative"')
     // no transcript was read
     expect(w.reads.filter(r => r.endsWith('.jsonl'))).toEqual([])
     // ⛔ nothing started, minted or proposed by the bridge

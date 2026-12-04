@@ -253,7 +253,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.101'
+export const VERSION = '0.7.102'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -3286,6 +3286,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * bridge-notices.log, and `pinRefused` in the heartbeat file, where `refreshError` is.
    */
   const setPin = async (sid: string, pinned: boolean): Promise<boolean> => {
+    // ⛔ (0.7.98, Rob 2026-12-02: "ive also seen threads unpin before the last approval click and i want to make sure message
+    // fully sent before unpin") NEVER AN UNPIN WHILE THE THREAD IS IN THE MIDDLE OF A TURN (`running`, the app's `isRunning`). A
+    // turn that sends is still running while its send waits on the person's click and while the send runs; the feed can call the
+    // client clear (R14) or checked (R8) as soon as the server has the approval, before the last item has gone. Every unpin
+    // caller treats false as a sync with no writes left: the record stays and the first sync after the turn ends, with the send's
+    // result read back in the thread, takes the pin off. A pin is never held back: it only makes a thread easier to find.
+    if (!pinned && live.get(sid)?.running === true) return false
     // (the clear sweep comes to a thread the loop before it was just refused for: once per pass is enough)
     if (refused.some(r => r.thread === sid && r.pinned === pinned)) return false
     if (heldBack(sid, pinned)) return false
