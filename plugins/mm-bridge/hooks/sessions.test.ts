@@ -2779,19 +2779,13 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(setSettings(w).length).toBe(2)
   })
 
-  test('(0.7.104) with /mm rc off the bridge switches nothing and asks the app nothing, but says so, and the red dot\'s press asks Claude in that thread', async () => {
+  test('(0.7.104) with /mm rc off the bridge switches nothing and asks the app nothing, but says so (the red dot and its press: you.test.ts)', async () => {
     const { w, hub } = await running([{ sessionId: 'local_rc_z', remoteControlActive: true, lastActivityAt: ago(2) }], { on: false, before: w => void (w.appConfig.rcDefault = true) })
     await tickOnce(w)
     expect(rcCalls(w)).toEqual([])
     expect(setSettings(w)).toEqual([])
     expect(await mm(hub, 'status')).toContain("\nremote control follows the pin: off\napp default for new threads: Remote Control on · every new thread starts with it and the app never unloads those, so they fill this computer's memory · press Turn it off under the red Remote Control dot in the side pane")
-    expect(await press(hub, 'mm-rc-fix')).toBe(true)
-    expect(w.submits).toEqual([{ thread: HUB, text: expect.stringContaining('"Connect new sessions to Remote Control"'), asUser: true }])
-    // with the default off the dot is not red, and there is nothing to press
-    w.appConfig.rcDefault = false
-    await w.advance(120_000)
-    await settleAll()
-    expect(await press(hub, 'mm-rc-fix')).toBe(false)
+    expect(w.submits).toEqual([])
   })
 
   test('(0.7.104) the record forgets a thread the app answers archived at once, and one it cannot find a week after the bridge last heard of it', async () => {
