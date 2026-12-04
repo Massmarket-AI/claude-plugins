@@ -253,7 +253,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.103'
+export const VERSION = '0.7.104'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4287,7 +4287,7 @@ import type { Overdue } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcPlan, rcSettle } from './rc'
+import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcPlan, rcSettle, rcStale } from './rc'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 
 /**
@@ -5940,6 +5940,93 @@ const MAC_MEMSIZE = ['/usr/sbin/sysctl', '-n', 'hw.memsize']
 const WINDOWS_MEMORY = ['powershell', '-NoProfile', '-NonInteractive', '-Command', '$o = Get-CimInstance Win32_OperatingSystem; "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"']
 
 /**
+ * ⛔ (0.7.104, Rob 2026-12-04: "it really does need to be based on each machine's memory, rule is Broken, and I expect that's what's
+ * slowing the team down too") The app's own default for new threads, "Connect new sessions to Remote Control": `preferences.
+ * ccRemoteControlDefaultEnabled` in its claude_desktop_config.json (true, false, or left out: the app then links no thread by itself).
+ * On, every new thread starts with Remote Control, the app never unloads it, and no cap of the bridge's holds: measured 2026-12-04 on
+ * Rob's Mac, 48 of 55 loaded threads had it and none was on the bridge's record, swap 12.4 of 14 GB, load average 85. It was turned
+ * off there on 2026-10-20 and was on again by 12-04 (an app update or a profile switch), so it is read each time it is needed (the
+ * You strip's minute, the poller's pass, /mm status: a file of tens of KB), on every computer, whatever /mm rc says: true, false,
+ * or null when the file cannot be read or leaves it out.
+ */
+/** (0.7.104) The app's key in claude_desktop_config.json, and the get_settings / set_setting key for the same switch. */
+const RC_DEFAULT_PREF = 'ccRemoteControlDefaultEnabled'
+const RC_DEFAULT_SETTING = 'connect_new_sessions_to_remote_control'
+/** (0.7.104) While the default is on and /mm rc is on, the bridge asks the app to turn it off at most this often (`mm.rcdefault`). */
+const RC_DEFAULT_ASK_MS = DAY_MS
+
+/** (0.7.104) Where the desktop app keeps claude_desktop_config.json, by platform: the first that reads is used. */
+async function appConfigPaths($: EngineInterface): Promise<string[]> {
+  const paths: string[] = []
+  const appData = await $.env.get('APPDATA')
+  if (appData) paths.push(`${appData.replace(/[\\/]+$/, '')}\\Claude\\claude_desktop_config.json`)
+  const h = await home($)
+  const xdg = await $.env.get('XDG_CONFIG_HOME')
+  if (h) paths.push(`${h}/Library/Application Support/Claude/claude_desktop_config.json`)
+  if (xdg) paths.push(`${xdg.replace(/\/+$/, '')}/Claude/claude_desktop_config.json`)
+  if (h) paths.push(`${h}/.config/Claude/claude_desktop_config.json`)
+  return paths
+}
+
+/**
+ * (0.7.104) Whether the app starts every new thread with Remote Control: its own setting, read from its file (nothing else in the
+ * file is kept). Never throws.
+ */
+async function appRcDefault($: EngineInterface): Promise<boolean | null> {
+  let on: boolean | null = null
+  for (const path of await appConfigPaths($)) {
+    let text: string
+    try {
+      text = String(await $.fs.read(path))
+    } catch {
+      continue
+    }
+    try {
+      const v = (JSON.parse(text) as { preferences?: Record<string, unknown> } | null)?.preferences?.[RC_DEFAULT_PREF]
+      on = v === true ? true : v === false ? false : null
+    } catch {
+      on = null
+    }
+    break
+  }
+  return on
+}
+
+/**
+ * (0.7.104) While the app's default is on and Remote Control follows the pin (the person chose to let the bridge run it), the bridge
+ * asks the app to turn the default off: once in RC_DEFAULT_ASK_MS (`mm.rcdefault`: when, and what the app said), so a person who
+ * turns it back on is not asked on every pass. The app may show its own card for the change. Never throws.
+ */
+async function rcDefaultOff($: EngineInterface, now: number): Promise<void> {
+  const had = await storeGet<{ at?: unknown } | null>($, 'mm.rcdefault', null)
+  if (had && typeof had.at === 'number' && now - had.at < RC_DEFAULT_ASK_MS) return
+  let said: string
+  try {
+    const r = await within($, mcpJson($, 'ccd_settings', 'set_setting', { key: RC_DEFAULT_SETTING, value: false }))
+    said = !r.ok ? `no answer in ${APP_WAIT_MS / 1000} seconds` : typeof r.value === 'string' ? r.value : JSON.stringify(r.value)
+  } catch (err) {
+    said = String((err as Error)?.message ?? err)
+  }
+  await $.store.set('mm.rcdefault', { at: now, said: short(said, 160) })
+}
+
+/** (0.7.104) What the press under a red Remote Control dot asks Claude, in the person's thread. */
+export const RC_FIX_ASK = 'Turn off this app\'s setting "Connect new sessions to Remote Control" (ccd_settings set_setting, key connect_new_sessions_to_remote_control, value false). Then switch Remote Control off (ccd_session_mgmt set_remote_control, enabled false) on each open thread that is not pinned and not running a turn now. Leave the pinned threads as they are. Say in one line what changed.'
+
+/** (0.7.104) The press's label, and the line beside it. */
+export const RC_FIX_LABEL = 'Turn it off'
+export const RC_FIX_SAYS = 'New threads start with Remote Control on, and the app never unloads them, so they fill this computer\'s memory.'
+
+/** (0.7.104) The press under a red Remote Control dot: the ask above, sent in this thread as the person's own message. */
+async function pressRcFix($: EngineInterface): Promise<void> {
+  try {
+    await $.prompt.submit({ text: RC_FIX_ASK, asUser: true })
+  } catch {
+    // the dot stays red; the person can still type it
+  }
+}
+
+/**
  * (0.5.19, Rob 10-20: "Can you turn Remote Control on when they get pinned? Automatically.") The desktop app never
  * unloads an idle thread that has Remote Control on, so Remote Control is kept to the pinned threads. Whether it
  * follows the pin on this computer: off unless the person typed /mm rc on (`mm.rcpin`). The plugin reaches every
@@ -6065,7 +6152,9 @@ async function rcCapNow($: EngineInterface, now: number): Promise<number> {
  * (not found, archived, not pinned and not on record) is skipped for RC_LOOKUP_SKIP_MS and left as it is; one that does
  * not answer is left as it is.
  */
-async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], record: RcRecord, cap: number, now: number): Promise<void> {
+async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], record: RcRecord, cap: number, now: number): Promise<Set<string>> {
+  /** (0.7.104) The threads on record that the app answered archived: off the record (`rcStale`). */
+  const gone = new Set<string>()
   const have = new Set(threads.map(t => t.sid))
   const pinnedHere = threads.filter(t => t.pinned).length
   const pins = pinnedHere < cap ? Object.keys(await storeGet<Record<string, Pin>>($, 'mm.pins', {})).reverse() : []
@@ -6084,9 +6173,12 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
       threads.push(t)
       continue
     }
+    const answered = raw as { sessionId?: unknown; isArchived?: unknown } | null
+    if (answered && typeof answered === 'object' && answered.sessionId === sid && answered.isArchived === true && Object.hasOwn(record, sid)) gone.add(sid)
     // ⛔ never off the record for a "not found": the app says that of a thread in the person's other Claude profile too (`askApp`)
     rcSkip.set(`${id} ${sid}`, now + RC_LOOKUP_SKIP_MS)
   }
+  return gone
 }
 
 /**
@@ -6104,6 +6196,8 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
  *   - not pinned, on record: switched off if it is on, and taken off the record;
  *   - ⛔ Remote Control the bridge did not switch on is never switched off, nor one on record that came back on with no
  *     switch-on of the bridge's since a pass found it off (`dropped`). It uses a place in the cap all the same.
+ *     (0.7.104) Except what the app's own default turned on, read while that default is on: on an idle thread it goes on
+ *     record as the app's (`app`) and is the bridge's to switch off like its own (`rcAdopt`, `rcDefaultOff`).
  * A thread the app refused and that has not been used since gives its place to the next one (it would only be refused
  * again), and one switched off for the cap is ranked by its activity before that call (`rcCut`) unless it is used since. A thread on record that
  * the app does not list is looked up by id (`rcLookUp`), and so are pinned ones past its 60 while the cap has room. No list
@@ -6142,8 +6236,46 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       })
     }
     const cap = await rcCapNow($, now)
-    await rcLookUp($, id, threads, record, cap, now)
+    const gone = await rcLookUp($, id, threads, record, cap, now)
     const byId = new Map(threads.map(t => [t.sid, t]))
+    // (0.7.104) an entry whose thread the pass cannot see comes off the record once the app answers it archived, or once the
+    // bridge has not heard of it for RC_STALE_MS (`rcStale`)
+    const stale = rcStale(record, new Set(byId.keys()), gone, now)
+    if (stale.length) {
+      for (const sid of stale) delete record[sid]
+      await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
+        let changed = false
+        for (const sid of stale) {
+          if (!Object.hasOwn(fresh, sid)) continue
+          delete fresh[sid]
+          changed = true
+        }
+        return changed
+      })
+    }
+    // ⛔ (0.7.104) the app's default for new threads: while it is on, Remote Control it turned on, on a thread idle for
+    // RC_ADOPT_IDLE_MS, goes on record as the app's (`rcAdopt`), so the cap switches it off like the bridge's own, and the app is
+    // asked to turn the default off (`rcDefaultOff`). Before this every such thread counted as the person's and was never touched.
+    const appDefault = await appRcDefault($)
+    if (appDefault === true) {
+      const adopt = rcAdopt(threads, record, now)
+      if (adopt.length) {
+        for (const sid of adopt) {
+          const title = byId.get(sid)?.title
+          record[sid] = { at: now, app: true, ...(title ? { title: short(title, 80) } : {}) }
+        }
+        await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
+          let changed = false
+          for (const sid of adopt) {
+            if (Object.hasOwn(fresh, sid)) continue
+            fresh[sid] = record[sid] as RcEntry
+            changed = true
+          }
+          return changed
+        })
+      }
+      await rcDefaultOff($, now)
+    }
     // (0.7.92) a switch-on the app answered as done that this pass finds off, the thread neither running nor used since and
     // its record unchanged: the app did not carry it out. It waits as after a refusal, and its record is the app's kept request.
     for (const t of threads) {
@@ -6271,9 +6403,17 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       else if (t.pinned) rcCut.set(`${id} ${sid}`, { before: t.activity, at })
       return true
     }
-    for (const sid of plan.off) if (!(await ask(sid, false))) notOff++
+    let turnedOff = 0
+    let turnedOn = 0
+    for (const sid of plan.off) {
+      if (await ask(sid, false)) turnedOff++
+      else notOff++
+    }
     // ⛔ a switch-off that did not happen leaves its thread on: the least recently used switch-ons wait, so the cap holds
-    for (const sid of plan.on.slice(0, Math.max(0, plan.on.length - notOff))) await ask(sid, true)
+    for (const sid of plan.on.slice(0, Math.max(0, plan.on.length - notOff))) if (await ask(sid, true)) turnedOn++
+    // (0.7.104) how many threads the pass can see with Remote Control on now, whoever switched it on, beside the cap and the
+    // app's default: /mm status and the You strip show them side by side (`mm.rcnow`, written only when one changes)
+    await rcNowWrite($, { on: Math.max(0, threads.filter(t => t.on).length - turnedOff + turnedOn), cap, app: appDefault, at: now })
   } finally {
     rcPassing.delete(id)
   }
@@ -6284,9 +6424,41 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
  * memory size and how short memory is (`mm.rccap`), how many threads are on the bridge's record, and one line for each
  * thread the app refused or did not answer, with why and until when.
  */
+/**
+ * (0.7.104, Rob 2026-12-04: he expected the number to be much smaller) What the last pass counted (`mm.rcnow`): the threads it
+ * could see with Remote Control on, whoever switched it on, the cap then, and the app's default then.
+ */
+type RcNow = { on: number; cap: number; app: boolean | null; at: number }
+
+function rcNowOf(v: unknown): RcNow | null {
+  const o = v as Partial<RcNow> | null | undefined
+  if (!o || typeof o !== 'object' || !Number.isInteger(o.on) || !Number.isInteger(o.cap) || typeof o.at !== 'number') return null
+  return { on: o.on as number, cap: o.cap as number, app: o.app === true ? true : o.app === false ? false : null, at: o.at }
+}
+
+/** (0.7.104) `mm.rcnow`, written only when the count, the cap or the app's default changed. */
+async function rcNowWrite($: EngineInterface, next: RcNow): Promise<void> {
+  const had = rcNowOf(await $.store.get('mm.rcnow'))
+  if (had && had.on === next.on && had.cap === next.cap && had.app === next.app) return
+  await $.store.set('mm.rcnow', next)
+}
+
+/**
+ * (0.7.104) What /mm status says of the app's default, on any computer: nothing while it is off or left out; while it is on, that
+ * it is, and what the bridge did about it (`mm.rcdefault`) or what the person can do.
+ */
+async function rcDefaultLines($: EngineInterface): Promise<string[]> {
+  if ((await appRcDefault($)) !== true) return []
+  const asked = await storeGet<{ at?: unknown; said?: unknown } | null>($, 'mm.rcdefault', null)
+  const when = asked && typeof asked.at === 'number' && Number.isFinite(asked.at) ? new Date(asked.at).toISOString() : ''
+  const what = when ? `the bridge asked the app to turn it off at ${when}, which answered: ${typeof asked?.said === 'string' && asked.said ? asked.said : 'nothing'}` : 'press Turn it off under the red Remote Control dot in the side pane, or ask Claude to turn off "Connect new sessions to Remote Control"'
+  return [`app default for new threads: Remote Control on · every new thread starts with it and the app never unloads those, so they fill this computer's memory · ${what}`]
+}
+
 async function rcStatusLines($: EngineInterface): Promise<string[]> {
-  if (!(await rcPinOn($))) return ['remote control follows the pin: off']
+  if (!(await rcPinOn($))) return ['remote control follows the pin: off', ...(await rcDefaultLines($))]
   const held = heldOf(await $.store.get('mm.rccap'))
+  const counted = rcNowOf(await $.store.get('mm.rcnow'))
   const shaped = (v: unknown) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
   const record = shaped(await $.store.get('mm.rc')) as RcRecord
   const waits = shaped(await $.store.get('mm.rcwait')) as RcWait
@@ -6294,7 +6466,9 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
   const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread${held.read ? '' : ' (the last reading; memory could not be read now)'}`
   const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
-  const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
+  // (0.7.104) the live count beside the number memory allows
+  const liveCount = `${counted ? counted.on : 'not counted yet'} on now, memory allows ${held?.n ?? 0}`
+  const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · ${liveCount} · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
   // (0.7.92) a kept switch-on is not on yet: its thread is under "remote control waiting"
   const onNow = own.filter(([, e]) => !e.kept)
   if (onNow.length) lines.push(`remote control on, from the bridge: ${onNow.map(([sid, e]) => (e.title ? `"${e.title}"` : sid)).join(', ')}`)
@@ -6304,7 +6478,7 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
     const when = Number.isFinite(until) && Math.abs(until) <= 8.64e15 ? new Date(until).toISOString() : 'later'
     lines.push(`remote control waiting: ${w.title || sid} · ${w.why || 'no reason kept'} · asked again after ${when}, or once it is used`)
   }
-  return lines
+  return [...lines, ...(await rcDefaultLines($))]
 }
 
 // ---------------------------------------------------------------- (0.7.71) the band's Ship row: gone in 0.7.73
@@ -6379,6 +6553,9 @@ async function youPass($: EngineInterface): Promise<void> {
       tier: tierOf(Array.isArray(usage?.rateLimits) ? usage.rateLimits : [], now),
       task: await declaredTask($),
       rc: await rcPinOn($),
+      // (0.7.104) the app's default for new threads, on every computer, and while Remote Control follows the pin the last pass's count
+      rcApp: await appRcDefault($),
+      rcNow: (await rcPinOn($)) ? rcNowOf(await $.store.get('mm.rcnow')) : null,
     })
     const { value: had } = await $.state.get(YOU)
     const next: MmYou = { dots, line: compactLine(dots), at: now, ...(had?.open && dots.some(d => d.key === had.open) ? { open: had.open } : {}), ...(waits.length ? { waits } : {}) }
@@ -14050,6 +14227,13 @@ export const register: Register = on => {
         {statsLine ? <Button key="mm-stats" plain dimColor label={statsLine} onPress={() => void toggleFold($, 'stats')} /> : null}
         {statsLine && statsOpen && dayStats ? <Text key="mm-stats-says" dimColor>{myStatsSays(dayStats, teamClock)}</Text> : null}
         {youOpen ? <Text key="mm-you-says" dimColor>{youOpen.says}</Text> : null}
+        {/* ⛔ (0.7.104, Rob 2026-12-04: "rule is Broken") the app starts every new thread with Remote Control: one press asks Claude here to turn that off */}
+        {youShown.some(d => d.key === 'rc' && d.level === 'red') ? (
+          <Box key="mm-rc-fix-row" flexDirection="row" flexWrap="wrap" gap={1}>
+            <Button key="mm-rc-fix" label={RC_FIX_LABEL} variant="primary" onPress={() => void pressRcFix($)} />
+            <Text dimColor>{RC_FIX_SAYS}</Text>
+          </Box>
+        ) : null}
         {/* (0.7.34, Rob 2026-11-07: "Beside saying 'Needs you now,' it can say if there are any threads not started and have a 'Start missing threads' button only.") */}
         {hasList && queue ? (
           <Box key="mm-needs-head" flexDirection="row" flexWrap="wrap" gap={1} {...(youList && youShown.length ? { marginTop: 1 } : {})}>

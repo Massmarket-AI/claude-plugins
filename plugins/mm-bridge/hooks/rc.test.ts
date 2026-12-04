@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_AGREE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcNumber, rcPlan, rcReserve, rcSettle,
+  RC_ADOPT_IDLE_MS, RC_AGREE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcLastSign, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
 import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
 
@@ -209,5 +209,36 @@ describe('0.7.91 switch-offs run least recently used first', () => {
     const plan = rcPlan([view('a', 1), view('b', 2), view('c', 3), view('d', 4)], record, 1, NOW, { refused: new Set<string>(), by: 'p' })
     expect(plan.top).toEqual(['a'])
     expect(plan.off).toEqual(['d', 'c', 'b'])
+  })
+})
+
+describe('0.7.104 (Rob 2026-12-04: "rule is Broken") the app\'s own Remote Control, and a record that only grew', () => {
+  const DAY = 24 * 3_600_000
+  const t = (sid: string, minutesAgo: number, o: Partial<RcView> = {}): RcView => ({ sid, pinned: false, on: true, running: false, activity: new Date(NOW - minutesAgo * 60_000).toISOString(), ...o })
+  test('while the app starts threads with it: on, not on record, not running and idle half an hour or more is the app\'s', () => {
+    expect(RC_ADOPT_IDLE_MS).toBe(30 * 60_000)
+    const threads = [t('idle', 31), t('just-used', 5), t('running', 120, { running: true }), t('off', 120, { on: false }), t('mine', 120), t('pinned', 90, { pinned: true }), t('no-time', 0, { activity: '' })]
+    expect(rcAdopt(threads, { mine: { at: 1 } }, NOW)).toEqual(['idle', 'pinned'])
+  })
+  test('an entry comes off once the app answers its thread archived, or a week after the bridge last heard of it, never while the pass sees it', () => {
+    expect(RC_STALE_MS).toBe(7 * DAY)
+    const record: RcRecord = {
+      seen: { at: NOW - 30 * DAY },
+      old: { at: NOW - 30 * DAY },
+      'seen-lately': { at: NOW - 30 * DAY, seen: NOW - 2 * DAY },
+      'found-off-lately': { at: NOW - 30 * DAY, dropped: NOW - DAY },
+      archived: { at: NOW - DAY },
+      fresh: { at: NOW - DAY },
+    }
+    const damaged = { ...record, broken: 'not an entry' } as unknown as RcRecord
+    expect(rcStale(damaged, new Set(['seen']), new Set(['archived']), NOW).sort()).toEqual(['archived', 'broken', 'old'])
+    expect(rcLastSign({ at: 1, seen: 5, dropped: 3 })).toBe(5)
+    expect(rcLastSign(null)).toBe(0)
+  })
+  test('an entry the app turned on is the bridge\'s in the plan: unpinned it is switched off, pinned it takes a place like the bridge\'s own', () => {
+    const plan = rcPlan([t('loose', 60), t('p1', 10, { pinned: true }), t('p2', 20, { pinned: true })], { loose: { at: 1, app: true }, p1: { at: 1, app: true }, p2: { at: 1, app: true } }, 1, NOW, { refused: new Set<string>(), by: 'p' })
+    expect(plan.held).toBe(0)
+    expect(plan.top).toEqual(['p1'])
+    expect(plan.off.sort()).toEqual(['loose', 'p2'])
   })
 })

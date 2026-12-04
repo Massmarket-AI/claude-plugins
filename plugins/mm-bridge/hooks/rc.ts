@@ -132,8 +132,51 @@ export function memOfWindows(stdout: string): MemRead {
  * ones); `dropped`, when a pass first saw it off since the bridge switched it on; `person`, the bridge saw the person switch
  * it off. (0.7.92) `kept`, a switch-on the app did not carry out yet but keeps for the thread's next turn (an unloaded thread):
  * off meanwhile is not a drop, so when the app carries it out the thread is still the bridge's, never the person's.
+ * (0.7.104) `app`, Remote Control the app's own default turned on ("Connect new sessions to Remote Control", read while it is
+ * on): the bridge did not switch it on, but it is the bridge's to switch off like its own, since the person never chose it.
  */
-export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string; kept?: true }
+export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string; kept?: true; app?: true }
+
+/**
+ * (0.7.104) An entry not heard of for this long, for a thread the pass cannot see (not in the app's list, not found by id), comes
+ * off the record: on 2026-12-04 Rob's record held 61 threads, 38 of them last seen 28 to 45 days before, and /mm status counted
+ * them all. A week, not at once: the app says "not found" of a thread in the person's other Claude profile too.
+ */
+export const RC_STALE_MS = 7 * 24 * 3_600_000
+
+/** (0.7.104) The last time the bridge knew of an entry's thread: when it switched it on, saw it on, or found it off. */
+export function rcLastSign(e: unknown): number {
+  const o = e && typeof e === 'object' ? (e as Partial<RcEntry>) : {}
+  return Math.max(...[o.at, o.seen, o.dropped].map(v => (typeof v === 'number' && Number.isFinite(v) ? v : 0)))
+}
+
+/**
+ * (0.7.104) The entries to take off the record: each one whose thread the pass cannot see and that the app answered archived
+ * (`gone`), or that the bridge has not heard of for RC_STALE_MS.
+ */
+export function rcStale(record: Readonly<Record<string, unknown>>, seen: ReadonlySet<string>, gone: ReadonlySet<string>, now: number): string[] {
+  return Object.keys(record).filter(sid => !seen.has(sid) && (gone.has(sid) || now - rcLastSign(record[sid]) > RC_STALE_MS))
+}
+
+/**
+ * (0.7.104) A thread whose Remote Control the app's default turned on is the bridge's only once it has sat idle this long:
+ * one used just now may be the person's, talking to it from their phone, and switching it off would cut them off.
+ */
+export const RC_ADOPT_IDLE_MS = 30 * 60_000
+
+/**
+ * (0.7.104) While the app's default is on, the threads with Remote Control on that are not on the record, neither running nor
+ * used in RC_ADOPT_IDLE_MS: they go on record as the app's (`app`), so the cap counts them as the bridge's to switch off.
+ */
+export function rcAdopt(threads: readonly RcView[], record: Readonly<Record<string, unknown>>, now: number): string[] {
+  return threads
+    .filter(t => t.on && !t.running && !Object.hasOwn(record, t.sid))
+    .filter(t => {
+      const used = Date.parse(t.activity)
+      return Number.isFinite(used) && now - used >= RC_ADOPT_IDLE_MS
+    })
+    .map(t => t.sid)
+}
 export type RcRecord = Record<string, RcEntry>
 /** A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. */
 export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean }

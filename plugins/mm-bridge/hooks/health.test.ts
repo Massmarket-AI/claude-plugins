@@ -105,6 +105,17 @@ describe('0.7.73: Time tracking, Remote Control, and the band\'s one line', () =
     expect(rcDot(true).level).toBe('green')
     expect(rcDot(false)).toMatchObject({ level: 'amber', short: 'off' })
   })
+  test('(0.7.104) the app starting every new thread with Remote Control is red, on or off; the count beside the cap, amber when over', () => {
+    expect(rcDot(false, { app: true })).toMatchObject({ level: 'red', short: 'every new thread' })
+    expect(rcDot(true, { app: true, now: { on: 3, cap: 10 } })).toMatchObject({ level: 'red', short: 'every new thread' })
+    expect(rcDot(true, { app: true }).says).toContain('The bridge switches off, past what memory allows, the Remote Control that setting turned on.')
+    expect(rcDot(false, { app: true }).says).not.toContain('The bridge switches off')
+    expect(rcDot(true, { app: false, now: { on: 4, cap: 10 } })).toMatchObject({ level: 'green', short: '4/10' })
+    expect(rcDot(true, { app: null, now: { on: 12, cap: 10 } })).toMatchObject({ level: 'amber', short: '12/10' })
+    expect(rcDot(true, { now: { on: 1, cap: 4 } }).says).toBe('Remote Control follows the pin on this computer: 1 thread have it on now, and memory allows 4. Your most recently used pinned threads keep it.')
+    expect(rcDot(false, { app: false, now: { on: 4, cap: 10 } })).toMatchObject({ level: 'amber', short: 'off' })
+    expect(compactLine([rcDot(false, { app: true })])).toBe('You: 🔴 Remote Control every new thread')
+  })
   test('the band: one word when all is green, else each dot that is not, in the strip\'s order', () => {
     const green = [pinsDot([]), lateDot([]), repliesDot([]), sessionsDot(2, []), paceDot([]), tierDot(tierOf([], NOW)), trackDot('x'), rcDot(true)]
     expect(strip(green).map(d => d.key)).toEqual(['pins', 'late', 'replies', 'sessions', 'pace', 'tier', 'track', 'rc'])

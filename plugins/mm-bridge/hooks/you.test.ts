@@ -104,6 +104,36 @@ describe('0.7.73: the "You" strip at the top of the side pane', () => {
     await ui.unmount()
   })
 
+  // ⛔ (0.7.104, Rob 2026-12-04: "it really does need to be based on each machine's memory, rule is Broken") the app's "Connect new
+  // sessions to Remote Control" keeps every new thread loaded: the dot goes red on every computer, with or without /mm rc, and one press
+  // asks Claude in this thread to turn it off
+  test('(0.7.104) the app starting every new thread with Remote Control: the dot is red, and Turn it off asks Claude here', LONG, async ($, on) => {
+    const APP = '/home/someone/.config/Claude/claude_desktop_config.json'
+    const appSays = (v: boolean) => ({ text: JSON.stringify({ preferences: { ccRemoteControlDefaultEnabled: v } }), mtimeMs: NOW })
+    const w = world(on, { feed: clear(), files: { [APP]: appSays(true) } })
+    usage(on, {})
+    await mm($, '')
+    const ui = await pane($)
+    await w.clock.advance(1_000)
+    expect(Object.fromEntries(await strip(ui))['mm-you:rc']).toBe('🔴 Remote Control every new thread')
+    expect((await buttons(ui)).map(([k]) => k)).toContain('mm-rc-fix')
+    await ui.press({ key: 'mm-rc-fix' })
+    expect(w.prompts.map(p => p.text)).toEqual([expect.stringContaining('"Connect new sessions to Remote Control"')])
+    await ui.unmount()
+  })
+
+  test('(0.7.104) with the app\'s default off there is no red dot and nothing to press', LONG, async ($, on) => {
+    const APP = '/home/someone/.config/Claude/claude_desktop_config.json'
+    const w = world(on, { feed: clear(), files: { [APP]: { text: JSON.stringify({ preferences: { ccRemoteControlDefaultEnabled: false } }), mtimeMs: NOW } } })
+    usage(on, {})
+    await mm($, '')
+    const ui = await pane($)
+    await w.clock.advance(1_000)
+    expect(Object.fromEntries(await strip(ui))['mm-you:rc']).toBe('🟡 Remote Control off')
+    expect((await buttons(ui)).map(([k]) => k)).not.toContain('mm-rc-fix')
+    await ui.unmount()
+  })
+
   test('the replies a person can approve come from the sync', LONG, async ($, on) => {
     const w = youWorld(on, { feed: feed({ mail: [], tickets: {} }) })
     usage(on, { tokens: 10_000 })
