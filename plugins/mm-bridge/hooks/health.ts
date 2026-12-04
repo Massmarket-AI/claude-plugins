@@ -13,7 +13,8 @@
  *    pace to finish on time. Green on pace or ahead, amber behind (a pace row, a start-by passed, a team clock), red late on a client date.
  * 6. Plan usage tier: normal, conserve or save, with exactly the thresholds of the control tower's `usage-tier.mjs` (TIERS below).
  * 7. Time tracking: whether this thread has declared its task with the worklog hook. Amber until it has.
- * 8. Remote Control: whether it follows the pin on this computer (`/mm rc`). Amber while off.
+ * 8. Remote Control: whether it follows the pin on this computer (`/mm rc`). Amber while off. (0.7.104) Red while the app starts every new
+ *    thread with Remote Control, with a press that asks Claude to turn that off; while it follows the pin, the count on now beside the cap.
  */
 
 /** A dot's level. */
@@ -155,7 +156,23 @@ export function trackDot(task: string | null): Dot {
   return { key: 'track', level: 'amber', short: 'off', says: 'This thread has not declared its task, so its time is not counted to one. Claude declares it with the worklog hook.' }
 }
 
-export function rcDot(on: boolean): Dot {
+/**
+ * (0.7.104) `app`, the app's own default for new threads ("Connect new sessions to Remote Control"): on, the dot is red whatever
+ * else, since every new thread then starts with Remote Control and the app never unloads it (Rob's Mac, 2026-12-04: 48 of 55
+ * loaded threads, swap nearly full). `now`, while Remote Control follows the pin, the last pass's count of threads with it on
+ * beside the number memory allows: amber when more are on than memory allows.
+ */
+export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: number; cap: number } | null } = {}): Dot {
+  if (more.app === true) {
+    const also = on ? ' The bridge switches off, past what memory allows, the Remote Control that setting turned on.' : ''
+    return { key: 'rc', level: 'red', short: 'every new thread', says: `The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer's memory and slow it down. Press Turn it off.${also}` }
+  }
+  if (on && more.now) {
+    const { on: n, cap } = more.now
+    const over = n > cap
+    const says = `Remote Control follows the pin on this computer: ${n} thread${n === 1 ? '' : 's'} have it on now, and memory allows ${cap}. Your most recently used pinned threads keep it.${over ? ' More are on than memory allows: the ones the bridge did not switch on are yours to switch off.' : ''}`
+    return { key: 'rc', level: over ? 'amber' : 'green', short: `${n}/${cap}`, says }
+  }
   if (on) return { key: 'rc', level: 'green', short: 'on', says: 'Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory allows.' }
   return { key: 'rc', level: 'amber', short: 'off', says: 'Remote Control does not follow the pin on this computer, so a pinned thread does not reach your phone. Type /mm rc on.' }
 }
@@ -178,11 +195,14 @@ export type YouInput = {
   tier: ReturnType<typeof tierOf>
   task: string | null
   rc: boolean
+  /** (0.7.104) The app's default for new threads, and the last pass's count beside the cap (`rcDot`). */
+  rcApp?: boolean | null
+  rcNow?: { on: number; cap: number } | null
 }
 
 /** The eight dots, in the strip's order. */
 export const youDots = (i: YouInput): Dot[] =>
-  strip([pinsDot(i.needing), lateDot(i.overdue), repliesDot(i.ready), sessionsDot(i.running, i.waiting), paceDot(i.pace), tierDot(i.tier), trackDot(i.task), rcDot(i.rc)])
+  strip([pinsDot(i.needing), lateDot(i.overdue), repliesDot(i.ready), sessionsDot(i.running, i.waiting), paceDot(i.pace), tierDot(i.tier), trackDot(i.task), rcDot(i.rc, { app: i.rcApp, now: i.rcNow })])
 
 /** A dot as its button reads: the glyph, the name and the short count (`🟡 Pins 6/7`). */
 export const dotLabel = (d: Pick<Dot, 'key' | 'level' | 'short'>): string => `${LEVEL_GLYPH[d.level]} ${DOT_NAME[d.key]} ${d.short}`
