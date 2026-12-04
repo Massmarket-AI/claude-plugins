@@ -5945,12 +5945,10 @@ const WINDOWS_MEMORY = ['powershell', '-NoProfile', '-NonInteractive', '-Command
  * ccRemoteControlDefaultEnabled` in its claude_desktop_config.json (true, false, or left out: the app then links no thread by itself).
  * On, every new thread starts with Remote Control, the app never unloads it, and no cap of the bridge's holds: measured 2026-12-04 on
  * Rob's Mac, 48 of 55 loaded threads had it and none was on the bridge's record, swap 12.4 of 14 GB, load average 85. It was turned
- * off there on 2026-10-20 and was on again by 12-04 (an app update or a profile switch), so it is read again every RC_DEFAULT_EVERY_MS,
- * on every computer, whatever /mm rc says: true, false, or null when the file cannot be read or leaves it out.
+ * off there on 2026-10-20 and was on again by 12-04 (an app update or a profile switch), so it is read each time it is needed (the
+ * You strip's minute, the poller's pass, /mm status: a file of tens of KB), on every computer, whatever /mm rc says: true, false,
+ * or null when the file cannot be read or leaves it out.
  */
-const RC_DEFAULT_EVERY_MS = 60_000
-/** (0.7.104) The last reading of the app's default, by the session's engine interface (a new one reads again). */
-const rcDefaultRead = new WeakMap<object, { at: number; on: boolean | null }>()
 /** (0.7.104) The app's key in claude_desktop_config.json, and the get_settings / set_setting key for the same switch. */
 const RC_DEFAULT_PREF = 'ccRemoteControlDefaultEnabled'
 const RC_DEFAULT_SETTING = 'connect_new_sessions_to_remote_control'
@@ -5975,9 +5973,6 @@ async function appConfigPaths($: EngineInterface): Promise<string[]> {
  * file is kept). Never throws.
  */
 async function appRcDefault($: EngineInterface): Promise<boolean | null> {
-  const now = await $.clock.now()
-  const last = rcDefaultRead.get($)
-  if (last && now >= last.at && now - last.at < RC_DEFAULT_EVERY_MS) return last.on
   let on: boolean | null = null
   for (const path of await appConfigPaths($)) {
     let text: string
@@ -5994,7 +5989,6 @@ async function appRcDefault($: EngineInterface): Promise<boolean | null> {
     }
     break
   }
-  rcDefaultRead.set($, { at: now, on })
   return on
 }
 
@@ -6014,7 +6008,6 @@ async function rcDefaultOff($: EngineInterface, now: number): Promise<void> {
     said = String((err as Error)?.message ?? err)
   }
   await $.store.set('mm.rcdefault', { at: now, said: short(said, 160) })
-  rcDefaultRead.delete($)
 }
 
 /** (0.7.104) What the press under a red Remote Control dot asks Claude, in the person's thread. */
