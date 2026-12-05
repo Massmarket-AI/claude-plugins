@@ -216,14 +216,14 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
       ...(over.transcriptBytes ? { files: { [transcriptOf('/home/someone/Clients')]: { text: '', mtimeMs: NOW - HOUR, size: over.transcriptBytes } } } : {}),
     })
 
-  test('(0.7.78) a thread that has sat 30 hours at 320K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
-    const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 320_000 })
+  test('(0.7.78; 0.7.107 450K) a thread that has sat 30 hours at 450K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
+    const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 450_000 })
     await tickOnce($, w)
     await seenTen(w)
     expect(sends(w).map(c => c.args.session_id)).toEqual(['local_a'])
-    const reading = { tokens: 320_000, idleMs: 30 * HOUR, isCold: true, life: '1h' as const, saving: freshSaving(320_000, true) }
+    const reading = { tokens: 450_000, idleMs: 30 * HOUR, isCold: true, life: '1h' as const, saving: freshSaving(450_000, true) }
     expect(String(sends(w)[0]?.args.message)).toBe(`${ACME_UPDATE}\n\n${freshParagraph('Acme Roofing Pat', reading)}`)
-    expect(String(sends(w)[0]?.args.message)).toContain('This thread re-reads 320K tokens on every step and has sat 30 hours since it last worked')
+    expect(String(sends(w)[0]?.args.message)).toContain('This thread re-reads 450K tokens on every step and has sat 30 hours since it last worked')
     expect(String(sends(w)[0]?.args.message)).toContain('call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative"')
     // no transcript was read
     expect(w.reads.filter(r => r.endsWith('.jsonl'))).toEqual([])
@@ -232,12 +232,12 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   })
 
   // the update goes once the bridge has seen the item 10 minutes (`seenTen`): the thread has sat 21 minutes by then
-  test('(0.7.78) a 320K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
-    const w = costWorld(on, { at: NOW - 10 * 60_000, life: '5m', tokens: 320_000 }, { hoursAgo: 1 / 6 })
+  test('(0.7.78; 0.7.107 450K) a 450K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
+    const w = costWorld(on, { at: NOW - 10 * 60_000, life: '5m', tokens: 450_000 }, { hoursAgo: 1 / 6 })
     await tickOnce($, w)
     await seenTen(w)
     expect(sends(w).map(c => c.args.session_id)).toEqual(['local_a'])
-    expect(String(sends(w)[0]?.args.message)).toMatch(/\n\nThis thread re-reads 320K tokens on every step and has sat 2\d minutes since it last worked, longer than its cache keeps \(five minutes\), so a fresh thread would save about 53% of what comes next\. Unless this thread/)
+    expect(String(sends(w)[0]?.args.message)).toMatch(/\n\nThis thread re-reads 450K tokens on every step and has sat 2\d minutes since it last worked, longer than its cache keeps \(five minutes\), so a fresh thread \(about 215K once it has loaded the client's project skill and client-reply-prep\) would save about 52% of what comes next\. Unless this thread/)
   })
 
   test('(0.7.78) each main-loop turn notes the thread\'s own cost in `mm.cost`: when, the cache life its writes named, the context its last call re-read; a sub-agent\'s turn notes nothing', async ($, on) => {
@@ -279,9 +279,14 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
 
   for (const [name, cost, hoursAgo] of [
     ['a thread that has sat 30 hours at 240K tokens (a fresh one would save under 40%)', { at: NOW - 30 * HOUR, life: '1h', tokens: 240_000 }, 30],
+    // (0.7.107) WSi Healthcare Personnel, 2026-12-05: started at 134K, loaded its project skill and client-reply-prep,
+    // closed one package and sat 22 hours at 258K. A fresh thread doing its job carries about 215K: it saves 17%, not 42%.
+    ['(0.7.107) a quiet client thread that has sat 22 hours at 258K tokens (a fresh one for its job carries 215K: 17%)', { at: NOW - 22 * HOUR, life: '1h', tokens: 258_000 }, 22],
+    ['(0.7.107) a thread that has sat 30 hours at 350K tokens (just under the 359K a cold thread needs)', { at: NOW - 30 * HOUR, life: '1h', tokens: 350_000 }, 30],
+    ['(0.7.107) a 320K thread last worked 10 minutes before on a five-minute cache (lapsed, but a fresh one saves 33%)', { at: NOW - 10 * 60_000, life: '5m', tokens: 320_000 }, 1 / 6],
     ['a thread with no note of its cost yet (no turn since 0.7.78)', undefined, 30],
     ['a large thread worked on 10 minutes ago (its warm cache is the point)', { at: NOW - 10 * 60_000, life: '1h', tokens: 320_000 }, 30],
-    ['a 480K thread worked on 10 minutes ago (warm on an hour\'s cache: the card waits for 488K)', { at: NOW - 10 * 60_000, life: '1h', tokens: 480_000 }, 30],
+    ['a 480K thread worked on 10 minutes ago (warm on an hour\'s cache: the card waits for 699K, past compaction)', { at: NOW - 10 * 60_000, life: '1h', tokens: 480_000 }, 30],
     ['a thread whose note is 30 hours old but which the app saw working 6 minutes ago (the newer word keeps it warm)', { at: NOW - 30 * HOUR, life: '1h', tokens: 320_000 }, 0.1],
   ] as const) {
     test(`(0.7.78) ${name}: the update by itself carries no such paragraph`, async ($, on) => {

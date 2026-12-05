@@ -5,7 +5,7 @@ import type { AskRef, Feed, FeedAsk, FeedQueueTicket, FeedThread, QueueItem } fr
 import {
   AUTO_NO_DRAFTS_MS, AUTO_QUIET_MS, LABEL, NEW_MARK, OPENERS, THREAD_ID,
   asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, draftsComing, newPackageFor, ownPackage, prepDue, seenNow, selfUpdateAt, selfUpdateText,
-  FRESH_SAVING, freshParagraph, freshReading, freshSaving,
+  FRESH_SAVING, FRESH_TOKENS, freshParagraph, freshReading, freshSaving,
   autoLinkFate, autoLinkFor, bandWords, clientThreads, declaredOther, dueText, foldGroups, handoverText, hasWaiting, isNewRow, kickoffText, onlyClients, openCommand, ownerOf, paneText, platformOf, recommend, rowButtons, rowDetail,
   rowFor, rowGroups, sharedThreads, signatureOf, soleClient, threadLink, titleLooksLike, titleSuggestion, waitingText,
   newerThreadFor, threadStart, markedThreads, ownThreads, replacedBy, AWAY_REASON,
@@ -848,40 +848,65 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
 
   test('(0.7.78) what a fresh thread would save: little for a large thread being worked on, a lot for one that has sat past its cache\'s hour', async () => {
     expect(FRESH_SAVING).toBe(0.4)
-    // warm: switching forfeits the cache, so the card waits until 488K (past a 500K compaction)
+    // (0.7.107) a fresh thread for a client's job: its start, the client's project skill and client-reply-prep
+    expect(FRESH_TOKENS).toBe(215_000)
+    // warm: switching forfeits the cache, so a thread being worked on never gets the card before Rob's 500K compaction
     expect(freshSaving(300_000, false)).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(480_000, false)).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(490_000, false)).toBeGreaterThanOrEqual(FRESH_SAVING)
-    // cold: 1 - 150K / tokens, so from 250K
-    expect(Math.round(freshSaving(320_000, true) * 1000)).toBe(531)
-    expect(freshSaving(240_000, true)).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(250_000, true)).toBeGreaterThanOrEqual(FRESH_SAVING)
-    expect(Math.round(freshSaving(320_000, true, '5m') * 1000)).toBe(531)
+    expect(freshSaving(490_000, false)).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(500_000, false, '5m')).toBeLessThan(FRESH_SAVING)
+    // cold: 1 - 215K / tokens, so from 359K
+    expect(Math.round(freshSaving(320_000, true) * 1000)).toBe(328)
+    expect(Math.round(freshSaving(450_000, true) * 1000)).toBe(522)
+    expect(freshSaving(350_000, true)).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(450_000, true)).toBeGreaterThanOrEqual(FRESH_SAVING)
+    expect(Math.round(freshSaving(450_000, true, '5m') * 1000)).toBe(522)
   })
 
-  test('(0.7.78) the rule, exactly: 1 - 150K x (W + 1.9) / (T x ((cold ? W : 0.1) + 1.9)), W 2 for an hour\'s cache and 1.25 for five minutes\'', async () => {
-    const rule = (t: number, cold: boolean, w: number) => 1 - (150_000 * (w + 1.9)) / (t * ((cold ? w : 0.1) + 1.9))
+  // (0.7.107) WSi Healthcare Personnel's thread, 2026-12-05: started at 134K, loaded its project skill (+13K) and
+  // client-reply-prep (+79K), closed one package, sat 22 hours at 258K, and was told a fresh thread would save about 42%
+  // (weighed against 150K, a fresh thread without either skill). A fresh one doing its job lands near 215K to 226K.
+  test('(0.7.107) a quiet client thread that sat 22 hours at 258K gets no card; a long one that sat as long at 450K does', async () => {
+    const at = NOW - 22 * 3_600_000
+    const quiet = freshReading({ at, life: '1h', tokens: 258_000 }, undefined, NOW)
+    expect(quiet?.isCold).toBe(true)
+    expect(quiet!.saving).toBeLessThan(FRESH_SAVING)
+    expect(Math.round(quiet!.saving * 100)).toBe(17)
+    // against its own start and skills (226K) the saving is smaller still
+    expect(Math.round(freshSaving(258_000, true, '1h', 134_000 + 13_000 + 79_000) * 100)).toBe(12)
+    // what it was told before 0.7.107
+    expect(Math.round(freshSaving(258_000, true, '1h', 150_000) * 100)).toBe(42)
+    const long = freshReading({ at, life: '1h', tokens: 450_000 }, undefined, NOW)
+    expect(long?.isCold).toBe(true)
+    expect(long!.saving).toBeGreaterThanOrEqual(FRESH_SAVING)
+    expect(Math.round(long!.saving * 100)).toBe(52)
+  })
+
+  test('(0.7.78) the rule, exactly: 1 - F x (W + 1.9) / (T x ((cold ? W : 0.1) + 1.9)), W 2 for an hour\'s cache and 1.25 for five minutes\', F FRESH_TOKENS unless named', async () => {
+    const rule = (t: number, cold: boolean, w: number, f = FRESH_TOKENS) => 1 - (f * (w + 1.9)) / (t * ((cold ? w : 0.1) + 1.9))
     for (const t of [150_000, 250_000, 320_000, 488_000, 900_000]) {
       for (const cold of [false, true]) {
         expect(Math.abs(freshSaving(t, cold, '1h') - Math.max(0, rule(t, cold, 2)))).toBeLessThan(1e-12)
         expect(Math.abs(freshSaving(t, cold, '5m') - Math.max(0, rule(t, cold, 1.25)))).toBeLessThan(1e-12)
+        expect(Math.abs(freshSaving(t, cold, '1h', 150_000) - Math.max(0, rule(t, cold, 2, 150_000)))).toBeLessThan(1e-12)
       }
     }
     // a thread no larger than a fresh one saves nothing, warm or cold
+    expect(freshSaving(215_000, true)).toBe(0)
+    expect(freshSaving(200_000, true)).toBe(0)
     expect(freshSaving(100_000, true)).toBe(0)
     expect(freshSaving(0, true)).toBe(0)
   })
 
-  test('(0.7.78) the thresholds: warm on an hour\'s cache from 488K, warm on five minutes\' from 394K, cold on either from 250K', async () => {
-    expect(freshSaving(487_000, false, '1h')).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(488_000, false, '1h')).toBeGreaterThanOrEqual(FRESH_SAVING)
-    // a five-minute cache is cheaper to write again, so starting over costs less and a warm thread gets the card sooner
-    expect(freshSaving(393_000, false, '5m')).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(394_000, false, '5m')).toBeGreaterThanOrEqual(FRESH_SAVING)
-    // cold, the write is paid either way: 1 - 150K / T, whatever the cache's life
+  test('(0.7.107) the thresholds: cold on either cache life from 359K; warm from 699K on an hour\'s cache and 565K on five minutes\', both past compaction', async () => {
+    expect(freshSaving(698_000, false, '1h')).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(699_000, false, '1h')).toBeGreaterThanOrEqual(FRESH_SAVING)
+    // a five-minute cache is cheaper to write again, so starting over costs less and a warm thread would get the card sooner
+    expect(freshSaving(564_000, false, '5m')).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(565_000, false, '5m')).toBeGreaterThanOrEqual(FRESH_SAVING)
+    // cold, the write is paid either way: 1 - 215K / T, whatever the cache's life
     for (const life of ['1h', '5m'] as const) {
-      expect(freshSaving(249_000, true, life)).toBeLessThan(FRESH_SAVING)
-      expect(freshSaving(250_000, true, life)).toBeGreaterThanOrEqual(FRESH_SAVING)
+      expect(freshSaving(358_000, true, life)).toBeLessThan(FRESH_SAVING)
+      expect(freshSaving(359_000, true, life)).toBeGreaterThanOrEqual(FRESH_SAVING)
     }
   })
 
@@ -911,10 +936,11 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
   })
 
   test('(0.7.14; 0.7.78 says why) the paragraph: the context and how long it sat, kickoffs by the client\'s name, a card that waits (own_initiative), never a second one', async () => {
-    const r = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 320_000 }, undefined, NOW)!
-    expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 320K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread would save about 53% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above.')
-    const warm = { tokens: 500_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(500_000, false) }
-    expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 500K tokens on every step, so a fresh thread would save about 42% of what comes next. Unless')).toBe(true)
+    const r = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 450_000 }, undefined, NOW)!
+    // (0.7.107) it says what the fresh thread is weighed at, so the number can be checked
+    expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 450K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread (about 215K once it has loaded the client\'s project skill and client-reply-prep) would save about 52% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above.')
+    const warm = { tokens: 700_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(700_000, false) }
+    expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 700K tokens on every step, so a fresh thread (about 215K once it has loaded the client\'s project skill and client-reply-prep) would save about 40% of what comes next. Unless')).toBe(true)
   })
 
   test('⛔ (0.7.98, 2026-12-02: 19 proposals allowed that put up no card) the paragraph never asks for the cwd kickoffs gives: the app refuses a proposal card that carries a folder', async () => {

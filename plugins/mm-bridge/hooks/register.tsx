@@ -8013,7 +8013,8 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
  * (0.7.78, Rob 2026-11-25: the chip follows the thread's cost to keep going, never so as to abandon a hard task) That is
  * when a fresh thread would save FRESH_SAVING or more of the next calls (`freshReading`, from the note the thread keeps of
  * itself, `mm.cost`, found by the Claude Code session this computer paired with it, `mm.threads`): one that has sat past
- * its cache's hour from 250K tokens, one being worked on in practice never. No transcript is read or even stat'ed any more.
+ * its cache's hour from 359K tokens (0.7.107; 250K before, when a fresh thread was weighed without the client's skills),
+ * one being worked on in practice never. No transcript is read or even stat'ed any more.
  * The paragraph asks the thread to put up a card for a fresh one (`freshParagraph`); the card waits in the old thread for
  * the person's click, and the thread it starts takes the client's link, and so its pin. '' below the line, or for a
  * thread with no note yet. ⛔ Nothing is started here or by the bridge: the person clicks the card or not (R5).
