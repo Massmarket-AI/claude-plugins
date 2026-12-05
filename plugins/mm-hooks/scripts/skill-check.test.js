@@ -88,6 +88,31 @@ test("hooks.json registers the check for PreToolUse with a timeout", () => {
   assert.match(entry[0].matcher, /mcp__/);
 });
 
+// Claude Code reads a matcher with any character outside [A-Za-z0-9_ ,|-] as a regular expression, tested
+// unanchored; a lookahead works there (measured 2026-12-05 with `claude -p`: `^(?!Bash$).*$` skipped Bash and ran on
+// Read). Read here both unanchored and fully anchored, so the check holds either way.
+function matcherHits(matcher, tool) {
+  if (matcher === undefined || matcher === "" || matcher === "*") return true;
+  if (/^[A-Za-z0-9_ ,|-]+$/.test(matcher)) return matcher.split(/[|,]/).map((x) => x.trim()).includes(tool);
+  return new RegExp(matcher).test(tool) && new RegExp(`^(?:${matcher})$`).test(tool);
+}
+
+test("hooks.json: neither PreToolUse gate runs on the app's own task-list tools, and each still runs on everything else it did", () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "hooks", "hooks.json"), "utf8"));
+  const by = (re) => hooks.hooks.PreToolUse.find((e) => re.test(e.hooks[0].command)).matcher;
+  // 2026-12-05: update_plan and wrap_up never reach a person, no skill-check rule names them, and rob-ask-gate acts
+  // only on Discord tools; on a busy Mac the app gave its own tools' hooks too little time and showed timeout notices.
+  const skipped = ["mcp__ccd_turn__update_plan", "mcp__ccd_turn__wrap_up"];
+  const kept = ["Bash", "PowerShell", "mcp__mm-bridge__mm", "mcp__Beeper_Desktop__send_message", "mcp__ccd_session_mgmt__send_message",
+    "mcp__ccd_turn__something_new", "mcp__ccd_turn__update_plan_v2", "mcp__discord__send_message", "mcp__my-elevenlabs__text_to_speech"];
+  for (const [re, extra] of [[/skill-check\.js/, ["Write", "Edit", "MultiEdit", "NotebookEdit"]], [/rob-ask-gate\.js/, []]]) {
+    const m = by(re);
+    for (const t of skipped) assert.strictEqual(matcherHits(m, t), false, `${m} runs on ${t}`);
+    for (const t of kept.concat(extra)) assert.strictEqual(matcherHits(m, t), true, `${m} skips ${t}`);
+    assert.strictEqual(matcherHits(m, "Read"), false);
+  }
+});
+
 // ── the first look (2026-12-05) ────────────────────────────────────────────────────────────────────────────────────
 // The real rules, from the worklog hook this release carries: its rules region, evaluated on its own.
 const vm = require("vm");
