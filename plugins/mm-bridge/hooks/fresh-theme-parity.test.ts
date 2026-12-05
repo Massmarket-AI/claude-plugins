@@ -8,7 +8,7 @@ import { FRESH_SAVING, FRESH_TOKENS, freshSaving } from './threads'
 // so the theme's `levelFor` is copied here as it is there, and the cases below are the theme's own glow test
 // (plugins/massmarket-theme/tests/glow.test.ts), word for word but for the name and the fresh thread's size. A change to
 // one rule that the other does not take fails one of the two suites.
-// (0.7.107) The rule is shared; the fresh thread's size is not. The glow weighs any thread against any fresh thread
+// (0.7.109) The rule is shared; the fresh thread's size is not. The glow weighs any thread against any fresh thread
 // (the theme's FRESH_TOKENS, 150K, copied below as it is there); the card weighs a client's thread against a fresh one
 // doing the same job, which loads the client's project skill and client-reply-prep first (the bridge's FRESH_TOKENS).
 
@@ -45,7 +45,7 @@ describe('(0.7.78) the card for a fresh thread and massmarket-theme\'s glow agre
     expect(levelFor(undefined)).toBe(0)
   })
 
-  test('(0.7.107) the card weighs a fresh thread for the client\'s job, larger than the glow\'s: the same rule, scaled', () => {
+  test('(0.7.109) the card weighs a fresh thread for the client\'s job, larger than the glow\'s: the same rule, scaled', () => {
     expect(FRESH_TOKENS).toBe(215_000)
     expect(FRESH_TOKENS).toBeGreaterThan(THEME_FRESH_TOKENS)
     // the same rule: scale the thread by the ratio of the two fresh sizes and the saving is the same

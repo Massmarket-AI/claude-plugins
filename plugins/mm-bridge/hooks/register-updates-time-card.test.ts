@@ -216,7 +216,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
       ...(over.transcriptBytes ? { files: { [transcriptOf('/home/someone/Clients')]: { text: '', mtimeMs: NOW - HOUR, size: over.transcriptBytes } } } : {}),
     })
 
-  test('(0.7.78; 0.7.107 450K) a thread that has sat 30 hours at 450K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
+  test('(0.7.78; 0.7.109 450K) a thread that has sat 30 hours at 450K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
     const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 450_000 })
     await tickOnce($, w)
     await seenTen(w)
@@ -232,7 +232,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   })
 
   // the update goes once the bridge has seen the item 10 minutes (`seenTen`): the thread has sat 21 minutes by then
-  test('(0.7.78; 0.7.107 450K) a 450K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
+  test('(0.7.78; 0.7.109 450K) a 450K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
     const w = costWorld(on, { at: NOW - 10 * 60_000, life: '5m', tokens: 450_000 }, { hoursAgo: 1 / 6 })
     await tickOnce($, w)
     await seenTen(w)
@@ -279,11 +279,11 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
 
   for (const [name, cost, hoursAgo] of [
     ['a thread that has sat 30 hours at 240K tokens (a fresh one would save under 40%)', { at: NOW - 30 * HOUR, life: '1h', tokens: 240_000 }, 30],
-    // (0.7.107) WSi Healthcare Personnel, 2026-12-05: started at 134K, loaded its project skill and client-reply-prep,
+    // (0.7.109) WSi Healthcare Personnel, 2026-12-05: started at 134K, loaded its project skill and client-reply-prep,
     // closed one package and sat 22 hours at 258K. A fresh thread doing its job carries about 215K: it saves 17%, not 42%.
-    ['(0.7.107) a quiet client thread that has sat 22 hours at 258K tokens (a fresh one for its job carries 215K: 17%)', { at: NOW - 22 * HOUR, life: '1h', tokens: 258_000 }, 22],
-    ['(0.7.107) a thread that has sat 30 hours at 350K tokens (just under the 359K a cold thread needs)', { at: NOW - 30 * HOUR, life: '1h', tokens: 350_000 }, 30],
-    ['(0.7.107) a 320K thread last worked 10 minutes before on a five-minute cache (lapsed, but a fresh one saves 33%)', { at: NOW - 10 * 60_000, life: '5m', tokens: 320_000 }, 1 / 6],
+    ['(0.7.109) a quiet client thread that has sat 22 hours at 258K tokens (a fresh one for its job carries 215K: 17%)', { at: NOW - 22 * HOUR, life: '1h', tokens: 258_000 }, 22],
+    ['(0.7.109) a thread that has sat 30 hours at 350K tokens (just under the 359K a cold thread needs)', { at: NOW - 30 * HOUR, life: '1h', tokens: 350_000 }, 30],
+    ['(0.7.109) a 320K thread last worked 10 minutes before on a five-minute cache (lapsed, but a fresh one saves 33%)', { at: NOW - 10 * 60_000, life: '5m', tokens: 320_000 }, 1 / 6],
     ['a thread with no note of its cost yet (no turn since 0.7.78)', undefined, 30],
     ['a large thread worked on 10 minutes ago (its warm cache is the point)', { at: NOW - 10 * 60_000, life: '1h', tokens: 320_000 }, 30],
     ['a 480K thread worked on 10 minutes ago (warm on an hour\'s cache: the card waits for 699K, past compaction)', { at: NOW - 10 * 60_000, life: '1h', tokens: 480_000 }, 30],

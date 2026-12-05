@@ -15,6 +15,7 @@ import {
   askParagraph, queueParagraph,
   HANDOFF_TOLD_MAX, askParagraphOf, asksLead, handoffAskParagraph, handoffNoteFor, handoffPromptNote, isHandoffAsk,
   DETACH_SELF_NOTE, TOP_LEVEL_STEP, carryKickoff, isChildThread, kickoffsAnswer, recordLooksFinished, switchPromptLine, withTopLevelStep, withoutTopLevelStep,
+  USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   pinReportForOlderOw, refusedPinCount, refusedPinsText, rowPinWords,
 } from './threads'
 import type { AppThread, ClientThread, Pairs, Platform } from './threads'
@@ -848,7 +849,7 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
 
   test('(0.7.78) what a fresh thread would save: little for a large thread being worked on, a lot for one that has sat past its cache\'s hour', async () => {
     expect(FRESH_SAVING).toBe(0.4)
-    // (0.7.107) a fresh thread for a client's job: its start, the client's project skill and client-reply-prep
+    // (0.7.109) a fresh thread for a client's job: its start, the client's project skill and client-reply-prep
     expect(FRESH_TOKENS).toBe(215_000)
     // warm: switching forfeits the cache, so a thread being worked on never gets the card before Rob's 500K compaction
     expect(freshSaving(300_000, false)).toBeLessThan(FRESH_SAVING)
@@ -862,10 +863,10 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
     expect(Math.round(freshSaving(450_000, true, '5m') * 1000)).toBe(522)
   })
 
-  // (0.7.107) WSi Healthcare Personnel's thread, 2026-12-05: started at 134K, loaded its project skill (+13K) and
+  // (0.7.109) WSi Healthcare Personnel's thread, 2026-12-05: started at 134K, loaded its project skill (+13K) and
   // client-reply-prep (+79K), closed one package, sat 22 hours at 258K, and was told a fresh thread would save about 42%
   // (weighed against 150K, a fresh thread without either skill). A fresh one doing its job lands near 215K to 226K.
-  test('(0.7.107) a quiet client thread that sat 22 hours at 258K gets no card; a long one that sat as long at 450K does', async () => {
+  test('(0.7.109) a quiet client thread that sat 22 hours at 258K gets no card; a long one that sat as long at 450K does', async () => {
     const at = NOW - 22 * 3_600_000
     const quiet = freshReading({ at, life: '1h', tokens: 258_000 }, undefined, NOW)
     expect(quiet?.isCold).toBe(true)
@@ -873,7 +874,7 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
     expect(Math.round(quiet!.saving * 100)).toBe(17)
     // against its own start and skills (226K) the saving is smaller still
     expect(Math.round(freshSaving(258_000, true, '1h', 134_000 + 13_000 + 79_000) * 100)).toBe(12)
-    // what it was told before 0.7.107
+    // what it was told before 0.7.109
     expect(Math.round(freshSaving(258_000, true, '1h', 150_000) * 100)).toBe(42)
     const long = freshReading({ at, life: '1h', tokens: 450_000 }, undefined, NOW)
     expect(long?.isCold).toBe(true)
@@ -897,7 +898,7 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
     expect(freshSaving(0, true)).toBe(0)
   })
 
-  test('(0.7.107) the thresholds: cold on either cache life from 359K; warm from 699K on an hour\'s cache and 565K on five minutes\', both past compaction', async () => {
+  test('(0.7.109) the thresholds: cold on either cache life from 359K; warm from 699K on an hour\'s cache and 565K on five minutes\', both past compaction', async () => {
     expect(freshSaving(698_000, false, '1h')).toBeLessThan(FRESH_SAVING)
     expect(freshSaving(699_000, false, '1h')).toBeGreaterThanOrEqual(FRESH_SAVING)
     // a five-minute cache is cheaper to write again, so starting over costs less and a warm thread would get the card sooner
@@ -937,7 +938,7 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
 
   test('(0.7.14; 0.7.78 says why) the paragraph: the context and how long it sat, kickoffs by the client\'s name, a card that waits (own_initiative), never a second one', async () => {
     const r = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 450_000 }, undefined, NOW)!
-    // (0.7.107) it says what the fresh thread is weighed at, so the number can be checked
+    // (0.7.109) it says what the fresh thread is weighed at, so the number can be checked
     expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 450K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread (about 215K once it has loaded the client\'s project skill and client-reply-prep) would save about 52% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above.')
     const warm = { tokens: 700_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(700_000, false) }
     expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 700K tokens on every step, so a fresh thread (about 215K once it has loaded the client\'s project skill and client-reply-prep) would save about 40% of what comes next. Unless')).toBe(true)
@@ -2267,6 +2268,46 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     expect(isChildThread({ detached: false })).toBe(false)
     expect(isChildThread(null)).toBe(false)
     expect(isChildThread(undefined)).toBe(false)
+  })
+
+  // ⛔ (0.7.108) The app's refusal of a detach for a thread the person placed under its parent: Law Office of Gilda McDowell's
+  // thread was asked four times (11-11 to 12-04) and refused each time in these words, verbatim.
+  const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
+
+  test('userPlacedRefusal: the app\'s words for a thread the person placed, as text or as the tool\'s record; never another refusal or an answer', async () => {
+    expect(userPlacedRefusal(PLACED)).toBe(true)
+    expect(userPlacedRefusal({ content: [{ type: 'text', text: PLACED }], isError: true })).toBe(true)
+    expect(userPlacedRefusal([{ type: 'text', text: PLACED }])).toBe(true)
+    expect(userPlacedRefusal(PLACED.toUpperCase())).toBe(true)
+    // the app's other refusal: this thread did not start that one (nothing about the person)
+    expect(userPlacedRefusal('Refusing to detach session local_x ("Roof quote"): detach_session only moves a session this session started, or this session itself.')).toBe(false)
+    expect(userPlacedRefusal('Session local_x detached; it is now a top-level session.')).toBe(false)
+    expect(userPlacedRefusal('')).toBe(false)
+    expect(userPlacedRefusal(undefined)).toBe(false)
+    expect(userPlacedRefusal(null)).toBe(false)
+  })
+
+  test('userPlacedHits: the threads whose transcript holds that refusal, from the app\'s search answer; never an archived one, a malformed id, or a snippet without the words', async () => {
+    expect(USER_PLACED_SEARCH).toBe('Refusing to detach this session: the user placed it under its parent')
+    expect(PLACED.startsWith(USER_PLACED_SEARCH)).toBe(true)
+    const hit = (sessionId: unknown, snippet: unknown, over: Record<string, unknown> = {}) => ({ sessionId, title: 'x', cwd: '/x', isArchived: false, lastActivityAt: at('2026-10-12 10:00'), snippet, ...over })
+    const found = userPlacedHits([
+      hit('local_b28060c7-c408-43fd-98e1-c83a9dc574b5', `${PLACED.slice(0, 92)}…`),
+      hit('local_728f50b4-7e7f-4ffb-9ca4-b775084e1e1b', `…t under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.`),
+      hit('local_7fdaf9b7', `Refusing to detach this session: the user placed it under its parent (a fork or a task they starte…`),
+      hit('local_gone', PLACED, { isArchived: true }),
+      hit('not a thread id', PLACED),
+      hit(42, PLACED),
+      hit('local_other', 'Refusing to detach session <blob> ("Roof quote"): detach_session only moves…'),
+      null,
+      'junk',
+    ])
+    expect(found).toEqual(['local_b28060c7-c408-43fd-98e1-c83a9dc574b5', 'local_7fdaf9b7'])
+    // the snippet is cut around the match: one that holds only the end of the sentence is not enough to go on
+    expect(found).not.toContain('local_728f50b4-7e7f-4ffb-9ca4-b775084e1e1b')
+    expect(userPlacedHits('No matching sessions found.')).toEqual([])
+    expect(userPlacedHits(null)).toEqual([])
+    expect(userPlacedHits({ sessionId: 'local_x', snippet: PLACED })).toEqual([])
   })
 
   // (0.7.44, Rob 2026-11-10: "if it looks like I finished what I was working on there, you can unpin them") the switch

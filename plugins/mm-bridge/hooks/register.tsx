@@ -28,6 +28,7 @@ import {
   lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
   awayHandoverText, awayPromptLine, awaySorted, carryKickoff, switchPromptLine, transcriptPath,
   DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep,
+  USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, answerArgs, answerNoted, declaredOf,
   RUN_WAIT_NO_THREAD, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitWhy, runWaitsOf,
   HANDOFF_TOLD_MAX, handoffNoteFor,
@@ -235,6 +236,11 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 // automatically do that every time." Then: "It connects to a thread.") A client thread the bridge links or pins that the app
 // shows as a child, and a child under a pinned client thread that is not that client's own work, is sent DETACH_SELF_NOTE
 // once (`topLevelPass`), under the guards an update by itself has.
+// ⛔ (0.7.108) Except a thread the person placed under its parent in the sidebar: that is their choice, and the app refuses its
+// detach. Nothing the app answers tells it apart, so the refusal is the word of it: the thread that gets it puts itself on
+// record (`mm.userPlaced`, the `tool.call` hook on detach_session), a refusal from before is found in the app's transcripts
+// (`userPlacedNow`), and no note, update step or press step goes to a thread on record again. Law Office of Gilda McDowell's
+// thread had been asked four times (11-11 to 12-04), a turn each time.
 // ⛔ (0.7.44, Rob 2026-11-10, of the client threads still pinned after a switch: "they can be updated, and we can keep them...
 // but they should at least all be parents. The bridge should update them if they still need to be pinned, and if they don't
 // need me, they should be unpinned." Then: "Unless I had them pinned in the profile I'm switching from." Then: "if it looks
@@ -255,7 +261,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.107'
+export const VERSION = '0.7.109'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -7956,6 +7962,9 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
       return
     }
     let why: string | null
+    // ⛔ (0.7.44, Rob 2026-11-10: "If needed, the threads can detach themselves") a thread the app showed as a child just now
+    // (`found`, its answer by id) detaches itself first; ⛔ (0.7.108) never one the person placed under its parent
+    const child = isChildThread(found) && !(await placedByPerson($, sid))
     try {
       // ⛔ (0.5.11, Opus 10-15) the words for a send no person pressed for: the package is never taken (`auto`)
       // (0.7.14) a long thread is also asked to put up a card for a fresh one (`freshNote`)
@@ -7963,10 +7972,9 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
       // (0.7.14) the follow-up that asks for prep is case 6 sent by itself, with no "New since" line: nothing new came
       const text = kickoffText(cur, prep ? { auto: true } : { update: true, auto: true, wait })
       const body = fresh ? `${text}\n\n${fresh}` : text
-      // ⛔ (0.7.44, Rob 2026-11-10: "If needed, the threads can detach themselves") a thread the app showed as a child just now
-      // (`found`, its answer by id) detaches itself first: the step is the update's second paragraph. Nothing it is on record by
-      // changes: what it carried is `signature`, the item's, as before.
-      const r = await sendInto($, cur.client, pid, false, sid, isChildThread(found) ? withTopLevelStep(body) : body, true)
+      // (0.7.44) the step is the update's second paragraph. Nothing it is on record by changes: what it carried is `signature`,
+      // the item's, as before.
+      const r = await sendInto($, cur.client, pid, false, sid, child ? withTopLevelStep(body) : body, true)
       why = r === null ? null : typeof r === 'object' ? 'a message to this client was already going out' : r
     } catch (err) {
       why = errorText(err)
@@ -7987,7 +7995,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     // (0.7.6) the client's marker, first in what went, on record for the thread: it stays the client's own (`markUpdated`)
     await markUpdated($, pid, sid, at).catch(err => noteFailure($, 'auto update: the marker', err))
     // (0.7.44) asked to detach itself: the housekeeping note is not sent to it as well (`topLevelPass`)
-    if (isChildThread(found)) await noteDetachAsked($, sid, at).catch(err => noteFailure($, 'auto update: the top-level ask', err))
+    if (child) await noteDetachAsked($, sid, at).catch(err => noteFailure($, 'auto update: the top-level ask', err))
     settleLater($, `${sid}#auto`, async () => {
       if (!(await storeGet<Record<string, Sent>>($, 'mm.sent', {}))[pid]) await putSent($, pid, has)
     })
@@ -8013,7 +8021,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
  * (0.7.78, Rob 2026-11-25: the chip follows the thread's cost to keep going, never so as to abandon a hard task) That is
  * when a fresh thread would save FRESH_SAVING or more of the next calls (`freshReading`, from the note the thread keeps of
  * itself, `mm.cost`, found by the Claude Code session this computer paired with it, `mm.threads`): one that has sat past
- * its cache's hour from 359K tokens (0.7.107; 250K before, when a fresh thread was weighed without the client's skills),
+ * its cache's hour from 359K tokens (0.7.109; 250K before, when a fresh thread was weighed without the client's skills),
  * one being worked on in practice never. No transcript is read or even stat'ed any more.
  * The paragraph asks the thread to put up a card for a fresh one (`freshParagraph`); the card waits in the old thread for
  * the person's click, and the thread it starts takes the client's link, and so its pin. '' below the line, or for a
@@ -8070,10 +8078,13 @@ const TOP_LEVEL_PER_SYNC = 3
 /**
  * (0.7.44, Rob 2026-11-10: "If needed, the threads can detach themselves") Whether the bridge's freshest view of a thread says it
  * is a child (`isChildThread`): the app's answer by id when that is what the pass holds; a list row that says so is asked about
- * by id just before (`lookup`, within APP_WAIT_MS). No view, or no answer: not a child.
+ * by id just before (`lookup`, within APP_WAIT_MS). No view, or no answer: not a child. (0.7.108) One the person placed under
+ * its parent (`placedByPerson`): not asked, so answered as not a child.
  */
 async function childNow($: EngineInterface, view: AppThread | undefined): Promise<boolean> {
   if (!view || !isChildThread(view)) return false
+  // ⛔ (0.7.108) one the person placed under its parent stays there: not asked
+  if (await placedByPerson($, view.sessionId)) return false
   if (view.byId) return true
   const found = await lookup($, view.sessionId)
   return typeof found === 'object' && isChildThread(found)
@@ -8095,6 +8106,64 @@ const topLevelNow = new Map<string, Set<string>>()
 const mayAskDetach = (asked: Readonly<Record<string, number>>, sid: string, now: number): boolean => {
   const at = Number(asked && typeof asked === 'object' ? asked[sid] : undefined)
   return !Number.isFinite(at) || now - at >= DETACH_AGAIN_MS
+}
+
+// ---------------------------------------------------------------- (0.7.108) a thread the person placed under a parent stays there
+
+/** (0.7.108) How often one bridge session looks through the app's transcripts for the refusal (`userPlacedNow`), at most. */
+const PLACED_SEARCH_MS = 6 * 3_600_000
+/** (0.7.108) The most hits one search asks the app for: one per thread, and only threads refused a detach have one. */
+const PLACED_SEARCH_LIMIT = 100
+/** (0.7.108) When each bridge session (`instanceId`) last looked. */
+const placedSearched = new Map<string, number>()
+
+/**
+ * ⛔ (0.7.108) Threads the app refused a detach for because the person placed them under their parent, on record for good
+ * (`mm.userPlaced`, thread → when it was learnt; over a fresh copy, an entry never written over). Each new one is logged once.
+ */
+async function noteUserPlaced($: EngineInterface, sids: readonly string[], at: number): Promise<void> {
+  const ids = sids.filter(sid => THREAD_ID.test(sid))
+  if (!ids.length) return
+  const added: string[] = []
+  await patchStore<Record<string, number>>($, 'mm.userPlaced', {}, fresh => {
+    for (const sid of ids) {
+      if (Object.hasOwn(fresh, sid) || added.includes(sid)) continue
+      fresh[sid] = at
+      added.push(sid)
+    }
+    if (!added.length) return false
+    capped(fresh)
+  })
+  for (const sid of added) await logAuto($, `top level: ${sid} was placed under its parent by the person: never asked to detach itself again`)
+}
+
+/**
+ * ⛔ (0.7.108) The threads on record as placed by the person (`mm.userPlaced`), after looking through the app's transcripts for
+ * the refusal (USER_PLACED_SEARCH) when this session has not in PLACED_SEARCH_MS: one `search_session_transcripts` call, within
+ * APP_WAIT_MS. So a thread refused before this version, or in a session on an older bridge, is on record from then on. Called
+ * only where a thread is about to be asked to detach itself, never on a sync with nobody to ask. No answer, or an error: what
+ * is on record, as before. Never throws.
+ */
+async function userPlacedNow($: EngineInterface): Promise<Readonly<Record<string, number>>> {
+  try {
+    const id = await instanceId($)
+    const now = await $.clock.now()
+    const last = placedSearched.get(id)
+    if (last === undefined || now - last >= PLACED_SEARCH_MS) {
+      placedSearched.set(id, now)
+      const found = await desktopOnly(() => mcpJsonWithin($, 'ccd_session_mgmt', 'search_session_transcripts', { query: USER_PLACED_SEARCH, limit: PLACED_SEARCH_LIMIT }), null)
+      await noteUserPlaced($, userPlacedHits(found), now).catch(err => noteFailure($, 'top level: the placed threads', err))
+    }
+    const placed = await storeGet<Record<string, number>>($, 'mm.userPlaced', {})
+    return placed && typeof placed === 'object' && !Array.isArray(placed) ? placed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** (0.7.108) Whether the person placed this thread under its parent (`userPlacedNow`): never asked to detach itself then. */
+async function placedByPerson($: EngineInterface, sid: string): Promise<boolean> {
+  return Object.hasOwn(await userPlacedNow($), sid)
 }
 
 /**
@@ -8131,6 +8200,9 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
   const asked = await storeGet<Record<string, number>>($, 'mm.detachAsked', {})
+  // ⛔ (0.7.108) the threads the person placed under their parent, as on record now: never asked (the app's transcripts are
+  // looked through only once there is someone to ask, below)
+  const placedBefore = await storeGet<Record<string, number>>($, 'mm.userPlaced', {})
   const runs = await storeGet<Record<string, number>>($, 'mm.scheduled', {})
   const listed = listedIn(pass.last)
   const names = new Map(listed.map(i => [i.projectId, cleanName(i.client)] as const))
@@ -8141,7 +8213,7 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   const asks: Ask[] = []
   const chosen = new Set<string>()
   const may = (sid: string): boolean =>
-    THREAD_ID.test(sid) && sid !== me && !chosen.has(sid) && !top.has(sid) && !pass.unseen.has(sid) && !Object.hasOwn(runs, sid) && mayAskDetach(asked, sid, now)
+    THREAD_ID.test(sid) && sid !== me && !chosen.has(sid) && !top.has(sid) && !pass.unseen.has(sid) && !Object.hasOwn(runs, sid) && !Object.hasOwn(placedBefore, sid) && mayAskDetach(asked, sid, now)
   // (6) the client threads it links (its link of the client) or pins (a pin record naming the client, the pin on now)
   const ofClients = new Map<string, { pid: string; linked: boolean }>()
   for (const [pid, sid] of Object.entries(links)) if (ownerOf(sid, links) === pid) ofClients.set(sid, { pid, linked: true })
@@ -8182,13 +8254,15 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
     }
   }
   if (!asks.length) return
+  // ⛔ (0.7.108) and as the app's transcripts show it (a refusal from before this version): none of those is asked either
+  const placed = await userPlacedNow($)
   const claims = await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {})
   /** An update claimed or going out for this client: it carries the step itself where the thread needs it. */
   const updating = (pid: string | undefined): boolean => Boolean(pid) && (sending.has(pid as string) || Object.entries(claims).some(([k, c]) => k.startsWith(`${pid}\n`) && Number(c?.until) > now))
   let sent = 0
   for (const a of asks) {
     if (sent >= TOP_LEVEL_PER_SYNC) break
-    if (updating(a.pid)) continue
+    if (updating(a.pid) || Object.hasOwn(placed, a.sid)) continue
     // the app, just before: open here, no scheduled run, a child still, and not in use now
     const found = await lookup($, a.sid)
     if (typeof found !== 'object' || found.isArchived || found.scheduled) continue
@@ -13641,6 +13715,25 @@ export const register: Register = on => {
       if (!r.deny && !r.isError && result?.success !== false && !(e as { agentId?: unknown }).agentId) void skillLoaded($, (e as { skill?: unknown }).skill).catch(() => {})
     } catch {
       // the tool's answer is the answer
+    }
+    return answer
+  })
+
+  // ⛔ (0.7.108) This thread's detach (or one it asked for by id) refused because the person placed that thread under its parent:
+  // on record for good (`noteUserPlaced`), so no bridge asks it to detach itself again. Law Office of Gilda McDowell's thread
+  // was asked four times (11-11 to 12-04) and refused each time. ⛔ The tool's answer is handed back untouched and never
+  // refused (the record is one store write after it came): anything going wrong here is swallowed.
+  on('tool.call', { tool: 'mcp__ccd_session_mgmt__detach_session' }, async ($, e, next) => {
+    const answer = await next(e)
+    try {
+      const r = answer as { deny?: unknown; text?: unknown; result?: unknown }
+      if (!r.deny && (userPlacedRefusal(r.text) || userPlacedRefusal(r.result))) {
+        const asked = (e as { session_id?: unknown }).session_id
+        const sid = asked === undefined || asked === 'self' ? await selfId($) : String(asked)
+        await noteUserPlaced($, [sid], await $.clock.now())
+      }
+    } catch {
+      // the next refusal, or the transcripts' search, puts it on record
     }
     return answer
   })
