@@ -15,6 +15,7 @@ import {
   askParagraph, queueParagraph,
   HANDOFF_TOLD_MAX, askParagraphOf, asksLead, handoffAskParagraph, handoffNoteFor, handoffPromptNote, isHandoffAsk,
   DETACH_SELF_NOTE, TOP_LEVEL_STEP, carryKickoff, isChildThread, kickoffsAnswer, recordLooksFinished, switchPromptLine, withTopLevelStep, withoutTopLevelStep,
+  USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   pinReportForOlderOw, refusedPinCount, refusedPinsText, rowPinWords,
 } from './threads'
 import type { AppThread, ClientThread, Pairs, Platform } from './threads'
@@ -2241,6 +2242,46 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     expect(isChildThread({ detached: false })).toBe(false)
     expect(isChildThread(null)).toBe(false)
     expect(isChildThread(undefined)).toBe(false)
+  })
+
+  // ⛔ (0.7.108) The app's refusal of a detach for a thread the person placed under its parent: Law Office of Gilda McDowell's
+  // thread was asked four times (11-11 to 12-04) and refused each time in these words, verbatim.
+  const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
+
+  test('userPlacedRefusal: the app\'s words for a thread the person placed, as text or as the tool\'s record; never another refusal or an answer', async () => {
+    expect(userPlacedRefusal(PLACED)).toBe(true)
+    expect(userPlacedRefusal({ content: [{ type: 'text', text: PLACED }], isError: true })).toBe(true)
+    expect(userPlacedRefusal([{ type: 'text', text: PLACED }])).toBe(true)
+    expect(userPlacedRefusal(PLACED.toUpperCase())).toBe(true)
+    // the app's other refusal: this thread did not start that one (nothing about the person)
+    expect(userPlacedRefusal('Refusing to detach session local_x ("Roof quote"): detach_session only moves a session this session started, or this session itself.')).toBe(false)
+    expect(userPlacedRefusal('Session local_x detached; it is now a top-level session.')).toBe(false)
+    expect(userPlacedRefusal('')).toBe(false)
+    expect(userPlacedRefusal(undefined)).toBe(false)
+    expect(userPlacedRefusal(null)).toBe(false)
+  })
+
+  test('userPlacedHits: the threads whose transcript holds that refusal, from the app\'s search answer; never an archived one, a malformed id, or a snippet without the words', async () => {
+    expect(USER_PLACED_SEARCH).toBe('Refusing to detach this session: the user placed it under its parent')
+    expect(PLACED.startsWith(USER_PLACED_SEARCH)).toBe(true)
+    const hit = (sessionId: unknown, snippet: unknown, over: Record<string, unknown> = {}) => ({ sessionId, title: 'x', cwd: '/x', isArchived: false, lastActivityAt: at('2026-10-12 10:00'), snippet, ...over })
+    const found = userPlacedHits([
+      hit('local_b28060c7-c408-43fd-98e1-c83a9dc574b5', `${PLACED.slice(0, 92)}…`),
+      hit('local_728f50b4-7e7f-4ffb-9ca4-b775084e1e1b', `…t under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.`),
+      hit('local_7fdaf9b7', `Refusing to detach this session: the user placed it under its parent (a fork or a task they starte…`),
+      hit('local_gone', PLACED, { isArchived: true }),
+      hit('not a thread id', PLACED),
+      hit(42, PLACED),
+      hit('local_other', 'Refusing to detach session <blob> ("Roof quote"): detach_session only moves…'),
+      null,
+      'junk',
+    ])
+    expect(found).toEqual(['local_b28060c7-c408-43fd-98e1-c83a9dc574b5', 'local_7fdaf9b7'])
+    // the snippet is cut around the match: one that holds only the end of the sentence is not enough to go on
+    expect(found).not.toContain('local_728f50b4-7e7f-4ffb-9ca4-b775084e1e1b')
+    expect(userPlacedHits('No matching sessions found.')).toEqual([])
+    expect(userPlacedHits(null)).toEqual([])
+    expect(userPlacedHits({ sessionId: 'local_x', snippet: PLACED })).toEqual([])
   })
 
   // (0.7.44, Rob 2026-11-10: "if it looks like I finished what I was working on there, you can unpin them") the switch
