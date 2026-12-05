@@ -1,5 +1,5 @@
 // The bridge against a pretend desktop app (register-world.test-helper.ts): a thread the person placed under a parent in the
-// sidebar is never asked to detach itself (0.7.107).
+// sidebar is never asked to detach itself (0.7.108).
 //
 // Why: the bridge asks a client thread the app shows as a child to detach itself (0.7.44, Rob 2026-11-10: "we always want it to
 // be parent threads"), and asks again every 7 days while the app still shows it a child. The app refuses a detach for a thread
@@ -12,7 +12,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { DETACH_SELF_NOTE, TOP_LEVEL_STEP } from './threads'
 import type { Thread } from './register-world.test-helper'
-import { NOW, HOUR, DAYS, LONG, ACME, BOLT, SELF, INTERNAL, ACME_KICKOFF, BOLT_AUTO_UPDATE, thread, feed, world, sends, mm, stepped, tickOnce } from './register-world.test-helper'
+import { NOW, HOUR, DAYS, LONG, ago, ACME, BOLT, SELF, INTERNAL, ACME_KICKOFF, BOLT_AUTO_UPDATE, thread, feed, world, sends, mm, stepped, tickOnce } from './register-world.test-helper'
 
 /** The app's refusal, verbatim (Law Office of Gilda McDowell's thread, 12-04). */
 const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
@@ -34,7 +34,7 @@ const acmeOnly = () => feed({ mail: [], tickets: {}, threads: [] })
 /** The app's answer to a detach, as the engine hands it to the hooks above it. */
 const answered = (text: string, isError = true) => (isError ? { isError: true as const, result: text, text } : { result: text, text })
 
-describe('0.7.107: a thread the person placed under a parent is never asked to detach itself', () => {
+describe('0.7.108: a thread the person placed under a parent is never asked to detach itself', () => {
   // ---------------------------------------------------------------- the refusal, seen in the thread that got it
 
   test('the thread\'s own detach refused as placed by the person: on record, logged once, and the answer handed back untouched', async ($, on) => {
@@ -116,7 +116,10 @@ describe('0.7.107: a thread the person placed under a parent is never asked to d
     expect(notes(w)).toEqual(['local_b'])
     expect(w.stored['mm.userPlaced']).toBeUndefined()
     expect(searches(w)).toBe(1)
+    // due again (its ask 8 days old, and quiet: the note itself was activity), so the next sync has someone to ask
     w.stored['mm.detachAsked'] = { local_b: NOW - 8 * DAYS }
+    const t = w.threads.get('local_b')
+    if (t) t.lastActivityAt = ago(20)
     await w.clock.advance(6 * 60_000)
     expect(notes(w)).toEqual(['local_b', 'local_b'])
     expect(searches(w)).toBe(1)

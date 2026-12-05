@@ -95,7 +95,7 @@ export type WorldOptions = {
   /** Asked for one thread by id (not this one), the app answers this error. */
   lookupFails?: string
   /**
-   * (0.7.107) The app's transcripts, as `search_session_transcripts` searches them: each thread's id and its text (a hit's
+   * (0.7.108) The app's transcripts, as `search_session_transcripts` searches them: each thread's id and its text (a hit's
    * snippet is the text). Left out, no transcript matches. `searchFails`: the search answers this error.
    */
   transcripts?: Array<{ sessionId: string; text: string; isArchived?: boolean }>
@@ -288,7 +288,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (e.args.session_id !== 'self' && opts.lookupFails) return refused(opts.lookupFails)
       return t ? text(t) : refused(`Session ${id} not found.`)
     }
-    // (0.7.107) as the app searches its transcripts: one hit per thread whose text holds the query (any case), most recent first
+    // (0.7.108) as the app searches its transcripts: one hit per thread whose text holds the query (any case), most recent first
     if (e.tool === 'search_session_transcripts') {
       if (opts.searchFails) return refused(opts.searchFails)
       const q = String(e.args.query ?? '').toLowerCase()
@@ -661,7 +661,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
     clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
-    /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.107) searching the transcripts change none.) */
+    /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
     /** The chips this session asked the app to withdraw, by their ids. */
     dismissed: () => calls.filter(c => c.tool === 'dismiss_task').map(c => String(c.args.task_id)),

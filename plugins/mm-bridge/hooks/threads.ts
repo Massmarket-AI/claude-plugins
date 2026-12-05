@@ -1665,6 +1665,54 @@ export function withoutTopLevelStep(text: string): string {
  */
 export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level. It can automatically do that every time.")`
 
+// ---------------------------------------------------------------- (0.7.108) a thread the person placed under a parent stays there
+
+/**
+ * ⛔ (0.7.108) The words the app refuses `detach_session` in for a thread the person placed under its parent themselves (a fork,
+ * or a task they started there), measured 2026-12-05 in Law Office of Gilda McDowell's thread, which the bridge had asked to
+ * detach itself four times (11-11, 11-18, 11-27, 12-04): "Refusing to detach this session: the user placed it under its parent
+ * (a fork or a task they started there), so moving it is theirs to do from the sidebar." Nothing in `get_session` or the list
+ * tells such a thread apart from one a session started (both name a parent, `detached` false): this refusal is the only word
+ * of it, so the bridge learns it from the refusal and never asks that thread again. The person nesting a thread is their choice.
+ */
+export const USER_PLACED_REFUSAL = 'the user placed it under its parent'
+
+/**
+ * (0.7.108) What the bridge searches the app's transcripts for (`search_session_transcripts`): the refusal as the thread that
+ * asked to detach ITSELF gets it, so the thread whose transcript holds it is the thread the person placed.
+ */
+export const USER_PLACED_SEARCH = 'Refusing to detach this session: the user placed it under its parent'
+
+/** (0.7.108) The text of an app answer: a string, an MCP answer's text blocks, or a list of them. */
+function answerText(said: unknown): string {
+  if (typeof said === 'string') return said
+  const blocks = Array.isArray(said) ? said : said && typeof said === 'object' ? (said as { content?: unknown }).content : undefined
+  if (!Array.isArray(blocks)) return ''
+  return blocks.map(b => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n')
+}
+
+/** (0.7.108) Whether an answer to `detach_session` (its text, or the tool's record) is the app's refusal for a thread the person placed. */
+export function userPlacedRefusal(said: unknown): boolean {
+  return answerText(said).toLowerCase().includes(USER_PLACED_REFUSAL)
+}
+
+/**
+ * (0.7.108) The threads `search_session_transcripts` (for USER_PLACED_SEARCH) found the refusal in: each hit's `sessionId`
+ * where it is a thread id, the thread is open, and the hit's snippet holds the refusal's words. Anything else, nothing.
+ */
+export function userPlacedHits(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const h of raw) {
+    if (!h || typeof h !== 'object') continue
+    const { sessionId, snippet, isArchived } = h as { sessionId?: unknown; snippet?: unknown; isArchived?: unknown }
+    if (typeof sessionId !== 'string' || !THREAD_ID.test(sessionId) || isArchived === true) continue
+    if (typeof snippet !== 'string' || !userPlacedRefusal(snippet) || out.includes(sessionId)) continue
+    out.push(sessionId)
+  }
+  return out
+}
+
 /**
  * (0.7.44) The profile-switch routine's test of a finished thread (control tower `skills/profile-switch/switch-plan.py`,
  * `unfinished()`): what a status line says is still left open, and what says nothing is.

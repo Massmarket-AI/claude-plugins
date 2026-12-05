@@ -2244,7 +2244,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     expect(isChildThread(undefined)).toBe(false)
   })
 
-  // ⛔ (0.7.107) The app's refusal of a detach for a thread the person placed under its parent: Law Office of Gilda McDowell's
+  // ⛔ (0.7.108) The app's refusal of a detach for a thread the person placed under its parent: Law Office of Gilda McDowell's
   // thread was asked four times (11-11 to 12-04) and refused each time in these words, verbatim.
   const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
 
