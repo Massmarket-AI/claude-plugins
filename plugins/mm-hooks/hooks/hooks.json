@@ -34,13 +34,13 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__.*",
+        "matcher": "Bash|PowerShell|Write|Edit|MultiEdit|NotebookEdit|mcp__(?!ccd_turn__(?:update_plan|wrap_up)$).*",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/skill-check.js\"", "timeout": 10 }
         ]
       },
       {
-        "matcher": "Bash|PowerShell|mcp__.*",
+        "matcher": "Bash|PowerShell|mcp__(?!ccd_turn__(?:update_plan|wrap_up)$).*",
         "hooks": [
           { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/rob-ask-gate.js\"", "timeout": 10 }
         ]
