@@ -17,9 +17,11 @@
 // rule's segment text is the command's own characters, so a word its pattern needs is in the command). When no rule's
 // word is in the call, the hook is not loaded and the call goes on; otherwise the hook runs exactly as before.
 // It can only skip what the hook would not have checked:
-//   - it is used only while the hook's rules are the ones PRECHECK was written against: RULES_SHA is the sha256 of the
-//     hook's rules region (from `const SKILL_CHECK_READERS` to `function skillBaseName`). A hook whose rules differ in
-//     any byte (a new rule, a changed pattern or helper) gets the full check on every call until this table is updated
+//   - it is used only while the hook's PreToolUse path is the one PRECHECK was written against: RULES_SHA is the
+//     sha256 of four regions of the hook (REGIONS): its rules (from `const SKILL_CHECK_READERS` to
+//     `function skillBaseName`), skillCheckApplies(), handlePreToolUse() and main()'s event switch, which today does
+//     nothing for PreToolUse but the check (review of 2026-12-05: a release could add PreToolUse work outside the
+//     rules). A hook that differs in any byte of them gets the full check on every call until this table is updated
 //     and skill-check.test.js passes against it. The region's sha is kept per hook file size and mtime in
 //     state/skill-check-precheck.json, so the hook is read once per update, not once per call;
 //   - words are matched lowercase (runsScript lowercases the script name), and a doubt (an unreadable input, an
@@ -45,10 +47,17 @@ const PRECHECK_CACHE = path.join(HOOK_DIR, "state", "skill-check-precheck.json")
 // src/lib/ext/hook-setup-source.ts), as sync-hook.js reads it.
 const UNINSTALLED_MARK = "// Massmarket worklog hook: uninstalled.";
 
-/** The rules region of the hook PRECHECK was written against (worklog hook 0.16.2). */
-const RULES_SHA = "84a703dad5eca767123c9375fcf54956b86115d1101976ba8fcb3a5e0a982657";
+/** The hook's PreToolUse path PRECHECK was written against (worklog hook 0.16.2): the sha of REGIONS. */
+const RULES_SHA = "a7d02d37c1c6c1c3baebe4c0bcaa65a54669cd8da8184f8cb32e63a46094c894";
 const REGION_START = "const SKILL_CHECK_READERS = new Set([";
 const REGION_END = "function skillBaseName(";
+/** [start, end] of each region, the end searched from the start; "\n}\n" is the end of a top-level function. */
+const REGIONS = [
+  [REGION_START, REGION_END],
+  ["function skillCheckApplies(", "\n}\n"],
+  ["async function handlePreToolUse(", "\n}\n"],
+  ['const event = payload.hook_event_name || "";', "} catch (err) {"],
+];
 
 /**
  * For each rule id in the hook's SKILL_CHECK_RULES, the words (lowercase) one of which must be in the call for that
@@ -119,10 +128,15 @@ function couldMatch(payload) {
 
 /** The sha256 of the hook's rules region, or null when the region cannot be found. */
 function rulesRegionSha(text) {
-  const a = text.indexOf(REGION_START);
-  const b = a === -1 ? -1 : text.indexOf(REGION_END, a);
-  if (a === -1 || b === -1) return null;
-  return crypto.createHash("sha256").update(text.slice(a, b), "utf8").digest("hex");
+  const h = crypto.createHash("sha256");
+  for (const [start, end] of REGIONS) {
+    const a = text.indexOf(start);
+    const b = a === -1 ? -1 : text.indexOf(end, a + start.length);
+    if (a === -1 || b === -1) return null;
+    h.update(text.slice(a, b), "utf8");
+    h.update("\n\u0000\n", "utf8");
+  }
+  return h.digest("hex");
 }
 
 /** Is the installed hook's rules region the one PRECHECK was written against? Cached per file size and mtime. */

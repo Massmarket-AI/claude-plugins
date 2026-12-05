@@ -129,6 +129,19 @@ function realRules(hookCwd) {
 const REAL = realRules("/work/quotes");
 const payloadOf = (tool_name, tool_input) => ({ hook_event_name: "PreToolUse", tool_name, tool_input });
 
+test("first look: RULES_SHA covers the hook's whole PreToolUse path, and any change there turns the first look off", () => {
+  for (const [needle, swap] of [
+    ['"reply.send_package"', '"reply.send_package2"'],
+    ["function skillCheckApplies(payload, env) {", "function skillCheckApplies(payload, env) {\n  void 0;"],
+    ["async function handlePreToolUse(payload) {", "async function handlePreToolUse(payload) {\n  void 0;"],
+    ['} else if (event === "PreToolUse") {', '} else if (event === "PreToolUse") {\n      void 0;'],
+  ]) {
+    assert.ok(BUNDLED.includes(needle), needle);
+    assert.notStrictEqual(SC.rulesRegionSha(BUNDLED.replace(needle, swap)), SC.RULES_SHA, needle);
+  }
+  assert.strictEqual(SC.rulesRegionSha(BUNDLED.replace("async function handlePreToolUse(", "async function handlePreToolUseX(")), null);
+});
+
 test("first look: RULES_SHA is the rules region of the hook this release carries", () => {
   assert.strictEqual(SC.rulesRegionSha(BUNDLED), SC.RULES_SHA, "the hook's rules changed: re-derive PRECHECK from them, then update RULES_SHA");
 });
@@ -269,10 +282,10 @@ test("first look: 20,000 random commands built from the rules' own words never s
 });
 
 function hookWithRealRules(h, body) {
-  const a = BUNDLED.indexOf(SC.REGION_START);
-  const b = BUNDLED.indexOf(SC.REGION_END, a);
-  // The real rules region, never run, so its sha matches; then a stand-in that says it ran.
-  fs.writeFileSync(hookFile(h), `// stand-in hook ............................................................\nfunction __rules() {\n${BUNDLED.slice(a, b)}${SC.REGION_END}) {}\n}\n${body}\n`);
+  // A stand-in that says it ran, then the whole bundled hook inside a function never called, so every region
+  // RULES_SHA covers is there byte for byte and none of it runs.
+  const bundled = BUNDLED.replace(/^#![^\n]*\n/, "");
+  fs.writeFileSync(hookFile(h), `// stand-in hook ............................................................\n${body}\nfunction __bundled() {\n${bundled}\n}\n`);
 }
 
 test("first look: with the real rules installed, an ordinary call never loads the hook and a guarded one does", () => {
