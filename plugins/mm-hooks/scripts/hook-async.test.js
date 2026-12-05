@@ -113,6 +113,24 @@ test("leaves a file it cannot read strictly, a symlink, and a machine with no en
   assert.equal(ha.ensureAsyncPostToolUse({ MM_HOOK_HOME: homeWith(undefined) }).action, "no-settings");
 });
 
+test("keeps CRLF line endings, and leaves an explicit async:false alone", () => {
+  const home = homeWith({});
+  const st = installed(home);
+  fs.writeFileSync(settingsFile(home), (JSON.stringify(st, null, 2) + "\n").replace(/\n/g, "\r\n"));
+  assert.equal(ha.ensureAsyncPostToolUse({ MM_HOOK_HOME: home }).action, "set");
+  const text = fs.readFileSync(settingsFile(home), "utf8");
+  assert.equal(text.split("\r\n").length, text.split("\n").length);
+  assert.ok(text.endsWith("}\r\n"));
+  assert.equal(read(home).hooks.PostToolUse[0].hooks[0].async, true);
+
+  const off = homeWith({});
+  const s2 = installed(off);
+  s2.hooks.PostToolUse[0].hooks[0].async = false;
+  fs.writeFileSync(settingsFile(off), JSON.stringify(s2, null, 2) + "\n");
+  assert.deepEqual(ha.ensureAsyncPostToolUse({ MM_HOOK_HOME: off }), { action: "current", entries: 1 });
+  assert.equal(read(off).hooks.PostToolUse[0].hooks[0].async, false);
+});
+
 test("MM_HOOK_ASYNC=0 turns it off", () => {
   const home = homeWith({});
   fs.writeFileSync(settingsFile(home), JSON.stringify(installed(home)));

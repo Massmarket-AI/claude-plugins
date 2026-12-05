@@ -15,7 +15,9 @@
 //   - a settings.json that does not parse as strict JSON (comments, trailing commas): the installer's --upgrade
 //     rewrites those, with its own backup;
 //   - a settings.json that is a symlink, or not a plain file;
-//   - when MM_HOOK_ASYNC is 0, false, no or off.
+//   - when MM_HOOK_ASYNC is 0, false, no or off;
+//   - over an entry that already says "async": false (someone set it on purpose);
+//   - when the file changed while it was being read (the app saving at the same moment): the next session tries again.
 // Before its first change to a file it copies it to settings.json.bak-mm-hooks-async (once; never over an existing
 // backup). The file is written whole, in its own indentation, to a temporary name and renamed into place.
 "use strict";
@@ -67,7 +69,8 @@ function markAsync(settings) {
       if (!h || typeof h !== "object" || Array.isArray(h)) continue;
       if (h.type !== "command" || !isOurCommand(h.command)) continue;
       out.found += 1;
-      if (h.async !== true) {
+      // An explicit false is someone's choice: left as it is (MM_HOOK_ASYNC=0 is the other way out).
+      if (h.async === undefined) {
         h.async = true;
         out.changed += 1;
       }
@@ -101,10 +104,17 @@ function ensureAsyncPostToolUse(env = process.env) {
     if (r.changed === 0) return { action: "current", entries: r.found };
     const backup = file + BACKUP_SUFFIX;
     if (!fs.existsSync(backup)) fs.writeFileSync(backup, raw, { mode: st.mode & 0o777 });
-    const body = JSON.stringify(settings, null, indentOf(raw)) + (raw.endsWith("\n") ? "\n" : "");
+    const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+    let body = JSON.stringify(settings, null, indentOf(raw)) + (raw.endsWith("\n") ? "\n" : "");
+    if (eol === "\r\n") body = body.replace(/\n/g, "\r\n");
     const tmp = file + ".mm-hooks-" + process.pid;
     try {
       fs.writeFileSync(tmp, body, { mode: st.mode & 0o777 });
+      const now = fs.statSync(file);
+      if (now.mtimeMs !== st.mtimeMs || now.size !== st.size) {
+        fs.unlinkSync(tmp);
+        return { action: "skipped-changed" };
+      }
       fs.renameSync(tmp, file);
     } catch (err) {
       try {
