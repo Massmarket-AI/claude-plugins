@@ -144,7 +144,8 @@ function precheckValid(file, st) {
   try {
     try {
       const c = JSON.parse(fs.readFileSync(PRECHECK_CACHE, "utf8"));
-      if (c && c.size === st.size && c.mtime_ms === st.mtimeMs && typeof c.sha === "string") return c.sha === RULES_SHA;
+      // Keyed on RULES_SHA too: a cache written by a build that hashed other regions says nothing about this one.
+      if (c && c.rules === RULES_SHA && c.size === st.size && c.mtime_ms === st.mtimeMs && typeof c.sha === "string") return c.sha === RULES_SHA;
     } catch (_) {
       // no cache yet
     }
@@ -152,7 +153,7 @@ function precheckValid(file, st) {
     try {
       const tmp = `${PRECHECK_CACHE}.${process.pid}.tmp`;
       fs.mkdirSync(path.dirname(PRECHECK_CACHE), { recursive: true });
-      fs.writeFileSync(tmp, JSON.stringify({ size: st.size, mtime_ms: st.mtimeMs, sha: sha || "none" }));
+      fs.writeFileSync(tmp, JSON.stringify({ rules: RULES_SHA, size: st.size, mtime_ms: st.mtimeMs, sha: sha || "none" }));
       fs.renameSync(tmp, PRECHECK_CACHE);
     } catch (_) {
       // the cache is a convenience

@@ -303,6 +303,24 @@ test("first look: with the real rules installed, an ordinary call never loads th
   assert.strictEqual(prompt.stdout, "RAN");
 });
 
+test("first look: a cache written for other regions is never trusted, so a changed hash never switches the look off", () => {
+  const h = home();
+  hookWithRealRules(h, "process.stdout.write('RAN');");
+  const st = fs.statSync(hookFile(h));
+  const cacheFile = path.join(h, ".claude", "mm-hooks", "state", "skill-check-precheck.json");
+  fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+  // What an earlier build left: the same file size and mtime, a hash of other regions, and no `rules` key.
+  fs.writeFileSync(cacheFile, JSON.stringify({ size: st.size, mtime_ms: st.mtimeMs, sha: "0".repeat(64) }));
+  const plain = run(h, JSON.stringify(payloadOf("Bash", { command: "ls -la" })));
+  assert.strictEqual(plain.stdout, "", "a stale cache switched the first look off");
+  const cache = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+  assert.strictEqual(cache.rules, SC.RULES_SHA);
+  assert.strictEqual(cache.sha, SC.RULES_SHA);
+  // And a cache for this RULES_SHA that says the hook differs is believed: the full check runs.
+  fs.writeFileSync(cacheFile, JSON.stringify({ rules: SC.RULES_SHA, size: st.size, mtime_ms: st.mtimeMs, sha: "none" }));
+  assert.strictEqual(run(h, JSON.stringify(payloadOf("Bash", { command: "ls -la" }))).stdout, "RAN");
+});
+
 test("first look: a hook whose rules differ in any byte gets the full check on every call", () => {
   const h = home();
   hookWithRealRules(h, "process.stdout.write('RAN');");
