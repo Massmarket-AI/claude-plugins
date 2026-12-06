@@ -8,7 +8,9 @@
 // What it never does:
 //   - install the hook where it was never installed. The installer is the only path that writes the
 //     token, the tracked-folder list and the settings entries; no installed hook, no write here.
-//   - touch the token, consent.json or any settings.json.
+//   - touch the token, consent.json or any settings.json, with one exception: once the installed hook is this
+//     release's, hook-async.js sets "async": true on the hook's own PostToolUse entry in the user-level
+//     settings.json (1.0.45, 2026-12-05; see that file). Nothing else in any settings.json.
 //   - replace a symlink (someone pointing the hook at a working copy keeps their link).
 //   - undo an uninstall. `setup.js --uninstall` leaves a two-line stub in place of the hook so a
 //     leftover registration does nothing; that stub means "not installed" and stays as it is.
@@ -20,6 +22,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { updateStatus } = require("./plugin-status");
+const { ensureAsyncPostToolUse, hookSupportsAsync } = require("./hook-async");
 
 const HOOK_DIR = path.join(process.env.MM_HOOK_HOME || os.homedir(), ".claude", "mm-hooks");
 const TARGET = path.join(HOOK_DIR, "worklog-hook.js");
@@ -68,6 +71,11 @@ function sync() {
 let result;
 try {
   result = sync();
+  // Only over a hook that is this release's, and 0.16.3 or later: those merge a save with what another run wrote,
+  // which a background PostToolUse needs (runs overlap more often). See hook-async.js.
+  if ((result.action === "current" || result.action === "updated") && hookSupportsAsync(fs.readFileSync(BUNDLED, "utf8"))) {
+    result.async_post_tool_use = ensureAsyncPostToolUse();
+  }
 } catch (err) {
   result = { plugin: "mm-hooks", version: version(), at: new Date().toISOString(), action: "error", error: String((err && err.message) || err).slice(0, 300) };
 }
