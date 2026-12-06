@@ -587,7 +587,8 @@ describe('the app\'s own thread records: a thread links itself without being ope
       expect(w.stored['mm.links']).toEqual({ [ACME]: 'local_a' })
       expect(w.threads.get('local_a')).toMatchObject({ title: ACME_TITLE, pinned: true })
       // (0.7.34) beside the tracker's folder consent, whether this thread may hold a no-thread client's card (`mayHoldCard`)
-      expect(w.reads.filter(p => !p.endsWith('consent.json'))).toEqual([path])
+      // (0.7.110) and the usage alerter's record the owner's plans strip looks for (absent here, so no strip)
+      expect(w.reads.filter(p => !p.endsWith('consent.json') && !p.endsWith('.claude-usage-alerter/state.json'))).toEqual([path])
       // nothing else of the record is kept, logged or sent anywhere
       const everything = JSON.stringify([w.stored, w.calls, w.written, w.fetched, w.prompts, w.toasts])
       expect(everything).not.toContain(MARK)
@@ -2370,7 +2371,9 @@ describe('(0.5.11) a long thread is not replaced: its row is Update or Open as f
 })
 
 // (0.5.11, review of PR #15, F6) Nothing reads a thread's context reading since Claude Code compacts a long thread: no
-// session asks the app for one any more, and what an older version stored in `mm.ctx` is left as it was.
+// session asks the app for one any more, and what an older version stored in `mm.ctx` is left as it was. (0.7.110) This world
+// has no usage alerter record: on the owner's Mac the plans strip's band pass does ask get_usage, for the plan alone, never the
+// context window (plans.test.ts).
 describe('(0.5.11, review of PR #15, F6) no session asks for its context window any more', () => {
   const usage = () => ({ plan: { status: 'ok', plan: PLAN_MARK }, context: { session: 'self', status: 'ok', tokensUsed: 123_456, contextWindow: 1_000_000, percentUsed: 12 } })
   const kept = { tokensUsed: 1, contextWindow: 2, percentUsed: 50, at: NOW - HOUR }

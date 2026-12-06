@@ -311,8 +311,19 @@ export type MmUsagePortions = {
   gpt: { lane: MmUsageLane | null; leftPctOfShare: number | null; weekResetsAt: string | null; limitReached: boolean; planUsedPct: number | null } | null
   team: { poolUsd: number | null; poolUsedUsd: number | null; gptPlanUsedPct: number | null } | null
 }
-/** (0.7.103) The pane's usage band, from the store (`drawUsage`): the last read's portions (none when it failed) and when it ended. */
-export type MmUsage = { portions?: MmUsagePortions; at?: number }
+/** (0.7.110) One of the owner's Claude accounts as the usage alerter last read it (plans.ts `alerterAccounts`); times in ms. */
+export type MmPlanAccount = { key: string; weekPct: number | null; weekResetsAt: number | null; fivePct: number | null; fiveResetsAt: number | null; checkedAt: number | null }
+/** (0.7.110) The app's own usage card (`get_usage`), checked (plans.ts `liveFrom`): the signed-in account's windows; times in ms. */
+export type MmPlanLive = { weekPct: number | null; weekResetsAt: number | null; fivePct: number | null; fiveResetsAt: number | null; fablePct: number | null; fableResetsAt: number | null }
+/** (0.7.110) The last Fable reading the card showed for an account, and when (ms). */
+export type MmPlanFable = { pct: number; resetsAt: number | null; at: number }
+/** (0.7.110) The plans strip, from the store: the alerter's accounts, the card, which account it is, and Fable as last seen. */
+export type MmPlans = { accounts: MmPlanAccount[]; here: string | null; live: MmPlanLive | null; fable: Record<string, MmPlanFable> }
+/**
+ * (0.7.103) The pane's usage band, from the store (`drawUsage`): the last read's portions (none when it failed) and when it ended.
+ * (0.7.110) And the owner's plans strip, where this computer has the usage alerter's record.
+ */
+export type MmUsage = { portions?: MmUsagePortions; plans?: MmPlans; at?: number }
 
 /**
  * (0.7.80) The one press a failed Open thread offers under its line: Update for that client's row, into the thread the row
