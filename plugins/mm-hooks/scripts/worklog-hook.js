@@ -231,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.2";
+const HOOK_VERSION = "0.16.3";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -810,9 +810,11 @@ function keepNewerDeclarations(file, state) {
   try {
     disk = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
-    return;
+    return null;
   }
   adoptNewerDeclarations(disk, state);
+  // The same read serves mergeGrowingState (0.16.3).
+  return disk;
 }
 
 /**
@@ -833,19 +835,96 @@ function adoptNewerDeclarations(source, state) {
   });
 }
 
+/**
+ * ⛔ A SAVE NEVER ERASES WHAT ANOTHER RUN ADDED (0.16.3, 2026-12-05). Since
+ * 0.16.3 the installer registers PostToolUse with "async": true, so Claude Code
+ * no longer waits for it: the run for one call can still be going when the next
+ * call's run loads the state, as the runs of parallel calls always could. Each
+ * run saves the whole object it loaded, so the later save dropped what the
+ * earlier one had added: a chip ack (the next card tool acked it again), a
+ * completed todo (posted again), a counted call.
+ *
+ * So the save reads the file on disk again and merges it in (keepNewerDeclarations
+ * still decides the declarations): seenTodos and ackedChips are the union,
+ * servedChips the union by fingerprint with this run's entry kept, and the four
+ * counters the larger. Each of these only ever grows, so the merge never brings
+ * back anything a run took out. The title and the turn origin keep the old rule:
+ * the last save wins.
+ */
+function mergeGrowingState(disk, state) {
+  if (!disk || typeof disk !== "object") return;
+  const union = (own, other) => {
+    const out = Array.isArray(own) ? own.slice() : [];
+    if (!Array.isArray(other)) return out;
+    const seen = new Set(out);
+    other.forEach((v) => {
+      if (!seen.has(v)) {
+        seen.add(v);
+        out.push(v);
+      }
+    });
+    return out;
+  };
+  state.seenTodos = union(state.seenTodos, disk.seenTodos);
+  state.ackedChips = union(state.ackedChips, disk.ackedChips);
+  if (Array.isArray(disk.servedChips)) {
+    const served = Array.isArray(state.servedChips) ? state.servedChips.slice() : [];
+    const fps = new Set(served.filter((e) => e && e.fp).map((e) => e.fp));
+    disk.servedChips.forEach((e) => {
+      if (e && e.fp && !fps.has(e.fp)) {
+        fps.add(e.fp);
+        served.push(e);
+      }
+    });
+    state.servedChips = served;
+  }
+  const larger = (own, other) => {
+    const a = Number.isFinite(own) && own > 0 ? own : 0;
+    const b = Number.isFinite(other) && other > 0 ? other : 0;
+    return Math.max(a, b);
+  };
+  state.toolCallCount = larger(state.toolCallCount, disk.toolCallCount);
+  state.chipAckFailures = larger(state.chipAckFailures, disk.chipAckFailures);
+  state.undeclared_tool_calls = larger(state.undeclared_tool_calls, disk.undeclared_tool_calls);
+  state.undeclared_reminders = larger(state.undeclared_reminders, disk.undeclared_reminders);
+}
+
 function saveSessionState(sessionId, state) {
   const file = stateFilePath(sessionId);
   if (!file) return;
   // Read once, before the state file is written: the newer of each declaration
   // in the two survives the save, and the record keeps the transcript it names.
   const record = readDeclarationRecord(sessionId);
+  let temp = null;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    keepNewerDeclarations(file, state);
+    const disk = keepNewerDeclarations(file, state);
     adoptNewerDeclarations(record, state);
-    fs.writeFileSync(file, JSON.stringify(state), "utf8");
+    mergeGrowingState(disk, state);
+    // ⛔ Written whole, to a temporary name and renamed into place (0.16.3), as
+    // the declarations record is: a run that loads the state while another saves
+    // reads the old file or the new one, never half of either. Half a file read
+    // as empty state, and that run's save then wrote empty lists over the chips
+    // SessionStart served. A rename that is refused falls back to the old write.
+    const body = JSON.stringify(state);
+    temp = path.join(path.dirname(file), `.tmp-${process.pid}-${require("crypto").randomBytes(4).toString("hex")}`);
+    try {
+      fs.writeFileSync(temp, body, "utf8");
+      fs.renameSync(temp, file);
+      temp = null;
+    } catch {
+      fs.writeFileSync(file, body, "utf8");
+    }
   } catch {
     /* best-effort */
+  } finally {
+    if (temp) {
+      try {
+        fs.unlinkSync(temp);
+      } catch {
+        /* never written */
+      }
+    }
   }
   writeDeclarationRecord(sessionId, state, record);
 }
@@ -7949,7 +8028,10 @@ async function handlePostToolUse(payload) {
 // Short utility threads (access resets, setup checks, cross-client reviews)
 // still never did: 614 team minutes in two business days went to nobody. So a
 // session that keeps working with no client declared is told again, mid-session,
-// in the additionalContext of the tool call that crosses the line.
+// in the additionalContext of the tool call that crosses the line. Since 0.16.3
+// the PostToolUse run is a background ("async") hook, and Claude Code hands its
+// additionalContext to the model with the next request instead of with that
+// call's result: the reminder comes one step later, and nothing else changes.
 //
 // ⛔ WHAT IS COUNTED. A PostToolUse of the MAIN session (no `agent_id`: an
 // agent's own calls are not counted) in a turn that is not "auto" ("person" and
