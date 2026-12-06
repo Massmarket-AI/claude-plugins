@@ -196,14 +196,18 @@ export function rcAdopt(threads: readonly RcView[], record: Readonly<Record<stri
     .map(t => t.sid)
 }
 export type RcRecord = Record<string, RcEntry>
-/** A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. */
-export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean }
+/**
+ * A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. ⛔ (0.7.112, 12-03 switch fix 8) `low`: a
+ * client's thread the bridge pinned whose client has no clock now (nothing on the Needs-you list): it ranks after every other
+ * pinned thread, so a pinned lane of the person's own keeps Remote Control before it.
+ */
+export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean; low?: boolean }
 /**
  * (0.7.87) What one pass does. `off` and `on` are calls to make, in that order (switching off first frees memory first), `on`
  * most recently used first: the caller leaves out one switch-on from its end for each switch-off that did not happen, so a
  * refused switch-off never leaves more threads on than the cap. `forget` comes off the record; `person` is marked as the
  * person's own switch-off; `seen` is stamped as seen on now; `dropped` is stamped as found off; `top` is every thread Remote
- * Control should be on for, most recently used first; `held` counts the threads whose Remote Control the bridge did not
+ * Control should be on for, most recently used first (a `low` thread after every other); `held` counts the threads whose Remote Control the bridge did not
  * switch on, which use the cap all the same.
  */
 export type RcPlan = { on: string[]; off: string[]; forget: string[]; person: string[]; seen: string[]; dropped: string[]; top: string[]; held: number }
@@ -263,7 +267,10 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
     }
     candidates.push(t)
   }
-  const ranked = [...candidates].sort(newestFirst)
+  // ⛔ (0.7.112, 12-03 switch fix 8: with 17 pins the Claude build kit lane lost Remote Control to client threads used more recently,
+  // and on the phone it looked archived) a pinned lane, or a client's thread with a clock, before a client's thread with none; then
+  // most recently used first, as before
+  const ranked = [...candidates].sort((a, b) => Number(a.low === true) - Number(b.low === true) || newestFirst(a, b))
   const waiting = (t: RcView) => !t.on && pass.refused.has(t.sid)
   const top = new Set<string>()
   let room = Math.max(0, cap - plan.held)

@@ -6196,6 +6196,31 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
 }
 
 /**
+ * ⛔ (0.7.112, 12-03 switch fix 8: "a pinned non-client lane outranks a client thread with no clock") The threads `rcPlan` ranks
+ * last (`low`): each one the bridge pinned for a client (`mm.pins`, `byUs`, not internal) whose client has nothing on the Needs-you
+ * list (`needsYouNow`) in the last sync. A project the skill map files as internal ops or self-funnel, or one of INTERNAL_PROJECTS,
+ * is never a client's. Nothing on record: none.
+ */
+async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
+  const out = new Set<string>()
+  try {
+    const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
+    const last = await storeGet<Last | null>($, 'mm.last', null)
+    const items = last && Array.isArray(last.items) ? last.items : []
+    const clocked = new Set(items.filter(it => it && needsYouNow(it)).map(it => it.projectId))
+    const kinds = new Map((await skillList($).catch(() => [])).map(x => [x.project_id, x.kind] as const))
+    for (const [sid, p] of Object.entries(pins)) {
+      if (!p || typeof p !== 'object' || p.byUs !== true || p.internal === true || !isUuid(p.projectId)) continue
+      if (INTERNAL_PROJECTS.has(p.projectId) || (kinds.has(p.projectId) && kinds.get(p.projectId) !== 'client')) continue
+      if (!clocked.has(p.projectId)) out.add(sid)
+    }
+  } catch {
+    // no record to read: every pinned thread ranks by its use alone, as before
+  }
+  return out
+}
+
+/**
  * (0.5.19) Remote Control follows the pin. Run by the thread that polls, on each tick, while /mm rc is on: with it
  * off, nothing is asked of the app. Each open thread, as the app answers now (its list leaves this thread out, so
  * `get_session self` too), beside the threads the bridge switched on (`mm.rc`).
@@ -6326,7 +6351,11 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       if (moved) cut.after = t.activity
       return { ...t, activity: cut.before }
     })
-    const plan = rcPlan(ranked, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
+    // ⛔ (0.7.112, 12-03 switch fix 8) a client's thread the bridge pinned (`mm.pins`, byUs) whose client has no clock now (none of its
+    // items on the Needs-you list: `needsYouNow`) ranks after every other pinned thread (`low`): the person's own lanes keep Remote
+    // Control first. Internal and self-funnel projects are never a client's (the skill map's kind, and INTERNAL_PROJECTS).
+    const lows = await rcLowThreads($)
+    const plan = rcPlan(lows.size ? ranked.map(t => (lows.has(t.sid) ? { ...t, low: true } : t)) : ranked, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
     // what needs no call, in one write: off the record, the person's switch-offs, the threads seen on now and those found off
     if (plan.forget.length || plan.person.length || plan.seen.length || plan.dropped.length) {
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
