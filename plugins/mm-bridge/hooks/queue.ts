@@ -218,7 +218,8 @@ export type FeedThread = { project_id: string; session_id: string; last_activity
 /**
  * (New people, OW ticket 549944b0, spec A7) Someone who wrote to us and whom no project matched: an open row of
  * OW's `inbound_person_alerts`. OW sends these to the founder and the PMs only. `source` is `gmail_unmatched`
- * (an email) or `hl_directory` (a HighLevel Directory lead: no address). Every field but `id` and `received_at`
+ * (an email) or `hl_directory` (a HighLevel Directory lead: no address); (0.7.114) or `hl_inbound`, someone who emailed,
+ * texted or called our own HighLevel sub-account (OW, 2026-11-24). Every field but `id` and `received_at`
  * may be missing or null. Absent on a server that does not send them yet.
  */
 export type FeedPersonAlert = {
@@ -226,6 +227,18 @@ export type FeedPersonAlert = {
   source?: string | null
   sender_name?: string | null
   sender_email?: string | null
+  /** (0.7.114) An `hl_inbound` row's phone, as OW has it (`+16177639692`), or null. Absent on every other source. */
+  sender_phone?: string | null
+  /**
+   * (0.7.114, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") How an `hl_inbound` row reached
+   * us (`sms`, `call`, `email` or `other`), what they wrote (`message_excerpt`), how long a call ran (`call_duration_sec`) and what
+   * was said on it (`call_transcript_excerpt`). ⛔ A stranger's words: drawn on the row through `shownText`, never handed to
+   * Claude. Absent or null on an OW that does not send them yet and on any other source: the row is drawn as before.
+   */
+  channel?: string | null
+  message_excerpt?: string | null
+  call_duration_sec?: number | null
+  call_transcript_excerpt?: string | null
   company?: string | null
   subject?: string | null
   received_at: string
@@ -2289,7 +2302,9 @@ export function queueHome(feed: Feed): { projectId: string; projectName: string 
 // Someone wrote to us and no project matched (a real RFP sat unseen for four business days, 2026-10-16). OW lists
 // each open one in the feed's `person_alerts`, for the founder and the PMs; the pane shows them under `New
 // people`, newest first, each with Route to project, Start project and Not client mail; a HighLevel Directory lead with
-// Mark handled and Not client mail (register.tsx).
+// Mark handled and Not client mail (register.tsx). (0.7.114) Someone who wrote to, texted or called our HighLevel
+// sub-account (`hl_inbound`) has Mark handled too; a row with no email has no Route and no Start project (OW refuses both
+// for one); and a row whose OW pick is a route project opens with `Route to <project>`, one press.
 // ⛔ The pane alone shows them: nothing of theirs goes into a thread's name, a kickoff, a note, the band or an
 //    answer to the `mm` tool. Their text is a stranger's, so it is drawn as text and never handed to Claude.
 
@@ -2359,6 +2374,45 @@ export function waitedText(receivedAt: number, now: number): string {
   return n < 1 ? 'under 1 business day waiting' : `${n} business day${n === 1 ? '' : 's'} waiting`
 }
 
+/** (0.7.114) The most characters of what an `hl_inbound` row's person wrote or said that its line draws (OW sends up to 4,000). */
+export const EXCERPT_MAX = 300
+
+/** (0.7.114) The channels an `hl_inbound` row may name. Any other value, or one that is not a string, is no channel. */
+const INBOUND_CHANNELS: ReadonlySet<string> = new Set(['sms', 'call', 'email', 'other'])
+
+/**
+ * (0.7.114) A phone as the row draws it: `+1 617-763-9692` for a +1 number (spaces, dots, dashes and brackets in it are
+ * read past), as given otherwise, one line, cut. '' when there is none.
+ */
+export function phoneText(phone: unknown): string {
+  const shown = shownText(phone, 40)
+  const bare = shown.replace(/[\s().-]/g, '')
+  return /^\+1\d{10}$/.test(bare) ? `+1 ${bare.slice(2, 5)}-${bare.slice(5, 8)}-${bare.slice(8)}` : shown
+}
+
+/**
+ * (0.7.114, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") An `hl_inbound` row's line
+ * under its name: what they said, by the channel OW names, in place of OW's fixed `Text to Massmarket AI`, `Call to
+ * Massmarket AI` or `Message to Massmarket AI`. `asBefore` is the line the row drew before (`Subject: ...`). A text:
+ * `Text from +1 617-763-9692: “...”`; a call: `Call from +1 617-763-9692, 42 s: “...”`, or `..., no transcript`; an
+ * email: its subject line, then `: “...”`. Any other channel, none, or a text or call with no phone: `asBefore`.
+ * ⛔ Every part of it is a stranger's: cleaned and cut by `shownText`, and drawn, never handed to Claude.
+ */
+export function inboundLine(a: FeedPersonAlert, asBefore: string): string {
+  const channel = typeof a.channel === 'string' && INBOUND_CHANNELS.has(a.channel) ? a.channel : ''
+  const quoted = (text: unknown): string => {
+    const said = shownText(text, EXCERPT_MAX)
+    return said ? `: “${said}”` : ''
+  }
+  if (channel === 'email') return `${asBefore}${quoted(a.message_excerpt)}`
+  const phone = phoneText(a.sender_phone)
+  if (!phone) return asBefore
+  if (channel === 'sms') return `Text from ${phone}${quoted(a.message_excerpt)}`
+  if (channel !== 'call') return asBefore
+  const secs = typeof a.call_duration_sec === 'number' && Number.isFinite(a.call_duration_sec) && a.call_duration_sec >= 0 ? `, ${Math.round(a.call_duration_sec)} s` : ''
+  return `Call from ${phone}${secs}${quoted(a.call_transcript_excerpt) || ', no transcript'}`
+}
+
 /**
  * (New people) The feed's open alerts as the pane's rows, newest first: for the founder and a PM only, and none
  * from a feed that has no `person_alerts` (an OW that does not send them yet). An alert whose id is not a
@@ -2381,10 +2435,17 @@ export function peopleRows(feed: Feed, now: number): MmPerson[] {
     const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(w => (typeof w === 'string' ? WARNING_LABELS[w] : undefined)).filter((w, i, all): w is string => Boolean(w) && all.indexOf(w) === i)
     const known = shownText(a.relationship_summary, 160)
     const when = Number.isFinite(at) ? `Received ${dateText(at)} ET · ${waitedText(at, now)}` : 'Received at a time the feed did not give'
+    // (0.7.114) someone who wrote to, texted or called our HighLevel sub-account: their line says what they said, and the row offers Mark handled
+    const inbound = a.source === 'hl_inbound'
+    const asBefore = subject ? `Subject: ${subject}` : '(no subject)'
+    // (0.7.114) no email (a wrong type is none): OW answers 409 to route and bootstrap for one, so the row offers neither
+    const noEmail = !directory && !shownText(a.sender_email, 120)
     const row: MmPerson = {
-      id: a.id, name, title, subject: subject ? `Subject: ${subject}` : '(no subject)', when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),
+      id: a.id, name, title, subject: inbound ? inboundLine(a, asBefore) : asBefore, when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),
       // (a Directory lead has no email: OW refuses route and bootstrap for it, so its row offers Mark handled and Not client mail only)
       ...(directory ? { directory: true as const } : {}),
+      ...(!directory && inbound ? { inbound: true as const } : {}),
+      ...(noEmail ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess at the project, one cleaned line: what the picker pre-picks from (never for a Directory lead, which is not routed)
       ...(!directory && shownText(a.project_guess, 80) ? { guess: shownText(a.project_guess, 80) } : {}),
       // (0.7.66) and OW's own pick, by id, with its reason as one cleaned line: picked first when it is a route project
