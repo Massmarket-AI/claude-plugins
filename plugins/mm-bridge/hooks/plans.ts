@@ -35,6 +35,8 @@ export const READ_GONE_MS = DAY
 export const FABLE_KEPT_MS = 7 * DAY
 /** The Fable record is written again at most this often when nothing in it changed. */
 export const FABLE_REWRITE_MS = 30 * MIN
+/** (review) The card's live figures are drawn only from a pass no older than this; past it the strip is the alerter's alone. */
+export const LIVE_STALE_MS = 15 * MIN
 
 /** The accounts in the order the strip lists them; any other the alerter knows comes after, by name. */
 const ORDER = ['rob', 'easonrob', 'goso', 'dobby']
@@ -139,7 +141,8 @@ export function agoWords(ms: number): string {
 
 /**
  * When a limit resets, on the person's own clock (`tz` for the tests; left out, the computer's own zone): `today 11 PM`,
- * `tomorrow 10 AM`, `Mon 6 PM`, `Thu 8:30 PM`. The instant is taken to the nearest minute. Null: no instant.
+ * `tomorrow 10 AM`, `Mon 6 PM`, `Thu 8:30 PM`, and `next Fri 4 PM` for today's weekday a week on (a weekly reset just
+ * passed), so it never reads as today. The instant is taken to the nearest minute. Null: no instant.
  */
 export function resetWords(at: number | null, now: number, tz?: string): string | null {
   if (at === null || !Number.isFinite(at)) return null
@@ -156,7 +159,8 @@ export function resetWords(at: number | null, now: number, tz?: string): string 
     }
     const c = parts(t, { weekday: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
     const clock = `${c.hour}${c.minute && c.minute !== '00' ? `:${c.minute}` : ''} ${String(c.dayPeriod ?? '').toUpperCase()}`.trim()
-    const when = day(t) === day(now) ? 'today' : day(t) === day(now + DAY) ? 'tomorrow' : c.weekday
+    const sameWeekday = c.weekday && c.weekday === parts(now, { weekday: 'short' }).weekday
+    const when = day(t) === day(now) ? 'today' : day(t) === day(now + DAY) ? 'tomorrow' : sameWeekday ? `next ${c.weekday}` : c.weekday
     return when && c.hour ? `${when} ${clock}` : null
   } catch {
     return null
@@ -198,13 +202,19 @@ function accountLine(a: MmPlanAccount, p: MmPlans, now: number, tz?: string): Us
   return { text: `${name}: ${left}% left${resetPart}${fivePart}${fablePart}${readPart}`, tone: left <= 10 ? 'warning' : 'dim' }
 }
 
-/** The strip, top to bottom: one line per account. Empty (no strip): nothing read. */
-export function planLines(p: MmPlans | null | undefined, now: number, tz?: string): UsageLine[] {
+/**
+ * The strip, top to bottom: one line per account. Empty (no strip): nothing read. `at`, when the pass that read it ended:
+ * older than LIVE_STALE_MS (the pane reopened after hours, a profile switch), the card's live figures and "(this app)" are
+ * left out until the next pass, and every line is the alerter's, with its age.
+ */
+export function planLines(p: MmPlans | null | undefined, now: number, tz?: string, at?: number): UsageLine[] {
   if (!p || !Array.isArray(p.accounts) || !p.accounts.length) return []
+  const stale = typeof at === 'number' && Number.isFinite(at) && now - at > LIVE_STALE_MS
+  const shown: MmPlans = stale ? { ...p, here: null, live: null } : p
   const out: UsageLine[] = []
-  for (const a of p.accounts) {
+  for (const a of shown.accounts) {
     try {
-      const l = accountLine(a, { ...p, fable: p.fable ?? {} }, now, tz)
+      const l = accountLine(a, { ...shown, fable: shown.fable ?? {} }, now, tz)
       if (l) out.push(l)
     } catch {
       // a line that cannot be drawn is left out

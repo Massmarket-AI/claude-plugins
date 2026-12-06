@@ -2371,7 +2371,9 @@ describe('(0.5.11) a long thread is not replaced: its row is Update or Open as f
 })
 
 // (0.5.11, review of PR #15, F6) Nothing reads a thread's context reading since Claude Code compacts a long thread: no
-// session asks the app for one any more, and what an older version stored in `mm.ctx` is left as it was.
+// session asks the app for one any more, and what an older version stored in `mm.ctx` is left as it was. (0.7.110) This world
+// has no usage alerter record: on the owner's Mac the plans strip's band pass does ask get_usage, for the plan alone, never the
+// context window (plans.test.ts).
 describe('(0.5.11, review of PR #15, F6) no session asks for its context window any more', () => {
   const usage = () => ({ plan: { status: 'ok', plan: PLAN_MARK }, context: { session: 'self', status: 'ok', tokensUsed: 123_456, contextWindow: 1_000_000, percentUsed: 12 } })
   const kept = { tokensUsed: 1, contextWindow: 2, percentUsed: 50, at: NOW - HOUR }

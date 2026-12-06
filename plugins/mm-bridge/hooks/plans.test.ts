@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { LONG, NOW, feed, lines, onlyReads, pane, sends, tickOnce, world } from './register-world.test-helper'
 import type { Drawing } from './register-world.test-helper'
-import { agoWords, alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom, planLines, resetWords } from './plans'
+import { LIVE_STALE_MS, agoWords, alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom, planLines, resetWords } from './plans'
 import type { MmPlans } from './plans'
 
 const MIN = 60_000
@@ -67,6 +67,12 @@ describe('0.7.110: the words (plans.ts)', () => {
     }
   })
 
+  test('(review) a pass older than LIVE_STALE_MS: the card\'s live figures and "(this app)" are left out, the lines are the alerter\'s', () => {
+    const p = plans()
+    expect(planLines(p, FRI, NY, FRI - LIVE_STALE_MS)[0]?.text).toBe('rob@ (this app): 35% left · resets Mon 6 PM · Fable 12% used')
+    expect(planLines(p, FRI, NY, FRI - LIVE_STALE_MS - 1).map(l => l.text)).toEqual(['rob@: 37% left · resets Mon 6 PM', 'easonrob: 5% left · resets today 11 PM', 'goso: used up · resets tomorrow 10 AM', 'dobby: 75% left · resets Thu 8 PM'])
+  })
+
   test("which account the card is: the one whose weekly reset is within 10 minutes of the card's; two or none, no account", () => {
     const accounts = alerterAccounts(record()) ?? []
     const at = (iso: string) => liveFrom(card({ windows: [{ label: 'Weekly · all models', percentUsed: 10, resetsAt: iso }] }))
@@ -109,6 +115,8 @@ describe('0.7.110: the words (plans.ts)', () => {
     expect(resetWords(Date.parse('2026-12-05T15:00:00Z'), FRI, NY)).toBe('tomorrow 10 AM')
     expect(resetWords(Date.parse('2026-12-07T22:59:59.876Z'), FRI, NY)).toBe('Mon 6 PM')
     expect(resetWords(Date.parse('2026-12-11T01:30:00Z'), FRI, NY)).toBe('Thu 8:30 PM')
+    // (review) a weekly reset a week on, on today's weekday: "next Fri", never a time that reads as today
+    expect(resetWords(Date.parse('2026-12-11T21:00:00Z'), FRI, NY)).toBe('next Fri 4 PM')
     expect(resetWords(null, FRI, NY)).toBeNull()
     expect(agoWords(30_000)).toBe('1 min ago')
     expect(agoWords(47 * HOUR)).toBe('47 h ago')

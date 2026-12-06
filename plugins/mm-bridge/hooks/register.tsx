@@ -14097,7 +14097,7 @@ export const register: Register = on => {
     try {
       const kept = (await $.state.get(USAGE)).value
       // (0.7.110) the owner's plans strip first, then the portions band
-      usage = [...planLines(kept?.plans, await $.clock.now()), ...usageLines(kept?.portions)]
+      usage = [...planLines(kept?.plans, await $.clock.now(), undefined, kept?.at), ...usageLines(kept?.portions)]
     } catch {
       usage = []
     }
