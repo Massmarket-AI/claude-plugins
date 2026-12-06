@@ -1,4 +1,4 @@
-// (0.7.105, Rob 2026-12-04: "We add something in the bridge at the top on the side panel that also shows me how much of my 4
+// (0.7.110, Rob 2026-12-04: "We add something in the bridge at the top on the side panel that also shows me how much of my 4
 // plans I have left, when each one resets, and, if possible, if I have any Fable resets or regular resets left." Then: "I don't
 // know if we can also show Fable usage percentage.") The plans strip at the very top of the pane, on the owner's computer only.
 // Pure: what the two sources say, checked, and every word the strip is drawn with.

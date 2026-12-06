@@ -1,4 +1,4 @@
-// (0.7.105) The owner's plans strip at the very top of the side pane (plans.ts): each of the owner's Claude accounts, how much of
+// (0.7.110) The owner's plans strip at the very top of the side pane (plans.ts): each of the owner's Claude accounts, how much of
 // its week is left, when it resets, and Fable (live on the account this app is signed in to, as last seen on the others). Pure
 // words first, then the bridge against a pretend desktop app, disk and OW (register-world.test-helper.ts). Read-only apart from
 // the owner's own Fable record: nothing here sends, pins or sounds. The account names are the owner's real profile names.
@@ -47,7 +47,7 @@ const plans = (o: { rec?: unknown; live?: unknown; fable?: unknown } = {}): MmPl
 }
 const texts = (p: MmPlans, now = FRI) => planLines(p, now, NY).map(l => l.text)
 
-describe('0.7.105: the words (plans.ts)', () => {
+describe('0.7.110: the words (plans.ts)', () => {
   test('the four accounts in their order: this app live with its Fable, one low in warning, one used up in error, one quiet', () => {
     const p = plans({ fable: { easonrob: { pct: 41, resetsAt: Date.parse('2026-12-05T04:00:00Z'), at: FRI - 2 * HOUR } } })
     expect(p.here).toBe('rob')
@@ -178,7 +178,7 @@ const top = async (ui: Drawing): Promise<Array<{ text: string; dimColor?: unknow
 }
 const usageCalls = (w: { calls: Array<{ tool: string }> }) => w.calls.filter(c => c.tool === 'get_usage').length
 
-describe('0.7.105: the plans strip at the very top of the pane', () => {
+describe('0.7.110: the plans strip at the very top of the pane', () => {
   test("the owner's computer: one line per account above the plan-only band, this app's account live with its Fable, and its Fable kept on disk", LONG, async ($, on) => {
     const w = world(on, { feed: feed(), usage: nearCard, usagePortions: () => ok(planOnly()), files: { [ALERTER]: file(nearNow()) } })
     await tickOnce($, w)

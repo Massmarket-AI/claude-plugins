@@ -846,13 +846,29 @@ export function selfUpdateText(at: number, now: number): string {
  * Every call re-reads the whole thread: a tenth of the full price while its prompt cache is warm, a full write again once
  * the thread has sat longer than the cache keeps (an hour; five minutes on some plans). A fresh thread writes its own
  * start once and then re-reads less on every call. So a large thread being worked on never gets the card (its warm cache
- * is the point: 488K tokens before it would, past Rob's 500K compaction), and one that has sat over an hour gets it from
- * 250K. It replaces 0.7.14's 12 MiB transcript (`FRESH_THREAD_BYTES`), which kept counting what compaction had cleared.
+ * is the point: 699K tokens before it would, past Rob's 500K compaction), and one that has sat over an hour gets it from
+ * 359K. It replaces 0.7.14's 12 MiB transcript (`FRESH_THREAD_BYTES`), which kept counting what compaction had cleared.
  *
- * FRESH_TOKENS: the context a fresh thread carries once it is going. On Rob's Mac (1,569 threads, the 14 days to
- * 2026-11-25) the median thread answered its first message over 111K tokens, its 10th call over 146K, its 30th over 190K.
+ * FRESH_TOKENS: what a fresh thread doing this client's job carries before it starts the work, which is not what any
+ * fresh thread carries. A client's thread is updated to pick up mail or a package, so the fresh one it would be swapped
+ * for has to load the client's project skill and then `client-reply-prep` (the `reply.ow_route` hook forces it before any
+ * reply-package route). (0.7.109) Until 0.7.109 this was 150K, any thread's size once going (11-25: the median thread
+ * answered its first message over 111K, its 10th call over 146K); that left out both skills, so a quiet client thread
+ * got the card at 258K cold ("about 42%") when a fresh one would have saved about 12% (WSi Healthcare Personnel,
+ * 2026-12-05: 134K before any work, +13K project skill, +79K client-reply-prep, so 226K before the work began).
+ * Measured on Rob's Mac, the 3 days to 2026-12-05, threads that loaded a client's project skill and client-reply-prep
+ * (main loop only, no sub-agents):
+ *   first call, before any work: median 124K (p10 113K, p90 137K; 119 threads)
+ *   the project skill loading: median 7K (p90 12K; 356 loads); client-reply-prep loading: median 74K (p90 80K; 119)
+ *   the call right after client-reply-prep loaded, in the 83 threads that loaded it within their first 16 calls:
+ *   median 213K (p25 201K, p75 230K); 7 days: 211K (114 threads)
+ * So 215K: the direct measurement, rounded up. A constant, not the thread's own first call: the bridge's note
+ * (`mm.cost`) holds a thread's context at its turns' ends only, after its first turn has already loaded the skills and
+ * worked, and the spread between client threads' starts (113K to 137K) moves the saving by a few points at most.
+ * Re-measure when a thread's start or client-reply-prep grows: the number to take is a client thread's context on the
+ * call after client-reply-prep loads.
  */
-export const FRESH_TOKENS = 150_000
+export const FRESH_TOKENS = 215_000
 export const FRESH_HORIZON = 20
 export const FRESH_SAVING = 0.4
 export type CacheLife = '1h' | '5m'
@@ -862,13 +878,14 @@ const CACHE_WRITE: Record<CacheLife, number> = { '1h': 2, '5m': 1.25 }
 
 /**
  * (0.7.78) The share of the next FRESH_HORIZON calls' input cost a fresh thread would save, 0 to 1: massmarket-theme's
- * `savingFor`, copied as it is there (fresh-theme-parity.test.ts holds the two equal). Cold, that is 1 - FRESH_TOKENS /
- * tokens on either cache life; warm, 1 - FRESH_TOKENS x (write + 1.9) / (tokens x 2).
+ * `savingFor`, copied as it is there (fresh-theme-parity.test.ts holds the two equal). Cold, that is 1 - fresh / tokens on
+ * either cache life; warm, 1 - fresh x (write + 1.9) / (tokens x 2). (0.7.109) `fresh` is what the fresh thread carries:
+ * a client's job's FRESH_TOKENS here, any thread's 150K in the theme, whose glow cannot tell a client's thread.
  */
-export function freshSaving(tokens: number, isCold: boolean, life: CacheLife = '1h'): number {
+export function freshSaving(tokens: number, isCold: boolean, life: CacheLife = '1h', freshTokens: number = FRESH_TOKENS): number {
   const rest = (FRESH_HORIZON - 1) * CACHE_READ
   const here = tokens * ((isCold ? CACHE_WRITE[life] : CACHE_READ) + rest)
-  const fresh = FRESH_TOKENS * (CACHE_WRITE[life] + rest)
+  const fresh = freshTokens * (CACHE_WRITE[life] + rest)
   return here > 0 ? Math.max(0, 1 - fresh / here) : 0
 }
 
@@ -910,9 +927,11 @@ function sat(ms: number): string {
 export function freshParagraph(name: string, r: FreshReading): string {
   const k = `${Math.round(r.tokens / 1000)}K`
   const pct = Math.round(r.saving * 100)
+  // (0.7.109) what the fresh thread is weighed at, so the number can be checked
+  const fresh = `a fresh thread (about ${Math.round(FRESH_TOKENS / 1000)}K once it has loaded the client's project skill and client-reply-prep)`
   const why = r.isCold
-    ? `This thread re-reads ${k} tokens on every step and has sat ${sat(r.idleMs)} since it last worked, longer than its cache keeps (${r.life === '1h' ? 'an hour' : 'five minutes'}), so a fresh thread would save about ${pct}% of what comes next.`
-    : `This thread re-reads ${k} tokens on every step, so a fresh thread would save about ${pct}% of what comes next.`
+    ? `This thread re-reads ${k} tokens on every step and has sat ${sat(r.idleMs)} since it last worked, longer than its cache keeps (${r.life === '1h' ? 'an hour' : 'five minutes'}), so ${fresh} would save about ${pct}% of what comes next.`
+    : `This thread re-reads ${k} tokens on every step, so ${fresh} would save about ${pct}% of what comes next.`
   return `${why} Unless this thread already shows a card for one, call mm with "kickoffs ${name}" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread's hand-over and takes over the client's link and pin. Then carry on with the update above.`
 }
 
@@ -1664,6 +1683,54 @@ export function withoutTopLevelStep(text: string): string {
  * the thread has. Verbatim.
  */
 export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level. It can automatically do that every time.")`
+
+// ---------------------------------------------------------------- (0.7.108) a thread the person placed under a parent stays there
+
+/**
+ * ⛔ (0.7.108) The words the app refuses `detach_session` in for a thread the person placed under its parent themselves (a fork,
+ * or a task they started there), measured 2026-12-05 in Law Office of Gilda McDowell's thread, which the bridge had asked to
+ * detach itself four times (11-11, 11-18, 11-27, 12-04): "Refusing to detach this session: the user placed it under its parent
+ * (a fork or a task they started there), so moving it is theirs to do from the sidebar." Nothing in `get_session` or the list
+ * tells such a thread apart from one a session started (both name a parent, `detached` false): this refusal is the only word
+ * of it, so the bridge learns it from the refusal and never asks that thread again. The person nesting a thread is their choice.
+ */
+export const USER_PLACED_REFUSAL = 'the user placed it under its parent'
+
+/**
+ * (0.7.108) What the bridge searches the app's transcripts for (`search_session_transcripts`): the refusal as the thread that
+ * asked to detach ITSELF gets it, so the thread whose transcript holds it is the thread the person placed.
+ */
+export const USER_PLACED_SEARCH = 'Refusing to detach this session: the user placed it under its parent'
+
+/** (0.7.108) The text of an app answer: a string, an MCP answer's text blocks, or a list of them. */
+function answerText(said: unknown): string {
+  if (typeof said === 'string') return said
+  const blocks = Array.isArray(said) ? said : said && typeof said === 'object' ? (said as { content?: unknown }).content : undefined
+  if (!Array.isArray(blocks)) return ''
+  return blocks.map(b => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n')
+}
+
+/** (0.7.108) Whether an answer to `detach_session` (its text, or the tool's record) is the app's refusal for a thread the person placed. */
+export function userPlacedRefusal(said: unknown): boolean {
+  return answerText(said).toLowerCase().includes(USER_PLACED_REFUSAL)
+}
+
+/**
+ * (0.7.108) The threads `search_session_transcripts` (for USER_PLACED_SEARCH) found the refusal in: each hit's `sessionId`
+ * where it is a thread id, the thread is open, and the hit's snippet holds the refusal's words. Anything else, nothing.
+ */
+export function userPlacedHits(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const h of raw) {
+    if (!h || typeof h !== 'object') continue
+    const { sessionId, snippet, isArchived } = h as { sessionId?: unknown; snippet?: unknown; isArchived?: unknown }
+    if (typeof sessionId !== 'string' || !THREAD_ID.test(sessionId) || isArchived === true) continue
+    if (typeof snippet !== 'string' || !userPlacedRefusal(snippet) || out.includes(sessionId)) continue
+    out.push(sessionId)
+  }
+  return out
+}
 
 /**
  * (0.7.44) The profile-switch routine's test of a finished thread (control tower `skills/profile-switch/switch-plan.py`,
