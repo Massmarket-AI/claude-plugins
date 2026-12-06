@@ -159,7 +159,7 @@ export type MmPerson = {
   /** `Isaac Gonzalez · True North Interiors`, and ` · via HighLevel Directory` for a Directory lead. */
   title: string
   /**
-   * `Subject: RFP for the Plano office`, or `(no subject)`. (0.7.114) On a HighLevel sub-account row (`inbound`) what they said,
+   * `Subject: RFP for the Plano office`, or `(no subject)`. (0.7.116) On a HighLevel sub-account row (`inbound`) what they said,
    * by channel: `Text from +1 617-763-9692: “...”`, `Call from +1 617-763-9692, 42 s: “...”`, or the subject then `: “...”`.
    */
   subject: string
@@ -178,12 +178,12 @@ export type MmPerson = {
    */
   directory?: true
   /**
-   * (0.7.114) Someone who wrote to, texted or called our HighLevel sub-account (`source` `hl_inbound`): the row offers Mark
+   * (0.7.116) Someone who wrote to, texted or called our HighLevel sub-account (`source` `hl_inbound`): the row offers Mark
    * handled (`handled`, as a Directory lead's does) besides what its email allows. Absent on any other row.
    */
   inbound?: true
   /**
-   * (0.7.114) A row (not a Directory lead's) whose feed row gives no email: OW answers 409 to `route` and `bootstrap` for it,
+   * (0.7.116) A row (not a Directory lead's) whose feed row gives no email: OW answers 409 to `route` and `bootstrap` for it,
    * so it offers neither Route to project nor Start project. Absent on a row with an email, and on a Directory lead's.
    */
   noEmail?: true

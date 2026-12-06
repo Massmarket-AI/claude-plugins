@@ -14,6 +14,12 @@
 //   per_thread  the measured memory of one desktop thread kept live with Remote Control on (RC_PER_THREAD).
 //   N = max(1, floor((available - reserve) / per_thread)); a new N takes effect only when 2 passes in a row agree (`rcSettle`).
 // A computer whose memory cannot be read keeps the last N, and 1 where it has none yet.
+//
+// ⛔ (0.7.111, Rob 2026-12-06: "Yes, add it", to a ceiling of 10 on his 48 GB Mac) N is never more than `rcCeiling`: 5 in 8 of the
+// threads the desktop app itself keeps loaded, max(6, total memory / 3 GB) (`appLiveCap`, 16 on a 48 GB Mac, measured
+// `[CliGovernor] at cap=16`). The app can never unload a thread with Remote Control on, so with more on than it keeps loaded its
+// memory governor can unload nothing; right after a restart the memory number alone allowed 26. Worked out from the total the
+// reading already has: no new read, no hook and no process, and it can only switch Remote Control off.
 
 /** A reading of this computer's memory in bytes: what the OS can give now, and the computer's total. Each is left out when it could not be read. */
 export type MemRead = { available?: number; total?: number }
@@ -44,12 +50,24 @@ export const RC_SEEN_MS = 3 * 60_000
 /** (0.7.91) The memory kept for everything else. */
 export const rcReserve = (total: number): number => Math.max(RC_RESERVE_FLOOR, Math.floor(total * RC_RESERVE_SHARE))
 
-/** (0.7.91) N from one reading: max(1, floor((available - reserve) / RC_PER_THREAD)); null with no usable reading. */
+/** (0.7.111, first in 0.7.87) Of the threads the app keeps loaded (`appLiveCap`), at most this share keep Remote Control, so its governor can still unload the rest. */
+export const RC_APP_SHARE = 5 / 8
+
+/** (0.7.111, first in 0.7.87) The threads the desktop app keeps loaded, as its memory governor counts them: max(6, total / 3 GB). 16 on a 48 GB Mac. */
+export const appLiveCap = (total: number): number => Math.max(6, Math.floor(total / (3 * GIB)))
+
+/** (0.7.111) The most threads that keep Remote Control on a computer of this size: RC_APP_SHARE of `appLiveCap`, rounded. 10 on 48 GB, 4 on 16 GB, 13 on 64 GB. */
+export const rcCeiling = (total: number): number => Math.max(1, Math.round(appLiveCap(total) * RC_APP_SHARE))
+
+/** (0.7.91) The number memory alone allows: max(1, floor((available - reserve) / RC_PER_THREAD)). */
+export const rcMemoryN = (available: number, reserve: number): number => Math.max(1, Math.floor((available - reserve) / RC_PER_THREAD))
+
+/** (0.7.91, 0.7.111) N from one reading: the number memory allows (`rcMemoryN`), never more than `rcCeiling`; null with no usable reading. */
 export function rcNumber(m: MemRead): { n: number; available: number; reserve: number; total: number } | null {
   const { available, total } = m
   if (typeof available !== 'number' || typeof total !== 'number' || !Number.isFinite(available) || !Number.isFinite(total) || available < 0 || !(total > 0)) return null
   const reserve = rcReserve(total)
-  return { n: Math.max(1, Math.floor((available - reserve) / RC_PER_THREAD)), available, reserve, total }
+  return { n: Math.min(rcMemoryN(available, reserve), rcCeiling(total)), available, reserve, total }
 }
 
 /**

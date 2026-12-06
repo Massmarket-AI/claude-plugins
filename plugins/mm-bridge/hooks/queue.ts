@@ -218,7 +218,7 @@ export type FeedThread = { project_id: string; session_id: string; last_activity
 /**
  * (New people, OW ticket 549944b0, spec A7) Someone who wrote to us and whom no project matched: an open row of
  * OW's `inbound_person_alerts`. OW sends these to the founder and the PMs only. `source` is `gmail_unmatched`
- * (an email) or `hl_directory` (a HighLevel Directory lead: no address); (0.7.114) or `hl_inbound`, someone who emailed,
+ * (an email) or `hl_directory` (a HighLevel Directory lead: no address); (0.7.116) or `hl_inbound`, someone who emailed,
  * texted or called our own HighLevel sub-account (OW, 2026-11-24). Every field but `id` and `received_at`
  * may be missing or null. Absent on a server that does not send them yet.
  */
@@ -227,10 +227,10 @@ export type FeedPersonAlert = {
   source?: string | null
   sender_name?: string | null
   sender_email?: string | null
-  /** (0.7.114) An `hl_inbound` row's phone, as OW has it (`+16177639692`), or null. Absent on every other source. */
+  /** (0.7.116) An `hl_inbound` row's phone, as OW has it (`+16177639692`), or null. Absent on every other source. */
   sender_phone?: string | null
   /**
-   * (0.7.114, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") How an `hl_inbound` row reached
+   * (0.7.116, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") How an `hl_inbound` row reached
    * us (`sms`, `call`, `email` or `other`), what they wrote (`message_excerpt`), how long a call ran (`call_duration_sec`) and what
    * was said on it (`call_transcript_excerpt`). ⛔ A stranger's words: drawn on the row through `shownText`, never handed to
    * Claude. Absent or null on an OW that does not send them yet and on any other source: the row is drawn as before.
@@ -2302,7 +2302,7 @@ export function queueHome(feed: Feed): { projectId: string; projectName: string 
 // Someone wrote to us and no project matched (a real RFP sat unseen for four business days, 2026-10-16). OW lists
 // each open one in the feed's `person_alerts`, for the founder and the PMs; the pane shows them under `New
 // people`, newest first, each with Route to project, Start project and Not client mail; a HighLevel Directory lead with
-// Mark handled and Not client mail (register.tsx). (0.7.114) Someone who wrote to, texted or called our HighLevel
+// Mark handled and Not client mail (register.tsx). (0.7.116) Someone who wrote to, texted or called our HighLevel
 // sub-account (`hl_inbound`) has Mark handled too; a row with no email has no Route and no Start project (OW refuses both
 // for one); and a row whose OW pick is a route project opens with `Route to <project>`, one press.
 // ⛔ The pane alone shows them: nothing of theirs goes into a thread's name, a kickoff, a note, the band or an
@@ -2374,14 +2374,14 @@ export function waitedText(receivedAt: number, now: number): string {
   return n < 1 ? 'under 1 business day waiting' : `${n} business day${n === 1 ? '' : 's'} waiting`
 }
 
-/** (0.7.114) The most characters of what an `hl_inbound` row's person wrote or said that its line draws (OW sends up to 4,000). */
+/** (0.7.116) The most characters of what an `hl_inbound` row's person wrote or said that its line draws (OW sends up to 4,000). */
 export const EXCERPT_MAX = 300
 
-/** (0.7.114) The channels an `hl_inbound` row may name. Any other value, or one that is not a string, is no channel. */
+/** (0.7.116) The channels an `hl_inbound` row may name. Any other value, or one that is not a string, is no channel. */
 const INBOUND_CHANNELS: ReadonlySet<string> = new Set(['sms', 'call', 'email', 'other'])
 
 /**
- * (0.7.114) A phone as the row draws it: `+1 617-763-9692` for a +1 number (spaces, dots, dashes and brackets in it are
+ * (0.7.116) A phone as the row draws it: `+1 617-763-9692` for a +1 number (spaces, dots, dashes and brackets in it are
  * read past), as given otherwise, one line, cut. '' when there is none.
  */
 export function phoneText(phone: unknown): string {
@@ -2391,7 +2391,7 @@ export function phoneText(phone: unknown): string {
 }
 
 /**
- * (0.7.114, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") An `hl_inbound` row's line
+ * (0.7.116, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") An `hl_inbound` row's line
  * under its name: what they said, by the channel OW names, in place of OW's fixed `Text to Massmarket AI`, `Call to
  * Massmarket AI` or `Message to Massmarket AI`. `asBefore` is the line the row drew before (`Subject: ...`). A text:
  * `Text from +1 617-763-9692: “...”`; a call: `Call from +1 617-763-9692, 42 s: “...”`, or `..., no transcript`; an
@@ -2435,10 +2435,10 @@ export function peopleRows(feed: Feed, now: number): MmPerson[] {
     const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(w => (typeof w === 'string' ? WARNING_LABELS[w] : undefined)).filter((w, i, all): w is string => Boolean(w) && all.indexOf(w) === i)
     const known = shownText(a.relationship_summary, 160)
     const when = Number.isFinite(at) ? `Received ${dateText(at)} ET · ${waitedText(at, now)}` : 'Received at a time the feed did not give'
-    // (0.7.114) someone who wrote to, texted or called our HighLevel sub-account: their line says what they said, and the row offers Mark handled
+    // (0.7.116) someone who wrote to, texted or called our HighLevel sub-account: their line says what they said, and the row offers Mark handled
     const inbound = a.source === 'hl_inbound'
     const asBefore = subject ? `Subject: ${subject}` : '(no subject)'
-    // (0.7.114) no email (a wrong type is none): OW answers 409 to route and bootstrap for one, so the row offers neither
+    // (0.7.116) no email (a wrong type is none): OW answers 409 to route and bootstrap for one, so the row offers neither
     const noEmail = !directory && !shownText(a.sender_email, 120)
     const row: MmPerson = {
       id: a.id, name, title, subject: inbound ? inboundLine(a, asBefore) : asBefore, when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),

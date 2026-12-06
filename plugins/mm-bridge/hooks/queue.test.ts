@@ -2101,7 +2101,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(peopleRows(feed({ role: 'founder', person_alerts: alerts }), thu).every(r => !('guess' in r))).toBe(true)
   })
 
-  // ---------------------------------------------------------- (0.7.114) what someone said to our HighLevel sub-account
+  // ---------------------------------------------------------- (0.7.116) what someone said to our HighLevel sub-account
   // Rob, 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise": a row says what was said, not
   // OW's fixed "Text to Massmarket AI". Every number and word here is made up.
   const A4 = 'a4a4a4a4-0000-4000-8000-000000000004'
@@ -2112,13 +2112,13 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   }
   const lineOf = (over: Partial<NonNullable<Feed['person_alerts']>[number]>) => peopleRows(feed({ role: 'founder', person_alerts: [{ ...inbound, ...over }] }), thu)[0]?.subject
 
-  test('(0.7.114) a text says who it is from and what it said; with no excerpt, who it is from', async () => {
+  test('(0.7.116) a text says who it is from and what it said; with no excerpt, who it is from', async () => {
     expect(lineOf({ channel: 'sms', message_excerpt: 'Do you build\nchatbots for dentists?' })).toBe('Text from +1 617-555-0142: “Do you build chatbots for dentists?”')
     expect(lineOf({ channel: 'sms', message_excerpt: null })).toBe('Text from +1 617-555-0142')
     expect(lineOf({ channel: 'sms', message_excerpt: '   ' })).toBe('Text from +1 617-555-0142')
   })
 
-  test('(0.7.114) a call says who called, for how long, and what was said; or that there is no transcript; with no duration, none', async () => {
+  test('(0.7.116) a call says who called, for how long, and what was said; or that there is no transcript; with no duration, none', async () => {
     const call = { subject: 'Call to Massmarket AI', channel: 'call' }
     expect(lineOf({ ...call, call_duration_sec: 42, call_transcript_excerpt: 'Hi, I saw your ad about AI receptionists.' })).toBe('Call from +1 617-555-0142, 42 s: “Hi, I saw your ad about AI receptionists.”')
     expect(lineOf({ ...call, call_duration_sec: 42, call_transcript_excerpt: null })).toBe('Call from +1 617-555-0142, 42 s, no transcript')
@@ -2133,14 +2133,14 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(lineOf({ ...call, message_excerpt: 'not the transcript' })).toBe('Call from +1 617-555-0142, no transcript')
   })
 
-  test('(0.7.114) an email keeps its subject line, then what it said; with no excerpt, the subject line alone', async () => {
+  test('(0.7.116) an email keeps its subject line, then what it said; with no excerpt, the subject line alone', async () => {
     const email = { sender_name: 'Rosa Diaz', sender_email: 'rosa@lakeside.example', subject: 'Pricing for the receptionist', channel: 'email' }
     expect(lineOf({ ...email, message_excerpt: 'How much is it a month?' })).toBe('Subject: Pricing for the receptionist: “How much is it a month?”')
     expect(lineOf({ ...email, message_excerpt: null })).toBe('Subject: Pricing for the receptionist')
     expect(lineOf({ ...email, subject: null, message_excerpt: 'Hello' })).toBe('(no subject): “Hello”')
   })
 
-  test('(0.7.114) another channel, none, or a value of the wrong type draws the line as before; so does a text or call with no phone', async () => {
+  test('(0.7.116) another channel, none, or a value of the wrong type draws the line as before; so does a text or call with no phone', async () => {
     expect(lineOf({ channel: 'other', message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
     expect(lineOf({})).toBe('Subject: Text to Massmarket AI')
     expect(lineOf({ channel: null, message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
@@ -2152,14 +2152,14 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(lineOf({ channel: 'call', sender_phone: 5 as never, call_duration_sec: 3 })).toBe('Subject: Text to Massmarket AI')
   })
 
-  test('(0.7.114) the new fields change nothing on any other source: a Gmail row and a Directory lead draw as before', async () => {
+  test('(0.7.116) the new fields change nothing on any other source: a Gmail row and a Directory lead draw as before', async () => {
     const said = { channel: 'sms', message_excerpt: 'MARK', sender_phone: '+16175550142', call_duration_sec: 9, call_transcript_excerpt: 'MARK' }
     const before = peopleRows(feed({ role: 'founder', person_alerts: alerts }), thu)
     expect(peopleRows(feed({ role: 'founder', person_alerts: alerts.map(a => ({ ...a, ...said })) }), thu)).toEqual(before)
     expect(JSON.stringify(before)).not.toContain('MARK')
   })
 
-  test('(0.7.114) a phone is written +1 617-555-0142 for a +1 number, as given otherwise', async () => {
+  test('(0.7.116) a phone is written +1 617-555-0142 for a +1 number, as given otherwise', async () => {
     expect(phoneText('+16175550142')).toBe('+1 617-555-0142')
     expect(phoneText('+1 (617) 555-0142')).toBe('+1 617-555-0142')
     expect(phoneText(' +1.617.555.0142 ')).toBe('+1 617-555-0142')
@@ -2171,7 +2171,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(phoneText(16175550142)).toBe('')
   })
 
-  test('(0.7.114) a stranger\'s words are one line and cut, inside the quotes', async () => {
+  test('(0.7.116) a stranger\'s words are one line and cut, inside the quotes', async () => {
     const long = lineOf({ channel: 'sms', message_excerpt: `a\u202Eb\u200Bc ${'y'.repeat(5000)}` }) ?? ''
     expect(long.startsWith('Text from +1 617-555-0142: “a b c y')).toBe(true)
     expect(long.endsWith('…”')).toBe(true)
@@ -2181,7 +2181,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(inboundLine({ id: A4, received_at: '' }, 'Subject: x')).toBe('Subject: x')
   })
 
-  test('(0.7.114) an hl_inbound row is marked for Mark handled; a row with no email is marked for no Route and no Start project', async () => {
+  test('(0.7.116) an hl_inbound row is marked for Mark handled; a row with no email is marked for no Route and no Start project', async () => {
     const rows = peopleRows(feed({
       role: 'founder',
       person_alerts: [

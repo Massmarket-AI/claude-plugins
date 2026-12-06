@@ -545,7 +545,7 @@ describe('R6: the commands', () => {
         '"card <package id>" sends nothing, starts nothing and picks up nothing. Ask it last at pickup, after your checks, with the whole package id. On "card ready: ..." the bridge draws the card under the one line you print next: follow its words and do not print the page. On "card not ready: ..." follow its words.',
         '"line <line_key>", "propose <title> -- <why> -- <N>h" and "bank" count this thread\'s work toward a quote line, new scope or the hour bank. Call them only when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns.',
         '"waiting <send|money|only-you|risk> -- <question>" says this thread\'s work stops until the person answers that question, and pins the thread until they answer: send = a go on something that reaches a client, prospect or the team (email, text, LinkedIn, follow-up schedule, reply package, Discord post); money = a price off the price book, a discount, credit or refund that needs them, or spend over $10; only-you = something only they can do (sign in, a fact or promise only they have, a call only they take); risk = a client relationship at risk, client data or privacy, or a security problem. Never for a go to merge, migrate or deploy our own code, housekeeping, a choice you can make yourself, or anything that can wait. "waiting clear" takes it back.',
-        '"waiting scheduled ..." ("help waiting" has its format) says this thread waits only on scheduled runs that are already set up: the bridge keeps its pin off until a run\'s result needs the person, a run reports a failure, or a run misses its time. Never for a run that is not set up yet, or while anything else in the thread still needs the person.',
+        '"waiting queued ..." ("help waiting" has its format; "waiting scheduled" is the older word) says this thread is Queued: what is left in it is held only by automation that is already armed. The bridge keeps its pin off until that automation\'s result needs the person, it reports a failure, or it misses its time. Never for automation that is not armed yet, or while anything else in the thread still needs the person.',
         'Updating a thread is for the person only: they type /mm update <client>, or choose Update this thread in its right-click menu. Use it only when the person asks; it never sends anything to a client.',
       ].join('\n'),
     )
@@ -7987,7 +7987,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     await ui.unmount()
   })
 
-  // ------------------------------------------------------------ (0.7.114) what someone said to our HighLevel sub-account
+  // ------------------------------------------------------------ (0.7.116) what someone said to our HighLevel sub-account
   // Rob, 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise": a row says what was said, closes
   // in one press, and offers only what OW accepts. Every person, number and word here is made up.
   const TEXTER = 'a4a4a4a4-0000-4000-8000-000000000004'
@@ -8040,7 +8040,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     [`mm-person:not_client:${id}`, 'Not client mail'],
   ]
 
-  test('(0.7.114) a HighLevel sub-account row says what was said: a text, a call, an email, each in its own words', async ($, on) => {
+  test('(0.7.116) a HighLevel sub-account row says what was said: a text, a call, an email, each in its own words', async ($, on) => {
     const w = world(on, { feed: founderFeed({ person_alerts: INBOUND }) })
     await mm($, '')
     const ui = await pane($)
@@ -8052,7 +8052,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     await ui.unmount()
   })
 
-  test('(0.7.114) the same rows from an OW that sends no channel, excerpt or duration draw as before', async ($, on) => {
+  test('(0.7.116) the same rows from an OW that sends no channel, excerpt or duration draw as before', async ($, on) => {
     const bare = INBOUND.map(({ channel: _c, message_excerpt: _m, call_duration_sec: _d, call_transcript_excerpt: _t, ...a }) => a)
     world(on, { feed: founderFeed({ person_alerts: bare }) })
     await mm($, '')
@@ -8067,7 +8067,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     await ui.unmount()
   })
 
-  test('(0.7.114) Mark handled is on every HighLevel sub-account row; Route and Start project only where there is an email', async ($, on) => {
+  test('(0.7.116) Mark handled is on every HighLevel sub-account row; Route and Start project only where there is an email', async ($, on) => {
     const w = world(on, { feed: founderFeed({ person_alerts: INBOUND }) })
     await mm($, '')
     const opener = await pane($)
@@ -8101,7 +8101,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     await ui.unmount()
   })
 
-  test('(0.7.114) a row with no email offers no Route and no Start project, on any surface and any source', async ($, on) => {
+  test('(0.7.116) a row with no email offers no Route and no Start project, on any surface and any source', async ($, on) => {
     const w = world(on, { feed: founderFeed({ person_alerts: [{ ...ALERTS[0]!, sender_email: null }, { ...ALERTS[2]!, sender_email: '' }] }) })
     await mm($, '')
     const opener = await pane($)
@@ -8122,7 +8122,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     expect(w.resolves).toEqual([])
   })
 
-  test('(0.7.114) OW\'s own pick, when it is a route project: a first button Route to <project>, one press, the same call and notice as Route', async ($, on) => {
+  test('(0.7.116) OW\'s own pick, when it is a route project: a first button Route to <project>, one press, the same call and notice as Route', async ($, on) => {
     const picked = (id: string, over: Partial<Feed> = {}) =>
       founderFeed({
         route_projects: SEARCHABLE,
@@ -8171,7 +8171,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     expect(w.resolves).toHaveLength(1)
   })
 
-  test('(0.7.114) ⛔ what they said is drawn and goes nowhere else: no prompt, kickoff, chip, thread message, note, toast, call to OW, or store beyond the sync record\'s rows', LONG, async ($, on) => {
+  test('(0.7.116) ⛔ what they said is drawn and goes nowhere else: no prompt, kickoff, chip, thread message, note, toast, call to OW, or store beyond the sync record\'s rows', LONG, async ($, on) => {
     const TEXT_MARK = 'PLANTED-TEXT-5e1d0b'
     const CALL_MARK = 'PLANTED-CALL-8a2f9c'
     const planted = INBOUND.map(a =>

@@ -162,7 +162,8 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 //    ⛔ (0.7.87, Rob 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much" and
 //    "it would be best if it kept a monitor on memory and 10 was flexible based on the machine") Not on every pinned thread:
 //    on the most recently used ones, as many as this computer's memory allows (`rc.ts`: N from the memory the computer can
-//    give now, less a reserve, over the measured memory of a thread; 0.7.91).
+//    give now, less a reserve, over the measured memory of a thread; 0.7.91), never more than 5 in 8 of the threads the app
+//    itself keeps loaded (`rcCeiling`, 10 on a 48 GB Mac; 0.7.111, Rob 2026-12-06: "Yes, add it").
 // ⛔ (0.7.19, measured 2026-11-04: an hour after 0.7.18 was installed, a thread still running 0.7.16 held the lease and
 //    put back the pins 0.7.18 had taken off) THE NEWEST BRIDGE ON THIS MACHINE HOLDS THE SYNC. A thread keeps the code it
 //    started with, so several versions run at once, and the session that holds `mm.lease` pins and names by its own
@@ -261,7 +262,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.114'
+export const VERSION = '0.7.116'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -662,7 +663,7 @@ type Last = {
   holder?: string
   /** (0.7.34) What the pin report said of each client that should be pinned, for the pane's marks. */
   rowPins?: Record<string, RowPin>
-  /** (0.7.81) The clients a scheduled run holds off this sync, with the words their thread's name ends with (`waits on a run 4:15 PM`): for the Coming up line. */
+  /** (0.7.81) The clients a scheduled run holds off this sync, with the words their thread's name ends with (`queued, reports 4:15 PM` since 0.7.115): for the Coming up line. */
   held?: Record<string, string>
   /** The clients that need the person now: what pins, and what the header and the band count. */
   items: QueueItem[]
@@ -4297,7 +4298,7 @@ import type { Overdue } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcPlan, rcSettle, rcStale } from './rc'
+import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcMemoryN, rcPlan, rcSettle, rcStale } from './rc'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 
 /**
@@ -5900,7 +5901,7 @@ const RC_MAX_CALLS = 10
 /** (0.5.19) A thread the app refused Remote Control for, or did not answer for, is not asked again for this long, unless it was used since. */
 const RC_WAIT_MS = 15 * 60_000
 /** (0.7.87) What /mm rc on says. */
-const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
+const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
 /**
  * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
  * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
@@ -6474,10 +6475,11 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const waits = shaped(await $.store.get('mm.rcwait')) as RcWait
   const now = await $.clock.now()
   const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
-  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread${held.read ? '' : ' (the last reading; memory could not be read now)'}`
+  // (0.7.111) what memory alone allows, and the ceiling at 5 in 8 of the threads the app keeps loaded (`rcCeiling`)
+  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread: memory allows ${rcMemoryN(held.available, held.reserve ?? 0)}${held.total ? `, the app's ceiling ${rcCeiling(held.total)}` : ''}${held.read ? '' : ' (the last reading; memory could not be read now)'}`
   const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
-  // (0.7.104) the live count beside the number memory allows
-  const liveCount = `${counted ? counted.on : 'not counted yet'} on now, memory allows ${held?.n ?? 0}`
+  // (0.7.104) the live count beside the number this computer allows
+  const liveCount = `${counted ? counted.on : 'not counted yet'} on now, this computer allows ${held?.n ?? 0}`
   const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · ${liveCount} · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
   // (0.7.92) a kept switch-on is not on yet: its thread is under "remote control waiting"
   const onNow = own.filter(([, e]) => !e.kept)
@@ -6489,6 +6491,20 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
     lines.push(`remote control waiting: ${w.title || sid} · ${w.why || 'no reason kept'} · asked again after ${when}, or once it is used`)
   }
   return [...lines, ...(await rcDefaultLines($))]
+}
+
+/**
+ * (0.7.115) /mm status: one line per Queued wait on record on this computer (`mm.runwait`): the thread's title as the app lists it
+ * now (its session id when the app does not list it, or there is no app to ask), what the automation does, and where the wait
+ * stands (`runWaitSuffix`). No wait on record: no line, and the app is not asked.
+ */
+async function queuedStatusLines($: EngineInterface): Promise<string[]> {
+  const waits = runWaitsOf(await storeGet<unknown>($, 'mm.runwait', {}))
+  if (!Object.keys(waits).length) return []
+  const now = await $.clock.now()
+  const listed = await sessions($).catch(() => null)
+  const titles = new Map((listed?.threads ?? []).map(t => [t.sessionId, typeof t.title === 'string' ? short(t.title).trim() : ''] as const))
+  return Object.entries(waits).map(([sid, w]) => `queued: ${titles.get(sid) || sid} · ${w.what} · ${runWaitSuffix(runState(w, now), now)}`)
 }
 
 // ---------------------------------------------------------------- (0.7.71) the band's Ship row: gone in 0.7.73
@@ -8440,7 +8456,8 @@ async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
     if (ownerOf(sid, links) !== undefined) return "a client's linked thread"
     if (Object.hasOwn(pins, sid)) return 'a pin record'
     if (Object.hasOwn(declared, sid)) return 'waiting on you'
-    if (Object.hasOwn(runWaits, sid)) return 'waiting on a scheduled run'
+    // (0.7.115) the Queued state
+    if (Object.hasOwn(runWaits, sid)) return 'queued'
     const a = Object.hasOwn(archived, sid) ? archived[sid] : undefined
     if (a && typeof a === 'object' && a.ok !== false) return a.ok === true ? 'brought back from the archive' : 'asked before, no answer'
     if (a && typeof a === 'object' && now - Number(a.at) < ARCHIVE_AGAIN_MS) return 'refused lately'
@@ -10620,7 +10637,7 @@ async function peopleShown($: EngineInterface, people: unknown, now: number): Pr
       id: p.id, name: text(p.name) || p.title, title: p.title, subject: text(p.subject), when: text(p.when),
       warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === 'string') : [], known: text(p.known), link: sourceLink(p.link),
       ...(p.directory === true ? { directory: true as const } : {}),
-      // (0.7.114) a HighLevel sub-account row (Mark handled), and a row with no email (no Route, no Start project): absent from a row an older version stored
+      // (0.7.116) a HighLevel sub-account row (Mark handled), and a row with no email (no Route, no Start project): absent from a row an older version stored
       ...(p.directory !== true && p.inbound === true ? { inbound: true as const } : {}),
       ...(p.directory !== true && p.noEmail === true ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess, cleaned again: a value an older version stored, or none
@@ -10640,7 +10657,7 @@ async function peopleUi($: EngineInterface): Promise<MmPeople> {
 /**
  * Route to project: this row's project picker opens (any other row's closes), its search empty. (0.7.66) Picked already,
  * on the page it is on: OW's own pick when it is a route project, else the one project OW's guess names (`routePrePick`);
- * else nothing. Nothing is fetched or sent. Never for a Directory lead, nor (0.7.114) for a row with no email.
+ * else nothing. Nothing is fetched or sent. Never for a Directory lead, nor (0.7.116) for a row with no email.
  */
 async function openRoute($: EngineInterface, id: string): Promise<void> {
   try {
@@ -10737,7 +10754,7 @@ function refusalText(r: { status: number; text: string }): string {
 /**
  * A press on a `New people` row: `POST /api/ext/person-alert/resolve {alert_id, action, project_id?}`. Route sends
  * the project picked in that row's picker, and only one Route offers. A Directory lead takes `handled` and
- * `not_client` only (OW refuses route and bootstrap for one). (0.7.114) A HighLevel sub-account row (`inbound`) takes
+ * `not_client` only (OW refuses route and bootstrap for one). (0.7.116) A HighLevel sub-account row (`inbound`) takes
  * `handled` too, and no other row does; a row with no email (`noEmail`) takes neither `route` nor `bootstrap` (OW answers
  * 409 to both). `quick`: the press on `Route to <project>` (OW's own pick, when it is a route project): `route` with that
  * project, the picker open or not, and only while it is still the row's pick and a project Route offers.
@@ -11038,6 +11055,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // (0.7.87) and while it does: the cap, the memory it was set by, and each thread waiting with why
       ...(await rcStatusLines($)),
+      // (0.7.115) each Queued wait on record here: the thread, what the automation does, where it stands
+      ...(await queuedStatusLines($)),
       `last error: ${last?.error ?? 'none'}`,
       // (0.7.28) what the app refused in the last sync's pin pass, which went on past each
       ...(last?.pinRefused?.length ? [`pins the app refused: ${last.pinRefused.map(r => `${r.client || r.thread} (${r.why})`).join('; ')}`] : []),
@@ -13047,8 +13066,8 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
  * bridge pins client threads only. ⛔ Stored on this computer alone (`mm.waiting`): the question and its kind are never sent.
  */
 async function answerCommand($: EngineInterface, arg: string): Promise<string> {
-  // (0.7.70) a thread that waits on a scheduled run, not on the person
-  if (/^scheduled\b/i.test(arg.trim())) return runWaitCommand($, arg)
+  // (0.7.70) a thread that waits on a scheduled run, not on the person. (0.7.115) The Queued state: `queued`, or the older `scheduled`
+  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
   const me = await selfId($)
@@ -14220,12 +14239,12 @@ export const register: Register = on => {
     const drawPerson = (p: MmPerson) => {
       const busy = Boolean(ui.busy?.[p.id]) && resolving.has(p.id)
       // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only;
-      // (0.7.114) nor does any row with no email (OW answers 409 to both): no Route, no Start project
+      // (0.7.116) nor does any row with no email (OW answers 409 to both): no Route, no Start project
       const canRoute = !p.directory && !p.noEmail
       const routable = Boolean(Select) && canRoute
-      // (0.7.114) a Directory lead and a HighLevel sub-account row are marked handled
+      // (0.7.116) a Directory lead and a HighLevel sub-account row are marked handled
       const handles = p.directory === true || p.inbound === true
-      // (0.7.114) OW's own pick, when it is a project Route offers: one press routes there, on any surface
+      // (0.7.116) OW's own pick, when it is a project Route offers: one press routes there, on any surface
       const quick = canRoute && p.suggested ? routeTo.find(r => r.projectId === p.suggested?.projectId) : undefined
       const picking = routable && ui.open === p.id
       const picked = picking ? routeTo.find(r => r.projectId === ui.pick) : undefined
@@ -14309,7 +14328,7 @@ export const register: Register = on => {
             <Box flexDirection="column">
               {Select || !canRoute ? null : <Text dimColor>Route to project is in the desktop app.</Text>}
               <Box flexDirection="row" gap={1}>
-                {/* (0.7.114) first: OW's own pick, one press, the same call and notice as Route to <project> in the picker */}
+                {/* (0.7.116) first: OW's own pick, one press, the same call and notice as Route to <project> in the picker */}
                 {quick ? <Button key={`mm-person:suggested:${p.id}`} label={`Route to ${quick.name}`} variant="primary" onPress={() => void resolvePerson($, p.id, 'route', quick.projectId)} /> : null}
                 {routable ? <Button key={`mm-person:route:${p.id}`} label="Route to project" {...(quick ? {} : { variant: 'primary' as const })} onPress={() => void openRoute($, p.id)} /> : null}
                 {canRoute ? <Button key={`mm-person:bootstrap:${p.id}`} label="Start project" onPress={() => void resolvePerson($, p.id, 'bootstrap')} /> : null}
