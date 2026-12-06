@@ -44,7 +44,9 @@ export function weeklyOf(windows: readonly RateWindow[] | null | undefined, now:
     }
   }
   if (week === null) return null
-  return { week, resetsAt: reset, window: reset !== null ? `reset ${new Date(reset).toISOString()}` : `week ${Math.floor(now / (7 * 24 * 3_600_000))}` }
+  // (the reset rounded to the hour: a read whose reset drifts by seconds is still the same window, never a second card)
+  const hour = 3_600_000
+  return { week, resetsAt: reset, window: reset !== null ? `reset ${new Date(Math.round(reset / hour) * hour).toISOString()}` : `week ${Math.floor(now / (7 * 24 * hour))}` }
 }
 
 /**

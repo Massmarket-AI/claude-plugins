@@ -6538,8 +6538,9 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
   const settle = (state: 'up' | 'refused', taskId = '') =>
     patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
       const rec = fresh[acct]
-      if (!rec || rec.window !== weekly.window || rec.by !== me) return false
-      fresh[acct] = { ...rec, state, at: now, tries: state === 'refused' ? (Number(rec.tries) || 0) + 1 : Number(rec.tries) || 0, ...(taskId ? { taskId } : {}) }
+      // (a card that went up is this window's whoever holds the claim now: an answer that came late still stops a second one)
+      if (!rec || rec.window !== weekly.window || (rec.by !== me && state !== 'up')) return false
+      fresh[acct] = { ...rec, state, at: now, by: me, tries: state === 'refused' ? (Number(rec.tries) || 0) + 1 : Number(rec.tries) || 0, ...(taskId ? { taskId } : {}) }
     }).catch(err => noteFailure($, 'switch prep card: the record', err))
   const resetText = weekly.resetsAt !== null ? clockText(weekly.resetsAt, now) : ''
   const prompt = `${switchPrepPrompt(weekly.week, resetText)}\n\n${CARD_SELF_STEP}`

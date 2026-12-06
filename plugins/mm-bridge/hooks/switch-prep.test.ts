@@ -25,6 +25,8 @@ describe('0.7.112: when the "Prepare the switch" card is due', () => {
 
   test('weeklyOf: the highest seven_day read and its reset name the window; no weekly read is null', () => {
     expect(weeklyOf(week(91), NOW)).toEqual({ week: 91, resetsAt: Date.parse(RESET), window: `reset ${RESET}` })
+    // a reset that drifts by seconds between reads is the same window
+    expect(weeklyOf([{ kind: 'seven_day', percentUsed: 91, resetsAt: new Date(Date.parse(RESET) + 1_412).toISOString() }], NOW)?.window).toBe(`reset ${RESET}`)
     expect(weeklyOf([{ kind: 'five_hour', percentUsed: 99 }], NOW)).toBeNull()
     expect(weeklyOf(undefined, NOW)).toBeNull()
     // with no reset, the week counted from the epoch: one card per week all the same
