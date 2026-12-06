@@ -261,7 +261,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.109'
+export const VERSION = '0.7.110'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -290,6 +290,8 @@ const YOU = { plugin: 'mm-bridge', key: 'you' } as const
 const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
 /** (0.7.103) The usage band at the very top of the pane, from the store (`drawUsage`). */
 const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
+/** (0.7.110) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
+const STOPPED = { plugin: 'mm-bridge', key: 'stopped' } as const
 /** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
 const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
 const PANE_VIEW = 'mm-view'
@@ -1112,6 +1114,9 @@ function asThread(raw: unknown): AppThread | null {
     ...(typeof t.detached === 'boolean' ? { detached: t.detached } : {}),
     // (0.7.64) the app says it is in the middle of a turn: a message sent now waits for the turn to end
     ...((t as { isRunning?: unknown }).isRunning === true ? { running: true } : {}),
+    // (0.7.110) the app holds a running process for it, and which: for the threads whose bridge stopped there (`stoppedPass`)
+    ...((t as { live?: unknown }).live === true ? { live: true as const } : {}),
+    ...(Number.isInteger((t as { pid?: unknown }).pid) && Number((t as { pid?: unknown }).pid) > 0 ? { pid: Number((t as { pid?: unknown }).pid) } : {}),
     // (0.7.90) a pull request of its that is not merged or closed, by the app's list: never archived by itself (`archivePass`)
     ...(rowPrOpen(t) ? { prOpen: true as const } : {}),
     // (0.7.90) its permission mode, where the app says (this thread's own): only a thread in bypass permissions archives
@@ -4297,6 +4302,9 @@ import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
 import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcPlan, rcSettle, rcStale } from './rc'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
+import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
+import type { StoppedKept } from './stopped'
+import type { MmStopped } from '../types'
 
 /**
  * The package a client's pickup view reads, or null: the one that is the viewer's to work, or (for the founder) the one that
@@ -6749,6 +6757,68 @@ async function renewLease($: EngineInterface): Promise<void> {
   }
 }
 
+/**
+ * (0.7.110) Each session's own run of ticks with no gap longer than AWAKE_GAP_MS: when it began (`since`) and the last tick
+ * (`last`). A sleep, a pause of the bridge or a stall of this thread's own worker starts a new run, so a thread that checks the
+ * others (`stoppedPass`) gives every thread the full STOPPED_MS again after one: nobody ticks while the computer sleeps.
+ */
+const awake = new Map<string, { since: number; last: number }>()
+
+/** (0.7.110) This session ticked now: its run of ticks goes on, or a new one begins after a gap. Answers when the run began. */
+function noteAwake(id: string, now: number): number {
+  const run = awake.get(id)
+  if (!run || now - run.last > AWAKE_GAP_MS || now < run.last) {
+    awake.set(id, { since: now, last: now })
+    return now
+  }
+  run.last = now
+  return run.since
+}
+
+/**
+ * ⛔ (0.7.110, OW ticket 5ca6ac05) After the sync this thread made as the lease's holder: the threads the app still runs whose
+ * bridge stopped there (stopped.ts says how they are found). Kept in `mm.stopped` for every thread's band and pane, written
+ * only when what it says changed. Read only: ⛔ nothing goes into any thread, to any client or to Discord.
+ */
+async function stoppedPass($: EngineInterface, pass: Pass): Promise<void> {
+  if (!pass.listed || pass.stored) return
+  const me = await knownSelf($)
+  if (!me) return
+  const id = await instanceId($)
+  const run = awake.get(id)
+  if (!run) return
+  const now = await $.clock.now()
+  const before = stoppedOf(await $.store.get('mm.stopped'))
+  const found = findStopped({
+    threads: [...pass.live.values()],
+    seen: await storeGet<Seen>($, 'mm.seen', {}),
+    watch: before.watch,
+    now,
+    awakeSince: run.since,
+    me,
+    name: threadTitleShort,
+  })
+  const next: StoppedKept = { at: now, ...found }
+  if (!sameStopped(before, next)) await $.store.set('mm.stopped', next)
+}
+
+/**
+ * (0.7.110) This thread's copy of the stopped threads, from the store (`mm.stopped`), less itself and any that has ticked again
+ * since: what its band and its pane's rows draw. Written only when it changed. Store reads only.
+ */
+async function drawStopped($: EngineInterface): Promise<void> {
+  try {
+    const kept = stoppedOf(await $.store.get('mm.stopped'))
+    const seen = kept.threads.length ? await storeGet<Seen>($, 'mm.seen', {}) : {}
+    const threads = stoppedToDraw(kept, seen, await knownSelf($))
+    const { value: was } = await $.state.get(STOPPED)
+    if (sameValue(was?.threads ?? [], threads)) return
+    await $.state.set(STOPPED, { threads } satisfies MmStopped)
+  } catch {
+    // the next tick draws it
+  }
+}
+
 async function tick($: EngineInterface): Promise<void> {
   /** (fix round 1, L12) The sync this tick ran failed: the time of the sync on record it was to replace. */
   let failed: { at: number | null } | null = null
@@ -6766,6 +6836,8 @@ async function tick($: EngineInterface): Promise<void> {
     }
     // (0.5.4, C3) this thread is running
     await noteSeen($, false).catch(() => {})
+    // (0.7.110) and its run of ticks goes on (a pause above, or a sleep, ends one): what `stoppedPass` measures from
+    noteAwake(await instanceId($), await $.clock.now())
     // (0.5.5) a later mod installed on this machine than the one this thread runs
     await checkVersions($).catch(() => {})
     // (0.7.103) the usage band: this thread wants a read when its pane is open and the last is 10 minutes old; drawn from the store
@@ -6799,6 +6871,8 @@ async function tick($: EngineInterface): Promise<void> {
         }
         // (0.6.0) after each sync: the skill map (hourly) and the time of this computer's threads' projects
         await timePass($).catch(err => noteFailure($, 'client time', err))
+        // (0.7.110, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there
+        if (synced) await stoppedPass($, synced).catch(err => noteFailure($, 'stopped threads', err))
       }
       // (0.7.34) Team now, for every thread here
       await teamPass($)
@@ -6827,6 +6901,8 @@ async function tick($: EngineInterface): Promise<void> {
     await drawTrack($, 'tick')
     await drawTeam($)
     await drawStats($)
+    // (0.7.110) the threads whose bridge stopped, for this thread's band and pane
+    await drawStopped($)
     // R5: this thread's own chips: the ones no longer wanted withdrawn, the missing ones minted
     await chipsTick($).catch(() => {})
     await refreshBand($)
@@ -13885,9 +13961,22 @@ export const register: Register = on => {
     const { value: lineAsk } = await $.state.get(LINE)
     const asking = Boolean(nudge?.show)
     const lining = !asking && Boolean(lineAsk?.show && lineAsk.client && lineAsk.signal)
+    // ⛔ (0.7.110, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there: one line each, first, in every
+    // other thread's band (drawn from what `drawStopped` kept; a thread is never told of itself)
+    const { value: stopped } = await $.state.get(STOPPED)
+    const stoppedLines = stoppedBandLines(Array.isArray(stopped?.threads) ? stopped.threads : [])
     // nothing to say, or a survey holds the band: the engine's own
-    if (e.props.hasSurvey || (!band?.text && !asking && !lining)) return next(e)
+    if (e.props.hasSurvey || (!band?.text && !asking && !lining && !stoppedLines.length)) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e) as Partial<ReturnType<typeof $.ui.resolve>> & Pick<ReturnType<typeof $.ui.resolve>, 'Box' | 'Text'>
+    const stoppedPart = stoppedLines.length ? (
+      <Box key="mm-stopped" flexDirection="column">
+        {stoppedLines.map((text, n) => (
+          <Text key={`mm-stopped:${n}`} color="warning">
+            {text}
+          </Text>
+        ))}
+      </Box>
+    ) : null
     const missing = Number(band?.missing) || 0
     // a surface that draws no button there says how to open the list instead
     const row = !band?.text ? null : !Button ? (
@@ -13950,15 +14039,16 @@ export const register: Register = on => {
     // (0.7.73) no Ship row (Rob 2026-11-24: "Why would we need a button for that?"), and (Rob 2026-11-25: "I also didn't want to add the U
     // panel above where I type ... The way it was before was good for that"; "basically what it was doing before was good, and the Start
     // Missing Threads button for when threads need to be started") nothing of the You section here: the band is as it was before 0.7.71
-    if ([line, asks].filter(Boolean).length > 1) {
+    if ([stoppedPart, line, asks].filter(Boolean).length > 1) {
       return (
         <Box flexDirection="column">
+          {stoppedPart}
           {line}
           {asks}
         </Box>
       )
     }
-    return line ?? asks ?? next(e)
+    return stoppedPart ?? line ?? asks ?? next(e)
   })
 
   // The pane an older version opened for a client's drafts: a thread that still has it open sees the
@@ -14069,6 +14159,8 @@ export const register: Register = on => {
       )
     // (0.5.5) the thread drawing this pane, as the timer already learnt it: a row says "this thread" only of it
     const here = await knownSelf($)
+    // (0.7.110, OW ticket 5ca6ac05) the threads whose bridge stopped, by app id: a row whose thread is one says so under it
+    const stoppedBy = new Map(((await $.state.get(STOPPED)).value?.threads ?? []).map(t => [t.sid, t.title] as const))
     // (0.5.12) the Start all button, from what is stored: two or more clients that need a new thread
     const offer = hasList ? await startAllOffer($) : 0
     const drawRow = (row: Row, lead: string) => (
@@ -14086,6 +14178,7 @@ export const register: Register = on => {
     /** A row's note, its browser lines, what our reply left open, and its buttons: under a row of the groups and under a You row. */
     const rowTail = (row: Row, verbs: (v: RowButton) => boolean = () => true) => (
       <Box flexDirection="column">
+        {row.target && stoppedBy.has(row.target) ? <Text color="warning">{stoppedLine(stoppedBy.get(row.target) ?? 'its thread')}</Text> : null}
         {row.note ? <Text dimColor>{row.note}</Text> : null}
         {/* (0.7.53) Working manually in browser, beside the client's row: the site, the page title, and whether a thread covers it */}
         {browserHome.get(row.projectId) === row

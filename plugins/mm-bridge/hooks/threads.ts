@@ -70,6 +70,12 @@ export type AppThread = {
    */
   running?: boolean
   /**
+   * (0.7.110) The app's list says it holds a running Claude Code process for the thread (`live`), and which (`pid`): a thread
+   * whose bridge has not ticked for a while in that same process lost the bridge there (stopped.ts). `get_session` gives neither.
+   */
+  live?: true
+  pid?: number
+  /**
    * (0.7.90) The app's list names a pull request of the thread that is not merged or closed (`prNumber` with a `prState` other
    * than MERGED or CLOSED, or none): such a thread is never archived by itself (`archivePass`).
    */
