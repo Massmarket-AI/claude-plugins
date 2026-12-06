@@ -2189,7 +2189,7 @@ export function kickoffsAnswer(
   kicks: readonly Kickoff[],
   skipped: ReadonlyArray<{ client: string; why: string }>,
   left: number,
-  held: { pending?: readonly string[]; restore?: readonly string[]; here?: readonly string[] } = {},
+  held: { pending?: readonly string[]; restore?: readonly string[]; here?: readonly string[]; carded?: readonly string[] } = {},
 ): string {
   const out: string[] = []
   if (kicks.length) {
@@ -2218,6 +2218,14 @@ export function kickoffsAnswer(
   if (here.length) {
     out.push(
       `Already has a thread in this profile, now linked: ${here.join(', ')}. Never start a new thread for ${here.length === 1 ? 'it' : 'them'}: its work goes on in that thread.`,
+    )
+  }
+  // ⛔ (0.7.112, the 12-03 switch: six of the seven clients the late away line named already had the routine's card up) a client
+  // whose switch card is up (`mm cards`, on record in `mm.cardsUp`) is never handed out again: the person presses that card
+  const carded = held.carded ?? []
+  if (carded.length) {
+    out.push(
+      `The switch routine's card is already up for ${carded.join(', ')}. Do not start or propose another thread for ${carded.length === 1 ? 'it' : 'them'}: the person presses that card.`,
     )
   }
   if (left > 0) out.push(`${left} more need${left === 1 ? 's' : ''} a thread: once these have started, call mm with "kickoffs" again.`)
@@ -2302,9 +2310,35 @@ export const awayButton = (n: number): string => (n === 1 ? 'Start it here' : 'S
  * (0.7.11) The one line the first prompt the person types after a switch carries for Claude: the band's words, then to
  * offer one button that sends START_ALL_WORDS, and to start nothing itself. ⛔ It never asks Claude to start a thread:
  * the person's own words do that, on a turn of their own.
+ * ⛔ (0.7.112, the 12-03 switch: its "7 clients ... Do not start any thread on this turn" came after the routine's cards for six of
+ * them were up, and told the routine to start nothing) `routine`: the switch routine's line was told for this switch. Since
+ * 2026-12-02 the routine's cards are how a switch brings a client back, so the line then asks for a card for each client the
+ * cards miss (the caller leaves out a client whose card is up), and still starts none directly.
  */
-export function awayPromptLine(list: readonly AwayClient[], now: number): string {
+export function awayPromptLine(list: readonly AwayClient[], now: number, routine = false): string {
+  if (routine) {
+    return `[mm-bridge] ${awayBandText(list, now)} The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with "kickoffs <client>" for each, add each to its cards file (title, prompt, and "client": the project id) and run mm cards on that file again, which puts up only the new entries. Otherwise, at the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+  }
   return `[mm-bridge] ${awayBandText(list, now)} Do not start any thread on this turn. At the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+}
+
+/** (0.7.112) The record `mm cards` keeps of each card it put up (`mm.cardsUp`): what `cardedClients` reads. */
+export type CardUpRecord = { taskId?: unknown; title?: unknown; at?: unknown; by?: unknown; pin?: unknown; client?: unknown }
+
+/**
+ * ⛔ (0.7.112) The clients whose switch card is up: every `mm.cardsUp` entry with a client (a project id) put up less than `keepMs`
+ * before `now` and not before `since`, by any thread. The away line and `kickoffs` leave these out (12-03 switch fix 5).
+ */
+export function cardedClients(record: unknown, now: number, keepMs: number, since = 0): Set<string> {
+  const out = new Set<string>()
+  if (!record || typeof record !== 'object') return out
+  for (const c of Object.values(record as Record<string, CardUpRecord | null>)) {
+    if (!c || typeof c !== 'object' || typeof c.client !== 'string' || !isUuid(c.client)) continue
+    const at = Number(c.at)
+    // (`since`: the switch this profile came from; a card put up before it is in the other profile's thread, where nobody here sees it)
+    if (Number.isFinite(at) && at >= since && now - at < keepMs && at <= now + 60_000) out.add(c.client.toLowerCase())
+  }
+  return out
 }
 
 /**

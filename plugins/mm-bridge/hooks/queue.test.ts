@@ -2473,8 +2473,9 @@ describe('(0.7.3, internal queue) the viewer\'s queued internal tickets list on 
     if (!both) throw new Error('no item')
     expect(both).toMatchObject({ kind: 'task', tasks: 1, taskTitles: ['Ticket 1'], dueAt: Date.parse('2026-10-27T21:00:00Z') })
     expect(queuedOf(both).map(q => q.id)).toEqual([tid(2)])
-    // with a date of its own, the item keeps its clock, and pins on it
-    expect(titleFor(both, tue)).toBe('🔴 6h left · Massmarket AI · task')
+    // with a date of its own, the item keeps its clock, and pins on it. ⛔ (0.7.112, 12-03 switch fix 7) A ticket the feed marks
+    // internal is on our own clock: yellow, never red (Rob 2026-11-19: "Only a client date turns a thread red")
+    expect(titleFor(both, tue)).toBe('🟡 6h left · Massmarket AI · task')
     expect(pinsNow(both, tue)).toBe(true)
     // the dated ticket alone in the queue: no queue at all
     const [alone] = buildQueue(robFeed({ tickets: { due_today: [dated], internal_queue: [qt(1)] } }), tue)
