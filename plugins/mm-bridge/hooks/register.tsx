@@ -262,7 +262,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.115'
+export const VERSION = '0.7.116'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -10637,6 +10637,9 @@ async function peopleShown($: EngineInterface, people: unknown, now: number): Pr
       id: p.id, name: text(p.name) || p.title, title: p.title, subject: text(p.subject), when: text(p.when),
       warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === 'string') : [], known: text(p.known), link: sourceLink(p.link),
       ...(p.directory === true ? { directory: true as const } : {}),
+      // (0.7.116) a HighLevel sub-account row (Mark handled), and a row with no email (no Route, no Start project): absent from a row an older version stored
+      ...(p.directory !== true && p.inbound === true ? { inbound: true as const } : {}),
+      ...(p.directory !== true && p.noEmail === true ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess, cleaned again: a value an older version stored, or none
       ...(p.directory !== true && shownText(p.guess, 80) ? { guess: shownText(p.guess, 80) } : {}),
       ...(p.directory !== true && p.suggested && typeof p.suggested === 'object' && isUuid(p.suggested.projectId)
@@ -10654,13 +10657,13 @@ async function peopleUi($: EngineInterface): Promise<MmPeople> {
 /**
  * Route to project: this row's project picker opens (any other row's closes), its search empty. (0.7.66) Picked already,
  * on the page it is on: OW's own pick when it is a route project, else the one project OW's guess names (`routePrePick`);
- * else nothing. Nothing is fetched or sent. Never for a Directory lead.
+ * else nothing. Nothing is fetched or sent. Never for a Directory lead, nor (0.7.116) for a row with no email.
  */
 async function openRoute($: EngineInterface, id: string): Promise<void> {
   try {
     const { value: queue } = await $.state.get(QUEUE)
     const person = (queue?.people ?? []).find(p => p.id === id)
-    if (!person || person.directory) return
+    if (!person || person.directory || person.noEmail) return
     const routeTo = queue?.routeTo ?? []
     const first = routePrePick(routeTo, person)?.project
     const ui = await peopleUi($)
@@ -10751,12 +10754,15 @@ function refusalText(r: { status: number; text: string }): string {
 /**
  * A press on a `New people` row: `POST /api/ext/person-alert/resolve {alert_id, action, project_id?}`. Route sends
  * the project picked in that row's picker, and only one Route offers. A Directory lead takes `handled` and
- * `not_client` only, and no other row takes `handled` (OW refuses route and bootstrap for one, and handled for any
- * other). On 200 the person leaves the list here at
+ * `not_client` only (OW refuses route and bootstrap for one). (0.7.116) A HighLevel sub-account row (`inbound`) takes
+ * `handled` too, and no other row does; a row with no email (`noEmail`) takes neither `route` nor `bootstrap` (OW answers
+ * 409 to both). `quick`: the press on `Route to <project>` (OW's own pick, when it is a route project): `route` with that
+ * project, the picker open or not, and only while it is still the row's pick and a project Route offers.
+ * On 200 the person leaves the list here at
  * once and in every thread's next draw (`mm.peopleDone`), the pane says what was done, and the feed is read again.
  * Anything else: the row says what OW answered, and stays.
  */
-async function resolvePerson($: EngineInterface, id: string, action: PersonAction): Promise<void> {
+async function resolvePerson($: EngineInterface, id: string, action: PersonAction, quick?: string): Promise<void> {
   if (!isUuid(id) || resolving.has(id)) return
   const mine = ++pressCount
   resolving.set(id, mine)
@@ -10766,8 +10772,17 @@ async function resolvePerson($: EngineInterface, id: string, action: PersonActio
     const { value: queue } = await $.state.get(QUEUE)
     const person = (queue?.people ?? []).find(p => p.id === id)
     const ui = await peopleUi($)
-    const project = action === 'route' && ui.open === id ? (queue?.routeTo ?? []).find(p => p.projectId === ui.pick && isUuid(p.projectId)) : undefined
-    const fits = person && (person.directory ? action === 'handled' || action === 'not_client' : action !== 'handled')
+    const routeTo = queue?.routeTo ?? []
+    const project =
+      action !== 'route' ? undefined
+      : quick !== undefined ? (person?.suggested?.projectId === quick ? routeTo.find(p => p.projectId === quick && isUuid(p.projectId)) : undefined)
+      : ui.open === id ? routeTo.find(p => p.projectId === ui.pick && isUuid(p.projectId)) : undefined
+    const fits =
+      person &&
+      (person.directory ? action === 'handled' || action === 'not_client'
+      : action === 'handled' ? person.inbound === true
+      : action === 'route' || action === 'bootstrap' ? person.noEmail !== true
+      : true)
     if (!person || !fits || (action === 'route' && !project)) return
     const { [id]: _was, ...errors } = ui.errors ?? {}
     await $.state.set(PEOPLE, { ...ui, busy: { ...(ui.busy ?? {}), [id]: await $.clock.now() }, errors } satisfies MmPeople)
@@ -14223,8 +14238,14 @@ export const register: Register = on => {
     }
     const drawPerson = (p: MmPerson) => {
       const busy = Boolean(ui.busy?.[p.id]) && resolving.has(p.id)
-      // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only
-      const routable = Boolean(Select) && !p.directory
+      // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only;
+      // (0.7.116) nor does any row with no email (OW answers 409 to both): no Route, no Start project
+      const canRoute = !p.directory && !p.noEmail
+      const routable = Boolean(Select) && canRoute
+      // (0.7.116) a Directory lead and a HighLevel sub-account row are marked handled
+      const handles = p.directory === true || p.inbound === true
+      // (0.7.116) OW's own pick, when it is a project Route offers: one press routes there, on any surface
+      const quick = canRoute && p.suggested ? routeTo.find(r => r.projectId === p.suggested?.projectId) : undefined
       const picking = routable && ui.open === p.id
       const picked = picking ? routeTo.find(r => r.projectId === ui.pick) : undefined
       // (0.7.66) what the search finds: every project while nothing is typed
@@ -14305,14 +14326,13 @@ export const register: Register = on => {
             </Box>
           ) : (
             <Box flexDirection="column">
-              {Select || p.directory ? null : <Text dimColor>Route to project is in the desktop app.</Text>}
+              {Select || !canRoute ? null : <Text dimColor>Route to project is in the desktop app.</Text>}
               <Box flexDirection="row" gap={1}>
-                {routable ? <Button key={`mm-person:route:${p.id}`} label="Route to project" variant="primary" onPress={() => void openRoute($, p.id)} /> : null}
-                {p.directory ? (
-                  <Button key={`mm-person:handled:${p.id}`} label="Mark handled" variant="primary" onPress={() => void resolvePerson($, p.id, 'handled')} />
-                ) : (
-                  <Button key={`mm-person:bootstrap:${p.id}`} label="Start project" onPress={() => void resolvePerson($, p.id, 'bootstrap')} />
-                )}
+                {/* (0.7.116) first: OW's own pick, one press, the same call and notice as Route to <project> in the picker */}
+                {quick ? <Button key={`mm-person:suggested:${p.id}`} label={`Route to ${quick.name}`} variant="primary" onPress={() => void resolvePerson($, p.id, 'route', quick.projectId)} /> : null}
+                {routable ? <Button key={`mm-person:route:${p.id}`} label="Route to project" {...(quick ? {} : { variant: 'primary' as const })} onPress={() => void openRoute($, p.id)} /> : null}
+                {canRoute ? <Button key={`mm-person:bootstrap:${p.id}`} label="Start project" onPress={() => void resolvePerson($, p.id, 'bootstrap')} /> : null}
+                {handles ? <Button key={`mm-person:handled:${p.id}`} label="Mark handled" {...(canRoute ? {} : { variant: 'primary' as const })} onPress={() => void resolvePerson($, p.id, 'handled')} /> : null}
                 <Button key={`mm-person:not_client:${p.id}`} label="Not client mail" onPress={() => void resolvePerson($, p.id, 'not_client')} />
               </Box>
             </Box>
