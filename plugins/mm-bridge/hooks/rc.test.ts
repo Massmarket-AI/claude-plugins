@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_ADOPT_IDLE_MS, RC_AGREE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcLastSign, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
+  RC_ADOPT_IDLE_MS, RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
 import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
 
@@ -28,6 +28,32 @@ describe('0.7.91 how many threads this computer can hold with Remote Control', (
     expect(rcNumber({ total, available: reserve - 1 })?.n).toBe(1)
   })
 
+  test('(0.7.111, Rob 2026-12-06: "Yes, add it") never more than 5 in 8 of the threads the app keeps loaded: 10 on 48 GB, 4 on 16 GB, 13 on 64 GB', () => {
+    expect(RC_APP_SHARE).toBe(5 / 8)
+    // the app's own count, max(6, total / 3 GB): 16 on a 48 GB Mac (measured, `[CliGovernor] at cap=16`)
+    expect(appLiveCap(48 * GIB)).toBe(16)
+    expect(appLiveCap(16 * GIB)).toBe(6)
+    expect(appLiveCap(8 * GIB)).toBe(6)
+    expect(appLiveCap(64 * GIB)).toBe(21)
+    expect(rcCeiling(48 * GIB)).toBe(10)
+    expect(rcCeiling(16 * GIB)).toBe(4)
+    expect(rcCeiling(8 * GIB)).toBe(4)
+    expect(rcCeiling(64 * GIB)).toBe(13)
+    expect(rcCeiling(128 * GIB)).toBe(26)
+    // Rob's Mac as hw.memsize reads it (11-28)
+    expect(rcCeiling(51539607552)).toBe(10)
+    // right after a restart on Rob's Mac memory alone allowed 26 (12-06): the ceiling holds it at 10
+    const total = 48 * GIB
+    const reserve = rcReserve(total)
+    const roomy = reserve + 26 * RC_PER_THREAD + RC_PER_THREAD / 4
+    expect(rcMemoryN(roomy, reserve)).toBe(26)
+    expect(rcNumber({ total, available: roomy })).toEqual({ n: 10, available: roomy, reserve, total })
+    // below the ceiling, memory decides as before
+    expect(rcNumber({ total, available: reserve + 7 * RC_PER_THREAD })?.n).toBe(7)
+    // a 16 GB computer with all its memory free still keeps at most 4
+    expect(rcNumber({ total: 16 * GIB, available: 16 * GIB })?.n).toBe(4)
+  })
+
   test('no reading, or a nonsense one, is no number', () => {
     expect(rcNumber({})).toBeNull()
     expect(rcNumber({ total: 16 * GIB })).toBeNull()
@@ -37,8 +63,8 @@ describe('0.7.91 how many threads this computer can hold with Remote Control', (
     expect(rcNumber({ available: Number.NaN, total: 16 * GIB })).toBeNull()
   })
 
-  /** A reading that gives exactly `k` threads on a 16 GB computer. */
-  const total = 16 * GIB
+  /** A reading that gives exactly `k` threads on a 48 GB computer (0.7.111: its ceiling, 10, is above every `k` here). */
+  const total = 48 * GIB
   const reading = (k: number) => ({ total, available: rcReserve(total) + k * RC_PER_THREAD + RC_PER_THREAD / 4 })
 
   test('the first reading is taken at once; a different N only when 2 passes in a row agree; any other reading starts the count again', () => {
