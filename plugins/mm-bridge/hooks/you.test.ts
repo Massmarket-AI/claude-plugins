@@ -69,7 +69,7 @@ describe('0.7.73: the "You" strip at the top of the side pane', () => {
     expect(dots).toHaveLength(8)
     expect(Object.fromEntries(dots)['mm-you:pace']).toBe('🟢 Pace on pace')
     await ui.press({ key: 'mm-you:rc' })
-    expect(await lines(ui)).toContain('Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory allows.')
+    expect(await lines(ui)).toContain('Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory and the app allow.')
     await ui.unmount()
   })
 
