@@ -4284,6 +4284,8 @@ import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import type { DayStats } from './stats'
 import { portionsFrom, usageLines } from './usage'
+import { alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom, planLines } from './plans'
+import type { MmPlans } from './plans'
 import type { UsageLine, UsagePortions } from './usage'
 import { ANSWER_INTERNAL, ANSWER_PERSONAL, ASK_HEADING, BROWSER_HEADING, CONFIRM_NOTE, PROFILE_TIP, SAVING, askText, blockLineText, confirmHeading, confirmText, parseBrowserNow, rowLineText, savedText, withoutAnswered } from './browser'
 import type { BrowserRead } from './browser'
@@ -11951,7 +11953,7 @@ async function drawStats($: EngineInterface): Promise<void> {
  * unanswered, when it was sent (`flight`); and when a thread last wanted a read (`want`: its pane opened, or it is open and the
  * last read is 10 minutes old). A want newer than the last ask is still to be read.
  */
-type UsageKept = { asked?: number; at?: number; portions?: UsagePortions; flight?: number; want?: number }
+type UsageKept = { asked?: number; at?: number; portions?: UsagePortions; plans?: MmPlans; flight?: number; want?: number }
 
 /** (0.7.103) A usage read is running in this process (the store's `flight` covers the other processes). */
 let usageBusy = false
@@ -12043,11 +12045,15 @@ async function usagePass($: EngineInterface): Promise<void> {
       u.flight = now
     })
     const read = await usageRead($, now)
+    // (0.7.110) the owner's plans strip, read in the same pass: never on a computer OW says is a teammate's
+    const plans = read.portions?.planOnly === false ? null : await plansRead($)
     const at = await $.clock.now()
     await patchStore<UsageKept>($, 'mm.usage', {}, u => {
       u.at = at
       if (read.portions) u.portions = read.portions
       else delete u.portions
+      if (plans) u.plans = plans
+      else delete u.plans
       if (read.answered && u.flight === now) delete u.flight
     })
     await drawUsage($)
@@ -12058,13 +12064,58 @@ async function usagePass($: EngineInterface): Promise<void> {
   }
 }
 
+/** (0.7.110) The usage alerter's record of the owner's Claude accounts: on the owner's Mac only. */
+const ALERTER_STATE = '.claude-usage-alerter/state.json'
+/** (0.7.110) The last Fable figure the app's usage card showed for each account, kept across profile switches. */
+const PLAN_FABLE = '.claude/mm-hooks/state/plan-fable.json'
+/** (0.7.110) How long the app's usage card is waited for: past it, the strip is drawn from the alerter alone. */
+const PLAN_CARD_WAIT_MS = 5_000
+
+/**
+ * (0.7.110, Rob 2026-12-04: "We add something in the bridge at the top on the side panel that also shows me how much of my 4
+ * plans I have left, when each one resets ... I don't know if we can also show Fable usage percentage.") The owner's plans strip
+ * (plans.ts): the usage alerter's record of each account, the app's own usage card for the account it is signed in to (its
+ * Fable window included), and Fable as last seen on the others, which this pass keeps up to date on disk. Null with no alerter
+ * record (every teammate's computer). ⛔ Never throws; reads only, apart from the owner's own Fable record.
+ */
+async function plansRead($: EngineInterface): Promise<MmPlans | null> {
+  try {
+    const dir = await home($)
+    if (!dir) return null
+    const accounts = alerterAccounts(JSON.parse(String(await $.fs.read(`${dir}/${ALERTER_STATE}`))))
+    if (!accounts) return null
+    let live: MmPlans['live'] = null
+    try {
+      const card = await within($, mcpJson($, 'ccd_session_mgmt', 'get_usage', {}), PLAN_CARD_WAIT_MS)
+      live = card.ok ? liveFrom(card.value) : null
+    } catch {
+      live = null
+    }
+    const here = hereOf(accounts, live)
+    let fable: MmPlans['fable'] = {}
+    try {
+      fable = fableSeenFrom(JSON.parse(String(await $.fs.read(`${dir}/${PLAN_FABLE}`))))
+    } catch {
+      fable = {}
+    }
+    const next = fableSeenWith(fable, here, live, await $.clock.now())
+    if (next) {
+      fable = next
+      await $.fs.write(`${dir}/${PLAN_FABLE}`, `${JSON.stringify(next)}\n`).catch(() => {})
+    }
+    return { accounts, here, live, fable }
+  } catch {
+    return null
+  }
+}
+
 /** (0.7.103) This thread's pane catches up with the store's usage portions: a redraw only when a read ended since (or never drawn). */
 async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
   try {
     const kept = given ?? (await storeGet<UsageKept>($, 'mm.usage', {}))
     const { value: was } = await $.state.get(USAGE)
     if (was && (was.at ?? 0) === (kept.at ?? 0)) return
-    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
+    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.plans ? { plans: kept.plans } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
   } catch {
     // the next tick draws it
   }
@@ -14143,7 +14194,9 @@ export const register: Register = on => {
     // all while there is no good read (a failed or late read hides it). Anything wrong in it draws no band and nothing else.
     let usage: UsageLine[] = []
     try {
-      usage = usageLines((await $.state.get(USAGE)).value?.portions)
+      const kept = (await $.state.get(USAGE)).value
+      // (0.7.110) the owner's plans strip first, then the portions band
+      usage = [...planLines(kept?.plans, await $.clock.now(), undefined, kept?.at), ...usageLines(kept?.portions)]
     } catch {
       usage = []
     }
