@@ -8184,7 +8184,8 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await w.clock.advance(4_000)
     const said = [await mm($, ''), await tool($, ''), await tool($, 'status'), await tool($, 'kickoffs'), await mm($, 'start Cedar')]
-    await person($, 'What is waiting for me today?')
+    // (what the person's prompt became, hooks and all)
+    said.push(JSON.stringify(await person($, 'What is waiting for me today?')))
     await w.clock.advance(5 * 60_000)
     const band = await bandLines($)
     // the pane draws it: the one place it goes
