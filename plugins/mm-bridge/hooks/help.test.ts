@@ -82,7 +82,9 @@ describe('0.7.106: the mm tool\'s description is short, and the detail is behind
       // waiting: the four kinds and the never-list, verbatim; the scheduled wait's never
       ANSWER_TOOL_TEXT,
       'Never for a go to merge, migrate or deploy our own code, housekeeping, a choice you can make yourself, or anything that can wait.',
-      'Never for a run that is not set up yet, or while anything else in the thread still needs the person.',
+      // (0.7.115) the Queued state: its command word, the older word, and its never
+      '"waiting queued ..." ("help waiting" has its format; "waiting scheduled" is the older word) says this thread is Queued',
+      'Never for automation that is not armed yet, or while anything else in the thread still needs the person.',
       // updating: the person's only, verbatim
       'Updating a thread is for the person only: they type /mm update <client>, or choose Update this thread in its right-click menu. Use it only when the person asks; it never sends anything to a client.',
       // and where the rest is
@@ -148,6 +150,8 @@ describe('0.7.106: the mm tool\'s description is short, and the detail is behind
     expect(await tool($, 'card 1a2b3c4d')).toContain('give the whole package id')
     expect(await tool($, 'waiting maybe -- shall we?')).toBe(ANSWER_REFUSED)
     expect(await tool($, 'waiting scheduled tomorrow -- the check')).toBe(RUN_WAIT_REFUSED)
+    // (0.7.115) the Queued state's word, refused the same way
+    expect(await tool($, 'waiting queued tomorrow -- the check')).toBe(RUN_WAIT_REFUSED)
     expect(await tool($, 'restore')).toBe('Name the client: /mm restore <client>.')
     expect(await tool($, 'rc maybe')).toContain('Type /mm rc on or /mm rc off.')
     expect(await tool($, 'alerts maybe')).toContain('Type /mm alerts on or /mm alerts off.')

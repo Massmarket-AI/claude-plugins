@@ -262,7 +262,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.111'
+export const VERSION = '0.7.115'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -663,7 +663,7 @@ type Last = {
   holder?: string
   /** (0.7.34) What the pin report said of each client that should be pinned, for the pane's marks. */
   rowPins?: Record<string, RowPin>
-  /** (0.7.81) The clients a scheduled run holds off this sync, with the words their thread's name ends with (`waits on a run 4:15 PM`): for the Coming up line. */
+  /** (0.7.81) The clients a scheduled run holds off this sync, with the words their thread's name ends with (`queued, reports 4:15 PM` since 0.7.115): for the Coming up line. */
   held?: Record<string, string>
   /** The clients that need the person now: what pins, and what the header and the band count. */
   items: QueueItem[]
@@ -6493,6 +6493,20 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   return [...lines, ...(await rcDefaultLines($))]
 }
 
+/**
+ * (0.7.115) /mm status: one line per Queued wait on record on this computer (`mm.runwait`): the thread's title as the app lists it
+ * now (its session id when the app does not list it, or there is no app to ask), what the automation does, and where the wait
+ * stands (`runWaitSuffix`). No wait on record: no line, and the app is not asked.
+ */
+async function queuedStatusLines($: EngineInterface): Promise<string[]> {
+  const waits = runWaitsOf(await storeGet<unknown>($, 'mm.runwait', {}))
+  if (!Object.keys(waits).length) return []
+  const now = await $.clock.now()
+  const listed = await sessions($).catch(() => null)
+  const titles = new Map((listed?.threads ?? []).map(t => [t.sessionId, typeof t.title === 'string' ? short(t.title).trim() : ''] as const))
+  return Object.entries(waits).map(([sid, w]) => `queued: ${titles.get(sid) || sid} · ${w.what} · ${runWaitSuffix(runState(w, now), now)}`)
+}
+
 // ---------------------------------------------------------------- (0.7.71) the band's Ship row: gone in 0.7.73
 // ⛔ (0.7.73, Rob 2026-11-24: "Why would we need a button for that? Shouldn't just automatically" and "I want to be more automated than
 // before, not just add more features") No Ship row. /ship starts only from a line the person types, so a button could only fill it in; and
@@ -8442,7 +8456,8 @@ async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
     if (ownerOf(sid, links) !== undefined) return "a client's linked thread"
     if (Object.hasOwn(pins, sid)) return 'a pin record'
     if (Object.hasOwn(declared, sid)) return 'waiting on you'
-    if (Object.hasOwn(runWaits, sid)) return 'waiting on a scheduled run'
+    // (0.7.115) the Queued state
+    if (Object.hasOwn(runWaits, sid)) return 'queued'
     const a = Object.hasOwn(archived, sid) ? archived[sid] : undefined
     if (a && typeof a === 'object' && a.ok !== false) return a.ok === true ? 'brought back from the archive' : 'asked before, no answer'
     if (a && typeof a === 'object' && now - Number(a.at) < ARCHIVE_AGAIN_MS) return 'refused lately'
@@ -11025,6 +11040,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // (0.7.87) and while it does: the cap, the memory it was set by, and each thread waiting with why
       ...(await rcStatusLines($)),
+      // (0.7.115) each Queued wait on record here: the thread, what the automation does, where it stands
+      ...(await queuedStatusLines($)),
       `last error: ${last?.error ?? 'none'}`,
       // (0.7.28) what the app refused in the last sync's pin pass, which went on past each
       ...(last?.pinRefused?.length ? [`pins the app refused: ${last.pinRefused.map(r => `${r.client || r.thread} (${r.why})`).join('; ')}`] : []),
@@ -13034,8 +13051,8 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
  * bridge pins client threads only. ⛔ Stored on this computer alone (`mm.waiting`): the question and its kind are never sent.
  */
 async function answerCommand($: EngineInterface, arg: string): Promise<string> {
-  // (0.7.70) a thread that waits on a scheduled run, not on the person
-  if (/^scheduled\b/i.test(arg.trim())) return runWaitCommand($, arg)
+  // (0.7.70) a thread that waits on a scheduled run, not on the person. (0.7.115) The Queued state: `queued`, or the older `scheduled`
+  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
   const me = await selfId($)
