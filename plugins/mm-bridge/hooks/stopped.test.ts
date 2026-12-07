@@ -1,4 +1,4 @@
-// (0.7.112, OW ticket 5ca6ac05) A thread whose bridge stopped while the app still runs it: found by the lease's holder on its
+// (0.7.117, OW ticket 5ca6ac05) A thread whose bridge stopped while the app still runs it: found by the lease's holder on its
 // sync, said in every other thread's band and under the thread's row in the pane. Read only: nothing goes into any thread.
 // The bridge against a pretend desktop app, feed and store (register-world.test-helper.ts); every client and thread is made up.
 
@@ -16,7 +16,7 @@ const base = { me: 'local_self', name, watch: {} }
 /** Sixteen minutes of ticks and three syncs: well under a few seconds on an idle computer, a minute on one under heavy load. */
 const SLOW = { timeoutMs: 180_000 }
 
-describe('0.7.112: which threads lost the bridge in a running process', () => {
+describe('0.7.117: which threads lost the bridge in a running process', () => {
   test('a live thread whose own tick is older than ten minutes, on a computer awake all that time, is named', async () => {
     const found = findStopped({
       ...base,
@@ -102,7 +102,7 @@ describe('0.7.112: which threads lost the bridge in a running process', () => {
   })
 })
 
-describe('0.7.112: the holder finds it on its sync, and every other thread says so', () => {
+describe('0.7.117: the holder finds it on its sync, and every other thread says so', () => {
   /** A thread the app runs whose bridge stopped (its tick 20 minutes old), and one whose bridge ticks; Acme linked to the stopped one. */
   const stoppedWorld = (on: Parameters<typeof world>[0]) =>
     world(on, {

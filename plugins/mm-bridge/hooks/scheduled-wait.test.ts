@@ -20,7 +20,7 @@ import {
 } from './threads'
 import type { PinReport, RunWait } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
-import { NOW, HOUR, LONG, ACME, ME, SELF, feed, world, tool, tickOnce, minutesOn, ago } from './register-world.test-helper'
+import { NOW, HOUR, LONG, ACME, ME, SELF, feed, world, tool, mm, thread, tickOnce, minutesOn, ago } from './register-world.test-helper'
 
 const MIN = 60_000
 const RUN_TICKET = 'c3710000-0000-4000-8000-000000000001'
@@ -186,16 +186,16 @@ describe('0.7.70: what the thread says, as the bridge reads it', () => {
 
   test('the words: what it answers, the end of the name, the band\'s sentences', () => {
     const w = { what: 'the day-one launch check', ticket: RUN_TICKET, runs: [{ at: runTime(ET('14:00')) }] }
-    expect(runWaitNoted({ ...w, tag: 'check (', fails: ['FAILED'] })).toBe(`Recorded: this thread waits on a scheduled run (Mon, Oct 12 2 PM ET), each noting ticket c3710000 in a note that carries "check (". The bridge takes its own pin off at its next sync and keeps it off until a run's result needs the person (anything new for this client), a run's note says SHORT or FAILED, or a run has not noted the ticket within 2 hours of its time; then it pins the thread again. Once every run has reported, the wait is over and the usual pin rules act. "waiting clear" takes it back.`)
-    expect(runWaitSuffix({ kind: 'failed', due: NOW, at: NOW + MIN, word: 'SHORT' }, NOW)).toBe('run reported SHORT')
-    expect(runWaitWhy(w, { kind: 'failed', due: runTime(ET('14:00')), at: runTime(ET('14:20')), word: 'SHORT' })).toBe('Pinned for you: a scheduled run (the day-one launch check) noted ticket c3710000 Mon, Oct 12 2:20 PM ET, and its note says SHORT. Read what it found.')
-    expect(runMissedTitle('Acme Roofing', 'run reported SHORT')).toBe('🔴 Acme Roofing · run reported SHORT')
-    expect(runWaitSuffix({ kind: 'waiting', due: runTime(ET('14:00')) }, NOW)).toBe('waits on a run 2 PM')
-    expect(runWaitSuffix({ kind: 'waiting', due: runTime('2026-10-15 16:15') }, NOW)).toBe('waits on a run Thu 4:15 PM')
-    expect(runWaitSuffix({ kind: 'missed', due: NOW, since: NOW + RUN_GRACE_MS }, NOW)).toBe('run missed')
-    expect(runWaitWhy(w, { kind: 'missed', due: runTime(ET('14:00')), since: 0 })).toBe('Pinned for you: a scheduled run (the day-one launch check) was due Mon, Oct 12 2 PM ET and has not noted ticket c3710000 since. Check that it ran.')
-    expect(runWaitWhy(w, { kind: 'waiting', due: runTime(ET('14:00')) })).toBe('No pin needed until a scheduled run reports: the day-one launch check, due Mon, Oct 12 2 PM ET. It is pinned again if its result needs you or it has not noted ticket c3710000 by Mon, Oct 12 4 PM ET.')
-    expect(runMissedTitle('Acme Roofing')).toBe('🔴 Acme Roofing · run missed')
+    expect(runWaitNoted({ ...w, tag: 'check (', fails: ['FAILED'] })).toBe(`Recorded as Queued: this thread waits on one armed run (Mon, Oct 12 2 PM ET), each noting ticket c3710000 in a note that carries "check (". The bridge takes its own pin off at its next sync and keeps it off until a run's result needs the person (anything new for this client), a run's note says SHORT or FAILED, or a run has not noted the ticket within 2 hours of its time; then it pins the thread again. Once every run has reported, the wait is over and the usual pin rules act. "waiting clear" takes it back.`)
+    expect(runWaitSuffix({ kind: 'failed', due: NOW, at: NOW + MIN, word: 'SHORT' }, NOW)).toBe('queued run reported SHORT')
+    expect(runWaitWhy(w, { kind: 'failed', due: runTime(ET('14:00')), at: runTime(ET('14:20')), word: 'SHORT' })).toBe('Pinned for you: queued automation (the day-one launch check) noted ticket c3710000 Mon, Oct 12 2:20 PM ET, and its note says SHORT. Read what it found.')
+    expect(runMissedTitle('Acme Roofing', 'queued run reported SHORT')).toBe('🔴 Acme Roofing · queued run reported SHORT')
+    expect(runWaitSuffix({ kind: 'waiting', due: runTime(ET('14:00')) }, NOW)).toBe('queued, reports 2 PM')
+    expect(runWaitSuffix({ kind: 'waiting', due: runTime('2026-10-15 16:15') }, NOW)).toBe('queued, reports Thu 4:15 PM')
+    expect(runWaitSuffix({ kind: 'missed', due: NOW, since: NOW + RUN_GRACE_MS }, NOW)).toBe('queued run missed')
+    expect(runWaitWhy(w, { kind: 'missed', due: runTime(ET('14:00')), since: 0 })).toBe('Pinned for you: queued automation (the day-one launch check) was due Mon, Oct 12 2 PM ET and has not noted ticket c3710000 since. Check that it ran.')
+    expect(runWaitWhy(w, { kind: 'waiting', due: runTime(ET('14:00')) })).toBe('Queued, so no pin: the day-one launch check, due Mon, Oct 12 2 PM ET. It is pinned again if its result needs you or it has not noted ticket c3710000 by Mon, Oct 12 4 PM ET.')
+    expect(runMissedTitle('Acme Roofing')).toBe('🔴 Acme Roofing · queued run missed')
   })
 })
 
@@ -208,7 +208,7 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     expect(waitHere(w)?.base?.ids).toEqual([TASK])
     await settle(w)
     expect(pinnedHere(w)).toBe(false)
-    expect(titleHere(w).endsWith(' · waits on a run 2 PM')).toBe(true)
+    expect(titleHere(w).endsWith(' · queued, reports 2 PM')).toBe(true)
     expect(pinRecord(w)?.byUs).toBe(false)
     await minutesOn(w, 11)
     expect(pinnedHere(w)).toBe(false)
@@ -251,7 +251,7 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     notes.text += `\n${note(NOW + 5 * MIN, 'Day one check: on plan. Nothing short; no fix owed.')}`
     await minutesOn(w, 6)
     expect(waitHere(w)?.runs[0]?.seen).toBe(NOW + 5 * MIN)
-    expect(titleHere(w).endsWith(' · waits on a run Wed 4:15 PM')).toBe(true)
+    expect(titleHere(w).endsWith(' · queued, reports Wed 4:15 PM')).toBe(true)
     // past the grace and past the task's own due time: still not pinned
     await w.clock.advance(6 * HOUR)
     await minutesOn(w, 1)
@@ -296,7 +296,7 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     notes.text = [note(NOW + 5 * MIN, 'Day one check: SHORT. Requests sent 0 of 5.'), note(NOW + 5 * MIN + 2_000, 'Short: requests 0 of 5.')].join('\n')
     await minutesOn(w, 6)
     expect(pinnedHere(w)).toBe(true)
-    expect(titleHere(w)).toBe(runMissedTitle('Acme Roofing', 'run reported SHORT'))
+    expect(titleHere(w)).toBe(runMissedTitle('Acme Roofing', 'queued run reported SHORT'))
     expect(pinRecord(w)).toEqual({ projectId: ACME, client: 'Acme Roofing', byUs: true, waiting: true })
     expect(waitHere(w)?.runs[0]?.fail).toEqual({ at: NOW + 5 * MIN, word: 'SHORT' })
     ;(w.threads.get(SELF) as { pinned: boolean }).pinned = false
@@ -314,7 +314,7 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     notes.text = note(NOW + 5 * MIN, 'Day one check: 3 follow-ups NOT SENT.')
     await minutesOn(w, 6)
     expect(pinnedHere(w)).toBe(true)
-    expect(titleHere(w).endsWith(' · run reported NOT SENT')).toBe(true)
+    expect(titleHere(w).endsWith(' · queued run reported NOT SENT')).toBe(true)
     expect(waitHere(w)).toBeDefined()
   })
 
@@ -328,7 +328,7 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     notes.text = note(NOW + 5 * MIN, 'Day one check (2026-10-12, after the 15:20 ET pass): SHORT. Requests sent 0 of 5.')
     await minutesOn(w, 6)
     expect(pinnedHere(w)).toBe(true)
-    expect(titleHere(w)).toBe(runMissedTitle('Acme Roofing', 'run reported SHORT'))
+    expect(titleHere(w)).toBe(runMissedTitle('Acme Roofing', 'queued run reported SHORT'))
   })
 
   test('⛔ (0.7.84) a teammate\'s ask about the client ends the wait, though the task\'s due time is later than the ask', LONG, async ($, on) => {
@@ -381,12 +381,12 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     expect(pinnedHere(w)).toBe(false)
     await minutesOn(w, 12)
     expect(pinnedHere(w)).toBe(true)
-    expect(titleHere(w).endsWith(' · run missed')).toBe(true)
+    expect(titleHere(w).endsWith(' · queued run missed')).toBe(true)
     expect(waitHere(w)).toBeDefined()
     notes.text = note(NOW + 15 * MIN, 'Day one check: on plan.')
     await minutesOn(w, 6)
     expect(pinnedHere(w)).toBe(false)
-    expect(titleHere(w).endsWith(' · waits on a run Wed 4:15 PM')).toBe(true)
+    expect(titleHere(w).endsWith(' · queued, reports Wed 4:15 PM')).toBe(true)
   })
 
   test('missed with nothing else on the feed: pinned as the bridge\'s on its own; the person\'s unpin after that stands', LONG, async ($, on) => {
@@ -458,5 +458,103 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     ;(w.threads.get(SELF) as { pinned: boolean }).pinned = false
     await minutesOn(w, 11)
     expect(pinnedHere(w)).toBe(false)
+  })
+})
+
+// ⛔ (0.7.115, Rob 2026-12-06: his yes to Claude's recommendation to name the scheduled wait the Queued state, on his principle of
+// 2026-12-04: "any wait on automation unpins ... re-pins only when the last retry fails".) Only the command word and the words people
+// see change: `waiting queued` is read exactly as `waiting scheduled` is, to the same `mm.runwait` record, and the older word still
+// works. /mm status gains one line per wait on record.
+describe('0.7.115: the scheduled wait is the Queued state', () => {
+  const tail = `${ET('16:15')}, ${ET('14:00')} ticket ${RUN_TICKET.toUpperCase()} fail "FAILED" note "check (" -- Day one and day three`
+
+  test('runWaitArgs: "queued" is read exactly as "scheduled" (the older word, still read), and refused where it is', () => {
+    const queued = runWaitArgs(`queued ${tail}`, NOW)
+    expect(queued).toEqual({ runs: [runTime(ET('14:00')), runTime(ET('16:15'))], ticket: RUN_TICKET, what: 'Day one and day three', tag: 'check (', fails: ['FAILED'] })
+    expect(runWaitArgs(`scheduled ${tail}`, NOW)).toEqual(queued)
+    expect(runWaitArgs(`QUEUED ${tail}`, NOW)).toEqual(queued)
+    for (const bad of [
+      `queued soon ticket ${RUN_TICKET} note "check (" -- no time`,
+      `queued ${ET('14:00')} ticket ${RUN_TICKET} -- no note words`,
+      `queued ${ET('14:00')} ticket c371d9ef note "check (" -- a short id`,
+      `queue ${tail}`,
+      `queuedx ${tail}`,
+    ]) expect(runWaitArgs(bad, NOW)).toBe(RUN_WAIT_REFUSED)
+  })
+
+  test('the tool: "waiting queued" stores the record "waiting scheduled" stores, and both answer as Queued', LONG, async ($, on) => {
+    const w = acmeWorld(on)
+    const answer = runWaitNoted({ runs: [{ at: runTime(ET('14:00')) }], ticket: RUN_TICKET, tag: TAG })
+    expect(answer.startsWith('Recorded as Queued: this thread waits on one armed run (Mon, Oct 12 2 PM ET)')).toBe(true)
+    expect(await tool($, `waiting queued ${ET('14:00')} ticket ${RUN_TICKET} note "${TAG}" -- the day-one launch check`)).toBe(answer)
+    const queued = JSON.parse(JSON.stringify(waitHere(w)))
+    expect(queued).toEqual({ what: 'the day-one launch check', ticket: RUN_TICKET, at: NOW, runs: [{ at: runTime(ET('14:00')) }], base: { mail: 0, pkg: 0, task: 0, ids: [], asks: [] }, project: ACME, tag: TAG })
+    expect(await tool($, 'waiting clear')).not.toBe(RUN_WAIT_REFUSED)
+    expect(waitHere(w)).toBeUndefined()
+    // the older word: the same record, the same answer
+    expect(await declare($, ET('14:00'))).toBe(answer)
+    expect(waitHere(w)).toEqual(queued)
+  })
+
+  test('a thread Queued: the bridge\'s pin comes off, and its name ends with when the automation reports', LONG, async ($, on) => {
+    const w = acmeWorld(on, { bridgePins: () => ({ status: 200, body: { ok: true } }) })
+    await tickOnce($, w)
+    expect(pinnedHere(w)).toBe(true)
+    await tool($, `waiting queued ${ET('14:00')} ticket ${RUN_TICKET} note "${TAG}" -- the day-one launch check`)
+    await settle(w)
+    expect(pinnedHere(w)).toBe(false)
+    expect(titleHere(w).endsWith(' · queued, reports 2 PM')).toBe(true)
+  })
+
+  test('the words: every label of the Queued state', () => {
+    const w = { what: 'the day-one launch check', ticket: RUN_TICKET, runs: [{ at: runTime(ET('14:00')) }] }
+    // the end of the thread's name, and a missed run's name
+    expect(runWaitSuffix({ kind: 'waiting', due: runTime(ET('14:00')) }, NOW)).toBe('queued, reports 2 PM')
+    expect(runWaitSuffix({ kind: 'missed', due: NOW, since: NOW + RUN_GRACE_MS }, NOW)).toBe('queued run missed')
+    expect(runWaitSuffix({ kind: 'failed', due: NOW, at: NOW + MIN, word: 'FAILED' }, NOW)).toBe('queued run reported FAILED')
+    expect(runWaitSuffix({ kind: 'done', last: NOW }, NOW)).toBe('queued runs reported')
+    expect(runMissedTitle('Acme Roofing')).toBe('🔴 Acme Roofing · queued run missed')
+    // the band
+    expect(runWaitWhy(w, { kind: 'missed', due: runTime(ET('14:00')), since: 0 })).toBe('Pinned for you: queued automation (the day-one launch check) was due Mon, Oct 12 2 PM ET and has not noted ticket c3710000 since. Check that it ran.')
+    expect(runWaitWhy(w, { kind: 'failed', due: runTime(ET('14:00')), at: runTime(ET('14:20')), word: 'SHORT' })).toBe('Pinned for you: queued automation (the day-one launch check) noted ticket c3710000 Mon, Oct 12 2:20 PM ET, and its note says SHORT. Read what it found.')
+    expect(runWaitWhy(w, { kind: 'waiting', due: runTime(ET('14:00')) })).toBe('Queued, so no pin: the day-one launch check, due Mon, Oct 12 2 PM ET. It is pinned again if its result needs you or it has not noted ticket c3710000 by Mon, Oct 12 4 PM ET.')
+    expect(runWaitWhy(w, { kind: 'done', last: runTime(ET('14:00')) })).toBe('No pin needed: the queued automation (the day-one launch check) reported on ticket c3710000 and nothing new for you came of it.')
+    // the answers: one run, and several
+    expect(runWaitNotedUnlinked({ ...w, tag: 'check (' })).toBe(`Recorded as Queued: this thread waits on one armed run (Mon, Oct 12 2 PM ET), each noting ticket c3710000 in a note that carries "check (". It is linked to no project here, so unpin it yourself now (mcp__ccd_sidebar__set_pinned with pinned false). The bridge pins it again if a run's note says SHORT or a run has not noted the ticket within 2 hours of its time, and takes a missed run's pin off once the note lands. "waiting clear" takes it back.`)
+    const two = { ...w, runs: [{ at: runTime(ET('14:00')) }, { at: runTime(ET('16:15')) }], tag: 'check (' }
+    expect(runWaitNoted(two).startsWith('Recorded as Queued: this thread waits on 2 armed runs (Mon, Oct 12 2 PM ET, Mon, Oct 12 4:15 PM ET), each noting ticket c3710000')).toBe(true)
+    expect(runWaitNotedUnlinked(two).startsWith('Recorded as Queued: this thread waits on 2 armed runs (')).toBe(true)
+    // the tool's words, and what it answers for words it cannot read
+    expect(RUN_WAIT_TOOL_TEXT.startsWith('"waiting queued <when>[, <when>] ticket <ticket id> note "<words>" [fail "<word>"] -- <what the automation does>" says this thread is Queued: what is left in it is held only by automation that is already armed (a launchd one-shot, a runner\'s check, a send queued because a seat is busy, scheduled follow-ups, a retrying write), each <when> as YYYY-MM-DD HH:MM New York time')).toBe(true)
+    expect(RUN_WAIT_TOOL_TEXT.endsWith('Never for a run that is not set up yet, or while anything else in the thread still needs the person. "waiting scheduled ..." is the older word for the same thing and still works.')).toBe(true)
+    expect(RUN_WAIT_REFUSED.startsWith('Not recorded: say "waiting queued <when>[, <when>] ticket <ticket id> note "<words>" -- <what the run checks>", each <when> as')).toBe(true)
+    for (const text of [RUN_WAIT_REFUSED, runWaitNoted(two), runWaitNotedUnlinked(two), runWaitWhy(w, { kind: 'done', last: NOW })]) expect(text).not.toContain('scheduled run')
+  })
+
+  test('/mm status: one line per Queued wait on record here, right after the remote control lines; the thread\'s title, or its id', LONG, async ($, on) => {
+    const wait = (what: string, at: number) => ({ what, ticket: RUN_TICKET, at: NOW - HOUR, runs: [{ at }] })
+    world(on, {
+      threads: [thread('local_seat', 'Seat watch fix', 1)],
+      store: { 'mm.runwait': { local_seat: wait('the seat watch check', runTime(ET('14:00'))), local_gone: wait('the day-three send', NOW - 3 * HOUR) } },
+    })
+    const lines = (await mm($, 'status')).split('\n')
+    const queued = lines.filter(l => l.startsWith('queued: '))
+    expect(queued).toEqual([
+      'queued: Seat watch fix · the seat watch check · queued, reports 2 PM',
+      // a thread the app does not list: its session id
+      'queued: local_gone · the day-three send · queued run missed',
+    ])
+    const first = lines.indexOf(queued[0] as string)
+    expect(lines[first - 1]).toMatch(/^(remote control|app default)/)
+    expect(lines[first + 2]).toStartWith('last error:')
+  })
+
+  test('/mm status: no Queued wait on record, no line, and the app is not asked for its list for one', LONG, async ($, on) => {
+    const w = world(on)
+    await mm($, 'status')
+    const asked = w.calls.filter(c => c.tool === 'list_sessions').length
+    const text = await mm($, 'status')
+    expect(text).not.toContain('queued:')
+    expect(w.calls.filter(c => c.tool === 'list_sessions').length).toBe(asked)
   })
 })

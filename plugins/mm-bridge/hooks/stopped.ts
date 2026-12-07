@@ -1,4 +1,4 @@
-// (0.7.112, OW ticket 5ca6ac05) A thread whose bridge stopped while its process still runs.
+// (0.7.117, OW ticket 5ca6ac05) A thread whose bridge stopped while its process still runs.
 //
 // What happened (2026-12-03, and 24 times since 2026-10-24): Claude Code runs every mod of a session in one hooks worker
 // and sends it a heartbeat. A worker that answers none within 5 s of its own CPU time (or 60 s of wall time) is ended, and

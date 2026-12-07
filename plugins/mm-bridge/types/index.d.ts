@@ -158,7 +158,10 @@ export type MmPerson = {
   name: string
   /** `Isaac Gonzalez · True North Interiors`, and ` · via HighLevel Directory` for a Directory lead. */
   title: string
-  /** `Subject: RFP for the Plano office`, or `(no subject)`. */
+  /**
+   * `Subject: RFP for the Plano office`, or `(no subject)`. (0.7.116) On a HighLevel sub-account row (`inbound`) what they said,
+   * by channel: `Text from +1 617-763-9692: “...”`, `Call from +1 617-763-9692, 42 s: “...”`, or the subject then `: “...”`.
+   */
   subject: string
   /** `Received Fri Oct 16, 9:12 AM ET · 4 business days waiting`. */
   when: string
@@ -174,6 +177,16 @@ export type MmPerson = {
    * any other row.
    */
   directory?: true
+  /**
+   * (0.7.116) Someone who wrote to, texted or called our HighLevel sub-account (`source` `hl_inbound`): the row offers Mark
+   * handled (`handled`, as a Directory lead's does) besides what its email allows. Absent on any other row.
+   */
+  inbound?: true
+  /**
+   * (0.7.116) A row (not a Directory lead's) whose feed row gives no email: OW answers 409 to `route` and `bootstrap` for it,
+   * so it offers neither Route to project nor Start project. Absent on a row with an email, and on a Directory lead's.
+   */
+  noEmail?: true
   /**
    * (0.7.66) OW's guess at the project they wrote about (the feed's `project_guess`), one cleaned line: the picker
    * pre-picks the one route project it matches, and draws it as text. ⛔ Read from a stranger's email: never handed to
@@ -346,7 +359,7 @@ export type MmNotice = { text: string; at: number; offer?: NoticeOffer }
  * something cluttering up that space telling us to open the side panel").
  */
 /**
- * (0.7.112, OW ticket 5ca6ac05) The threads whose bridge stopped while the app still runs them (stopped.ts): each by its app id
+ * (0.7.117, OW ticket 5ca6ac05) The threads whose bridge stopped while the app still runs them (stopped.ts): each by its app id
  * and its name as the band gives it. Drawn from the store by every thread on its tick, less itself.
  */
 export type MmStopped = { threads: Array<{ sid: string; title: string }> }
@@ -649,7 +662,7 @@ declare module 'claude-code' {
       stats: MmStats
       /** (0.7.103) The usage band at the very top of the pane: the person's GPT and Claude credit portions. */
       usage: MmUsage
-      /** (0.7.112) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
+      /** (0.7.117) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
       stopped: MmStopped
     }
   }
