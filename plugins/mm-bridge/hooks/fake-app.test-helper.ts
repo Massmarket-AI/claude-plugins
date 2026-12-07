@@ -117,7 +117,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
    * default a 16 GB computer with room for exactly 10 threads (15% reserve, 520 MiB a thread, a little over), so a test of something
    * else sees the ten Remote Control threads Rob first asked for.
    */
-  const memory: { meminfo?: string } = { meminfo: meminfoFor(16, 10) }
+  // (0.7.111) a 48 GB computer, so the app's ceiling (10) is not what stops it
+  const memory: { meminfo?: string } = { meminfo: meminfoFor(48, 10) }
   /**
    * (0.7.104) The desktop app's claude_desktop_config.json (the fake is a Linux computer: ~/.config/Claude): `rcDefault` is its
    * `preferences.ccRemoteControlDefaultEnabled` (undefined: left out of the file); `none`, no such file. `refuse`, set_setting

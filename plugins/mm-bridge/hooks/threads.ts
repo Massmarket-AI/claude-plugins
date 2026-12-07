@@ -70,7 +70,7 @@ export type AppThread = {
    */
   running?: boolean
   /**
-   * (0.7.110) The app's list says it holds a running Claude Code process for the thread (`live`), and which (`pid`): a thread
+   * (0.7.117) The app's list says it holds a running Claude Code process for the thread (`live`), and which (`pid`): a thread
    * whose bridge has not ticked for a while in that same process lost the bridge there (stopped.ts). `get_session` gives neither.
    */
   live?: true
@@ -254,8 +254,8 @@ function matchedThreads(
 }
 
 /**
- * (0.7.113, OW ticket 5ca6ac05) One sync's pairs and feed, read into two tables once (`threadIndex`) so the link pass asks
- * each thread's start and each thread's feed rows as a lookup. Before 0.7.113, `newerThreadFor` scanned every pair and every
+ * (0.7.118, OW ticket 5ca6ac05) One sync's pairs and feed, read into two tables once (`threadIndex`) so the link pass asks
+ * each thread's start and each thread's feed rows as a lookup. Before 0.7.118, `newerThreadFor` scanned every pair and every
  * feed row for every listed thread, once for each link the bridge made by itself (on the founder's store about 90 links ×
  * 300 threads × 1,260 pairs and 400 rows): 140-200 ms at rest, about 1 s under heavy load, the longest stretch the bridge
  * held the hooks worker without yielding (`budget.test.ts`).
@@ -275,7 +275,7 @@ export type ThreadIndex = {
   readonly rows: ReadonlyMap<unknown, readonly FeedThread[]>
 }
 
-/** (0.7.113) The tables of `ThreadIndex`, built from one sync's feed rows and pairs: one pass over each. */
+/** (0.7.118) The tables of `ThreadIndex`, built from one sync's feed rows and pairs: one pass over each. */
 export function threadIndex(feedThreads: readonly FeedThread[], pairs: Pairs): ThreadIndex {
   const starts = new Map<unknown, number | undefined>()
   /** Threads with a pair that has no `since`: their start is unknown, whatever their other pairs say. */
@@ -303,13 +303,13 @@ export function threadIndex(feedThreads: readonly FeedThread[], pairs: Pairs): T
   return { feed: feedThreads, pairs, starts, rows }
 }
 
-/** (0.7.113) The index, when it was built from these very records; else undefined, and the caller reads the records. */
+/** (0.7.118) The index, when it was built from these very records; else undefined, and the caller reads the records. */
 const indexed = (at: ThreadIndex | undefined, feedThreads: readonly FeedThread[], pairs: Pairs): ThreadIndex | undefined =>
   at !== undefined && at.feed === feedThreads && at.pairs === pairs ? at : undefined
 
 const NO_ROWS: readonly FeedThread[] = []
 
-/** (0.7.113) The feed's rows of the sessions that run in a thread, in the feed's order: from the index when it fits. */
+/** (0.7.118) The feed's rows of the sessions that run in a thread, in the feed's order: from the index when it fits. */
 export function feedRowsOf(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, at?: ThreadIndex): readonly FeedThread[] {
   const ix = indexed(at, feedThreads, pairs)
   return ix ? (ix.rows.get(sid) ?? NO_ROWS) : feedThreads.filter(t => pairs[t.session_id]?.app === sid)
@@ -397,7 +397,7 @@ export function autoLinkFate(projectId: string, sid: string, feedThreads: readon
  * started). ⛔ Never its last activity: typing in a thread later does not make it newer.
  */
 export function threadStart(sid: string, pairs: Pairs, at?: ThreadIndex): number | undefined {
-  // (0.7.113) one lookup, from an index built from these very pairs
+  // (0.7.118) one lookup, from an index built from these very pairs
   if (at !== undefined && at.pairs === pairs) return at.starts.get(sid)
   let start: number | undefined
   for (const p of Object.values(pairs)) {
@@ -439,7 +439,7 @@ export function newerThreadFor(
     /** (0.5.10) When each thread's marker was recorded, where that is known. */
     markedAt?: Readonly<Record<string, number>>
     shared?: ReadonlySet<string>
-    /** (0.7.113) This sync's tables of the pairs and the feed (`threadIndex`); built here when not given. */
+    /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`); built here when not given. */
     index?: ThreadIndex
   } = {},
 ): string | undefined {
@@ -447,9 +447,9 @@ export function newerThreadFor(
   const unlinked = skip.unlinked ?? {}
   const released = skip.released ?? []
   const shared = skip.shared ?? sharedThreads(feedThreads, pairs)
-  // (0.7.113) each thread's start and feed rows as a lookup: once per pass when the caller gives the index, else once per call
+  // (0.7.118) each thread's start and feed rows as a lookup: once per pass when the caller gives the index, else once per call
   const at = indexed(skip.index, feedThreads, pairs) ?? threadIndex(feedThreads, pairs)
-  // (0.7.113) the threads linked to any client NOW (`ownerOf` for each, read once): the links change as the pass moves them
+  // (0.7.118) the threads linked to any client NOW (`ownerOf` for each, read once): the links change as the pass moves them
   const taken = new Set(Object.values(links))
   const known = [threadStart(linked, pairs, at), ms(live.get(linked)?.lastActivityAt)].filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
   if (!known.length) return undefined
@@ -535,7 +535,7 @@ type OwnSkip = {
   marked?: Readonly<Record<string, string>>
   markedAt?: Readonly<Record<string, number>>
   shared?: ReadonlySet<string>
-  /** (0.7.113) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
   index?: ThreadIndex
 }
 
@@ -611,7 +611,7 @@ export function autoLinkFor(
   live: ReadonlyMap<string, AppThread>,
   unlinked: Readonly<Record<string, unknown>> = {},
   marked: Readonly<Record<string, string>> = {},
-  /** (0.7.113) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
   at?: ThreadIndex,
 ): string | undefined {
   if (links[projectId]) return undefined
@@ -634,7 +634,7 @@ export function clientThreads(
   pairs: Pairs,
   live: ReadonlyMap<string, AppThread>,
   marked: Readonly<Record<string, string>> = {},
-  /** (0.7.113) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
   at?: ThreadIndex,
 ): ClientThread[] {
   const out = matchedThreads(projectId, links, feedThreads, pairs, live).filter(t => onlyClients(projectId, t.sid, feedThreads, pairs, marked, at))
@@ -2144,44 +2144,54 @@ export function runWaitsOf(raw: unknown): Record<string, RunWait> {
   return out
 }
 
-/** (0.7.70) The mm tool's words for a scheduled wait, after the four kinds. (0.7.84) The note words, the fail words, and the end. */
-export const RUN_WAIT_TOOL_TEXT = `"waiting scheduled <when>[, <when>] ticket <ticket id> note "<words>" [fail "<word>"] -- <what the run checks>" says this thread waits only on scheduled runs that are already set up (a launchd one-shot, a runner's check), each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset) within 14 days, every run noting its result on that OW ticket in a note that carries <words> (4 to 80 characters that every run's own note has and no other note does, such as "check ("; every thread's note is written under the same sign-in, so the words are what tell the run's note from the rest): the bridge takes its own pin off and keeps it off, whatever is due for the client then, until a run's result needs the person (anything new for the client: a ticket, a message, a package, a teammate's ask), a run's note says SHORT or a fail word given (whole words, capitals as written), or a run has not noted the ticket within 2 hours of its time, and then pins it again. Once every run has reported, the wait is over and the usual pin rules act. Never for a run that is not set up yet, or while anything else in the thread still needs the person.`
+// ⛔ (0.7.115, Rob 2026-12-06: his yes to Claude's recommendation to name the scheduled wait the Queued state, on his principle of
+// 2026-12-04: "any wait on automation unpins ... re-pins only when the last retry fails".) The wait is called Queued in every word a
+// person or a thread sees, and `waiting queued ...` declares it; `waiting scheduled ...` is the older word and still works. Nothing
+// else changed: the same parsing, the same `mm.runwait` record, the same unpin and re-pin. ⛔ Not the build queue (`queuedOf`, "Your
+// build queue"): that is another thing, and keeps its words.
 
-/** (0.7.70) What it answers for words it cannot read. */
-export const RUN_WAIT_REFUSED = 'Not recorded: say "waiting scheduled <when>[, <when>] ticket <ticket id> note "<words>" -- <what the run checks>", each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset), no earlier than 2 hours ago and within 14 days, at most 6 runs, the full id of the OW ticket the runs note their results on, and in quotes the words (4 to 80 characters) every run\'s own note on it carries. Add fail "<word>" for each word besides SHORT that means a run failed, at most 4.'
+/**
+ * (0.7.70) The mm tool's words for a scheduled wait, after the four kinds. (0.7.84) The note words, the fail words, and the end.
+ * (0.7.115) The Queued state: `waiting queued`, and the older word at the end.
+ */
+export const RUN_WAIT_TOOL_TEXT = `"waiting queued <when>[, <when>] ticket <ticket id> note "<words>" [fail "<word>"] -- <what the automation does>" says this thread is Queued: what is left in it is held only by automation that is already armed (a launchd one-shot, a runner's check, a send queued because a seat is busy, scheduled follow-ups, a retrying write), each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset) within 14 days, every run noting its result on that OW ticket in a note that carries <words> (4 to 80 characters that every run's own note has and no other note does, such as "check ("; every thread's note is written under the same sign-in, so the words are what tell the run's note from the rest): the bridge takes its own pin off and keeps it off, whatever is due for the client then, until a run's result needs the person (anything new for the client: a ticket, a message, a package, a teammate's ask), a run's note says SHORT or a fail word given (whole words, capitals as written), or a run has not noted the ticket within 2 hours of its time, and then pins it again. Once every run has reported, the wait is over and the usual pin rules act. Never for a run that is not set up yet, or while anything else in the thread still needs the person. "waiting scheduled ..." is the older word for the same thing and still works.`
+
+/** (0.7.70) What it answers for words it cannot read. (0.7.115) It names `waiting queued`. */
+export const RUN_WAIT_REFUSED = 'Not recorded: say "waiting queued <when>[, <when>] ticket <ticket id> note "<words>" -- <what the run checks>", each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset), no earlier than 2 hours ago and within 14 days, at most 6 runs, the full id of the OW ticket the runs note their results on, and in quotes the words (4 to 80 characters) every run\'s own note on it carries. Add fail "<word>" for each word besides SHORT that means a run failed, at most 4.'
 
 /** (0.7.84) The fail words a wait is read for, for its answers: `SHORT`, or `SHORT or FAILED`. */
 const failWordsText = (w: Pick<RunWait, 'fails'>): string => failWordsOf(w).join(' or ')
 
-/** (0.7.70) What it answers once the wait is on record. */
+/** (0.7.70) What it answers once the wait is on record. (0.7.115) As Queued. */
 export function runWaitNoted(w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string {
   const times = w.runs.map(r => dueText(r.at)).join(', ')
   const n = w.runs.length
   const carrying = w.tag ? ` in a note that carries "${w.tag}"` : ''
-  return `Recorded: this thread waits on ${n === 1 ? 'a scheduled run' : `${n} scheduled runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. The bridge takes its own pin off at its next sync and keeps it off until a run's result needs the person (anything new for this client), a run's note says ${failWordsText(w)}, or a run has not noted the ticket within 2 hours of its time; then it pins the thread again. Once every run has reported, the wait is over and the usual pin rules act. "waiting clear" takes it back.`
+  return `Recorded as Queued: this thread waits on ${n === 1 ? 'one armed run' : `${n} armed runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. The bridge takes its own pin off at its next sync and keeps it off until a run's result needs the person (anything new for this client), a run's note says ${failWordsText(w)}, or a run has not noted the ticket within 2 hours of its time; then it pins the thread again. Once every run has reported, the wait is over and the usual pin rules act. "waiting clear" takes it back.`
 }
 
-/** (0.7.70) What `mm waiting scheduled` answers in a thread that is no linked thread here: nothing is stored. */
+/** (0.7.70) What `mm waiting queued` (or `scheduled`, 0.7.115) answers in a thread that is no linked thread here: nothing is stored. */
 export const RUN_WAIT_NO_THREAD = 'Not recorded: the bridge could not tell which thread this is.'
 
 /**
  * (0.7.70) What it answers in a thread linked to no project here (an internal thread of the person's own): the bridge has no pin
  * of its own on it to take off, so the thread unpins itself; the bridge pins it again only for a missed run, or (0.7.84) a run
- * whose note says a fail word.
+ * whose note says a fail word. (0.7.115) As Queued.
  */
 export function runWaitNotedUnlinked(w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string {
   const times = w.runs.map(r => dueText(r.at)).join(', ')
   const n = w.runs.length
   const carrying = w.tag ? ` in a note that carries "${w.tag}"` : ''
-  return `Recorded: this thread waits on ${n === 1 ? 'a scheduled run' : `${n} scheduled runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. It is linked to no project here, so unpin it yourself now (mcp__ccd_sidebar__set_pinned with pinned false). The bridge pins it again if a run's note says ${failWordsText(w)} or a run has not noted the ticket within 2 hours of its time, and takes a missed run's pin off once the note lands. "waiting clear" takes it back.`
+  return `Recorded as Queued: this thread waits on ${n === 1 ? 'one armed run' : `${n} armed runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. It is linked to no project here, so unpin it yourself now (mcp__ccd_sidebar__set_pinned with pinned false). The bridge pins it again if a run's note says ${failWordsText(w)} or a run has not noted the ticket within 2 hours of its time, and takes a missed run's pin off once the note lands. "waiting clear" takes it back.`
 }
 
 /**
  * (0.7.70) The end of a thread's name while it waits on a run: ` · waits on a run Wed 4:15 PM`, and once one is missed ` · run missed`.
- * (0.7.84) A run whose note says a fail word: ` · run reported SHORT`.
+ * (0.7.84) A run whose note says a fail word: ` · run reported SHORT`. (0.7.115) As Queued: ` · queued, reports Wed 4:15 PM`,
+ * ` · queued run missed`, ` · queued run reported SHORT`, and ` · queued runs reported`.
  */
 export const runWaitSuffix = (s: RunState, now: number): string =>
-  s.kind === 'missed' ? 'run missed' : s.kind === 'failed' ? `run reported ${s.word}` : s.kind === 'waiting' ? `waits on a run ${runWhen(s.due, now)}` : 'runs reported'
+  s.kind === 'missed' ? 'queued run missed' : s.kind === 'failed' ? `queued run reported ${s.word}` : s.kind === 'waiting' ? `queued, reports ${runWhen(s.due, now)}` : 'queued runs reported'
 
 /** (0.7.70) When a run is due, short: `4:15 PM` today, `Fri 4:15 PM` within the week, else `Nov 30 4:15 PM`. New York time. */
 export function runWhen(t: number, now: number): string {
@@ -2191,16 +2201,22 @@ export function runWhen(t: number, now: number): string {
   return t - now < 6 * 24 * 60 * 60_000 && t > now ? `${fmt(t, { weekday: 'short' })} ${time}` : `${monthDay(t)} ${time}`
 }
 
-/** (0.7.70) The band's sentence while a wait holds the pin off, once a run is missed, and once every run reported. (0.7.84) And once a run's note says a fail word. */
+/**
+ * (0.7.70) The band's sentence while a wait holds the pin off, once a run is missed, and once every run reported. (0.7.84) And once
+ * a run's note says a fail word. (0.7.115) In the Queued state's words.
+ */
 export function runWaitWhy(w: Pick<RunWait, 'what' | 'ticket'>, s: RunState): string {
-  if (s.kind === 'missed') return `Pinned for you: a scheduled run (${w.what}) was due ${dueText(s.due)} and has not noted ticket ${w.ticket.slice(0, 8)} since. Check that it ran.`
-  if (s.kind === 'failed') return `Pinned for you: a scheduled run (${w.what}) noted ticket ${w.ticket.slice(0, 8)} ${dueText(s.at)}, and its note says ${s.word}. Read what it found.`
-  if (s.kind === 'waiting') return `No pin needed until a scheduled run reports: ${w.what}, due ${dueText(s.due)}. It is pinned again if its result needs you or it has not noted ticket ${w.ticket.slice(0, 8)} by ${dueText(s.due + RUN_GRACE_MS)}.`
-  return `No pin needed: the scheduled runs (${w.what}) reported on ticket ${w.ticket.slice(0, 8)} and nothing new for you came of them.`
+  if (s.kind === 'missed') return `Pinned for you: queued automation (${w.what}) was due ${dueText(s.due)} and has not noted ticket ${w.ticket.slice(0, 8)} since. Check that it ran.`
+  if (s.kind === 'failed') return `Pinned for you: queued automation (${w.what}) noted ticket ${w.ticket.slice(0, 8)} ${dueText(s.at)}, and its note says ${s.word}. Read what it found.`
+  if (s.kind === 'waiting') return `Queued, so no pin: ${w.what}, due ${dueText(s.due)}. It is pinned again if its result needs you or it has not noted ticket ${w.ticket.slice(0, 8)} by ${dueText(s.due + RUN_GRACE_MS)}.`
+  return `No pin needed: the queued automation (${w.what}) reported on ticket ${w.ticket.slice(0, 8)} and nothing new for you came of it.`
 }
 
-/** (0.7.70) The name of a thread a missed run pins while its client is on none of the lists. (0.7.84) Or a failed run (`what`, the name's end). */
-export const runMissedTitle = (client: string, what = 'run missed'): string => `🔴 ${client} · ${what}`
+/**
+ * (0.7.70) The name of a thread a missed run pins while its client is on none of the lists. (0.7.84) Or a failed run (`what`, the
+ * name's end). (0.7.115) `queued run missed` by default.
+ */
+export const runMissedTitle = (client: string, what = 'queued run missed'): string => `🔴 ${client} · ${what}`
 
 /** (0.7.84) The words inside `note "..."` or `fail "..."`, straight or curly quotes. */
 const RUN_OPTION = /\s*(note|fail)\s+["\u201c]([^"\u201c\u201d]*)["\u201d]/gi
@@ -2209,9 +2225,10 @@ const RUN_OPTION = /\s*(note|fail)\s+["\u201c]([^"\u201c\u201d]*)["\u201d]/gi
  * (0.7.70) `mm waiting scheduled ...`: the runs (ms, in order), the ticket and what they check, or RUN_WAIT_REFUSED. (0.7.84) And
  * the words every run's own note carries (`note "..."`, required: 4 to 80 characters), and the fail words besides
  * RUN_FAIL_WORDS (`fail "..."`, each 2 to 40 characters with a letter or digit, commas between several, at most RUN_FAILS_MAX).
+ * (0.7.115) `queued ...` is read exactly as `scheduled ...` (the older word), to the same wait.
  */
 export function runWaitArgs(arg: string, now: number): { runs: number[]; ticket: string; what: string; tag: string; fails: string[] } | string {
-  const m = /^scheduled\s+([\s\S]+?)\s+ticket\s+(\S+)((?:\s*(?:note|fail)\s+["\u201c][^"\u201c\u201d]*["\u201d])*)\s*--\s*([\s\S]*)$/i.exec(arg.trim())
+  const m = /^(?:queued|scheduled)\s+([\s\S]+?)\s+ticket\s+(\S+)((?:\s*(?:note|fail)\s+["\u201c][^"\u201c\u201d]*["\u201d])*)\s*--\s*([\s\S]*)$/i.exec(arg.trim())
   if (!m) return RUN_WAIT_REFUSED
   const ticket = (m[2] as string).toLowerCase()
   const what = cutAsk(m[4])

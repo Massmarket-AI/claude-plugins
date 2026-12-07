@@ -1,6 +1,6 @@
-// (0.7.113, OW ticket 5ca6ac05) The link pass's tables (`threadIndex`) change how fast the helpers answer, never what they answer.
+// (0.7.118, OW ticket 5ca6ac05) The link pass's tables (`threadIndex`) change how fast the helpers answer, never what they answer.
 //
-// The helpers as they were before 0.7.113 are copied below, verbatim (`was*`). Each test builds 200 made-up worlds of pairs,
+// The helpers as they were before 0.7.118 are copied below, verbatim (`was*`). Each test builds 200 made-up worlds of pairs,
 // feed rows, links, markers and app threads, with the cases that decide answers mixed in: a pair with no `since` (start unknown),
 // two sessions in one thread, a row OW marks `sole: false`, a thread two clients' sessions reached, a marker for another client,
 // a session the pairs do not know, an archived thread. Every answer with the index must be the answer without it, and the
@@ -14,7 +14,7 @@ import {
 } from './threads'
 import type { AppThread, Pairs, Sent, ThreadIndex } from './threads'
 
-// ======================================================================== the helpers before 0.7.113, verbatim
+// ======================================================================== the helpers before 0.7.118, verbatim
 
 const ms = (iso: string | null | undefined): number => {
   const t = iso ? Date.parse(iso) : NaN
@@ -184,8 +184,8 @@ const EVERY_THREAD = [...THREADS, GONE, 'local_nobody']
 
 // ======================================================================== the tests
 
-describe('0.7.113: the link pass\'s tables change no answer', () => {
-  test('declaredOther, soleClient, onlyClients, autoLinkFate, threadStart and each thread\'s feed rows: with the index, with an index of other records, and before 0.7.113, alike', async () => {
+describe('0.7.118: the link pass\'s tables change no answer', () => {
+  test('declaredOther, soleClient, onlyClients, autoLinkFate, threadStart and each thread\'s feed rows: with the index, with an index of other records, and before 0.7.118, alike', async () => {
     for (const seed of SEEDS) {
       const w = worldOf(seed)
       const ix = threadIndex(w.feed, w.pairs)
@@ -216,7 +216,7 @@ describe('0.7.113: the link pass\'s tables change no answer', () => {
     }
   })
 
-  test('newerThreadFor: for every client and every thread as its linked one, with the index, without it, and before 0.7.113, alike', async () => {
+  test('newerThreadFor: for every client and every thread as its linked one, with the index, without it, and before 0.7.118, alike', async () => {
     let found = 0
     for (const seed of SEEDS) {
       const w = worldOf(seed)
@@ -242,7 +242,7 @@ describe('0.7.113: the link pass\'s tables change no answer', () => {
     expect(found).toBeGreaterThan(100)
   })
 
-  test('R1b\'s loop as reconcile runs it: one index for the pass while the moves change the links, the same moves and links as before 0.7.113', async () => {
+  test('R1b\'s loop as reconcile runs it: one index for the pass while the moves change the links, the same moves and links as before 0.7.118', async () => {
     let moved = 0
     for (const seed of SEEDS) {
       const w = worldOf(seed)

@@ -425,7 +425,7 @@ export const COMING_UP_MAX = 6
 
 /**
  * (0.7.81) The one line under Needs you for the person's clients that do not pin yet: due later than the next 24 business hours,
- * held off by a scheduled run (`held`: project id → ` waits on a run 4:15 PM`, as its thread's name says it), or with nothing
+ * held off by a scheduled run (`held`: project id → ` queued, reports 4:15 PM`, as its thread's name says it), or with nothing
  * dated (a message with no reply due), last. Soonest first. '' when there are none. Clients with undated tickets alone stay in
  * `No due date`, and the internal queue in `Your build queue`. Claude's words, approved with the rule.
  */
