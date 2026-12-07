@@ -1,4 +1,4 @@
-// (0.7.110, OW ticket 5ca6ac05) How long the bridge holds the hooks worker without yielding, on a store as big as the founder's.
+// (0.7.112, OW ticket 5ca6ac05) How long the bridge holds the hooks worker without yielding, on a store as big as the founder's.
 //
 // Claude Code runs every plugin's hooks in one worker and sends it a heartbeat. A worker that answers none within 5 s of its
 // own CPU time (or 60 s of wall time) is ended, and the engine unloads the plugin it blames: the bridge was unloaded from running
@@ -309,7 +309,7 @@ export function bigStore(): Record<string, unknown> {
     'mm.markedAt': map(300, i => local(i + 600), t),
     'mm.sent': map(215, i => projectOf(i), i => ({ sid: local(i), sig: words(i, 409), at: t(i) })),
     'mm.seen': map(109, local, i => ({ tick: NOW - (i % 3) * 20_000, human: t(i) })),
-    'mm.versions': map(109, local, i => ({ version: '0.7.110', at: t(i) })),
+    'mm.versions': map(109, local, i => ({ version: '0.7.112', at: t(i) })),
     'mm.firstSeen': map(30, i => projectOf(i), i => ({ sig: hex(i, 8), at: t(i), mail: t(i) })),
     'mm.rc': map(39, local, i => ({ at: t(i), title: words(i, 33), seen: t(i), act: '2026-10-12T14:00:00.000Z', by: words(i, 54) })),
     'mm.rcwait': map(14, local, i => ({ until: NOW + HOUR, activity: '2026-10-12T14:00:00.000Z', why: words(i, 64), title: words(i, 47) })),
@@ -365,7 +365,7 @@ const within = (m: Measured) => {
   expect(Math.round(m.longest.ms), `${m.name}: longest stretch without yielding (${m.longest.from} -> ${m.longest.to}; reference ${Math.round(m.refMs)} ms)`).toBeLessThanOrEqual(Math.round(m.budgetMs))
 }
 
-describe('0.7.110: no entry point holds the hooks worker past the budget on a store as big as the founder\'s', () => {
+describe('0.7.112: no entry point holds the hooks worker past the budget on a store as big as the founder\'s', () => {
   test('the store is the real one\'s size: about 1,260 threads on record, and 1.3 to 2 MB on disk', SLOW, async ($, on) => {
     const w = bigWorld(on)
     expect(threadCount(w)).toBe(1262)

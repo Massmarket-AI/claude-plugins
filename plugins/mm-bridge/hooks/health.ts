@@ -160,20 +160,20 @@ export function trackDot(task: string | null): Dot {
  * (0.7.104) `app`, the app's own default for new threads ("Connect new sessions to Remote Control"): on, the dot is red whatever
  * else, since every new thread then starts with Remote Control and the app never unloads it (Rob's Mac, 2026-12-04: 48 of 55
  * loaded threads, swap nearly full). `now`, while Remote Control follows the pin, the last pass's count of threads with it on
- * beside the number memory allows: amber when more are on than memory allows.
+ * beside the number this computer allows (memory, never past the app's ceiling): amber when more are on than that.
  */
 export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: number; cap: number } | null } = {}): Dot {
   if (more.app === true) {
-    const also = on ? ' The bridge switches off, past what memory allows, the Remote Control that setting turned on.' : ''
+    const also = on ? ' The bridge switches off, past what this computer allows, the Remote Control that setting turned on.' : ''
     return { key: 'rc', level: 'red', short: 'every new thread', says: `The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer's memory and slow it down. Press Turn it off.${also}` }
   }
   if (on && more.now) {
     const { on: n, cap } = more.now
     const over = n > cap
-    const says = `Remote Control follows the pin on this computer: ${n} thread${n === 1 ? '' : 's'} have it on now, and memory allows ${cap}. Your most recently used pinned threads keep it.${over ? ' More are on than memory allows: the ones the bridge did not switch on are yours to switch off.' : ''}`
+    const says = `Remote Control follows the pin on this computer: ${n} thread${n === 1 ? '' : 's'} have it on now, and this computer allows ${cap}. Your most recently used pinned threads keep it.${over ? ' More are on than it allows: the ones the bridge did not switch on are yours to switch off.' : ''}`
     return { key: 'rc', level: over ? 'amber' : 'green', short: `${n}/${cap}`, says }
   }
-  if (on) return { key: 'rc', level: 'green', short: 'on', says: 'Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory allows.' }
+  if (on) return { key: 'rc', level: 'green', short: 'on', says: 'Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory and the app allow.' }
   return { key: 'rc', level: 'amber', short: 'off', says: 'Remote Control does not follow the pin on this computer, so a pinned thread does not reach your phone. Type /mm rc on.' }
 }
 

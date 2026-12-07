@@ -298,8 +298,19 @@ export type MmUsagePortions = {
   gpt: { lane: MmUsageLane | null; leftPctOfShare: number | null; weekResetsAt: string | null; limitReached: boolean; planUsedPct: number | null } | null
   team: { poolUsd: number | null; poolUsedUsd: number | null; gptPlanUsedPct: number | null } | null
 }
-/** (0.7.103) The pane's usage band, from the store (`drawUsage`): the last read's portions (none when it failed) and when it ended. */
-export type MmUsage = { portions?: MmUsagePortions; at?: number }
+/** (0.7.110) One of the owner's Claude accounts as the usage alerter last read it (plans.ts `alerterAccounts`); times in ms. */
+export type MmPlanAccount = { key: string; weekPct: number | null; weekResetsAt: number | null; fivePct: number | null; fiveResetsAt: number | null; checkedAt: number | null }
+/** (0.7.110) The app's own usage card (`get_usage`), checked (plans.ts `liveFrom`): the signed-in account's windows; times in ms. */
+export type MmPlanLive = { weekPct: number | null; weekResetsAt: number | null; fivePct: number | null; fiveResetsAt: number | null; fablePct: number | null; fableResetsAt: number | null }
+/** (0.7.110) The last Fable reading the card showed for an account, and when (ms). */
+export type MmPlanFable = { pct: number; resetsAt: number | null; at: number }
+/** (0.7.110) The plans strip, from the store: the alerter's accounts, the card, which account it is, and Fable as last seen. */
+export type MmPlans = { accounts: MmPlanAccount[]; here: string | null; live: MmPlanLive | null; fable: Record<string, MmPlanFable> }
+/**
+ * (0.7.103) The pane's usage band, from the store (`drawUsage`): the last read's portions (none when it failed) and when it ended.
+ * (0.7.110) And the owner's plans strip, where this computer has the usage alerter's record.
+ */
+export type MmUsage = { portions?: MmUsagePortions; plans?: MmPlans; at?: number }
 
 /**
  * (0.7.80) The one press a failed Open thread offers under its line: Update for that client's row, into the thread the row
@@ -335,7 +346,7 @@ export type MmNotice = { text: string; at: number; offer?: NoticeOffer }
  * something cluttering up that space telling us to open the side panel").
  */
 /**
- * (0.7.110, OW ticket 5ca6ac05) The threads whose bridge stopped while the app still runs them (stopped.ts): each by its app id
+ * (0.7.112, OW ticket 5ca6ac05) The threads whose bridge stopped while the app still runs them (stopped.ts): each by its app id
  * and its name as the band gives it. Drawn from the store by every thread on its tick, less itself.
  */
 export type MmStopped = { threads: Array<{ sid: string; title: string }> }
@@ -638,7 +649,7 @@ declare module 'claude-code' {
       stats: MmStats
       /** (0.7.103) The usage band at the very top of the pane: the person's GPT and Claude credit portions. */
       usage: MmUsage
-      /** (0.7.110) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
+      /** (0.7.112) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
       stopped: MmStopped
     }
   }

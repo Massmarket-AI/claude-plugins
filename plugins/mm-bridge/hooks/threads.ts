@@ -70,7 +70,7 @@ export type AppThread = {
    */
   running?: boolean
   /**
-   * (0.7.110) The app's list says it holds a running Claude Code process for the thread (`live`), and which (`pid`): a thread
+   * (0.7.112) The app's list says it holds a running Claude Code process for the thread (`live`), and which (`pid`): a thread
    * whose bridge has not ticked for a while in that same process lost the bridge there (stopped.ts). `get_session` gives neither.
    */
   live?: true

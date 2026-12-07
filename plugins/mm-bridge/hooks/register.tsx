@@ -162,7 +162,8 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 //    ⛔ (0.7.87, Rob 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much" and
 //    "it would be best if it kept a monitor on memory and 10 was flexible based on the machine") Not on every pinned thread:
 //    on the most recently used ones, as many as this computer's memory allows (`rc.ts`: N from the memory the computer can
-//    give now, less a reserve, over the measured memory of a thread; 0.7.91).
+//    give now, less a reserve, over the measured memory of a thread; 0.7.91), never more than 5 in 8 of the threads the app
+//    itself keeps loaded (`rcCeiling`, 10 on a 48 GB Mac; 0.7.111, Rob 2026-12-06: "Yes, add it").
 // ⛔ (0.7.19, measured 2026-11-04: an hour after 0.7.18 was installed, a thread still running 0.7.16 held the lease and
 //    put back the pins 0.7.18 had taken off) THE NEWEST BRIDGE ON THIS MACHINE HOLDS THE SYNC. A thread keeps the code it
 //    started with, so several versions run at once, and the session that holds `mm.lease` pins and names by its own
@@ -261,7 +262,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.110'
+export const VERSION = '0.7.112'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -290,7 +291,7 @@ const YOU = { plugin: 'mm-bridge', key: 'you' } as const
 const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
 /** (0.7.103) The usage band at the very top of the pane, from the store (`drawUsage`). */
 const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
-/** (0.7.110) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
+/** (0.7.112) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
 const STOPPED = { plugin: 'mm-bridge', key: 'stopped' } as const
 /** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
 const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
@@ -1114,7 +1115,7 @@ function asThread(raw: unknown): AppThread | null {
     ...(typeof t.detached === 'boolean' ? { detached: t.detached } : {}),
     // (0.7.64) the app says it is in the middle of a turn: a message sent now waits for the turn to end
     ...((t as { isRunning?: unknown }).isRunning === true ? { running: true } : {}),
-    // (0.7.110) the app holds a running process for it, and which: for the threads whose bridge stopped there (`stoppedPass`)
+    // (0.7.112) the app holds a running process for it, and which: for the threads whose bridge stopped there (`stoppedPass`)
     ...((t as { live?: unknown }).live === true ? { live: true as const } : {}),
     ...(Number.isInteger((t as { pid?: unknown }).pid) && Number((t as { pid?: unknown }).pid) > 0 ? { pid: Number((t as { pid?: unknown }).pid) } : {}),
     // (0.7.90) a pull request of its that is not merged or closed, by the app's list: never archived by itself (`archivePass`)
@@ -4286,6 +4287,8 @@ import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import type { DayStats } from './stats'
 import { portionsFrom, usageLines } from './usage'
+import { alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom, planLines } from './plans'
+import type { MmPlans } from './plans'
 import type { UsageLine, UsagePortions } from './usage'
 import { ANSWER_INTERNAL, ANSWER_PERSONAL, ASK_HEADING, BROWSER_HEADING, CONFIRM_NOTE, PROFILE_TIP, SAVING, askText, blockLineText, confirmHeading, confirmText, parseBrowserNow, rowLineText, savedText, withoutAnswered } from './browser'
 import type { BrowserRead } from './browser'
@@ -4300,7 +4303,7 @@ import type { Overdue } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcPlan, rcSettle, rcStale } from './rc'
+import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcMemoryN, rcPlan, rcSettle, rcStale } from './rc'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
 import type { StoppedKept } from './stopped'
@@ -5906,7 +5909,7 @@ const RC_MAX_CALLS = 10
 /** (0.5.19) A thread the app refused Remote Control for, or did not answer for, is not asked again for this long, unless it was used since. */
 const RC_WAIT_MS = 15 * 60_000
 /** (0.7.87) What /mm rc on says. */
-const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
+const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
 /**
  * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
  * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
@@ -6480,10 +6483,11 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const waits = shaped(await $.store.get('mm.rcwait')) as RcWait
   const now = await $.clock.now()
   const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
-  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread${held.read ? '' : ' (the last reading; memory could not be read now)'}`
+  // (0.7.111) what memory alone allows, and the ceiling at 5 in 8 of the threads the app keeps loaded (`rcCeiling`)
+  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread: memory allows ${rcMemoryN(held.available, held.reserve ?? 0)}${held.total ? `, the app's ceiling ${rcCeiling(held.total)}` : ''}${held.read ? '' : ' (the last reading; memory could not be read now)'}`
   const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
-  // (0.7.104) the live count beside the number memory allows
-  const liveCount = `${counted ? counted.on : 'not counted yet'} on now, memory allows ${held?.n ?? 0}`
+  // (0.7.104) the live count beside the number this computer allows
+  const liveCount = `${counted ? counted.on : 'not counted yet'} on now, this computer allows ${held?.n ?? 0}`
   const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · ${liveCount} · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
   // (0.7.92) a kept switch-on is not on yet: its thread is under "remote control waiting"
   const onNow = own.filter(([, e]) => !e.kept)
@@ -6758,13 +6762,13 @@ async function renewLease($: EngineInterface): Promise<void> {
 }
 
 /**
- * (0.7.110) Each session's own run of ticks with no gap longer than AWAKE_GAP_MS: when it began (`since`) and the last tick
+ * (0.7.112) Each session's own run of ticks with no gap longer than AWAKE_GAP_MS: when it began (`since`) and the last tick
  * (`last`). A sleep, a pause of the bridge or a stall of this thread's own worker starts a new run, so a thread that checks the
  * others (`stoppedPass`) gives every thread the full STOPPED_MS again after one: nobody ticks while the computer sleeps.
  */
 const awake = new Map<string, { since: number; last: number }>()
 
-/** (0.7.110) This session ticked now: its run of ticks goes on, or a new one begins after a gap. Answers when the run began. */
+/** (0.7.112) This session ticked now: its run of ticks goes on, or a new one begins after a gap. Answers when the run began. */
 function noteAwake(id: string, now: number): number {
   const run = awake.get(id)
   if (!run || now - run.last > AWAKE_GAP_MS || now < run.last) {
@@ -6776,7 +6780,7 @@ function noteAwake(id: string, now: number): number {
 }
 
 /**
- * ⛔ (0.7.110, OW ticket 5ca6ac05) After the sync this thread made as the lease's holder: the threads the app still runs whose
+ * ⛔ (0.7.112, OW ticket 5ca6ac05) After the sync this thread made as the lease's holder: the threads the app still runs whose
  * bridge stopped there (stopped.ts says how they are found). Kept in `mm.stopped` for every thread's band and pane, written
  * only when what it says changed. Read only: ⛔ nothing goes into any thread, to any client or to Discord.
  */
@@ -6803,7 +6807,7 @@ async function stoppedPass($: EngineInterface, pass: Pass): Promise<void> {
 }
 
 /**
- * (0.7.110) This thread's copy of the stopped threads, from the store (`mm.stopped`), less itself and any that has ticked again
+ * (0.7.112) This thread's copy of the stopped threads, from the store (`mm.stopped`), less itself and any that has ticked again
  * since: what its band and its pane's rows draw. Written only when it changed. Store reads only.
  */
 async function drawStopped($: EngineInterface): Promise<void> {
@@ -6836,7 +6840,7 @@ async function tick($: EngineInterface): Promise<void> {
     }
     // (0.5.4, C3) this thread is running
     await noteSeen($, false).catch(() => {})
-    // (0.7.110) and its run of ticks goes on (a pause above, or a sleep, ends one): what `stoppedPass` measures from
+    // (0.7.112) and its run of ticks goes on (a pause above, or a sleep, ends one): what `stoppedPass` measures from
     noteAwake(await instanceId($), await $.clock.now())
     // (0.5.5) a later mod installed on this machine than the one this thread runs
     await checkVersions($).catch(() => {})
@@ -6871,7 +6875,7 @@ async function tick($: EngineInterface): Promise<void> {
         }
         // (0.6.0) after each sync: the skill map (hourly) and the time of this computer's threads' projects
         await timePass($).catch(err => noteFailure($, 'client time', err))
-        // (0.7.110, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there
+        // (0.7.112, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there
         if (synced) await stoppedPass($, synced).catch(err => noteFailure($, 'stopped threads', err))
       }
       // (0.7.34) Team now, for every thread here
@@ -6901,7 +6905,7 @@ async function tick($: EngineInterface): Promise<void> {
     await drawTrack($, 'tick')
     await drawTeam($)
     await drawStats($)
-    // (0.7.110) the threads whose bridge stopped, for this thread's band and pane
+    // (0.7.112) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
     // R5: this thread's own chips: the ones no longer wanted withdrawn, the missing ones minted
     await chipsTick($).catch(() => {})
@@ -11933,7 +11937,7 @@ async function drawStats($: EngineInterface): Promise<void> {
  * unanswered, when it was sent (`flight`); and when a thread last wanted a read (`want`: its pane opened, or it is open and the
  * last read is 10 minutes old). A want newer than the last ask is still to be read.
  */
-type UsageKept = { asked?: number; at?: number; portions?: UsagePortions; flight?: number; want?: number }
+type UsageKept = { asked?: number; at?: number; portions?: UsagePortions; plans?: MmPlans; flight?: number; want?: number }
 
 /** (0.7.103) A usage read is running in this process (the store's `flight` covers the other processes). */
 let usageBusy = false
@@ -12025,11 +12029,15 @@ async function usagePass($: EngineInterface): Promise<void> {
       u.flight = now
     })
     const read = await usageRead($, now)
+    // (0.7.110) the owner's plans strip, read in the same pass: never on a computer OW says is a teammate's
+    const plans = read.portions?.planOnly === false ? null : await plansRead($)
     const at = await $.clock.now()
     await patchStore<UsageKept>($, 'mm.usage', {}, u => {
       u.at = at
       if (read.portions) u.portions = read.portions
       else delete u.portions
+      if (plans) u.plans = plans
+      else delete u.plans
       if (read.answered && u.flight === now) delete u.flight
     })
     await drawUsage($)
@@ -12040,13 +12048,58 @@ async function usagePass($: EngineInterface): Promise<void> {
   }
 }
 
+/** (0.7.110) The usage alerter's record of the owner's Claude accounts: on the owner's Mac only. */
+const ALERTER_STATE = '.claude-usage-alerter/state.json'
+/** (0.7.110) The last Fable figure the app's usage card showed for each account, kept across profile switches. */
+const PLAN_FABLE = '.claude/mm-hooks/state/plan-fable.json'
+/** (0.7.110) How long the app's usage card is waited for: past it, the strip is drawn from the alerter alone. */
+const PLAN_CARD_WAIT_MS = 5_000
+
+/**
+ * (0.7.110, Rob 2026-12-04: "We add something in the bridge at the top on the side panel that also shows me how much of my 4
+ * plans I have left, when each one resets ... I don't know if we can also show Fable usage percentage.") The owner's plans strip
+ * (plans.ts): the usage alerter's record of each account, the app's own usage card for the account it is signed in to (its
+ * Fable window included), and Fable as last seen on the others, which this pass keeps up to date on disk. Null with no alerter
+ * record (every teammate's computer). ⛔ Never throws; reads only, apart from the owner's own Fable record.
+ */
+async function plansRead($: EngineInterface): Promise<MmPlans | null> {
+  try {
+    const dir = await home($)
+    if (!dir) return null
+    const accounts = alerterAccounts(JSON.parse(String(await $.fs.read(`${dir}/${ALERTER_STATE}`))))
+    if (!accounts) return null
+    let live: MmPlans['live'] = null
+    try {
+      const card = await within($, mcpJson($, 'ccd_session_mgmt', 'get_usage', {}), PLAN_CARD_WAIT_MS)
+      live = card.ok ? liveFrom(card.value) : null
+    } catch {
+      live = null
+    }
+    const here = hereOf(accounts, live)
+    let fable: MmPlans['fable'] = {}
+    try {
+      fable = fableSeenFrom(JSON.parse(String(await $.fs.read(`${dir}/${PLAN_FABLE}`))))
+    } catch {
+      fable = {}
+    }
+    const next = fableSeenWith(fable, here, live, await $.clock.now())
+    if (next) {
+      fable = next
+      await $.fs.write(`${dir}/${PLAN_FABLE}`, `${JSON.stringify(next)}\n`).catch(() => {})
+    }
+    return { accounts, here, live, fable }
+  } catch {
+    return null
+  }
+}
+
 /** (0.7.103) This thread's pane catches up with the store's usage portions: a redraw only when a read ended since (or never drawn). */
 async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
   try {
     const kept = given ?? (await storeGet<UsageKept>($, 'mm.usage', {}))
     const { value: was } = await $.state.get(USAGE)
     if (was && (was.at ?? 0) === (kept.at ?? 0)) return
-    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
+    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.plans ? { plans: kept.plans } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
   } catch {
     // the next tick draws it
   }
@@ -13961,7 +14014,7 @@ export const register: Register = on => {
     const { value: lineAsk } = await $.state.get(LINE)
     const asking = Boolean(nudge?.show)
     const lining = !asking && Boolean(lineAsk?.show && lineAsk.client && lineAsk.signal)
-    // ⛔ (0.7.110, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there: one line each, first, in every
+    // ⛔ (0.7.112, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there: one line each, first, in every
     // other thread's band (drawn from what `drawStopped` kept; a thread is never told of itself)
     const { value: stopped } = await $.state.get(STOPPED)
     const stoppedLines = stoppedBandLines(Array.isArray(stopped?.threads) ? stopped.threads : [])
@@ -14134,7 +14187,9 @@ export const register: Register = on => {
     // all while there is no good read (a failed or late read hides it). Anything wrong in it draws no band and nothing else.
     let usage: UsageLine[] = []
     try {
-      usage = usageLines((await $.state.get(USAGE)).value?.portions)
+      const kept = (await $.state.get(USAGE)).value
+      // (0.7.110) the owner's plans strip first, then the portions band
+      usage = [...planLines(kept?.plans, await $.clock.now(), undefined, kept?.at), ...usageLines(kept?.portions)]
     } catch {
       usage = []
     }
@@ -14159,7 +14214,7 @@ export const register: Register = on => {
       )
     // (0.5.5) the thread drawing this pane, as the timer already learnt it: a row says "this thread" only of it
     const here = await knownSelf($)
-    // (0.7.110, OW ticket 5ca6ac05) the threads whose bridge stopped, by app id: a row whose thread is one says so under it
+    // (0.7.112, OW ticket 5ca6ac05) the threads whose bridge stopped, by app id: a row whose thread is one says so under it
     const stoppedBy = new Map(((await $.state.get(STOPPED)).value?.threads ?? []).map(t => [t.sid, t.title] as const))
     // (0.5.12) the Start all button, from what is stored: two or more clients that need a new thread
     const offer = hasList ? await startAllOffer($) : 0
