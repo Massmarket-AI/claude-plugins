@@ -358,6 +358,12 @@ export type MmNotice = { text: string; at: number; offer?: NoticeOffer }
  * `closed`): anywhere else the pane opens by itself, and the band offers no way to it (Rob, 2026-11-11: "We don't need to have
  * something cluttering up that space telling us to open the side panel").
  */
+/**
+ * (0.7.117, OW ticket 5ca6ac05) The threads whose bridge stopped while the app still runs them (stopped.ts): each by its app id
+ * and its name as the band gives it. Drawn from the store by every thread on its tick, less itself.
+ */
+export type MmStopped = { threads: Array<{ sid: string; title: string }> }
+
 export type MmBand = { text: string; drafts?: boolean; at?: number; missing?: number; why?: string; waiting?: string }
 
 /**
@@ -656,6 +662,8 @@ declare module 'claude-code' {
       stats: MmStats
       /** (0.7.103) The usage band at the very top of the pane: the person's GPT and Claude credit portions. */
       usage: MmUsage
+      /** (0.7.117) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
+      stopped: MmStopped
     }
   }
 }
