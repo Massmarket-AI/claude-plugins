@@ -254,6 +254,68 @@ function matchedThreads(
 }
 
 /**
+ * (0.7.118, OW ticket 5ca6ac05) One sync's pairs and feed, read into two tables once (`threadIndex`) so the link pass asks
+ * each thread's start and each thread's feed rows as a lookup. Before 0.7.118, `newerThreadFor` scanned every pair and every
+ * feed row for every listed thread, once for each link the bridge made by itself (on the founder's store about 90 links ×
+ * 300 threads × 1,260 pairs and 400 rows): 140-200 ms at rest, about 1 s under heavy load, the longest stretch the bridge
+ * held the hooks worker without yielding (`budget.test.ts`).
+ * ⛔ Built from one `feedThreads` and one `pairs`, and used only with those very two: a helper given an index built from
+ * others reads the records themselves, as it always did (`indexed`). The caller builds it once neither will change again in
+ * its pass (`reconcile` never writes the pairs or the feed it read). What each helper answers does not change by the index.
+ * The links are not in it: the link pass changes them as it goes (R1b's moves), so a helper reads them as they are now.
+ */
+export type ThreadIndex = {
+  /** The feed's rows it was built from. */
+  readonly feed: readonly FeedThread[]
+  /** The pairs it was built from. */
+  readonly pairs: Pairs
+  /** Thread → its start, as `threadStart` reads it: no entry when no pair names it; `undefined` when its start is unknown. */
+  readonly starts: ReadonlyMap<unknown, number | undefined>
+  /** Thread → the feed's rows of its sessions (`pairs[row.session_id].app`), in the feed's order. */
+  readonly rows: ReadonlyMap<unknown, readonly FeedThread[]>
+}
+
+/** (0.7.118) The tables of `ThreadIndex`, built from one sync's feed rows and pairs: one pass over each. */
+export function threadIndex(feedThreads: readonly FeedThread[], pairs: Pairs): ThreadIndex {
+  const starts = new Map<unknown, number | undefined>()
+  /** Threads with a pair that has no `since`: their start is unknown, whatever their other pairs say. */
+  const unknown = new Set<unknown>()
+  for (const p of Object.values(pairs)) {
+    if (!p) continue
+    const sid = p.app
+    if (unknown.has(sid)) continue
+    if (typeof p.since !== 'number' || !Number.isFinite(p.since)) {
+      unknown.add(sid)
+      starts.set(sid, undefined)
+      continue
+    }
+    const was = starts.get(sid)
+    if (was === undefined || p.since < was) starts.set(sid, p.since)
+  }
+  const rows = new Map<unknown, FeedThread[]>()
+  for (const t of feedThreads) {
+    const app = pairs[t.session_id]?.app
+    if (app === undefined) continue
+    const of = rows.get(app)
+    if (of) of.push(t)
+    else rows.set(app, [t])
+  }
+  return { feed: feedThreads, pairs, starts, rows }
+}
+
+/** (0.7.118) The index, when it was built from these very records; else undefined, and the caller reads the records. */
+const indexed = (at: ThreadIndex | undefined, feedThreads: readonly FeedThread[], pairs: Pairs): ThreadIndex | undefined =>
+  at !== undefined && at.feed === feedThreads && at.pairs === pairs ? at : undefined
+
+const NO_ROWS: readonly FeedThread[] = []
+
+/** (0.7.118) The feed's rows of the sessions that run in a thread, in the feed's order: from the index when it fits. */
+export function feedRowsOf(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, at?: ThreadIndex): readonly FeedThread[] {
+  const ix = indexed(at, feedThreads, pairs)
+  return ix ? (ix.rows.get(sid) ?? NO_ROWS) : feedThreads.filter(t => pairs[t.session_id]?.app === sid)
+}
+
+/**
  * The app threads reached by sessions of more than one client: one thread that ran a session for one
  * client and, after a /clear or a resume, a session for another. ⛔ Such a thread is nobody's by itself: it
  * is never linked automatically, to either, and neither client's row offers it (`clientThreads`). The person
@@ -279,10 +341,9 @@ export function sharedThreads(feedThreads: readonly FeedThread[], pairs: Pairs):
  * 2026-10-13: a pipeline thread that loaded one client's skill for reference was linked to that client,
  * pinned and named as its thread, so that client's Update would have sent into it.
  */
-export function soleClient(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs): string | undefined {
+export function soleClient(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, at?: ThreadIndex): string | undefined {
   let only: string | undefined
-  for (const t of feedThreads) {
-    if (pairs[t.session_id]?.app !== sid) continue
+  for (const t of feedRowsOf(sid, feedThreads, pairs, at)) {
     if (t.sole === false) return undefined
     if (only !== undefined && only !== t.project_id) return undefined
     only = t.project_id
@@ -296,9 +357,9 @@ export function soleClient(sid: string, feedThreads: readonly FeedThread[], pair
  * (`sole: false`), or the thread opened with an [mm-link] marker for another client (`marked`: the project
  * each thread's marker named). A row with no `sole` (an older OW) is read as it always was.
  */
-export function declaredOther(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}): boolean {
+export function declaredOther(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}, at?: ThreadIndex): boolean {
   if (marked[sid] !== undefined && marked[sid] !== projectId) return true
-  return feedThreads.some(t => pairs[t.session_id]?.app === sid && (t.project_id !== projectId || t.sole === false))
+  return feedRowsOf(sid, feedThreads, pairs, at).some(t => t.project_id !== projectId || t.sole === false)
 }
 
 /**
@@ -307,8 +368,8 @@ export function declaredOther(projectId: string, sid: string, feedThreads: reado
  * makes it another's (`declaredOther`). A thread the feed lists for nobody is not; whether a link the
  * bridge made to such a thread is undone is not decided by the feed (0.5.23: only by its thread's archive or deletion, or B3).
  */
-export function onlyClients(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}): boolean {
-  return !declaredOther(projectId, sid, feedThreads, pairs, marked) && soleClient(sid, feedThreads, pairs) === projectId
+export function onlyClients(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}, at?: ThreadIndex): boolean {
+  return !declaredOther(projectId, sid, feedThreads, pairs, marked, at) && soleClient(sid, feedThreads, pairs, at) === projectId
 }
 
 /**
@@ -322,9 +383,9 @@ export function onlyClients(projectId: string, sid: string, feedThreads: readonl
  * (0.5.9) A thread that opened with this client's marker said so itself, and that does not age out of the
  * feed's window: a link R1b moved to such a thread is not undone by misses and then taken again (a loop).
  */
-export function autoLinkFate(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}): 'stays' | 'goes' | 'unlisted' {
-  if (declaredOther(projectId, sid, feedThreads, pairs, marked)) return 'goes'
-  if (feedThreads.some(t => pairs[t.session_id]?.app === sid)) return 'stays'
+export function autoLinkFate(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}, at?: ThreadIndex): 'stays' | 'goes' | 'unlisted' {
+  if (declaredOther(projectId, sid, feedThreads, pairs, marked, at)) return 'goes'
+  if (feedRowsOf(sid, feedThreads, pairs, at).length > 0) return 'stays'
   return marked[sid] === projectId ? 'stays' : 'unlisted'
 }
 
@@ -335,7 +396,9 @@ export function autoLinkFate(projectId: string, sid: string, feedThreads: readon
  * daily rewrite, and one the app's records gave late carries the day it was found; neither is when the thread
  * started). ⛔ Never its last activity: typing in a thread later does not make it newer.
  */
-export function threadStart(sid: string, pairs: Pairs): number | undefined {
+export function threadStart(sid: string, pairs: Pairs, at?: ThreadIndex): number | undefined {
+  // (0.7.118) one lookup, from an index built from these very pairs
+  if (at !== undefined && at.pairs === pairs) return at.starts.get(sid)
   let start: number | undefined
   for (const p of Object.values(pairs)) {
     if (!p || p.app !== sid) continue
@@ -376,30 +439,36 @@ export function newerThreadFor(
     /** (0.5.10) When each thread's marker was recorded, where that is known. */
     markedAt?: Readonly<Record<string, number>>
     shared?: ReadonlySet<string>
+    /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`); built here when not given. */
+    index?: ThreadIndex
   } = {},
 ): string | undefined {
   const marked = skip.marked ?? {}
   const unlinked = skip.unlinked ?? {}
   const released = skip.released ?? []
   const shared = skip.shared ?? sharedThreads(feedThreads, pairs)
-  const known = [threadStart(linked, pairs), ms(live.get(linked)?.lastActivityAt)].filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+  // (0.7.118) each thread's start and feed rows as a lookup: once per pass when the caller gives the index, else once per call
+  const at = indexed(skip.index, feedThreads, pairs) ?? threadIndex(feedThreads, pairs)
+  // (0.7.118) the threads linked to any client NOW (`ownerOf` for each, read once): the links change as the pass moves them
+  const taken = new Set(Object.values(links))
+  const known = [threadStart(linked, pairs, at), ms(live.get(linked)?.lastActivityAt)].filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
   if (!known.length) return undefined
   const from = Math.max(...known)
   let best: { sid: string; start: number } | undefined
   for (const s of live.values()) {
     const sid = s.sessionId
-    if (s.isArchived || sid === linked || ownerOf(sid, links) !== undefined) continue
+    if (s.isArchived || sid === linked || taken.has(sid)) continue
     if (sid in unlinked || released.includes(sid) || shared.has(sid)) continue
     // ⛔ a thread whose marker names another client, or that the feed gives to another, never qualifies
-    if (declaredOther(projectId, sid, feedThreads, pairs, marked)) continue
-    const start = threadStart(sid, pairs)
+    if (declaredOther(projectId, sid, feedThreads, pairs, marked, at)) continue
+    const start = threadStart(sid, pairs, at)
     if (start === undefined || start <= from) continue
     // (0.5.10) this client's, on evidence dated at or after the thread's start
     const markedAt = skip.markedAt?.[sid]
     const byMarker = marked[sid] === projectId && typeof markedAt === 'number' && Number.isFinite(markedAt) && markedAt >= start
     const byFeed =
-      soleClient(sid, feedThreads, pairs) === projectId &&
-      feedThreads.some(t => t.project_id === projectId && pairs[t.session_id]?.app === sid && ms(t.last_activity_at) >= start)
+      soleClient(sid, feedThreads, pairs, at) === projectId &&
+      feedRowsOf(sid, feedThreads, pairs, at).some(t => t.project_id === projectId && ms(t.last_activity_at) >= start)
     if (!byMarker && !byFeed) continue
     if (!best || start > best.start) best = { sid, start }
   }
@@ -466,6 +535,8 @@ type OwnSkip = {
   marked?: Readonly<Record<string, string>>
   markedAt?: Readonly<Record<string, number>>
   shared?: ReadonlySet<string>
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  index?: ThreadIndex
 }
 
 /** (0.7.6) Newest first; a tie by id, so every session orders them alike. */
@@ -476,7 +547,7 @@ const byNewest = (list: Array<{ sid: string; at: number }>): Array<{ sid: string
 function mayTakeBack(projectId: string, sid: string, links: Readonly<Record<string, string>>, feedThreads: readonly FeedThread[], pairs: Pairs, skip: OwnSkip, shared: ReadonlySet<string>): boolean {
   if (!THREAD_ID.test(sid)) return false
   if (ownerOf(sid, links) !== undefined || sid in (skip.unlinked ?? {}) || (skip.released ?? []).includes(sid) || shared.has(sid)) return false
-  return !declaredOther(projectId, sid, feedThreads, pairs, skip.marked ?? {})
+  return !declaredOther(projectId, sid, feedThreads, pairs, skip.marked ?? {}, skip.index)
 }
 
 /** The threads `markedThreads` gives, each with when its marker was recorded (else when its thread started). */
@@ -487,7 +558,7 @@ function markedOf(projectId: string, links: Readonly<Record<string, string>>, fe
   for (const [sid, pid] of Object.entries(marked)) {
     if (pid !== projectId || !mayTakeBack(projectId, sid, links, feedThreads, pairs, skip, shared)) continue
     const at = skip.markedAt?.[sid]
-    out.push({ sid, at: typeof at === 'number' && Number.isFinite(at) ? at : (threadStart(sid, pairs) ?? -Infinity) })
+    out.push({ sid, at: typeof at === 'number' && Number.isFinite(at) ? at : (threadStart(sid, pairs, skip.index) ?? -Infinity) })
   }
   return out
 }
@@ -540,10 +611,12 @@ export function autoLinkFor(
   live: ReadonlyMap<string, AppThread>,
   unlinked: Readonly<Record<string, unknown>> = {},
   marked: Readonly<Record<string, string>> = {},
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  at?: ThreadIndex,
 ): string | undefined {
   if (links[projectId]) return undefined
   const taken = new Set(Object.values(links))
-  return matchedThreads(projectId, links, feedThreads, pairs, live).find(t => !taken.has(t.sid) && !(t.sid in unlinked) && onlyClients(projectId, t.sid, feedThreads, pairs, marked))?.sid
+  return matchedThreads(projectId, links, feedThreads, pairs, live).find(t => !taken.has(t.sid) && !(t.sid in unlinked) && onlyClients(projectId, t.sid, feedThreads, pairs, marked, at))?.sid
 }
 
 /**
@@ -561,8 +634,10 @@ export function clientThreads(
   pairs: Pairs,
   live: ReadonlyMap<string, AppThread>,
   marked: Readonly<Record<string, string>> = {},
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  at?: ThreadIndex,
 ): ClientThread[] {
-  const out = matchedThreads(projectId, links, feedThreads, pairs, live).filter(t => onlyClients(projectId, t.sid, feedThreads, pairs, marked))
+  const out = matchedThreads(projectId, links, feedThreads, pairs, live).filter(t => onlyClients(projectId, t.sid, feedThreads, pairs, marked, at))
   const linked = links[projectId] ? live.get(links[projectId] as string) : undefined
   if (linked && !linked.isArchived && ownerOf(linked.sessionId, links) === projectId) {
     const same = out.find(t => t.sid === linked.sessionId)

@@ -26,10 +26,11 @@ import type { Thread } from './register-world.test-helper'
  *
  * Why 1,000 ms: the engine ends the worker after 5 s of its CPU time with no heartbeat answered. A stretch at rest is all CPU time,
  * so 1 s is a fifth of the engine's limit: room for a store that keeps growing, a slower Mac, memory pressure, and the other
- * plugins' hooks that share the worker. On this branch the longest stretch on this store is the sync's link pass, about 190 ms
+ * plugins' hooks that share the worker. In 0.7.110 the longest stretch on this store was the sync's link pass, about 190 ms
  * (`reconcile`'s R1b: `newerThreadFor` for each link the bridge made by itself, each one scanning every listed thread, and for each
- * of those the links, the feed's sessions and the ~1,260 pairs); every other stretch is under 30 ms. A change that makes it five
- * times longer fails here before it can unload the bridge.
+ * of those the links, the feed's sessions and the ~1,260 pairs). (0.7.118) It reads each thread's start and feed rows from
+ * tables built once a pass (`threadIndex`) and takes about 5 ms; every stretch is now under about 40 ms at rest. A change that
+ * makes the longest one many times longer fails here before it can unload the bridge.
  *
  * Why scaled: a stretch is measured in wall time, and on a loaded computer wall time is several times the CPU time (2026-12-06,
  * the same run with 24 busy processes beside it: the link pass took 590 ms, three times its time at rest). CI runs every test

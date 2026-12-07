@@ -17,7 +17,7 @@ import {
 import type { Feed, FeedThread, KnownClient, QueueItem } from './queue'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
-  newerThreadFor, openCommand, ownerOf, platformOf, recommend,
+  newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex,
   HANDLER_QUERY, HANDLER_WAIT_MS, OPENERS, handlerOf, detailLine, openFailureFor, openRejection, openWhyWords, rowButtons, rowDetail, rowFor, rowGroups, sharedThreads, signatureOf, secondThreadSentence, startKickoff, threadLink, titleLooksLike, titleSuggestion,
   REFRESH_FAILED, asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, bandText, chipTitle, newPackageFor, ownPackage, readyPackage, seenNow, selfUpdateAt, selfUpdateText, updatePace, waitingText,
   FRESH_SAVING, draftsComing, freshParagraph, freshReading, prepDue, replacedBy,
@@ -262,7 +262,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.117'
+export const VERSION = '0.7.118'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -2356,6 +2356,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     capped(fresh, LOOKUPS_SEEN_MAX)
   }).catch(err => noteFailure($, 'the record of lookups', err))
   const pairs = known ?? (await allPairs($, now, live, feedThreads))
+  /**
+   * (0.7.118, OW ticket 5ca6ac05) Each thread's start and its feed rows, read once for the pass: the link pass and the
+   * passes after it ask them as lookups (`threadIndex`). Neither the pairs nor the feed this pass read changes again in it.
+   */
+  const index = threadIndex(feedThreads, pairs)
 
   // A link to a thread that is gone, or that the person unlinked (a sync in another thread may have written
   // an older copy of the links back after the unlink), is dropped.
@@ -2420,7 +2425,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // ⛔ R11 (final round, 10-14): a send is never evidence here. A link the bridge made becomes the person's
       // only through a closing route that succeeded in its own thread (`claimUsed`) or the person's own act (a
       // press, a typed /mm command, an [mm-link] marker); either one takes it out of `auto` before this loop.
-      const fate = autoLinkFate(pid, a.sid, feedThreads, pairs, marked)
+      const fate = autoLinkFate(pid, a.sid, feedThreads, pairs, marked, index)
       if (fate !== 'goes') {
         // (a feed that lists no threads says nothing either way, and changes nothing, as before)
         if (fate === 'stays' || feedThreads.length) {
@@ -2455,7 +2460,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const left = Array.isArray(released) ? released : []
     for (const [pid, a] of Object.entries(auto)) {
       if (!a || typeof a.sid !== 'string' || links[pid] !== a.sid || unseen.has(a.sid) || !live.has(a.sid)) continue
-      const sid = newerThreadFor(pid, a.sid, links, feedThreads, pairs, live, { unlinked, released: left, marked, markedAt, shared })
+      const sid = newerThreadFor(pid, a.sid, links, feedThreads, pairs, live, { unlinked, released: left, marked, markedAt, shared, index })
       if (!sid || unseen.has(sid)) continue
       links[pid] = sid
       auto[pid] = { sid, miss: 0, made: now }
@@ -2467,7 +2472,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // R1: a client with no thread takes the most recently active thread whose sessions declared it and no
   // other client, and that did not open with a marker for another (autoLinkFor).
   for (const it of items) {
-    const sid = autoLinkFor(it.projectId, links, feedThreads, pairs, live, unlinked, marked)
+    const sid = autoLinkFor(it.projectId, links, feedThreads, pairs, live, unlinked, marked, index)
     if (!sid) continue
     links[it.projectId] = sid
     auto[it.projectId] = { sid, miss: 0, made: now }
@@ -2480,7 +2485,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const sharedSeen = await storeGet<Record<string, number>>($, 'mm.shared', {})
   const sharedNow = sharedThreads(feedThreads, pairs)
   for (const [sid, pid] of Object.entries(marked)) {
-    if (feedThreads.some(t => pairs[t.session_id]?.app === sid && (t.project_id !== pid || t.sole === false))) sharedNow.add(sid)
+    if (feedRowsOf(sid, feedThreads, pairs, index).some(t => t.project_id !== pid || t.sole === false)) sharedNow.add(sid)
   }
   const newlyShared = [...sharedNow].filter(sid => THREAD_ID.test(sid) && !Object.hasOwn(sharedSeen, sid))
   if (newlyShared.length) {
@@ -2560,8 +2565,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    */
   const hereCandidates = (pid: string, others: Readonly<Record<string, string>>): string[] => {
     const ok = (sid: unknown): sid is string =>
-      typeof sid === 'string' && THREAD_ID.test(sid) && !away.has(sid) && ownerOf(sid, others) === undefined && !(sid in unlinked) && !left.includes(sid) && !neverOwn.has(sid) && !declaredOther(pid, sid, feedThreads, pairs, marked)
-    const found = [mine[pid], ...ownThreads(pid, others, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid] }), autoLinkFor(pid, others, feedThreads, pairs, live, unlinked, marked)].filter(ok)
+      typeof sid === 'string' && THREAD_ID.test(sid) && !away.has(sid) && ownerOf(sid, others) === undefined && !(sid in unlinked) && !left.includes(sid) && !neverOwn.has(sid) && !declaredOther(pid, sid, feedThreads, pairs, marked, index)
+    const found = [mine[pid], ...ownThreads(pid, others, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid], index }), autoLinkFor(pid, others, feedThreads, pairs, live, unlinked, marked, index)].filter(ok)
     const unique = [...new Set(found)]
     const open = (sid: string): number => {
       const t = live.get(sid)
@@ -2616,7 +2621,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     for (const s of pool) {
       const sid = s.sessionId
       if (s.isArchived || s.scheduled || !THREAD_ID.test(sid) || away.has(sid) || ownerOf(sid, links) !== undefined || sid in unlinked || left.includes(sid) || neverOwn.has(sid)) continue
-      if (declaredOther(pid, sid, feedThreads, pairs, marked)) continue
+      if (declaredOther(pid, sid, feedThreads, pairs, marked, index)) continue
       const pin = pins[sid]
       if (pin !== undefined && pin.projectId !== pid) continue
       if (Object.entries(sent).some(([other, x]) => other !== pid && x?.sid === sid)) continue
@@ -2627,7 +2632,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       if (name !== undefined && !owners?.has(pid)) continue
       // (0.7.20) the bridge's name for this client, a name no other client has, is enough by itself
       const byTitle = owners?.size === 1
-      const own = marked[sid] === pid || pin?.projectId === pid || sent[pid]?.sid === sid || mine[pid] === sid || onlyClients(pid, sid, feedThreads, pairs, marked) || byTitle
+      const own = marked[sid] === pid || pin?.projectId === pid || sent[pid]?.sid === sid || mine[pid] === sid || onlyClients(pid, sid, feedThreads, pairs, marked, index) || byTitle
       if (!own) continue
       const at = Date.parse(s.lastActivityAt ?? '') || 0
       if (!best || at > best.at) best = { s, at }
@@ -2659,7 +2664,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       /** (0.7.11) The newest own thread of another profile, linked only when no thread of its own is here. */
       let elsewhere: string | undefined
       const others = from === undefined ? links : withoutClient(pid)
-      const candidates = from === undefined ? ownThreads(pid, links, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid] }) : hereCandidates(pid, others)
+      const candidates = from === undefined ? ownThreads(pid, links, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid], index }) : hereCandidates(pid, others)
       for (const sid of candidates) {
         let there: 'live' | 'away' | 'archived' | 'skip' | 'stop' = 'stop'
         if (gone.has(sid)) there = archivedHere.has(sid) ? 'archived' : 'skip'
@@ -3739,8 +3744,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const selfOf = await selfLiner($, now, { links, sent })
   const rowOf = (it: QueueItem, needsYou = false): Row => {
     const linked = links[it.projectId]
-    const threads = clientThreads(it.projectId, links, feedThreads, pairs, live, marked)
-    const elsewhere = (sid: string) => declaredOther(it.projectId, sid, feedThreads, pairs, marked)
+    const threads = clientThreads(it.projectId, links, feedThreads, pairs, live, marked, index)
+    const elsewhere = (sid: string) => declaredOther(it.projectId, sid, feedThreads, pairs, marked, index)
     const had = sent[it.projectId]
     // A client whose linked thread cannot be seen keeps the last recommendation's words, and no thread to act on.
     // Otherwise ONE of three: Start (no thread), Update (the thread has not been given what is waiting now), or
