@@ -5,7 +5,10 @@ import {
   CHECK_BUTTON, CHECK_DRAFT, CHECK_TYPE, FEEDBACK_LABEL, FEEDBACK_MAX, FEEDBACK_PLACEHOLDER, FEEDBACK_SAID, FEEDBACK_SUBMIT, FEEDBACK_TEXT, NOT_DRAWN, NO_CARD, NO_OWNER_CHECK, SAMPLE_GAP, SIGNED_NOTE, SIGN_FILL_MS, SIGN_VALID_MS, THREAD_CHECKING, THREAD_NOT_CHECKED, askedOf, busyOf, canChange, cardDrawable, cardVerdict, checkMissOf, checkedOf, copyCheck, currentOf, drawCard, feedbackOf, fnv1a, holdOf, holdText, isChecked, isFresh, marksOf, noteAsked, noteCurrent, notePending, noteVersion, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, readTree,
   drawHref, printedTags, refreshCard, sha256Hex, signOf, signatureLine, signatureSvg, standing, turnBegan, turnEnded, turnMark, type CardDraw,
 } from './card'
-import { SIGN_BUTTON, SIGN_CAPTION, closesOnly, goWordsOf, sendGo } from './card'
+import { PRESS_WAIT_MS, SIGN_BUTTON, SIGN_CAPTION, closesOnly, goWordsOf, sendGo, type SignLog } from './card'
+import { verify } from './ed25519'
+import { forgetPressKeys, postPress, pressKeyOf, pressMessage, type Press } from './press'
+import { PRESS_HOME, pressWorld } from './press-fake.test-helper'
 import { drawnText, pageGap } from './card-parity'
 import { CARD_PAIRS } from './card-pairs.test-helper'
 import { NEXT_LABEL as NEXT, NEXT_PAGE, NEXT_SHA, NEXT_TREE, SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
@@ -3713,5 +3716,119 @@ describe('0.7.96 a package whose go only closes it: "Close with no reply", and t
     const t = thread()
     expect(await sendGo(t.$, LABEL)).toBe('sent')
     expect(t.gos).toEqual([`Send package ${LABEL}`])
+  })
+})
+
+describe('0.7.120 (H4) a press of the card also posts a signed press to OW, beside the envelope, and the go never waits on it', () => {
+  /** Lets every promise already settled run on: what a press does between two clock moments. */
+  const flush = async () => {
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+  }
+  const pressed = (t: ReturnType<typeof thread>) => t.log as SignLog
+
+  test('the press goes after the record and the note, for the package and the page just signed; its id is added to the record; then the go', async () => {
+    const t = thread()
+    t.state.set('card', cardOf())
+    const asked: unknown[] = []
+    pressed(t).press = async p => {
+      asked.push(p)
+      t.order.push('press')
+      return 'press_0001'
+    }
+    await pressSign(t.$, LABEL, t.log)
+    await flush()
+    expect(asked).toEqual([{ packageId: SMS_TREE.package_id, packageSha: SHA, pageSha: await sha256Hex(SMS_PAGE) }])
+    expect(t.gos).toEqual([])
+    await t.advance(SIGN_FILL_MS)
+    // record, note, press (its id written onto the record), then the go: and the go when it always went
+    expect(t.order).toEqual(['record', 'note', 'press', 'record', 'go'])
+    expect(t.gos).toEqual([`Send package ${LABEL}`])
+    const lines = (t.files.get(SIGNED_FILE) ?? '').split('\n').filter(Boolean)
+    expect(lines).toHaveLength(1)
+    const record = JSON.parse(lines[0] as string) as Record<string, unknown>
+    // the record the gate reads is the same record, with the press id last
+    expect(record).toEqual({ v: 1, session_id: TRANSCRIPT, package_id: SMS_TREE.package_id, package_sha256: SHA, page_sha256: await sha256Hex(SMS_PAGE), label: LABEL, signer: 'Test Signer', at: new Date(1_000_000).toISOString(), press_id: 'press_0001' })
+    // the gate's own reading of a record (send-gate.js `cardRecordOk`) checks its fields one by one: one more changes nothing
+    expect(Object.keys(record).slice(0, 8)).toEqual(['v', 'session_id', 'package_id', 'package_sha256', 'page_sha256', 'label', 'signer', 'at'])
+    expect((t.files.get(SIGNED_FILE) ?? '').endsWith('\n')).toBe(true)
+    expect(t.ran.at(-1)).toEqual(['chmod', '600', SIGNED_FILE])
+  })
+
+  test('a signed press, through press.ts: the press OW gets verifies under this device\'s key; and the go goes whatever OW answers (404, 500, no answer, never)', async () => {
+    for (const answer of [{ status: 200, text: '{"press_id":"press_0001"}' }, { status: 404, text: '{"error":"not_found"}' }, { status: 500, text: 'oops' }, 'throw' as const, 'hang' as const]) {
+      forgetPressKeys()
+      const pw = pressWorld()
+      pw.answers.press = answer
+      const t = thread()
+      t.state.set('card', cardOf())
+      let posting: Promise<string | null> | null = null
+      pressed(t).press = p => (posting = postPress(pw.$, pw.deps, { kind: 'card', ...p, member: 'builder@massmarket.ai' }))
+      await pressSign(t.$, LABEL, t.log)
+      // the envelope flies its usual time, and not a moment more
+      await t.advance(SIGN_FILL_MS - 1)
+      expect(t.gos).toEqual([])
+      await t.advance(1)
+      expect(t.gos).toEqual([`Send package ${LABEL}`])
+      expect(t.submits).toEqual([{ text: `Send package ${LABEL}`, asUser: true }])
+      if (answer !== 'hang') {
+        await posting
+        const post = pw.posts.find(p => p.url.endsWith('/reply-package/press'))
+        const press = post?.body.press as Press
+        expect(press).toMatchObject({ v: 1, kind: 'card', package_id: SMS_TREE.package_id, package_sha256: SHA, page_sha256: await sha256Hex(SMS_PAGE), member: 'builder@massmarket.ai' })
+        const key = await pressKeyOf(pw.$, PRESS_HOME, pw.deps.note)
+        const sig = Uint8Array.from(atob(String(post?.body.sig).replace(/-/g, '+').replace(/_/g, '/') + '=='), c => c.charCodeAt(0))
+        expect(await verify(key!.publicKey, new TextEncoder().encode(pressMessage(press)), sig)).toBe(true)
+        // ⛔ the private key is never in the record, the transcript note or the log
+        const seed = JSON.parse(pw.files.get(`${PRESS_HOME}/.claude/mm-hooks/bridge-press.key`)?.text ?? '{}').seed as string
+        expect(t.files.get(SIGNED_FILE)).not.toContain(seed)
+        expect(JSON.stringify(t.appends)).not.toContain(seed)
+        expect([...t.notes, ...pw.notes].join('\n')).not.toContain(seed)
+      }
+      if (typeof answer === 'object' && answer.status !== 200) expect(pw.notes.join('\n')).toContain(`HTTP ${answer.status}`)
+    }
+  })
+
+  test('a press that throws, or answers only after PRESS_WAIT_MS: the go goes on time, and a late id is never written onto the record', async () => {
+    expect(PRESS_WAIT_MS).toBeLessThan(SIGN_FILL_MS)
+    const t = thread()
+    t.state.set('card', cardOf())
+    pressed(t).press = async () => {
+      throw new Error('no network here')
+    }
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.gos).toEqual([`Send package ${LABEL}`])
+    expect(t.notes.join('\n')).toContain('not sent: no network here')
+
+    const late = thread()
+    late.state.set('card', cardOf())
+    let answer: (id: string) => void = () => undefined
+    pressed(late).press = () => new Promise<string | null>(resolve => void (answer = resolve))
+    await pressSign(late.$, LABEL, late.log)
+    await late.advance(SIGN_FILL_MS)
+    expect(late.gos).toEqual([`Send package ${LABEL}`])
+    answer('press_late')
+    await flush()
+    expect(late.files.get(SIGNED_FILE)).not.toContain('press_late')
+    expect(late.order).toEqual(['record', 'note', 'go'])
+  })
+
+  test('no press where nothing is signed: a record that cannot be written, a note that cannot be appended, a card not drawn here', async () => {
+    for (const how of ['record', 'note', 'held'] as const) {
+      const t = thread()
+      t.state.set('card', cardOf())
+      if (how === 'record') t.files.set(SIGNED_FILE, 'x'.repeat(5 * 1024 * 1024))
+      if (how === 'note') t.now.append = 'denied'
+      if (how === 'held') t.now.held = false
+      let asked = 0
+      pressed(t).press = async () => {
+        asked++
+        return 'press_0001'
+      }
+      await pressSign(t.$, LABEL, t.log)
+      await t.advance(SIGN_FILL_MS)
+      expect(asked).toBe(0)
+      expect(t.gos).toEqual([])
+    }
   })
 })

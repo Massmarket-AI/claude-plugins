@@ -521,6 +521,8 @@ export function world(on: On, opts: WorldOptions = {}) {
   })
   /** Every program the bridge started. */
   const ran: string[] = []
+  /** (0.7.120) Every command the press key was made or checked with (press.ts), apart from the programs above. */
+  const keyRuns: string[][] = []
   /** (0.7.71) Every git and gh command the bridge ran, and in which folder. */
   const gitRuns: Array<{ argv: string[]; cwd: string | undefined }> = []
   /** (0.7.26) Every reply-package card the bridge drew on this computer: the renderer, apart from the programs above. */
@@ -549,6 +551,12 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (said === 'throws') return { deny: `spawn ${String(e.argv[0])} ENOENT` }
       const r = said ?? { exitCode: 128, stderr: 'fatal: not a git repository (or any of the parent directories): .git' }
       return { value: { exitCode: r.exitCode, stdout: r.stdout ?? '', stderr: r.stderr ?? '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // (0.7.120) the press key's own commands (press.ts: made with /bin/sh, its owner and mode read with stat and id), on a session's
+    // start: kept apart from `ran`, which holds the programs a press or a command starts. This pretend computer cannot make one.
+    if ((e.argv[0] === '/bin/sh' && e.argv[3] === 'mm-bridge-press-key') || e.argv[0] === 'stat' || e.argv[0] === 'id') {
+      keyRuns.push(e.argv.map(String))
+      return { deny: `spawn ${String(e.argv[0])} ENOENT` }
     }
     ran.push(JSON.stringify(e))
     // (0.7.100) the switch routine's plan script, as the bridge runs it before the person types (`precomputeSwitchPlan`)
@@ -660,7 +668,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
+    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
     /** The chips this session asked the app to withdraw, by their ids. */

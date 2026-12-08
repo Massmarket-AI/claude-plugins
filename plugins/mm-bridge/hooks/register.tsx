@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.119'
+export const VERSION = '0.7.120'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4302,7 +4302,8 @@ import { ANSWER_INTERNAL, ANSWER_PERSONAL, ASK_HEADING, BROWSER_HEADING, CONFIRM
 import type { BrowserRead } from './browser'
 import type { TeamNow, TeamSeen } from './team'
 import { sampleNotBuilt } from './card-parity'
-import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, cardVerdict, checkMissOf, checkedOf, clearCard, currentOf, drawCard, feedbackOf, fillWords, isOnScreen, marksOf, noteAsked, noteDrawn, notePending, noteVersion, onWindows, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, refreshCard, resetCard, showKept, toggleDoc, togglePage, turnBegan, turnEnded, turnMark, type Els, type PageRead } from './card'
+import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, cardVerdict, checkMissOf, checkedOf, clearCard, currentOf, drawCard, feedbackOf, fillWords, isOnScreen, marksOf, noteAsked, noteDrawn, notePending, noteVersion, onWindows, packagesOfLabel, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, refreshCard, resetCard, sha256Hex, showKept, toggleDoc, togglePage, turnBegan, turnEnded, turnMark, type Els, type PageRead } from './card'
+import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf, postPress, registerPressKey, type PressDeps } from './press'
 import { holderName } from './queue'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
@@ -4388,7 +4389,103 @@ async function signPressed($: EngineInterface, label: string): Promise<void> {
     },
     // (0.7.40) the pane's own test of whether it draws the card: a box the pane does not show signs nothing, from the pane or the row
     held: async () => cardDrawable((await clientPart($)).text, await cardOf($)),
+    // (0.7.120, H4) the signed press, beside the envelope
+    press: p => cardPress($, p),
   })
+}
+
+// ---------------------------------------------------------------- (0.7.120) signed presses (send-path hardening H4)
+
+/** How long after a person's session starts its press key is made and offered to OW: after the first tick, never in its way. */
+const PRESS_KEY_AFTER_MS = 20_000
+/**
+ * The longest a prompt that could be a go waits for the thread to be read before it enters (an in-memory read, done in moments):
+ * past it the prompt goes in, and no page press is made for it. Words that can be no go never wait (press.ts `goShaped`).
+ */
+const PAGE_GO_READ_MS = 750
+/** The newest messages read for a typed go: the page and every tag after it are near the end. */
+const PAGE_GO_MESSAGES = 200
+/** At most this many of OW's pages read to find the package a printed page's tag stands for. */
+const PAGE_GO_READS = 3
+
+/** What a press call needs (press.ts): OW, the tracker token, the home, and the bridge's own log for what failed. */
+async function pressDeps($: EngineInterface): Promise<PressDeps> {
+  return {
+    home: await home($),
+    ext: EXT,
+    headers: async () => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER }),
+    note: line => logAuto($, line),
+  }
+}
+
+/** (0.7.120) This computer's press key, made once and registered with OW until it takes it (press.ts `registerPressKey`). Never throws. */
+async function ensurePressKey($: EngineInterface): Promise<void> {
+  try {
+    // no box is offered on Windows (NO_OWNER_CHECK), and its key could not be kept as press.ts keeps it
+    if (await onWindows($)) return
+    await registerPressKey($, await pressDeps($))
+  } catch {
+    // a key that cannot be made or offered changes nothing else
+  }
+}
+
+/** (0.7.120) A card press, signed and posted: who pressed is the member OW named for the token held now (`currentMember`). */
+async function cardPress($: EngineInterface, p: { packageId: string; packageSha: string; pageSha: string }): Promise<string | null> {
+  return postPress($, await pressDeps($), { kind: 'card', ...p, member: await currentMember($) })
+}
+
+/** (0.7.120) The page press this process started last (it never rejects): exported for the tests alone, which wait for it. */
+let pagePressing: Promise<void> | null = null
+export const pagePressSettled = (): Promise<void> | null => pagePressing
+
+/** (0.7.120) A typed go's package as the thread printed it: its tag, whether its go only closes it, and the package ids its tool calls named. */
+type PageGoSeen = { h12: string; closeOnly: boolean; ids: string[] }
+
+/**
+ * (0.7.120, H4) Whether this prompt is the person's go for a page the thread printed, as the send gate reads one (press.ts
+ * `pageGoOf`), read before the go enters the thread. ⛔ Only the person's own Enter here (`composer`: what the transcript stores as
+ * the human's, the only origin the gate takes): never a plugin's message (the bridge's own card go included), the model's words, a
+ * peer, a schedule, a notification, a slash command or a prompt the person does not see as typed. Null for anything else.
+ */
+async function pageGoBefore($: EngineInterface, e: { text?: unknown; origin?: unknown; isMeta?: unknown; command?: unknown }): Promise<PageGoSeen | null> {
+  if ((e.origin as { kind?: unknown } | undefined)?.kind !== 'composer' || e.isMeta || e.command) return null
+  const said = humanSaid(String(e.text ?? ''))
+  if (!said || !goShaped(said)) return null
+  const read = await within($, $.session.messages({ as: 'api', last: PAGE_GO_MESSAGES }), PAGE_GO_READ_MS)
+  if (!read.ok) return null
+  const { texts, inputs } = conversationOf(read.value)
+  const go = pageGoOf(texts, said)
+  return go ? { ...go, ids: packageIdsIn(inputs) } : null
+}
+
+/**
+ * (0.7.120, H4) The press of a typed page go: the package the page's tag stands for (a hash OW last gave this computer, the card's,
+ * the ids the thread's own tool calls named, the thread's own client's package; at most PAGE_GO_READS of OW's pages read), its page
+ * as OW gives it now, and a press of `kind: "page"`. Nothing when OW's package no longer carries that tag. Runs after the go has
+ * entered, and never throws.
+ */
+async function pagePress($: EngineInterface, go: PageGoSeen): Promise<void> {
+  try {
+    if (await onWindows($)) return
+    const deps = await pressDeps($)
+    const card = await cardOf($)
+    const own = await ownIn($, listedIn(await storeGet<Last | null>($, 'mm.last', null))).catch(() => undefined)
+    const ids = [
+      ...packagesOfLabel(go.h12),
+      ...(card.packageId && (card.tree?.label === go.h12 || (card.current ?? '').startsWith(go.h12)) ? [card.packageId] : []),
+      ...go.ids,
+      ...(own && pickupOf(own) ? [pickupOf(own) as string] : []),
+    ].filter((id, i, all) => isUuid(id) && all.indexOf(id) === i)
+    for (const id of ids.slice(0, PAGE_GO_READS)) {
+      const read = await readOwPage($, id)
+      if (!read.markdown || !read.sha || !read.sha.startsWith(go.h12)) continue
+      await postPress($, deps, { kind: 'page', packageId: id, packageSha: read.sha, pageSha: await sha256Hex(read.markdown), member: await currentMember($) })
+      return
+    }
+    await deps.note(`page press for Package ${go.h12} not sent: no package of this computer's carries that tag now`)
+  } catch {
+    // a press that cannot be made changes nothing about the go
+  }
 }
 
 /**
@@ -13923,6 +14020,8 @@ export const register: Register = on => {
     const interactive = Boolean(e.isInteractive) || entry === 'claude-desktop'
     await setSess($, { interactive, unattended: (await $.env.get('MM_UNATTENDED')) === '1' }).catch(() => undefined)
     if (!interactive) return started
+    // (0.7.120, H4) this computer's press key, made once and offered to OW until it takes it: on its own, after the first tick
+    $.clock.after(PRESS_KEY_AFTER_MS, () => void ensurePressKey($))
     if (entry === 'claude-desktop') {
       $.clock.after(4_000, () => void tick($))
       $.clock.every(TICK_MS, () => void tick($))
@@ -14055,9 +14154,13 @@ export const register: Register = on => {
     } catch {
       // a marker that cannot be acted on never holds a prompt back
     }
+    // (0.7.120, H4) the person's go after a printed page, read from the thread as it stands before the go enters (at most
+    // PAGE_GO_READ_MS, and only for words that can be a go); its press is posted once the go is in
+    const pageGo = await pageGoBefore($, e).catch(() => null)
     // R5: a kickoff for a client another linked thread already has carries Rob's sentence, last; (0.7.11) and the first
     // prompt after a switch of Claude profiles, its one line
     const entered = await next(sentence ? { ...e, text: `${text}\n\n${sentence}` } : e)
+    if (pageGo && !(entered as { drop?: unknown } | undefined)?.drop) pagePressing = pagePress($, pageGo)
     // ⛔ (0.7.101, the speed pass, 2026-12-03) Bookkeeping that changes nothing the prompt carries runs once the prompt is on its way:
     // each store read is a read of the whole store file, and noting the person's prompt was four of them, two folder files and a
     // write ahead of every prompt. In order: (0.5.4, C3) the person is working in this thread now; (0.6.0) the Tracking part, the
