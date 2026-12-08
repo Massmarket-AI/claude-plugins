@@ -9,7 +9,7 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { Feed, FeedQueueTicket, FeedTicket } from './queue'
-import { buildLists, cleanTitle, clockText } from './queue'
+import { buildLists, cleanTitle, clockText, dateText } from './queue'
 import { NEXT_LABEL, NEXT_PAGE, NEXT_SHA, NEXT_TREE, SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
 import { CARD_PAIRS } from './card-pairs.test-helper'
 import { VERSION } from './register'
@@ -3129,6 +3129,8 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
     const line = w.prompts.at(-1)?.text.split('\n\n').slice(1).join('\n\n') ?? ''
     expect(line).toContain('1 client that needs you has its thread in the other one: Bolt Staffing.')
+    // (0.7.121) a real switch on record: the line says when it was
+    expect(line.startsWith(`[mm-bridge] You switched Claude profiles on ${dateText((w.stored['mm.profile'] as { since: number }).since)} ET. 1 client`)).toBe(true)
     expect(line).not.toContain('Acme')
     expect(line).not.toContain('Do not start any thread on this turn')
     expect(line).toContain("The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with \"kickoffs <client>\" for each")
