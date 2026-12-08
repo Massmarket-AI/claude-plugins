@@ -376,6 +376,13 @@ export const goWordsOf = (tree: MmCardTree | null, label: string): string => `${
 
 // ---------------------------------------------------------------- the package as it stands
 
+/** (0.7.120) The packages whose last hash read from OW begins with this tag (each once): where a printed page's go points. */
+export function packagesOfLabel(label: string): string[] {
+  const out: string[] = []
+  for (const map of [currents, lastHashes]) for (const [id, sha] of map) if (sha.startsWith(label) && !out.includes(id)) out.push(id)
+  return out
+}
+
 /** What the pickup read said of the package's hash: OW's `package_sha256`. An answer with no usable hash clears the old one. */
 export function noteCurrent(packageId: string, sha: unknown): void {
   if (typeof sha === 'string' && SHA.test(sha)) currents.set(packageId, sha)
@@ -886,6 +893,62 @@ export type SignLog = {
   readPage: (packageId: string) => Promise<PageRead>
   /** (0.7.40) Whether this thread draws the card now (`cardDrawable` over the pane's client part): a press where it does not signs nothing. */
   held: () => Promise<boolean>
+  /**
+   * (0.7.120, H4) Signs and posts this press to OW (register.tsx `cardPress`, press.ts `postPress`): the press id OW answered, or null.
+   * ⛔ Never a step before the go: it runs beside the envelope, and the go waits for it at most PRESS_WAIT_MS (`pressBeside`).
+   */
+  press?: (p: { packageId: string; packageSha: string; pageSha: string }) => Promise<string | null>
+}
+
+/**
+ * (0.7.120) The longest the go waits for a press from the moment it is posted: under the envelope's SIGN_FILL_MS, so a press,
+ * answered or not, never adds a moment to the go (press.ts PRESS_TIMEOUT_MS is its POST's own limit).
+ */
+export const PRESS_WAIT_MS = 3_000
+
+/**
+ * (0.7.120, H4) The press of this signature, posted beside the envelope: what the go waits for, settled within PRESS_WAIT_MS
+ * whatever OW does (a route not live yet, a 500, no answer). A press id OW answers in time is added to the record the press
+ * wrote (`addPressId`); one that comes later is not, since the gate may be reading the file by then. Never rejects.
+ */
+function pressBeside($: EngineInterface, log: SignLog, p: { packageId: string; packageSha: string; pageSha: string }, line: string): Promise<void> {
+  const press = log.press
+  if (!press) return Promise.resolve()
+  let late = false
+  const work = (async () => {
+    try {
+      const id = await press(p)
+      if (id && !late) await addPressId($, log, line, id)
+    } catch (err) {
+      await log.note(`card press for package ${p.packageId} not sent: ${err instanceof Error ? err.message.slice(0, 160) : 'no reason given'}`).catch(() => {})
+    }
+  })()
+  const bound = new Promise<void>(resolve => {
+    void $.clock.after(PRESS_WAIT_MS, () => {
+      late = true
+      resolve()
+    })
+  })
+  return Promise.race([work, bound])
+}
+
+/**
+ * (0.7.120) The press id OW gave this press, on the record line it stands for (`press_id`, last): the line is found by its exact
+ * text and nothing else in the file changes. The send gate reads a record by its own fields, so one more does not change its
+ * reading. Left as it was when the line is gone or the file cannot be read again.
+ */
+async function addPressId($: EngineInterface, log: SignLog, line: string, pressId: string): Promise<void> {
+  try {
+    const path = `${log.home}/.claude/mm-hooks/card-signed.jsonl`
+    const lines = (await recordsOf($, path)).split('\n')
+    const at = lines.lastIndexOf(line)
+    if (at === -1 || !line.endsWith('}')) return
+    lines[at] = `${line.slice(0, -1)},"press_id":${JSON.stringify(pressId)}}`
+    await $.fs.write(path, lines.join('\n'))
+    await $.process.run(['chmod', '600', path], { timeoutMs: 5_000 }).catch(() => undefined)
+  } catch (err) {
+    await log.note(`card press id for a signature not recorded: ${err instanceof Error ? err.message.slice(0, 160) : 'no reason given'}`).catch(() => {})
+  }
 }
 
 /** What the file holds now, '' when it is not there yet. ⛔ Anything else throws, so that it is never written over: a read error, a file too large, a link. */
@@ -920,10 +983,11 @@ export async function signatureLine(r: { sessionId: string; packageId: string; s
  * (0.7.33) The signature, for the send gate (global-config/hooks/send-gate.js reads this exact shape): one line appended to
  * ~/.claude/mm-hooks/card-signed.jsonl, the newest SIGNED_KEEP kept, mode 0600. `session_id` is `$.session.id()`, the
  * transcript's id: what a PreToolUse hook gets as `session_id`, never the app's `local_` id. `page_sha256` is the hash of the
- * page read for this press, which the gate recomputes at the go. ⛔ False when it could not be written, and the file is left
- * as it was: no record means nothing is signed, and the box says to try again.
+ * page read for this press, which the gate recomputes at the go. ⛔ Null when it could not be written, and the file is left
+ * as it was: no record means nothing is signed, and the box says to try again. (0.7.120) Else the line it wrote, which the
+ * press's id is added to (`addPressId`).
  */
-async function recordSignature($: EngineInterface, card: MmCard, signer: string, markdown: string, log: SignLog): Promise<boolean> {
+async function recordSignature($: EngineInterface, card: MmCard, signer: string, markdown: string, log: SignLog): Promise<string | null> {
   try {
     const sha = card.tree?.package_sha256
     if (!sha || !SHA.test(sha)) throw new Error('the card has no package hash')
@@ -935,10 +999,10 @@ async function recordSignature($: EngineInterface, card: MmCard, signer: string,
     // `$.fs.write` takes no mode. The gate takes a record only from a file of this user's, mode 0600, so a chmod that fails leaves
     // a record it refuses. On Windows it can check neither and refuses every signed go: no box is offered there (NO_OWNER_CHECK).
     await $.process.run(['chmod', '600', path], { timeoutMs: 5_000 }).catch(() => undefined)
-    return true
+    return line
   } catch (err) {
     await log.note(`card signature for package ${card.packageId} not recorded: ${err instanceof Error ? err.message.slice(0, 160) : 'no reason given'}`).catch(() => {})
-    return false
+    return null
   }
 }
 
@@ -1041,13 +1105,19 @@ async function signOnce($: EngineInterface, label: string, log: SignLog): Promis
   // (0.7.40) and still drawn here once the page is read again, or nothing goes on record
   if (!(await log.held())) return stop('retry')
   // (0.7.33) on record before the words can reach the prompt box
-  if (!(await recordSignature($, fresh, signer, read.markdown, log))) return stop('retry')
+  const line = await recordSignature($, fresh, signer, read.markdown, log)
+  if (!line) return stop('retry')
   // (0.7.36) then the note, right after it: the send gate matches it to the record's page, session and time. Record, note, words, always
   if (!(await appendSigned($, fresh, label, pageSha.slice(0, 12), log))) return stop('retry')
+  // (0.7.120, H4) then the signed press, posted while the envelope flies: the go below waits for it, never past PRESS_WAIT_MS
+  // (under SIGN_FILL_MS), so a press OW refuses, cannot take yet or never answers changes nothing about the go
+  const posted = pressBeside($, log, { packageId, packageSha: fresh.tree?.package_sha256 ?? '', pageSha }, line)
   const signed: MmCardSigned = { label, signer, at, pageSha }
   const m = await marksOf($)
   await end({ signed: { ...m.signed, [label]: signed } })
   await $.clock.after(SIGN_FILL_MS, async () => {
+    // the press has been answered or has run out of time by now: it is posted before the go, and never holds it up
+    await posted
     const { value: now } = await $.state.get(CARD)
     const latest = await marksOf($)
     // the package or its page changed, or the pane moved to another package, while the envelope flew: nothing is sent
