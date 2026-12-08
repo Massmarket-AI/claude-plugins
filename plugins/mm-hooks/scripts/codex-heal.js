@@ -414,9 +414,12 @@ function runChild(root, reasonList) {
     }
   };
   const step = (name) => {
+    // A heal always runs the full check (MM_CODEX_SYNC_FULL): the reason it was started may be one sync-codex.js's own
+    // fast path cannot see.
+    const env = name === "sync-codex.js" ? Object.assign({}, process.env, { MM_CODEX_SYNC_FULL: "1" }) : process.env;
     const r = childProcess.spawnSync(process.execPath, [path.join(root, "scripts", name)], {
       cwd: HOME,
-      env: process.env,
+      env,
       stdio: ["ignore", "ignore", "ignore"],
       timeout: STEP_TIMEOUT_MS[name],
       windowsHide: true,

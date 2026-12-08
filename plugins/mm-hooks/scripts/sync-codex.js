@@ -32,6 +32,18 @@
 //     a release moves them (measured on Codex 0.155.1, 2026-12-02: an entry added after a trusted one leaves it
 //     trusted; one that moves to a new position reads untrusted).
 //
+// The fast path (mm-hooks 1.0.46, 2026-12-07): the trust step starts Codex's app-server and the self-test starts a node
+// process per gate, about 0.5 s on Rob's Mac and 1.1 s on a teammate's (Shinzuu, #mmai-it-support: "most of that
+// (1.1 s) is the Codex sync, so that's the only spot that could still use work"). Both only re-prove what the last
+// full check proved, so a session start skips them when ALL of these hold: the last record is a full check that ended
+// `current`, under a day old (RECHECK_MS, the same day codex-heal.js waits before its `recheck`); this run wrote
+// nothing (hooks.json, codex-gate.js, rob-ask-gate.js and codex-heal.js were already current); and `check_sig`, a
+// fingerprint of everything the full check depended on, is unchanged: this release, the hook version, the entries,
+// hooks.json, Codex's trust for it in config.toml, the gates present and each gate copy's bytes, node's version and
+// the codex CLI on PATH (where it resolves, its size and times, its package version). Anything else runs the full
+// check as before. A skip changes only `skipped_at` in the record, so codex-heal.js still sees the last full check's
+// time and fingerprints. MM_CODEX_SYNC_FULL=1 forces the full check (codex-heal.js sets it on its detached run).
+//
 // What it never does:
 //   - touch an entry in hooks.json that is not ours, or trust one (ours = its command runs worklog-hook.js --codex, or
 //     codex-gate.js, rob-ask-gate.js --codex or codex-heal.js from ~/.claude/mm-hooks/codex/); rewrite a hooks.json it
@@ -95,6 +107,11 @@ const WORKLOG_EVENTS = [
 ];
 /** The app-server gets this long for the whole trust step. */
 const TRUST_BUDGET_MS = 7000;
+/** The full check (trust step and self-test) runs at least this often, even when nothing changed. Same as codex-heal.js. */
+const RECHECK_MS = 24 * 60 * 60 * 1000;
+/** A record dated this far ahead of the clock is not trusted for a skip. */
+const CLOCK_SKEW_MS = 5 * 60 * 1000;
+const ON_RE = /^(1|true|yes|on)$/i;
 
 /**
  * VERBATIM self-test commands (never run: each is only handed to a gate as a payload) and what the gate must answer.
@@ -391,6 +408,104 @@ function selfTest(gates) {
   return out;
 }
 
+/**
+ * The codex CLI on PATH as a fingerprint, with no child process: where it resolves to, its size, inode and times, and
+ * the version in the package.json above it (npm stamps every file it unpacks with the same mtime, so an upgrade in
+ * place keeps the path and the mtime; ctime and the package version still move). "none" when there is no codex.
+ */
+function codexBinSig() {
+  let bin = process.env.MM_CODEX_BIN || null;
+  if (!bin) {
+    const exts = process.platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
+    outer: for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+      if (!dir) continue;
+      for (const ext of exts) {
+        const p = path.join(dir, "codex" + ext);
+        try {
+          if (fs.statSync(p).isFile()) {
+            bin = p;
+            break outer;
+          }
+        } catch (_) {
+          // not here
+        }
+      }
+    }
+  }
+  if (!bin) return "none";
+  try {
+    const real = fs.realpathSync(bin);
+    const st = fs.statSync(real);
+    let pkg = null;
+    for (const dir of [path.dirname(real), path.dirname(path.dirname(real))]) {
+      try {
+        const v = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
+        if (v) {
+          pkg = String(v);
+          break;
+        }
+      } catch (_) {
+        // no package.json here
+      }
+    }
+    return [real, st.size, st.ino, Math.round(st.mtimeMs), Math.round(st.ctimeMs), pkg].join("|");
+  } catch (_) {
+    return "unreadable:" + bin;
+  }
+}
+
+/** "sha256:<hex>" of each present gate copy in ~/.claude/mm-hooks/, by name (null when it cannot be read). */
+function gateShas(gates) {
+  const out = {};
+  for (const g of gates) {
+    try {
+      out[g] = "sha256:" + sha(fs.readFileSync(path.join(HOOK_DIR, `${g}.js`)));
+    } catch (_) {
+      out[g] = null;
+    }
+  }
+  return out;
+}
+
+/** One fingerprint of everything a full check depended on (see "The fast path" above). PURE. */
+function checkSig(f) {
+  return "sha256:" + sha(JSON.stringify([
+    f.plugin_version || null,
+    f.hook_version || null,
+    f.entries,
+    f.hooks_json_sha || null,
+    f.trust_sig || null,
+    f.gates || [],
+    f.gate_shas || {},
+    f.node || null,
+    f.codex_bin || null,
+  ]));
+}
+
+/** The record the last run left under `codex` in plugin-sync.json, or null. */
+function lastRecord() {
+  try {
+    const status = JSON.parse(fs.readFileSync(path.join(HOOK_DIR, "plugin-sync.json"), "utf8"));
+    return status && status.codex && typeof status.codex === "object" ? status.codex : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** May this session start skip the trust step and the self-test? PURE (the clock is passed in). */
+function canSkip(last, run, sig, now, env) {
+  if (!sig || ON_RE.test(String((env || {}).MM_CODEX_SYNC_FULL || "").trim())) return false;
+  if (!last || last.action !== "current" || last.check_sig !== sig) return false;
+  const age = now - Date.parse(last.at || "");
+  if (!Number.isFinite(age) || age >= RECHECK_MS || age < -CLOCK_SKEW_MS) return false;
+  return (
+    run.hooks_json === "current" &&
+    ["current", "not-needed"].includes(run.wrapper) &&
+    ["current", "not-bundled"].includes(run.rob_gate) &&
+    ["current", "not-bundled"].includes(run.heal)
+  );
+}
+
 /** This release's version (plugin.json beside scripts/), or null. */
 function pluginVersion() {
   try {
@@ -434,11 +549,20 @@ async function sync() {
   const entries = desiredEntries({ worklog, gates, robGate, skillCheck, heal: healed });
   out.entries = entries.length;
   out.hooks_json = writeHooksJson(mergeHooks(current, entries), before);
+  // The fast path: nothing changed since the last full check, and it is under a day old.
+  const fixed = { entries: entries.length, gate_shas: gateShas(gates), node: process.version, codex_bin: codexBinSig() };
+  const sigOf = (hooksJsonSha, trustSig) =>
+    checkSig(Object.assign({ plugin_version: out.plugin_version, hook_version: out.hook_version, gates, hooks_json_sha: hooksJsonSha, trust_sig: trustSig }, fixed));
+  if (heal) {
+    const sigNow = sigOf(heal.fileSha(HOOKS_JSON), heal.trustSig(readText(CONFIG_TOML), HOOKS_JSON));
+    if (canSkip(lastRecord(), out, sigNow, Date.now(), process.env)) return { skip: true, at: out.at, check_sig: sigNow };
+  }
   out.trust = entries.length ? await trustOurs() : { ok: true, ours: 0, trusted: 0, wrote: 0 };
   // Read after the trust step, which writes config.toml: the state the next Codex session starts from.
   if (heal) {
     out.hooks_json_sha = heal.fileSha(HOOKS_JSON);
     out.trust_sig = heal.trustSig(readText(CONFIG_TOML), HOOKS_JSON);
+    out.check_sig = sigOf(out.hooks_json_sha, out.trust_sig);
   }
   const tested = robGate ? gates.concat(["rob-ask-gate"]) : gates;
   out.selftest = tested.length ? selfTest(tested) : {};
@@ -455,9 +579,18 @@ async function main() {
     result = { at: new Date().toISOString(), action: "error", error: String((err && err.message) || err).slice(0, 300) };
   }
   // The status file is a convenience; never fail the session over it. Only the `codex` field is ours.
+  if (result && result.skip) {
+    // A skip notes only when it happened, on the record it relied on (never on one a full run replaced meanwhile).
+    updateStatus(HOOK_DIR, (current) => {
+      const c = current && current.codex;
+      if (!c || typeof c !== "object" || c.check_sig !== result.check_sig) return current;
+      return Object.assign({}, current, { codex: Object.assign({}, c, { skipped_at: result.at }) });
+    });
+    process.exit(0);
+  }
   updateStatus(HOOK_DIR, (current) => Object.assign({}, current, { codex: result }));
   process.exit(0);
 }
 
 if (require.main === module) main();
-module.exports = { desiredEntries, installedHookVersion, isOurs, mergeHooks, SELF_TESTS, HEAL_ENTRY, MIN_CODEX_HOOK, MIN_CODEX_SKILL_CHECK_HOOK };
+module.exports = { canSkip, checkSig, codexBinSig, desiredEntries, installedHookVersion, isOurs, mergeHooks, SELF_TESTS, HEAL_ENTRY, MIN_CODEX_HOOK, MIN_CODEX_SKILL_CHECK_HOOK, RECHECK_MS };
