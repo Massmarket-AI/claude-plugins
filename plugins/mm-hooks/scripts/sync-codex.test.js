@@ -448,6 +448,18 @@ test("codexBinSig: npm's launcher on PATH, its package version moves it; a versi
     const s1 = sc.codexBinSig();
     assert.match(s1, /^unknown:shim:/);
     assert.notEqual(sc.codexBinSig(), s1);
+    // asdf's shim: a plain script NAMED codex, the same bytes whatever version it runs.
+    const asdf = tmp("mm-codex-asdf-");
+    fs.writeFileSync(path.join(asdf, "codex"), '#!/usr/bin/env bash\nexec asdf exec "codex" "$@"\n', { mode: 0o755 });
+    process.env.PATH = asdf;
+    assert.match(sc.codexBinSig(), /^unknown:script:/);
+    // A native binary named codex (Homebrew, the standalone installer) keeps its stat fingerprint.
+    const native = tmp("mm-codex-native-");
+    fs.writeFileSync(path.join(native, "codex"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]), { mode: 0o755 });
+    process.env.PATH = native;
+    const n1 = sc.codexBinSig();
+    assert.doesNotMatch(n1, /^unknown:/);
+    assert.equal(sc.codexBinSig(), n1);
     process.env.PATH = path.join(vm, "nothing-here");
     assert.match(sc.codexBinSig(), /^unknown:none:/);
   } finally {

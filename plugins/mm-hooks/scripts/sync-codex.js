@@ -44,7 +44,8 @@
 // check as before. A skip also needs every trust hash the last full check saw Codex hold for our entries to be in
 // config.toml now (a Codex that rewrote the file over our trust, or that keeps trust somewhere else, never skips). A
 // codex on PATH that is not Codex's own file (a version manager's shim: Volta, mise, asdf) cannot show an upgrade, so
-// there, and where no codex is found, the fingerprint never repeats and every start runs the full check, as before.
+// there (a link to a file not named codex, or a script with no npm package version), and where no codex is found, the
+// fingerprint never repeats and every start runs the full check, as before.
 // The gate fingerprint assumes each gate is one file (true of every gate copy on 2026-12-07: none loads a sibling); a
 // gate that starts loading one must add it here. A skip changes only `skipped_at` in the record, so codex-heal.js
 // still sees the last full check's time and fingerprints (its `recheck` now counts from that check, not from the last
@@ -465,9 +466,30 @@ function codexBinSig() {
         // no package.json here
       }
     }
+    // A script with no package version (asdf's `exec asdf exec codex`, a Windows .cmd that runs `volta run codex`) is
+    // the same file whatever Codex version it starts. A native binary is replaced on an upgrade; npm has its version.
+    if (!named && !pkg && isScript(real)) return unknown("script");
     return [real, st.size, st.ino, Math.round(st.mtimeMs), Math.round(st.ctimeMs), pkg].join("|");
   } catch (_) {
     return unknown("unreadable");
+  }
+}
+
+/** Is this file a script (a #! line, a batch file, PowerShell) rather than a native binary? Unreadable counts as one. */
+function isScript(file) {
+  if (/\.(cmd|bat|ps1)$/i.test(file)) return true;
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(16);
+      const n = fs.readSync(fd, buf, 0, 16, 0);
+      const head = buf.subarray(0, n).toString("latin1");
+      return head.startsWith("#!") || /^@?echo\b/i.test(head);
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch (_) {
+    return true;
   }
 }
 
