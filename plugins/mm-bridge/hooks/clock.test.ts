@@ -39,8 +39,8 @@ const surfaces = (it: QueueItem, now = NOW): string =>
   [titleFor(it, now), rowLine(it, now), rowLine(it, now, { fresh: true, pins: pinsFor(it, now) }), pinReason(it, now), dueLine(it, now), clientMarkdown(it, now)].join('\n')
 
 describe('(0.7.60) the internal clock bases', () => {
-  test('exactly eta_owed, assign_by and assigned_by_rob; team_move, none and free text are a client clock', () => {
-    expect([...INTERNAL_CLOCK_BASES]).toEqual(['eta_owed', 'assign_by', 'assigned_by_rob'])
+  test('exactly eta_owed, assign_by, assigned_by_rob and (0.7.119) seat_watch; team_move, none and free text are a client clock', () => {
+    expect([...INTERNAL_CLOCK_BASES]).toEqual(['eta_owed', 'assign_by', 'assigned_by_rob', 'seat_watch'])
     for (const b of INTERNAL_CLOCK_BASES) expect(isInternalClockBasis(b)).toBe(true)
     for (const b of ['team_move', 'client_eta', 'call_package', 'eta_commit', 'package_move', 'volunteered', 'group_settled', 'our_outbound_named_date', '', null, undefined, 3]) {
       expect(isInternalClockBasis(b)).toBe(false)
@@ -102,6 +102,29 @@ describe('(0.7.60) only a client date turns a thread red', () => {
     expect(isRed(it, NOW)).toBe(true)
     expect(titleFor(it, NOW)).toBe('🔴 1h late, due 10 AM · Acme Legal · task')
     expect(report(it)[0]).toMatchObject({ tone: 'red', clock: 'client', kind: 'task' })
+  })
+
+  // ⛔ (0.7.119, 12-03 switch fix 7) the daily LinkedIn seat check: Leader Transcend 5a820529, Massmarket AI b16b8b7f and F&I 7bf4ca1d
+  // read "🔴 3h late" at 5 PM on 12-03 as team_move tickets. OW now stamps them seat_watch; past 5 PM they read behind, in yellow.
+  test('5c. a seat_watch ticket (the daily LinkedIn seat check) 3 hours past its 5 PM due time pins yellow as behind, never late', () => {
+    const fivePm = Date.parse('2026-11-18T22:00:00Z')
+    const eightPm = fivePm + 3 * HOUR
+    const it = only(feedOf({ overdue: [ticket({ title: 'LinkedIn seat check: Leader Transcend', commitment_basis: 'seat_watch', due_at: new Date(fivePm).toISOString() })] }), eightPm)
+    expect(pinsFor(it, eightPm)).toBe(true)
+    expect(isRed(it, eightPm)).toBe(false)
+    expect(statusOf(it, eightPm)?.kind).toBe('behind')
+    expect(statusOf(it, eightPm)?.dot).toBe('🟡')
+    expect(surfaces(it, eightPm)).not.toMatch(/late|overdue|\d+[hd] /i)
+    expect(pinReport({ now: eightPm, listed: [it], links: {}, thread: () => undefined, hidden: () => false, stayedOff: new Set(), capped: new Set(), byUs: () => true, client: () => undefined }).items[0])
+      .toMatchObject({ kind: 'behind', tone: 'yellow', clock: 'internal' })
+  })
+
+  test('5d. a team_move ticket the feed marks internal (an internal project, as b16b8b7f) reads behind in yellow, never late', () => {
+    const it = only(feedOf({ overdue: [ticket({ commitment_basis: 'team_move', internal: true, due_at: iso(-3) })] }))
+    expect(isRed(it, NOW)).toBe(false)
+    expect(statusOf(it, NOW)?.kind).toBe('behind')
+    expect(surfaces(it)).not.toMatch(/late|overdue|\d+[hd] /i)
+    expect(report(it)[0]).toMatchObject({ tone: 'yellow', clock: 'internal' })
   })
 
   test('6. an owed ETA past its eta_needed_by keeps pinning, yellow, as behind, with no late text', () => {

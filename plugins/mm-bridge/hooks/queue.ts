@@ -768,8 +768,11 @@ export const ASSIGN_BY_BASIS = 'assign_by'
  * `behind` (yellow), with no `Nh late` / `Nd late` count (Rob 2026-11-19: "i dont want it to stop showbin behind").
  * ⛔ OW keeps the same list in src/lib/team-ops/clock-basis.ts (INTERNAL_CLOCK_BASES): the plugin cannot import OW, so the
  * two are changed together.
+ * ⛔ (0.7.119, 12-03 switch fix 7) `seat_watch`: the daily LinkedIn seat check OW makes for the person (Leader Transcend `5a820529`,
+ * Massmarket AI `b16b8b7f`, F&I `7bf4ca1d` on 12-03). They carried `team_move` and read "3h late" in red at 5 PM, though no client
+ * was given that date. OW stamps them `seat_watch` since the same fix.
  */
-export const INTERNAL_CLOCK_BASES: readonly string[] = ['eta_owed', 'assign_by', 'assigned_by_rob']
+export const INTERNAL_CLOCK_BASES: readonly string[] = ['eta_owed', 'assign_by', 'assigned_by_rob', 'seat_watch']
 
 /** (0.7.60) Whether a ticket's `commitment_basis` is one of our own clocks (INTERNAL_CLOCK_BASES); anything else, or none, is a client's. */
 export const isInternalClockBasis = (basis: unknown): boolean => typeof basis === 'string' && INTERNAL_CLOCK_BASES.includes(basis)
@@ -3051,7 +3054,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
         if (!title) continue
         const late = lateMates.get(tk.project_id) ?? { name: tk.project_name, refs: [] }
         // (0.7.60) on an internal clock (an owed ETA, or INTERNAL_CLOCK_BASES): its line reads `behind`, never `late`
-        const internalRef = etaAsk || isInternalClockBasis(tk.commitment_basis)
+        const internalRef = etaAsk || isInternalClockBasis(tk.commitment_basis) || tk.internal === true
         if (!late.refs.some(r => r.id === tk.ticket_id)) late.refs.push({ by: holderName(assignee), id: tk.ticket_id, title, lateSince: due, eta: etaAsk, ...(internalRef ? { internal: true as const } : {}) })
         lateMates.set(tk.project_id, late)
         continue
@@ -3076,7 +3079,9 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // ⛔ (0.7.60, Rob approved 2026-11-19 ('Yes, all five'): "Only a client date turns a thread red") a ticket on an
       // internal clock (an owed ETA, or INTERNAL_CLOCK_BASES): listed and pinned exactly as before, but its time is kept
       // apart from the client's (`clientDue`, `clientOwn`), so it is never red and past it reads `behind`, never `late`
-      const internalClock = etaAsk || (!undatedRow && isInternalClockBasis(tk.commitment_basis))
+      // ⛔ (0.7.119, 12-03 switch fix 7) and a ticket the feed marks internal (`internal: true`: its project is ours, as Massmarket AI's
+      // `b16b8b7f` was, which still read late): our own clock whatever its basis
+      const internalClock = etaAsk || (!undatedRow && (isInternalClockBasis(tk.commitment_basis) || tk.internal === true))
       if (internalClock) soonest(internalDue, it, due)
       else it.dueAt = Math.min(it.dueAt, due)
       // R1: a task acts by its start-by time when the feed gives one (OW's `start_by_at`, from the ticket's

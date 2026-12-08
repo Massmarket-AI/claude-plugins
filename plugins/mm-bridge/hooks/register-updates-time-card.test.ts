@@ -3086,6 +3086,56 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     expect(sends(w)).toEqual([])
   })
 
+  // ⛔ (0.7.119, 12-03 switch fix 5) the 12-03 switch: the late away line named seven clients, six of whom already had the routine's
+  // card up, and told the routine to start nothing. A client whose switch card is up since the switch is left out of the line and of
+  // kickoffs; once the routine has run, the line asks for a card for each client the cards miss, and still starts none directly.
+  const cardUp = (client: string, at = NOW) => ({ 'mm.cardsUp': { k1: { taskId: 'task_00000001', title: 'Acme Roofing: reply to the client', at, by: 'local_routine', pin: false, client } } })
+  test('(0.7.119) a client whose switch card is up since the switch: kickoffs holds it back and names the card; with no card it is handed out', async ($, on) => {
+    const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - HOUR } } })
+    await tickOnce($, w)
+    // the routine's card for Acme, put up after the sync saw the switch into B
+    const since = (w.stored['mm.profile'] as { since: number }).since
+    w.stored['mm.cardsUp'] = cardUp(ACME, since + 1_000)['mm.cardsUp']
+    const said = await tool($, 'kickoffs')
+    expect(kicksIn(said)).toEqual([])
+    expect(said).toContain("The switch routine's card is already up for Acme Roofing. Do not start or propose another thread for it: the person presses that card.")
+    const one = await tool($, 'kickoffs Acme')
+    expect(kicksIn(one)).toEqual([])
+    expect(one).toContain("The switch routine's card is already up for Acme Roofing.")
+    expect(starts(w)).toEqual([])
+  })
+
+  test('(0.7.119) a card put up before the switch into this profile does not hold a client back: that card is in the other profile', async ($, on) => {
+    const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - HOUR } } })
+    await tickOnce($, w)
+    const since = (w.stored['mm.profile'] as { since: number }).since
+    w.stored['mm.cardsUp'] = cardUp(ACME, since - 2 * HOUR)['mm.cardsUp']
+    expect((await kickoffsOf($)).map(k => k.client)).toEqual(['Acme Roofing'])
+  })
+
+  test('(0.7.119) after the routine ran: a newly away client with its card up adds no line; one with no card gets a line that asks for its card, never "start nothing"', async ($, on) => {
+    const BOLT_ID = BOLT
+    const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - DAYS } } })
+    await tickOnce($, w)
+    await $.prompt.submit({ text: 'morning', wait: false, origin: { kind: 'composer' } })
+    expect(routineOf(w.prompts[0]?.text)).toContain('"Automatic switch routine"')
+    // the routine put up Acme's card; then the sync finds Acme away again under a new key (its thread in A moved): no line for it
+    await w.clock.advance(60_000)
+    w.stored['mm.cardsUp'] = cardUp(ACME, (w.stored['mm.profile'] as { since: number }).since + 30_000)['mm.cardsUp']
+    const last = w.stored['mm.last'] as { away?: Array<Record<string, unknown>> }
+    const acme = (last.away ?? [])[0] as Record<string, unknown>
+    w.stored['mm.links'] = { ...(w.stored['mm.links'] as object), [BOLT_ID]: 'local_a2' }
+    w.stored['mm.last'] = { ...last, away: [acme, { ...acme, projectId: BOLT_ID, client: 'Bolt Staffing', sid: 'local_a2', due: undefined, what: undefined }] }
+    await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
+    const line = w.prompts.at(-1)?.text.split('\n\n').slice(1).join('\n\n') ?? ''
+    expect(line).toContain('1 client that needs you has its thread in the other one: Bolt Staffing.')
+    expect(line).not.toContain('Acme')
+    expect(line).not.toContain('Do not start any thread on this turn')
+    expect(line).toContain("The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with \"kickoffs <client>\" for each")
+    expect(starts(w)).toEqual([])
+    expect(sends(w)).toEqual([])
+  })
+
   test('(0.7.13) a real switch with no client away: the routine\'s line still rides on the first prompt, saying no client that needs him is there', async ($, on) => {
     const w = world(on, {
       tools: 'start',

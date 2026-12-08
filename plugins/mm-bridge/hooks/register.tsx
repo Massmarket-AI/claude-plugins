@@ -26,14 +26,17 @@ import {
   START_ALL_MAX, startAllKickoff, START_MISSING, notStartedText, packageReady, awaitingPackage, readyPackages, packageArrived, rowPinWords, rowPinsOf, startMissingLabel, AWAY_REASON, ownThreads, START_ALL_WORDS, startWords, startFillSaid, kickoffsAnswer,
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
   lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
-  awayHandoverText, awayPromptLine, awaySorted, carryKickoff, switchPromptLine, transcriptPath,
+  awayHandoverText, awayPromptLine, awaySorted, cardedClients, carryKickoff, switchPromptLine, transcriptPath,
   DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, answerArgs, answerNoted, declaredOf,
   RUN_WAIT_NO_THREAD, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitWhy, runWaitsOf,
   HANDOFF_TOLD_MAX, handoffNoteFor,
-  CARDS_BACKGROUND, CARDS_MAX, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
+  CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
+// (0.7.119) the "Prepare the switch" card at the weekly threshold, on the founder's own profile
+import { SWITCH_PREP_BACKGROUND, SWITCH_PREP_KEY, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, switchPrepDue, switchPrepPrompt, weeklyOf } from './switch-prep'
+import type { SwitchPrepRec } from './switch-prep'
 import type { CacheLife, CardResult, CostSeen, RunState, RunWait, SwitchPlanFiles } from './threads'
 // (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
 import { MM_TOOL_TEXT, helpText, unknownCommand } from './help'
@@ -262,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.118'
+export const VERSION = '0.7.119'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4304,7 +4307,7 @@ import { holderName } from './queue'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
-import type { Overdue } from './health'
+import type { Overdue, RateWindow } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
@@ -6206,6 +6209,31 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
 }
 
 /**
+ * ⛔ (0.7.119, 12-03 switch fix 8: "a pinned non-client lane outranks a client thread with no clock") The threads `rcPlan` ranks
+ * last (`low`): each one the bridge pinned for a client (`mm.pins`, `byUs`, not internal) whose client has nothing on the Needs-you
+ * list (`needsYouNow`) in the last sync. A project the skill map files as internal ops or self-funnel, or one of INTERNAL_PROJECTS,
+ * is never a client's. Nothing on record: none.
+ */
+async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
+  const out = new Set<string>()
+  try {
+    const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
+    const last = await storeGet<Last | null>($, 'mm.last', null)
+    const items = last && Array.isArray(last.items) ? last.items : []
+    const clocked = new Set(items.filter(it => it && needsYouNow(it)).map(it => it.projectId))
+    const kinds = new Map((await skillList($).catch(() => [])).map(x => [x.project_id, x.kind] as const))
+    for (const [sid, p] of Object.entries(pins)) {
+      if (!p || typeof p !== 'object' || p.byUs !== true || p.internal === true || !isUuid(p.projectId)) continue
+      if (INTERNAL_PROJECTS.has(p.projectId) || (kinds.has(p.projectId) && kinds.get(p.projectId) !== 'client')) continue
+      if (!clocked.has(p.projectId)) out.add(sid)
+    }
+  } catch {
+    // no record to read: every pinned thread ranks by its use alone, as before
+  }
+  return out
+}
+
+/**
  * (0.5.19) Remote Control follows the pin. Run by the thread that polls, on each tick, while /mm rc is on: with it
  * off, nothing is asked of the app. Each open thread, as the app answers now (its list leaves this thread out, so
  * `get_session self` too), beside the threads the bridge switched on (`mm.rc`).
@@ -6336,7 +6364,11 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       if (moved) cut.after = t.activity
       return { ...t, activity: cut.before }
     })
-    const plan = rcPlan(ranked, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
+    // ⛔ (0.7.119, 12-03 switch fix 8) a client's thread the bridge pinned (`mm.pins`, byUs) whose client has no clock now (none of its
+    // items on the Needs-you list: `needsYouNow`) ranks after every other pinned thread (`low`): the person's own lanes keep Remote
+    // Control first. Internal and self-funnel projects are never a client's (the skill map's kind, and INTERNAL_PROJECTS).
+    const lows = await rcLowThreads($)
+    const plan = rcPlan(lows.size ? ranked.map(t => (lows.has(t.sid) ? { ...t, low: true } : t)) : ranked, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
     // what needs no call, in one write: off the record, the person's switch-offs, the threads seen on now and those found off
     if (plan.forget.length || plan.person.length || plan.seen.length || plan.dropped.length) {
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
@@ -6526,6 +6558,76 @@ async function queuedStatusLines($: EngineInterface): Promise<string[]> {
 // a thread already commits, pushes, opens its pull request and merges it once CI passes by itself (the standing call). A `ship` value an
 // older version left in a session's state is never read.
 
+// ---------------------------------------------------------------- (0.7.119) the "Prepare the switch" card
+
+/**
+ * ⛔ (0.7.119, Rob 2026-12-06: "About 95% or so, each thread should be notified by the bridge, prepare their handoffs, and decide if
+ * they're done or not"; "It could get started by a chip"; "I don't want to slow down my team's system anymore by adding more hooks...
+ * This would probably just be for me for now") At SWITCH_PREP_AT weekly use, one card "Prepare the switch" (switch-prep.ts), from the
+ * "You" strip's own usage read: only on the founder's feed (`mm.last.founder`), only in a desktop thread with start_session or
+ * spawn_task, only in the running thread the person typed in last (where they will see it, as a no-thread client's card goes:
+ * `noThreadHolder`), and once per weekly window per Claude profile (`mm.switchPrep`, by account): a claim first, so two threads
+ * never put it up together. A card the app refused is tried again on a later pass, SWITCH_PREP_TRIES times in all. It starts and
+ * sends nothing: the thread Rob starts from it runs the profile-switch skill's "Before the switch" section.
+ */
+async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[], last: Last | null, me: string, seen: Seen, now: number): Promise<void> {
+  if (last?.founder !== true || !me || !THREAD_ID.test(me) || (await $.store.get('mm.paused'))) return
+  const weekly = weeklyOf(windows, now)
+  const acct = await accountKey($)
+  if (!weekly || !acct) return
+  const had = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[acct]
+  if (!switchPrepDue({ founder: true, weekly, rec: had, now })) return
+  // the running thread the person typed in last; none yet: nobody is here to see a card, so none goes up
+  const running = (sid: string): boolean => sid === me || now - (Number(seen[sid]?.tick) || -Infinity) <= ALIVE_MS
+  let best = ''
+  for (const sid of [...new Set([me, ...Object.keys(seen)])].filter(sid => THREAD_ID.test(sid) && running(sid)).sort()) {
+    const h = Number(seen[sid]?.human) || 0
+    if (h > 0 && (!best || h > (Number(seen[best]?.human) || 0))) best = sid
+  }
+  if (best !== me) return
+  const tools = await sessionTools($)
+  if (!tools.start && !tools.spawn) return
+  // the claim: this thread's, unless another took it or the window's card went up meanwhile
+  const claimed = await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+    const rec = fresh[acct]
+    if (!switchPrepDue({ founder: true, weekly, rec, now })) return false
+    fresh[acct] = { window: weekly.window, state: 'claimed', at: now, by: me, tries: rec && rec.window === weekly.window ? Number(rec.tries) || 0 : 0, week: weekly.week }
+  })
+  const mine = claimed[acct]
+  if (!mine || mine.by !== me || mine.state !== 'claimed' || mine.at !== now) return
+  const settle = (state: 'up' | 'refused', taskId = '') =>
+    patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+      const rec = fresh[acct]
+      // (a card that went up is this window's whoever holds the claim now: an answer that came late still stops a second one)
+      if (!rec || rec.window !== weekly.window || (rec.by !== me && state !== 'up')) return false
+      fresh[acct] = { ...rec, state, at: now, by: me, tries: state === 'refused' ? (Number(rec.tries) || 0) + 1 : Number(rec.tries) || 0, ...(taskId ? { taskId } : {}) }
+    }).catch(err => noteFailure($, 'switch prep card: the record', err))
+  const resetText = weekly.resetsAt !== null ? clockText(weekly.resetsAt, now) : ''
+  const prompt = `${switchPrepPrompt(weekly.week, resetText)}\n\n${CARD_SELF_STEP}`
+  const call = proposeCall($, tools, { title: SWITCH_PREP_TITLE, tldr: `Weekly use at ${Math.round(weekly.week)}%: every thread writes its hand-over before the switch`, prompt, background: SWITCH_PREP_BACKGROUND })
+  let answered: { ok: true; value: Mcp } | { ok: false }
+  try {
+    answered = await within($, call)
+  } catch (err) {
+    await settle('refused')
+    await noteFailure($, 'switch prep card', `${errorText(err)} (try ${(Number(mine.tries) || 0) + 1} of ${SWITCH_PREP_TRIES})`)
+    return
+  }
+  if (!answered.ok) {
+    // its answer may still come: recorded then; with none, the claim lapses and a later pass tries again
+    void call.then(v => (v.isError ? undefined : settle('up', taskIdIn(textOf(v)))), () => undefined).catch(() => undefined)
+    return
+  }
+  if (answered.value.isError) {
+    await settle('refused')
+    await noteFailure($, 'switch prep card', short(textOf(answered.value), 300))
+    return
+  }
+  const taskId = taskIdIn(textOf(answered.value))
+  await settle('up', taskId)
+  await logAuto($, `switch prep card${taskId ? ` ${taskId}` : ''} put up at ${Math.round(weekly.week)}% weekly (${weekly.window})`)
+}
+
 // ---------------------------------------------------------------- (0.7.73) the "You" strip
 
 /** (0.7.73) The sessions working the strip out now: one at a time each. */
@@ -6580,6 +6682,8 @@ async function youPass($: EngineInterface): Promise<void> {
     const pace = items.filter(needsYouNow).map(it => ({ client: cleanName(it.client) || 'a client', ...youPace(it, now) }))
     // 6. the plan's usage, from the status line's own figures
     const usage = await $.session.usage()
+    // ⛔ (0.7.119) the same read puts up the "Prepare the switch" card at the weekly threshold: no hook of its own (Rob, 12-06)
+    await switchPrepCard($, Array.isArray(usage?.rateLimits) ? usage.rateLimits : [], last, me ?? '', seen, now).catch(err => noteFailure($, 'switch prep card', err))
     // ⛔ no `here` for the theme's glow (Rob 2026-11-25: "color coding the thread red is stressfull and annoying if inaccurate"):
     // the dot beside the pin on the thread's name is the one indicator of where it stands
     const dots = youDots({
@@ -7256,6 +7360,19 @@ const CARDS_USAGE = 'Give the full path of the cards file: mm cards <file>. Each
 
 /** (0.7.100) One card on record, by the thread that put it up, its title and its whole prompt. */
 const cardKey = (me: string, title: string, prompt: string): string => sigHash(`${me}\n${title}\n${prompt}`)
+
+/**
+ * ⛔ (0.7.119, 12-03 switch fix 5) The clients whose switch card `mm cards` put up since the switch into this profile (`mm.profile`'s
+ * `since`), by any thread, less than CARDS_KEEP_MS ago: the away line and `kickoffs` leave them out. Empty when nothing is on record.
+ */
+async function cardedSince($: EngineInterface, now: number): Promise<Set<string>> {
+  try {
+    const profile = await storeGet<{ since?: unknown } | null>($, 'mm.profile', null)
+    return cardedClients(await $.store.get(CARDS_UP_KEY), now, CARDS_KEEP_MS, Number(profile?.since) || 0)
+  } catch {
+    return new Set()
+  }
+}
 
 /**
  * ⛔ (0.7.100, Rob 2026-12-02: "I have to sit here and wait and give all the approvals, and the approvals come like one chunk at a
@@ -8878,13 +8995,15 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
    * and it has no thread of its own here, that thread (`stillAway`): the kickoff says where it is and what to read first.
    */
   type Want = { pid: string; client: string; it?: QueueItem; away?: AwayClient }
-  type Held = { pending: string[]; restore: string[]; here: string[] }
+  type Held = { pending: string[]; restore: string[]; here: string[]; carded: string[] }
+  // ⛔ (0.7.119) a client whose switch card is up since the switch into this profile: never handed out again (12-03 switch fix 5)
+  const carded = await cardedSince($, now)
   /** The clients to hand out, and those held back, by `last` and `links` as they are now; or the answer, for a name that fits none or several. */
   const choose = async (): Promise<{ want: Want[]; held: Held } | string> => {
     const pending = await pendingKickoffs($, links, now)
     const awayNow = stillAway(last, links)
     const awayFor = (pid: string): AwayClient | undefined => awayNow.find(a => a.projectId === pid)
-    const held: Held = { pending: [], restore: [], here: [] }
+    const held: Held = { pending: [], restore: [], here: [], carded: [] }
     if (one) {
       const listed = listedIn(last)
       // (0.7.11) and a client on no list whose pinned thread is in another Claude profile
@@ -8899,15 +9018,19 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
       const w: Want = it ? { pid: it.projectId, client: cleanName(it.client), it, away: awayFor(it.projectId) } : { pid: other?.projectId ?? '', client: other?.client ?? '', away: awayFor(other?.projectId ?? '') }
       if (storedRec(last, w.pid)?.archived) held.restore.push(w.client)
       else if (pending.has(w.pid)) held.pending.push(w.client)
-      return { want: held.restore.length || held.pending.length ? [] : [w], held }
+      else if (carded.has(w.pid.toLowerCase())) held.carded.push(w.client)
+      return { want: held.restore.length || held.pending.length || held.carded.length ? [] : [w], held }
     }
     const all: Want[] = [
       ...needingThreads(last, links, now).map(it => ({ pid: it.projectId, client: cleanName(it.client), it, away: awayFor(it.projectId) })),
       // (0.7.11) then the clients off the list whose thread is in another Claude profile, with none of their own here
       ...awayOffList(last, links).map(a => ({ pid: a.projectId, client: a.client, it: listedIn(last).find(i => i.projectId === a.projectId), away: a })),
     ]
-    for (const w of all) if (pending.has(w.pid)) held.pending.push(w.client)
-    return { want: all.filter(w => !pending.has(w.pid)), held }
+    for (const w of all) {
+      if (pending.has(w.pid)) held.pending.push(w.client)
+      else if (carded.has(w.pid.toLowerCase())) held.carded.push(w.client)
+    }
+    return { want: all.filter(w => !pending.has(w.pid) && !carded.has(w.pid.toLowerCase())), held }
   }
   let chosen = await choose()
   if (typeof chosen === 'string') return chosen
@@ -13618,10 +13741,12 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   const s = await sessOf($)
   if (s.unattended || s.single) return undefined
   const last = await storeGet<Last | null>($, 'mm.last', null)
-  const list = stillAway(last, await storeGet<Record<string, string>>($, 'mm.links', {}))
   /** The switch the line is for: when the sync first ran in this profile (`mm.profile`), and the profile it came from. */
   const profile = await storeGet<{ since?: unknown; from?: unknown } | null>($, 'mm.profile', null)
   const since = Number(profile?.since) || 0
+  // ⛔ (0.7.119, 12-03 switch fix 5) a client whose switch card is up since this switch is left out: the person presses that card
+  const carded = await cardedSince($, await $.clock.now())
+  const list = stillAway(last, await storeGet<Record<string, string>>($, 'mm.links', {})).filter(a => !carded.has(a.projectId.toLowerCase()))
   const routine = typeof profile?.from === 'string' && profile.from !== '' && since > 0 && (await sessionTools($)).start
   const now = await $.clock.now()
   // (0.7.44) the account this prompt runs in, against the one on record: a switch is claimed only by a prompt that can
@@ -13652,6 +13777,8 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
     acct !== undefined && told.account === acct && told.routine === true && since >= acct && since - acct <= SWITCH_SAME_MS
   let fresh = false
   let first = false
+  /** (0.7.119) The routine's line was told for this switch before this prompt: its cards are how the line's clients come back. */
+  let ranBefore = false
   await patchStore<{ since?: unknown; keys?: unknown; at?: unknown; routine?: unknown; account?: unknown }>($, 'mm.awayTold', {}, told => {
     if (switched) {
       // (0.7.44) the account switch this prompt saw: its routine line now, for the profile switch on record too
@@ -13669,6 +13796,7 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
     const same = told.since === since || sameSwitch(told)
     const had = same && Array.isArray(told.keys) ? told.keys.filter((k): k is string => typeof k === 'string') : []
     const ran = same && told.routine === true
+    ranBefore = ran
     if (keys.every(k => had.includes(k)) && (ran || !routine)) return false
     told.since = since
     told.keys = [...new Set([...had, ...keys])].slice(-REMEMBER_MAX)
@@ -13689,7 +13817,7 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   }
   // the person asks for them already: their own words start them on this turn
   if (text.toLowerCase().includes(START_ALL_WORDS.toLowerCase())) return undefined
-  return awayPromptLine(list, now)
+  return list.length ? awayPromptLine(list, now, ranBefore) : undefined
 }
 
 /**

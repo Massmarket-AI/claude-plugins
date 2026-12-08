@@ -268,3 +268,54 @@ describe('0.7.104 (Rob 2026-12-04: "rule is Broken") the app\'s own Remote Contr
     expect(plan.off.sort()).toEqual(['loose', 'p2'])
   })
 })
+
+// ⛔ (0.7.119, 12-03 switch fix 8) Rob, 12-03 8:30 PM ET, asked why the Claude build kit thread looked archived on his phone. With 17
+// pins the bridge kept Remote Control on the 11 most recently used, and switched the kit lane (local_3a344b67) off at 18:48:41 and
+// on and off again every few minutes until 21:21 (app main.log). A pinned lane now outranks a client's thread with no clock (`low`);
+// a thread whose Remote Control the person turned on himself is never switched off by the limit.
+describe('0.7.119 a 17-pin tray keeps the Claude build kit lane on Remote Control', () => {
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString()
+  const pin = (sid: string, minutesAgo: number, more: Partial<RcView> = {}): RcView => ({ sid, pinned: true, on: false, activity: at(minutesAgo), running: false, ...more })
+  const P: RcPass = { refused: new Set<string>(), by: 'this process' }
+  const CAP = rcCeiling(48 * GIB)
+  const LOW = ['mainsail', 'gaq', 'exemplar', 'retirement-cfo', 'pfa', 'remver', 'prl']
+  /** A 17-pin tray: 6 lanes, the kit lane used least recently of them, 3 client threads with a clock, and 7 client threads the bridge pinned with no clock (as the 12-03 tray's "task · no due date" pins), used minutes ago. */
+  const tray = (kitMinutesAgo: number): RcView[] => [
+    ...['handover', 'security', 'hl-native', 'auto-booking', 'ow-1039', 'routine'].map((s, i) => pin(s, 5 + i * 3)),
+    pin('kit', kitMinutesAgo),
+    ...['lt', 'cor-golf', 'india-brook'].map((s, i) => pin(s, 1 + i)),
+    ...LOW.map((s, i) => pin(s, 1 + i, { low: true })),
+  ]
+
+  test('the 48 GB ceiling is 10; the kit lane, used 45 minutes ago, is in the top over the seven client threads with no clock used minutes ago', () => {
+    expect(CAP).toBe(10)
+    expect(tray(45)).toHaveLength(17)
+    const plan = rcPlan(tray(45), {}, CAP, NOW, P)
+    expect(plan.top).toContain('kit')
+    expect(plan.top.filter(s => LOW.includes(s))).toEqual([])
+    expect(plan.top).toHaveLength(10)
+  })
+
+  test('two passes: the kit lane, switched on in the first and on in the second, is seen on and never switched off; nothing flaps', () => {
+    const first = rcPlan(tray(45), {}, CAP, NOW, P)
+    expect(first.on).toContain('kit')
+    const record: RcRecord = Object.fromEntries(first.on.map(s => [s, { at: NOW }]))
+    // a minute on: what the first pass switched on is on; a client thread with no clock was used just now
+    const second = rcPlan(tray(46).map(t => (first.on.includes(t.sid) ? { ...t, on: true } : t.sid === 'gaq' ? { ...t, activity: at(0) } : t)), record, CAP, NOW + 60_000, P)
+    expect(second.off).toEqual([])
+    expect(second.on).toEqual([])
+    expect(second.seen).toContain('kit')
+  })
+
+  test('without the rule (every thread ranked by use alone) the kit lane would lose its place: what the bridge did on 12-03', () => {
+    const plan = rcPlan(tray(45).map(t => ({ ...t, low: false })), {}, CAP, NOW, P)
+    expect(plan.top).not.toContain('kit')
+  })
+
+  test('a thread whose Remote Control the person turned on himself keeps it past the cap, ranked low or not', () => {
+    const plan = rcPlan([...tray(45), pin('robs-own', 300, { on: true, low: true })], {}, CAP, NOW, P)
+    expect(plan.off).not.toContain('robs-own')
+    expect(plan.held).toBe(1)
+    expect(plan.top).toHaveLength(9)
+  })
+})
