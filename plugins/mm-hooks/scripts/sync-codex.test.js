@@ -20,10 +20,12 @@ const gate = require("./codex-gate.js");
 const SCRIPTS = __dirname;
 const { ASK_GATE, BROKEN_GATE, DENY_GATE, listTrust, machine, tmp, trustAll } = require("./codex-fake.test-helper.js");
 
-function runSync(m) {
+function runSync(m, extra = {}) {
+  const env = Object.assign({}, process.env, { MM_HOOK_HOME: m.home, CODEX_HOME: m.codexHome, MM_CODEX_BIN: m.fake, HOME: m.home }, extra);
+  if (!("MM_CODEX_SYNC_FULL" in extra)) delete env.MM_CODEX_SYNC_FULL;
   const r = spawnSync(process.execPath, [path.join(SCRIPTS, "sync-codex.js")], {
     encoding: "utf8",
-    env: Object.assign({}, process.env, { MM_HOOK_HOME: m.home, CODEX_HOME: m.codexHome, MM_CODEX_BIN: m.fake, HOME: m.home }),
+    env,
     timeout: 30000,
   });
   const status = JSON.parse(fs.readFileSync(path.join(m.hookDir, "plugin-sync.json"), "utf8"));
@@ -127,8 +129,8 @@ test("sync: registers the hook and the gates, trusts exactly ours, and the self-
   const trustedKeys = Object.keys(writes[0].edits[0].value);
   assert.equal(trustedKeys.length, 8);
   assert.ok(trustedKeys.every((k) => !k.includes(":pre_tool_use:3:")), "the person's own hook is never trusted by us");
-  // Second run: nothing to write, nothing to trust.
-  const again = runSync(m).codex;
+  // A full check again (forced; a plain second start skips it): nothing to write, nothing to trust.
+  const again = runSync(m, { MM_CODEX_SYNC_FULL: "1" }).codex;
   assert.equal(again.hooks_json, "current");
   assert.equal(again.trust.wrote, 0);
 });
@@ -215,10 +217,115 @@ test("sync: the self-heal is registered first and trusted, copied byte for byte,
   assert.equal(codex.hooks_json_sha, heal.fileSha(path.join(m.codexHome, "hooks.json")));
   assert.match(codex.trust_sig, /^sha256:[0-9a-f]{64}$/);
   assert.notEqual(codex.trust_sig, heal.trustSig("", path.join(m.codexHome, "hooks.json")), "the trust it wrote is in the fingerprint");
-  const again = runSync(m).codex;
+  const again = runSync(m, { MM_CODEX_SYNC_FULL: "1" }).codex;
   assert.equal(again.heal, "current");
   assert.equal(again.trust_sig, codex.trust_sig);
   assert.equal(again.hooks_json_sha, codex.hooks_json_sha);
+});
+
+// ---- The fast path (mm-hooks 1.0.46): a session start skips the app-server and the self-test when nothing changed.
+
+/** A machine whose fake codex and send gate each note every start in a log, so a test can see what a run started. */
+function loggedMachine(opts = {}) {
+  const m = machine(Object.assign({ hookVersion: "0.16.0" }, opts));
+  m.codexStarts = path.join(m.home, "codex-starts.log");
+  m.gateRuns = path.join(m.home, "gate-runs.log");
+  const fake = fs.readFileSync(m.fake, "utf8").split("\n");
+  fake.splice(1, 0, `require("fs").appendFileSync(${JSON.stringify(m.codexStarts)}, "start\\n");`);
+  fs.writeFileSync(m.fake, fake.join("\n"), { mode: 0o755 });
+  fs.writeFileSync(path.join(m.hookDir, "send-gate.js"), `require("fs").appendFileSync(${JSON.stringify(m.gateRuns)}, "run\\n");\n` + ASK_GATE);
+  return m;
+}
+const DENY_ALL_GATE = `let s="";process.stdin.on("data",c=>s+=c).on("end",()=>{process.stdout.write(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:"Blocked."}}));process.exit(0)})`;
+const lines = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean).length : 0);
+
+test("fast path: a second start with nothing changed starts no app-server and no gate, and notes only when it skipped", () => {
+  const m = loggedMachine();
+  const first = runSync(m).codex;
+  assert.equal(first.action, "current", JSON.stringify(first));
+  assert.match(first.check_sig, /^sha256:[0-9a-f]{64}$/);
+  const starts = lines(m.codexStarts);
+  const gateRuns = lines(m.gateRuns);
+  assert.ok(starts >= 1 && gateRuns >= 1, "the first start ran the full check");
+  const { r, codex } = runSync(m);
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, "", "a SessionStart step prints nothing");
+  assert.equal(lines(m.codexStarts), starts, "no app-server on a skip");
+  assert.equal(lines(m.gateRuns), gateRuns, "no self-test on a skip");
+  assert.match(codex.skipped_at, /^\d{4}-\d\d-\d\dT/);
+  const { skipped_at: _, ...rest } = codex;
+  assert.deepEqual(rest, first, "a skip changes nothing but skipped_at: codex-heal.js still sees the last full check");
+});
+
+test("fast path: each change it watches runs the full check again", () => {
+  const cases = [
+    ["a gate copy changed", (m) => fs.appendFileSync(path.join(m.hookDir, "secret-read-gate.js"), "\n// changed\n")],
+    ["a gate copy appeared", (m) => fs.writeFileSync(path.join(m.hookDir, "repo-home-guard.js"), DENY_ALL_GATE)],
+    ["the hook changed version", (m) => fs.writeFileSync(path.join(m.hookDir, "worklog-hook.js"), `#!/usr/bin/env node\nconst HOOK_VERSION = "0.16.4";\n`)],
+    ["Codex's trust was removed", (m) => fs.writeFileSync(path.join(m.codexHome, "config.toml"), "")],
+    ["hooks.json lost our entries", (m) => fs.writeFileSync(path.join(m.codexHome, "hooks.json"), "{}")],
+    ["an installed wrapper was edited", (m) => fs.appendFileSync(path.join(m.hookDir, "codex", "codex-gate.js"), "\n// edited\n")],
+    ["the codex CLI changed", (m) => fs.appendFileSync(m.fake, "\n// upgraded\n")],
+    ["the last full check is a day old", (m) => {
+      const file = path.join(m.hookDir, "plugin-sync.json");
+      const st = JSON.parse(fs.readFileSync(file, "utf8"));
+      st.codex.at = new Date(Date.now() - sc.RECHECK_MS - 60000).toISOString();
+      fs.writeFileSync(file, JSON.stringify(st));
+    }],
+  ];
+  for (const [name, change] of cases) {
+    const m = loggedMachine();
+    runSync(m);
+    const starts = lines(m.codexStarts);
+    const gateRuns = lines(m.gateRuns);
+    change(m);
+    const { codex } = runSync(m);
+    assert.ok(lines(m.codexStarts) > starts, `${name}: the app-server ran`);
+    assert.ok(lines(m.gateRuns) > gateRuns, `${name}: the self-test ran`);
+    assert.equal(codex.skipped_at, undefined, `${name}: a full record`);
+    assert.equal(codex.action, "current", `${name}: ${JSON.stringify(codex)}`);
+    assert.ok(listTrust(m).every((h) => h.trustStatus === "trusted"), `${name}: every entry trusted again`);
+  }
+});
+
+test("fast path: MM_CODEX_SYNC_FULL=1 forces the full check, and a failed self-test is never skipped", () => {
+  const m = loggedMachine();
+  runSync(m);
+  const starts = lines(m.codexStarts);
+  runSync(m, { MM_CODEX_SYNC_FULL: "1" });
+  assert.ok(lines(m.codexStarts) > starts);
+  const b = machine({ hookVersion: "0.16.0", gates: { "send-gate": BROKEN_GATE } });
+  assert.equal(runSync(b).codex.action, "selftest-failed");
+  const again = runSync(b).codex;
+  assert.equal(again.action, "selftest-failed");
+  assert.equal(again.skipped_at, undefined);
+});
+
+test("canSkip: only a current full record with the same fingerprint, under a day old, on a run that wrote nothing", () => {
+  const now = Date.parse("2026-12-07T18:00:00Z");
+  const H1 = "sha256:" + "1".repeat(64);
+  const H2 = "sha256:" + "2".repeat(64);
+  const last = { action: "current", check_sig: "sha256:a", at: "2026-12-07T10:00:00Z", trust: { ours: 2, hashes: [H1, H2] } };
+  const run = { entries: 2, hooks_json: "current", wrapper: "current", rob_gate: "current", heal: "current" };
+  const cfg = `[hooks.state."/h/hooks.json:session_start:0:0"]\ntrusted_hash = "${H1}"\n\n[hooks.state."/h/hooks.json:stop:0:0"]\ntrusted_hash = "${H2}"\n`;
+  const skip = (l, r, sig, env = {}, text = cfg) => sc.canSkip(l, r, sig, now, env, text);
+  assert.equal(skip(last, run, "sha256:a"), true);
+  assert.equal(skip(last, run, "sha256:a", {}, cfg.replace(H2, "sha256:" + "9".repeat(64))), false, "a trust hash no longer in config.toml");
+  assert.equal(skip(last, run, "sha256:a", {}, ""), false, "no trust in config.toml at all");
+  assert.equal(skip(Object.assign({}, last, { trust: { ours: 2 } }), run, "sha256:a"), false, "a record with no hashes");
+  assert.equal(skip(Object.assign({}, last, { trust: { ours: 3, hashes: [H1, H2] } }), run, "sha256:a"), false, "fewer hashes than entries");
+  assert.equal(skip(Object.assign({}, last, { trust: { ours: 0, hashes: [] } }), Object.assign({}, run, { entries: 0 }), "sha256:a", {}, ""), true, "nothing to register");
+  const canSkip = (l, r, sig, n, env) => sc.canSkip(l, r, sig, n, env, cfg);
+  assert.equal(canSkip(last, run, "sha256:b", now, {}), false, "a changed fingerprint");
+  assert.equal(canSkip(null, run, "sha256:a", now, {}), false, "no record");
+  assert.equal(canSkip(Object.assign({}, last, { action: "trust-failed" }), run, "sha256:a", now, {}), false);
+  assert.equal(canSkip(Object.assign({}, last, { check_sig: undefined }), run, undefined, now, {}), false, "a record from before 1.0.46");
+  assert.equal(canSkip(Object.assign({}, last, { at: "2026-12-06T17:59:00Z" }), run, "sha256:a", now, {}), false, "a day old");
+  assert.equal(canSkip(Object.assign({}, last, { at: "2026-12-07T19:00:00Z" }), run, "sha256:a", now, {}), false, "dated ahead of the clock");
+  assert.equal(canSkip(Object.assign({}, last, { at: "garbage" }), run, "sha256:a", now, {}), false);
+  for (const k of Object.keys(run).filter((x) => x !== "entries")) assert.equal(canSkip(last, Object.assign({}, run, { [k]: "updated" }), "sha256:a", now, {}), false, `${k} was written`);
+  assert.equal(canSkip(last, Object.assign({}, run, { wrapper: "not-needed", rob_gate: "not-bundled", heal: "not-bundled" }), "sha256:a", now, {}), true);
+  assert.equal(canSkip(last, run, "sha256:a", now, { MM_CODEX_SYNC_FULL: "1" }), false);
 });
 
 test("sync: upgrading from the release before the self-heal moves the old first entry and trusts both in the same run", () => {
@@ -310,4 +417,67 @@ test("codex-gate end to end: a real spawn of the wrapper against a fabricated as
   assert.ok(!out.hookSpecificOutput.permissionDecisionReason.includes(" agent"), "the gate saw no agent_id");
   assert.equal(run("git status").stdout, "");
   assert.equal(spawnSync(process.execPath, [path.join(SCRIPTS, "codex-gate.js"), "not-a-gate"], { input: "{}", encoding: "utf8" }).stdout, "");
+});
+
+test("codexBinSig: npm's launcher on PATH, its package version moves it; a version manager's shim or no codex never repeats", { skip: process.platform === "win32" }, () => {
+  const saved = { PATH: process.env.PATH, MM_CODEX_BIN: process.env.MM_CODEX_BIN };
+  try {
+    delete process.env.MM_CODEX_BIN;
+    // npm's global layout: <prefix>/bin/codex -> ../lib/node_modules/@openai/codex/bin/codex.js
+    const prefix = tmp("mm-codex-npm-");
+    const pkgDir = path.join(prefix, "lib", "node_modules", "@openai", "codex");
+    fs.mkdirSync(path.join(pkgDir, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(pkgDir, "bin", "codex.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
+    fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ version: "0.155.1" }));
+    fs.mkdirSync(path.join(prefix, "bin"));
+    fs.symlinkSync(path.join("..", "lib", "node_modules", "@openai", "codex", "bin", "codex.js"), path.join(prefix, "bin", "codex"));
+    process.env.PATH = [path.join(prefix, "nothing-here"), `"${path.join(prefix, "bin")}"`].join(path.delimiter);
+    const a = sc.codexBinSig();
+    assert.ok(a.includes(fs.realpathSync(path.join(pkgDir, "bin", "codex.js"))), a);
+    assert.ok(a.endsWith("|0.155.1"), a);
+    assert.equal(sc.codexBinSig(), a, "the same install, the same fingerprint");
+    // An upgrade in place: npm keeps the launcher's path, bytes and mtime; the package version moves.
+    fs.writeFileSync(path.join(pkgDir, "package.json"), JSON.stringify({ version: "0.156.0" }));
+    assert.notEqual(sc.codexBinSig(), a);
+    // A version manager's shim: the same file for every tool, so it never repeats.
+    const vm = tmp("mm-codex-shim-");
+    fs.writeFileSync(path.join(vm, "volta-shim"), "#!/bin/sh\n", { mode: 0o755 });
+    fs.mkdirSync(path.join(vm, "bin"));
+    fs.symlinkSync(path.join(vm, "volta-shim"), path.join(vm, "bin", "codex"));
+    process.env.PATH = path.join(vm, "bin");
+    const s1 = sc.codexBinSig();
+    assert.match(s1, /^unknown:shim:/);
+    assert.notEqual(sc.codexBinSig(), s1);
+    // asdf's shim: a plain script NAMED codex, the same bytes whatever version it runs.
+    const asdf = tmp("mm-codex-asdf-");
+    fs.writeFileSync(path.join(asdf, "codex"), '#!/usr/bin/env bash\nexec asdf exec "codex" "$@"\n', { mode: 0o755 });
+    process.env.PATH = asdf;
+    assert.match(sc.codexBinSig(), /^unknown:script:/);
+    // A native binary named codex (Homebrew, the standalone installer) keeps its stat fingerprint.
+    const native = tmp("mm-codex-native-");
+    fs.writeFileSync(path.join(native, "codex"), Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1]), { mode: 0o755 });
+    process.env.PATH = native;
+    const n1 = sc.codexBinSig();
+    assert.doesNotMatch(n1, /^unknown:/);
+    assert.equal(sc.codexBinSig(), n1);
+    process.env.PATH = path.join(vm, "nothing-here");
+    assert.match(sc.codexBinSig(), /^unknown:none:/);
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+});
+
+test("fast path: a record whose fingerprint differs is never skipped on: the start runs the full check and records it", () => {
+  const m = loggedMachine();
+  const first = runSync(m).codex;
+  const file = path.join(m.hookDir, "plugin-sync.json");
+  const st = JSON.parse(fs.readFileSync(file, "utf8"));
+  st.codex.check_sig = "sha256:" + "0".repeat(64);
+  fs.writeFileSync(file, JSON.stringify(st));
+  const after = runSync(m).codex;
+  assert.equal(after.skipped_at, undefined, "a record with another fingerprint is never skipped on or marked");
+  assert.equal(after.check_sig, first.check_sig, "the full check wrote a fresh record");
 });
