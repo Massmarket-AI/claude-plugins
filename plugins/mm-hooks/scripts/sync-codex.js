@@ -41,8 +41,14 @@
 // fingerprint of everything the full check depended on, is unchanged: this release, the hook version, the entries,
 // hooks.json, Codex's trust for it in config.toml, the gates present and each gate copy's bytes, node's version and
 // the codex CLI on PATH (where it resolves, its size and times, its package version). Anything else runs the full
-// check as before. A skip changes only `skipped_at` in the record, so codex-heal.js still sees the last full check's
-// time and fingerprints. MM_CODEX_SYNC_FULL=1 forces the full check (codex-heal.js sets it on its detached run).
+// check as before. A skip also needs every trust hash the last full check saw Codex hold for our entries to be in
+// config.toml now (a Codex that rewrote the file over our trust, or that keeps trust somewhere else, never skips). A
+// codex on PATH that is not Codex's own file (a version manager's shim: Volta, mise, asdf) cannot show an upgrade, so
+// there, and where no codex is found, the fingerprint never repeats and every start runs the full check, as before.
+// The gate fingerprint assumes each gate is one file (true of every gate copy on 2026-12-07: none loads a sibling); a
+// gate that starts loading one must add it here. A skip changes only `skipped_at` in the record, so codex-heal.js
+// still sees the last full check's time and fingerprints (its `recheck` now counts from that check, not from the last
+// Claude start). MM_CODEX_SYNC_FULL=1 forces the full check (codex-heal.js sets it on its detached run).
 //
 // What it never does:
 //   - touch an entry in hooks.json that is not ours, or trust one (ours = its command runs worklog-hook.js --codex, or
@@ -353,7 +359,9 @@ function trustOurs(cb) {
         ours = await listOurs();
       }
       const trusted = ours.filter((h) => h.trustStatus === "trusted").length;
-      finish({ ok: trusted === ours.length, ours: ours.length, trusted, wrote: todo.length, keys: ours.map((h) => `${h.eventName}:${h.trustStatus}`) });
+      // The hashes Codex now holds for ours: a later start skips only while config.toml still has every one.
+      const hashes = ours.filter((h) => h.trustStatus === "trusted" && typeof h.currentHash === "string").map((h) => h.currentHash);
+      finish({ ok: trusted === ours.length, ours: ours.length, trusted, wrote: todo.length, keys: ours.map((h) => `${h.eventName}:${h.trustStatus}`), hashes });
     })().catch((e) => finish({ ok: false, error: String((e && e.message) || e).slice(0, 120) }));
     if (cb) cb(child);
   });
@@ -414,10 +422,15 @@ function selfTest(gates) {
  * place keeps the path and the mtime; ctime and the package version still move). "none" when there is no codex.
  */
 function codexBinSig() {
+  // A fingerprint that never repeats: the next start runs the full check again.
+  const unknown = (why) => `unknown:${why}:${Date.now()}:${process.pid}:${Math.random()}`;
   let bin = process.env.MM_CODEX_BIN || null;
+  // A CLI named outright (MM_CODEX_BIN) is taken as it is; one found on PATH must be Codex's own file.
+  const named = Boolean(bin);
   if (!bin) {
     const exts = process.platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
-    outer: for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
+    outer: for (const raw of String(process.env.PATH || "").split(path.delimiter)) {
+      const dir = raw.trim().replace(/^"(.*)"$/, "$1");
       if (!dir) continue;
       for (const ext of exts) {
         const p = path.join(dir, "codex" + ext);
@@ -432,12 +445,16 @@ function codexBinSig() {
       }
     }
   }
-  if (!bin) return "none";
+  if (!bin) return unknown("none");
   try {
     const real = fs.realpathSync(bin);
+    // A shim shared by every tool a version manager runs is the same file whatever Codex version it starts.
+    if (!named && !/^codex([.-]|$)/i.test(path.basename(real))) return unknown("shim");
     const st = fs.statSync(real);
     let pkg = null;
-    for (const dir of [path.dirname(real), path.dirname(path.dirname(real))]) {
+    // npm: <pkg>/bin/codex.js (Mac, Linux), or <prefix>\codex.cmd beside <prefix>\node_modules\@openai\codex (Windows).
+    const npmBeside = path.join(path.dirname(real), "node_modules", "@openai", "codex");
+    for (const dir of [path.dirname(real), path.dirname(path.dirname(real)), npmBeside]) {
       try {
         const v = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8")).version;
         if (v) {
@@ -450,7 +467,7 @@ function codexBinSig() {
     }
     return [real, st.size, st.ino, Math.round(st.mtimeMs), Math.round(st.ctimeMs), pkg].join("|");
   } catch (_) {
-    return "unreadable:" + bin;
+    return unknown("unreadable");
   }
 }
 
@@ -492,12 +509,22 @@ function lastRecord() {
   }
 }
 
-/** May this session start skip the trust step and the self-test? PURE (the clock is passed in). */
-function canSkip(last, run, sig, now, env) {
+/**
+ * May this session start skip the trust step and the self-test? PURE (the clock and config.toml's text are passed in).
+ * With entries to register, every trust hash the last full check saw Codex hold for ours must be in config.toml now.
+ */
+function canSkip(last, run, sig, now, env, configText) {
   if (!sig || ON_RE.test(String((env || {}).MM_CODEX_SYNC_FULL || "").trim())) return false;
   if (!last || last.action !== "current" || last.check_sig !== sig) return false;
   const age = now - Date.parse(last.at || "");
   if (!Number.isFinite(age) || age >= RECHECK_MS || age < -CLOCK_SKEW_MS) return false;
+  if (run.entries) {
+    const t = last.trust || {};
+    const hashes = Array.isArray(t.hashes) ? t.hashes.filter((h) => typeof h === "string" && h.length >= 16) : [];
+    if (!hashes.length || hashes.length !== t.ours) return false;
+    const text = String(configText || "");
+    if (!hashes.every((h) => text.includes(h))) return false;
+  }
   return (
     run.hooks_json === "current" &&
     ["current", "not-needed"].includes(run.wrapper) &&
@@ -554,8 +581,9 @@ async function sync() {
   const sigOf = (hooksJsonSha, trustSig) =>
     checkSig(Object.assign({ plugin_version: out.plugin_version, hook_version: out.hook_version, gates, hooks_json_sha: hooksJsonSha, trust_sig: trustSig }, fixed));
   if (heal) {
-    const sigNow = sigOf(heal.fileSha(HOOKS_JSON), heal.trustSig(readText(CONFIG_TOML), HOOKS_JSON));
-    if (canSkip(lastRecord(), out, sigNow, Date.now(), process.env)) return { skip: true, at: out.at, check_sig: sigNow };
+    const configText = readText(CONFIG_TOML);
+    const sigNow = sigOf(heal.fileSha(HOOKS_JSON), heal.trustSig(configText, HOOKS_JSON));
+    if (canSkip(lastRecord(), out, sigNow, Date.now(), process.env, configText)) return { skip: true, at: out.at, check_sig: sigNow };
   }
   out.trust = entries.length ? await trustOurs() : { ok: true, ours: 0, trusted: 0, wrote: 0 };
   // Read after the trust step, which writes config.toml: the state the next Codex session starts from.
