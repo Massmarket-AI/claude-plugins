@@ -197,7 +197,7 @@ export function rcAdopt(threads: readonly RcView[], record: Readonly<Record<stri
 }
 export type RcRecord = Record<string, RcEntry>
 /**
- * A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. ⛔ (0.7.112, 12-03 switch fix 8) `low`: a
+ * A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. ⛔ (0.7.119, 12-03 switch fix 8) `low`: a
  * client's thread the bridge pinned whose client has no clock now (nothing on the Needs-you list): it ranks after every other
  * pinned thread, so a pinned lane of the person's own keeps Remote Control before it.
  */
@@ -267,7 +267,7 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
     }
     candidates.push(t)
   }
-  // ⛔ (0.7.112, 12-03 switch fix 8: with 17 pins the Claude build kit lane lost Remote Control to client threads used more recently,
+  // ⛔ (0.7.119, 12-03 switch fix 8: with 17 pins the Claude build kit lane lost Remote Control to client threads used more recently,
   // and on the phone it looked archived) a pinned lane, or a client's thread with a clock, before a client's thread with none; then
   // most recently used first, as before
   const ranked = [...candidates].sort((a, b) => Number(a.low === true) - Number(b.low === true) || newestFirst(a, b))

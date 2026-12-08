@@ -1,4 +1,4 @@
-// ⛔ (0.7.112) The "Prepare the switch" card. Rob, 2026-12-06: "About 95% or so, each thread should be notified by the bridge,
+// ⛔ (0.7.119) The "Prepare the switch" card. Rob, 2026-12-06: "About 95% or so, each thread should be notified by the bridge,
 // prepare their handoffs, and decide if they're done or not." Then: "It could get started by a chip starting to begin this
 // process, or being generated. That chip could start this process of telling all the other threads and then having them report
 // back to it, so that it can give the go-ahead for the switch." And: "I don't want to slow down my team's system anymore by
@@ -8,7 +8,8 @@
 // founder's own profile only, once per weekly window, from the usage read its "You" strip already makes every minute (no new
 // hook, nothing on a teammate's machine). The card starts nothing: the thread Rob starts from it runs the profile-switch skill's
 // "Before the switch" section as the coordinator. The threshold is 90, not 95 (Claude's recommendation, 12-06: the 12-06 sweep
-// alone cost about 7 points of the week, 91% to 98%, so at 95% the threads would run out before their hand-overs land).
+// alone cost about 7 points of the week, 91% to 98%, so at 95% the threads would run out before their hand-overs land). Rob said
+// yes to it on 2026-12-07: "Keep 90%".
 
 import type { RateWindow } from './health'
 

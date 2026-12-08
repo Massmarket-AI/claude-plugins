@@ -4,7 +4,7 @@ import { businessMsBetween, subtractBusinessMs } from './business-time'
 import {
   CUTOFF_WINDOW_MS, LIST_FLOOR_MS, NO_DUE_DATE, NOBODY, THREAD_TITLE_MAX, WINDOW_AHEAD_MS, buildLists, clockAndDue, dueWhen, listCutoff, rowLine, shownDue, buildQueue, cleanName, cleanText, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockLead, clockText, draftsLine, dueLine, holdBanner,
   CHECK_WAIT_MS, checkingTitle, fastState, internalProjects, whenText, holdSentence, holderName, isClosingRoute, isDraftDone, isUuid, mailLookbackHours, needsLine, noteText, pinsNow, shortName, stillOpenTitle, threadTitle, titleFor, titleNames, withTeammate,
-  ROUTE_PAGE, dateText, peopleRows, routeChoices, routeGuess, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, searchFold, seesPeople, shownText, sourceLink, waitedText,
+  EXCERPT_MAX, ROUTE_PAGE, dateText, inboundLine, peopleRows, phoneText, routeChoices, routeGuess, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, searchFold, seesPeople, shownText, sourceLink, waitedText,
   INTERNAL_OPS, INTERNAL_PROJECTS, askLine, asksMarkdown, feedClients, heldInternal, internalAskThread, openAsks,
   QUEUE_SHOWN_MAX, internalQueueThread, ownQueueRows, queueMarkdown, queueTotal, queuedOf,
   QUEUE_OLDER_MAX, newestFirst, olderHeading, olderMarkdown, olderOf, olderTotal, ownOlderRows, queueWhen, shownOlder,
@@ -2100,6 +2100,108 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(peopleRows(feed({ role: 'founder', person_alerts: [{ ...alerts[0]!, project_guess: null }] }), thu)[0]).not.toHaveProperty('guess')
     expect(peopleRows(feed({ role: 'founder', person_alerts: alerts }), thu).every(r => !('guess' in r))).toBe(true)
   })
+
+  // ---------------------------------------------------------- (0.7.116) what someone said to our HighLevel sub-account
+  // Rob, 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise": a row says what was said, not
+  // OW's fixed "Text to Massmarket AI". Every number and word here is made up.
+  const A4 = 'a4a4a4a4-0000-4000-8000-000000000004'
+  /** Someone who texted our sub-account, as OW lists them today: no name, no email, its fixed subject, its phone. */
+  const inbound: NonNullable<Feed['person_alerts']>[number] = {
+    id: A4, source: 'hl_inbound', sender_name: null, sender_email: null, sender_phone: '+16175550142', company: null, subject: 'Text to Massmarket AI',
+    received_at: '2026-10-22T14:00:00Z', warnings: [], relationship_summary: 'no history found', source_link: null,
+  }
+  const lineOf = (over: Partial<NonNullable<Feed['person_alerts']>[number]>) => peopleRows(feed({ role: 'founder', person_alerts: [{ ...inbound, ...over }] }), thu)[0]?.subject
+
+  test('(0.7.116) a text says who it is from and what it said; with no excerpt, who it is from', async () => {
+    expect(lineOf({ channel: 'sms', message_excerpt: 'Do you build\nchatbots for dentists?' })).toBe('Text from +1 617-555-0142: “Do you build chatbots for dentists?”')
+    expect(lineOf({ channel: 'sms', message_excerpt: null })).toBe('Text from +1 617-555-0142')
+    expect(lineOf({ channel: 'sms', message_excerpt: '   ' })).toBe('Text from +1 617-555-0142')
+  })
+
+  test('(0.7.116) a call says who called, for how long, and what was said; or that there is no transcript; with no duration, none', async () => {
+    const call = { subject: 'Call to Massmarket AI', channel: 'call' }
+    expect(lineOf({ ...call, call_duration_sec: 42, call_transcript_excerpt: 'Hi, I saw your ad about AI receptionists.' })).toBe('Call from +1 617-555-0142, 42 s: “Hi, I saw your ad about AI receptionists.”')
+    expect(lineOf({ ...call, call_duration_sec: 42, call_transcript_excerpt: null })).toBe('Call from +1 617-555-0142, 42 s, no transcript')
+    expect(lineOf({ ...call, call_duration_sec: null, call_transcript_excerpt: 'Call me back.' })).toBe('Call from +1 617-555-0142: “Call me back.”')
+    expect(lineOf({ ...call, call_duration_sec: null, call_transcript_excerpt: null })).toBe('Call from +1 617-555-0142, no transcript')
+    // whole seconds; a duration that is not a number, or not one at all, is none
+    expect(lineOf({ ...call, call_duration_sec: 41.6 })).toBe('Call from +1 617-555-0142, 42 s, no transcript')
+    expect(lineOf({ ...call, call_duration_sec: '42' as never })).toBe('Call from +1 617-555-0142, no transcript')
+    expect(lineOf({ ...call, call_duration_sec: Number.NaN })).toBe('Call from +1 617-555-0142, no transcript')
+    expect(lineOf({ ...call, call_duration_sec: -1 })).toBe('Call from +1 617-555-0142, no transcript')
+    // a call's line reads the transcript, never the message excerpt
+    expect(lineOf({ ...call, message_excerpt: 'not the transcript' })).toBe('Call from +1 617-555-0142, no transcript')
+  })
+
+  test('(0.7.116) an email keeps its subject line, then what it said; with no excerpt, the subject line alone', async () => {
+    const email = { sender_name: 'Rosa Diaz', sender_email: 'rosa@lakeside.example', subject: 'Pricing for the receptionist', channel: 'email' }
+    expect(lineOf({ ...email, message_excerpt: 'How much is it a month?' })).toBe('Subject: Pricing for the receptionist: “How much is it a month?”')
+    expect(lineOf({ ...email, message_excerpt: null })).toBe('Subject: Pricing for the receptionist')
+    expect(lineOf({ ...email, subject: null, message_excerpt: 'Hello' })).toBe('(no subject): “Hello”')
+  })
+
+  test('(0.7.116) another channel, none, or a value of the wrong type draws the line as before; so does a text or call with no phone', async () => {
+    expect(lineOf({ channel: 'other', message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
+    expect(lineOf({})).toBe('Subject: Text to Massmarket AI')
+    expect(lineOf({ channel: null, message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
+    expect(lineOf({ channel: 'SMS', message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
+    expect(lineOf({ channel: 7 as never, message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
+    expect(lineOf({ channel: 'sms', message_excerpt: 42 as never })).toBe('Text from +1 617-555-0142')
+    expect(lineOf({ channel: 'call', call_transcript_excerpt: { x: 1 } as never })).toBe('Call from +1 617-555-0142, no transcript')
+    expect(lineOf({ channel: 'sms', sender_phone: null, message_excerpt: 'hello' })).toBe('Subject: Text to Massmarket AI')
+    expect(lineOf({ channel: 'call', sender_phone: 5 as never, call_duration_sec: 3 })).toBe('Subject: Text to Massmarket AI')
+  })
+
+  test('(0.7.116) the new fields change nothing on any other source: a Gmail row and a Directory lead draw as before', async () => {
+    const said = { channel: 'sms', message_excerpt: 'MARK', sender_phone: '+16175550142', call_duration_sec: 9, call_transcript_excerpt: 'MARK' }
+    const before = peopleRows(feed({ role: 'founder', person_alerts: alerts }), thu)
+    expect(peopleRows(feed({ role: 'founder', person_alerts: alerts.map(a => ({ ...a, ...said })) }), thu)).toEqual(before)
+    expect(JSON.stringify(before)).not.toContain('MARK')
+  })
+
+  test('(0.7.116) a phone is written +1 617-555-0142 for a +1 number, as given otherwise', async () => {
+    expect(phoneText('+16175550142')).toBe('+1 617-555-0142')
+    expect(phoneText('+1 (617) 555-0142')).toBe('+1 617-555-0142')
+    expect(phoneText(' +1.617.555.0142 ')).toBe('+1 617-555-0142')
+    expect(phoneText('+442071234567')).toBe('+442071234567')
+    expect(phoneText('6175550142')).toBe('6175550142')
+    expect(phoneText('+1617555014')).toBe('+1617555014')
+    expect(phoneText('+1 617\n555‮0142')).toBe('+1 617-555-0142')
+    expect(phoneText(null)).toBe('')
+    expect(phoneText(16175550142)).toBe('')
+  })
+
+  test('(0.7.116) a stranger\'s words are one line and cut, inside the quotes', async () => {
+    const long = lineOf({ channel: 'sms', message_excerpt: `a\u202Eb\u200Bc ${'y'.repeat(5000)}` }) ?? ''
+    expect(long.startsWith('Text from +1 617-555-0142: “a b c y')).toBe(true)
+    expect(long.endsWith('…”')).toBe(true)
+    expect(long.length).toBe('Text from +1 617-555-0142: “'.length + EXCERPT_MAX + 1)
+    expect(long).not.toMatch(/[\u202E\u200B\n]/)
+    // inboundLine on its own: the line before, when it has nothing to add
+    expect(inboundLine({ id: A4, received_at: '' }, 'Subject: x')).toBe('Subject: x')
+  })
+
+  test('(0.7.116) an hl_inbound row is marked for Mark handled; a row with no email is marked for no Route and no Start project', async () => {
+    const rows = peopleRows(feed({
+      role: 'founder',
+      person_alerts: [
+        { ...inbound, channel: 'sms' },
+        { ...inbound, id: A3, sender_email: 'rosa@lakeside.example', channel: 'email', received_at: '2026-10-21T14:00:00Z' },
+        { ...alerts[0]!, sender_email: null },
+        { ...alerts[1]! },
+      ],
+    }), thu)
+    expect(rows.map(r => [r.id, r.inbound, r.noEmail, r.directory])).toEqual([
+      [A4, true, true, undefined],
+      [A2, undefined, undefined, true],
+      [A3, true, undefined, undefined],
+      [A1, undefined, true, undefined],
+    ])
+    // an email of the wrong type is none
+    expect(peopleRows(feed({ role: 'founder', person_alerts: [{ ...alerts[0]!, sender_email: 7 as never }] }), thu)[0]?.noEmail).toBe(true)
+    // the usual three rows carry neither mark
+    expect(peopleRows(feed({ role: 'founder', person_alerts: alerts }), thu).every(r => !('inbound' in r) && !('noEmail' in r))).toBe(true)
+  })
 })
 
 // (0.5.28, internal asks) Rob, 2026-10-23: "anyone asked to do something internally ... should show up in my brige
@@ -2473,7 +2575,7 @@ describe('(0.7.3, internal queue) the viewer\'s queued internal tickets list on 
     if (!both) throw new Error('no item')
     expect(both).toMatchObject({ kind: 'task', tasks: 1, taskTitles: ['Ticket 1'], dueAt: Date.parse('2026-10-27T21:00:00Z') })
     expect(queuedOf(both).map(q => q.id)).toEqual([tid(2)])
-    // with a date of its own, the item keeps its clock, and pins on it. ⛔ (0.7.112, 12-03 switch fix 7) A ticket the feed marks
+    // with a date of its own, the item keeps its clock, and pins on it. ⛔ (0.7.119, 12-03 switch fix 7) A ticket the feed marks
     // internal is on our own clock: yellow, never red (Rob 2026-11-19: "Only a client date turns a thread red")
     expect(titleFor(both, tue)).toBe('🟡 6h left · Massmarket AI · task')
     expect(pinsNow(both, tue)).toBe(true)

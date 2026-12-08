@@ -269,11 +269,11 @@ describe('0.7.104 (Rob 2026-12-04: "rule is Broken") the app\'s own Remote Contr
   })
 })
 
-// ⛔ (0.7.112, 12-03 switch fix 8) Rob, 12-03 8:30 PM ET, asked why the Claude build kit thread looked archived on his phone. With 17
+// ⛔ (0.7.119, 12-03 switch fix 8) Rob, 12-03 8:30 PM ET, asked why the Claude build kit thread looked archived on his phone. With 17
 // pins the bridge kept Remote Control on the 11 most recently used, and switched the kit lane (local_3a344b67) off at 18:48:41 and
 // on and off again every few minutes until 21:21 (app main.log). A pinned lane now outranks a client's thread with no clock (`low`);
 // a thread whose Remote Control the person turned on himself is never switched off by the limit.
-describe('0.7.112 a 17-pin tray keeps the Claude build kit lane on Remote Control', () => {
+describe('0.7.119 a 17-pin tray keeps the Claude build kit lane on Remote Control', () => {
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString()
   const pin = (sid: string, minutesAgo: number, more: Partial<RcView> = {}): RcView => ({ sid, pinned: true, on: false, activity: at(minutesAgo), running: false, ...more })
   const P: RcPass = { refused: new Set<string>(), by: 'this process' }

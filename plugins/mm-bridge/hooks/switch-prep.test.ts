@@ -1,4 +1,4 @@
-// ⛔ (0.7.112, Rob 2026-12-06: "About 95% or so, each thread should be notified by the bridge, prepare their handoffs, and decide if
+// ⛔ (0.7.119, Rob 2026-12-06: "About 95% or so, each thread should be notified by the bridge, prepare their handoffs, and decide if
 // they're done or not"; "It could get started by a chip"; "I don't want to slow down my team's system anymore by adding more hooks...
 // This would probably just be for me for now") The "Prepare the switch" card: at SWITCH_PREP_AT weekly use, one card, from the usage
 // read the "You" strip already makes, on the founder's own profile only, once per weekly window, in the thread he typed in last. It
@@ -18,8 +18,8 @@ const RESET = new Date(NOW + 2 * DAY).toISOString()
 const week = (pct: number, resetsAt: string | undefined = RESET) => [{ kind: 'five_hour', percentUsed: 10 }, { kind: 'seven_day', percentUsed: pct, ...(resetsAt ? { resetsAt } : {}) }]
 const ACCT = 'acct-rob/org-rob'
 
-describe('0.7.112: when the "Prepare the switch" card is due', () => {
-  test('the threshold is 90% weekly (Claude\'s recommendation over 95: the 12-06 sweep alone cost about 7 points)', () => {
+describe('0.7.119: when the "Prepare the switch" card is due', () => {
+  test('the threshold is 90% weekly (Claude\'s recommendation over 95, Rob\'s yes 12-07: the 12-06 sweep alone cost about 7 points)', () => {
     expect(SWITCH_PREP_AT).toBe(90)
   })
 
@@ -61,7 +61,7 @@ describe('0.7.112: when the "Prepare the switch" card is due', () => {
   })
 })
 
-describe('0.7.112: the bridge puts the card up from the "You" strip\'s usage read', () => {
+describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage read', () => {
   /** This session's usage, as `$.session.usage()` answers it. */
   const usage = (on: On, pct: () => number) =>
     on('session.usage', () => ({ value: { startedAt: NOW - 3_600_000, context: { tokens: 10_000, window: 1_000_000 }, rateLimits: week(pct()) } }) as never)
@@ -131,7 +131,7 @@ describe('0.7.112: the bridge puts the card up from the "You" strip\'s usage rea
   })
 })
 
-describe('0.7.112 (12-03 switch fix 5): what the away line and kickoffs read of the switch cards', () => {
+describe('0.7.119 (12-03 switch fix 5): what the away line and kickoffs read of the switch cards', () => {
   const P1 = '11111111-1111-4111-8111-111111111111'
   const P2 = '22222222-2222-4222-8222-222222222222'
   test('cardedClients: a client card put up since the switch and within the keep time; never a lane, a stale card or one from before the switch', () => {

@@ -3086,11 +3086,11 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     expect(sends(w)).toEqual([])
   })
 
-  // ⛔ (0.7.112, 12-03 switch fix 5) the 12-03 switch: the late away line named seven clients, six of whom already had the routine's
+  // ⛔ (0.7.119, 12-03 switch fix 5) the 12-03 switch: the late away line named seven clients, six of whom already had the routine's
   // card up, and told the routine to start nothing. A client whose switch card is up since the switch is left out of the line and of
   // kickoffs; once the routine has run, the line asks for a card for each client the cards miss, and still starts none directly.
   const cardUp = (client: string, at = NOW) => ({ 'mm.cardsUp': { k1: { taskId: 'task_00000001', title: 'Acme Roofing: reply to the client', at, by: 'local_routine', pin: false, client } } })
-  test('(0.7.112) a client whose switch card is up since the switch: kickoffs holds it back and names the card; with no card it is handed out', async ($, on) => {
+  test('(0.7.119) a client whose switch card is up since the switch: kickoffs holds it back and names the card; with no card it is handed out', async ($, on) => {
     const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - HOUR } } })
     await tickOnce($, w)
     // the routine's card for Acme, put up after the sync saw the switch into B
@@ -3105,7 +3105,7 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     expect(starts(w)).toEqual([])
   })
 
-  test('(0.7.112) a card put up before the switch into this profile does not hold a client back: that card is in the other profile', async ($, on) => {
+  test('(0.7.119) a card put up before the switch into this profile does not hold a client back: that card is in the other profile', async ($, on) => {
     const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - HOUR } } })
     await tickOnce($, w)
     const since = (w.stored['mm.profile'] as { since: number }).since
@@ -3113,7 +3113,7 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     expect((await kickoffsOf($)).map(k => k.client)).toEqual(['Acme Roofing'])
   })
 
-  test('(0.7.112) after the routine ran: a newly away client with its card up adds no line; one with no card gets a line that asks for its card, never "start nothing"', async ($, on) => {
+  test('(0.7.119) after the routine ran: a newly away client with its card up adds no line; one with no card gets a line that asks for its card, never "start nothing"', async ($, on) => {
     const BOLT_ID = BOLT
     const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - DAYS } } })
     await tickOnce($, w)
