@@ -25,7 +25,7 @@ import {
   TEAM_BEHIND, TEAM_LATE, lateOnly, teamLate, teamLateCount, teamLateLine, teamLateSplit,
   goOf, goOnly, goWithMail, stepWord,
   NO_REPLY_WHAT, afterPackage, checkDot, noReplyNow, owesNoReply, paceOf, paceOnly, paceStatus, paceWord, statusOf,
-  askHandoff,
+  askHandoff, dateText,
 } from './queue'
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
@@ -2396,9 +2396,12 @@ function awayNames(list: readonly AwayClient[], now: number): string {
  * person by the pin rule is away now (`pinsNow`), and the band says its thread is there, not missing: `You switched
  * Claude profiles. 1 client that needs you has its thread in the other one: Roman Seges (reply due Mon 3:06 PM ET).`
  */
-export function awayBandText(list: readonly AwayClient[], now: number): string {
+export function awayBandText(list: readonly AwayClient[], now: number, since = 0): string {
   const n = list.length
-  return `You switched Claude profiles. ${n} client${n === 1 ? ' that needs you has its' : 's that need you have their'} thread in the other one: ${awayNames(list, now)}.`
+  // ⛔ (0.7.121, the 12-08 coordinator's hand-over: two days after the 12-06 switch the line still opened "You switched Claude
+  // profiles" as if it were news) the switch's date and time, when the sync has it on record (`mm.profile.since`)
+  const when = Number.isFinite(since) && since > 0 && since <= now + 60_000 ? ` on ${dateText(since)} ET` : ''
+  return `You switched Claude profiles${when}. ${n} client${n === 1 ? ' that needs you has its' : 's that need you have their'} thread in the other one: ${awayNames(list, now)}.`
 }
 
 /** (0.7.11) The band's one button: it puts START_ALL_WORDS in the prompt box, as Start missing threads does. */
@@ -2412,12 +2415,13 @@ export const awayButton = (n: number): string => (n === 1 ? 'Start it here' : 'S
  * them were up, and told the routine to start nothing) `routine`: the switch routine's line was told for this switch. Since
  * 2026-12-02 the routine's cards are how a switch brings a client back, so the line then asks for a card for each client the
  * cards miss (the caller leaves out a client whose card is up), and still starts none directly.
+ * (0.7.121) `since`: when the switch was, so the line says its date (`awayBandText`).
  */
-export function awayPromptLine(list: readonly AwayClient[], now: number, routine = false): string {
+export function awayPromptLine(list: readonly AwayClient[], now: number, routine = false, since = 0): string {
   if (routine) {
-    return `[mm-bridge] ${awayBandText(list, now)} The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with "kickoffs <client>" for each, add each to its cards file (title, prompt, and "client": the project id) and run mm cards on that file again, which puts up only the new entries. Otherwise, at the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+    return `[mm-bridge] ${awayBandText(list, now, since)} The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with "kickoffs <client>" for each, add each to its cards file (title, prompt, and "client": the project id) and run mm cards on that file again, which puts up only the new entries. Otherwise, at the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
   }
-  return `[mm-bridge] ${awayBandText(list, now)} Do not start any thread on this turn. At the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+  return `[mm-bridge] ${awayBandText(list, now, since)} Do not start any thread on this turn. At the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
 }
 
 /** (0.7.119) The record `mm cards` keeps of each card it put up (`mm.cardsUp`): what `cardedClients` reads. */

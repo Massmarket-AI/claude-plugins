@@ -241,7 +241,9 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     expect(pinnedHere(w)).toBe(true)
   })
 
-  test('on plan: the run notes its ticket and nothing new comes of it; the thread stays unpinned while the next run is due', LONG, async ($, on) => {
+  // (0.7.121) 8 s on a Mac on its own, but past LONG's 30 s on GitHub's runner beside the other files: it timed out on main's
+  // 0.7.119 merge (run 47972139195) and twice on PR 177, with the same time on both versions locally. More room, nothing else.
+  test('on plan: the run notes its ticket and nothing new comes of it; the thread stays unpinned while the next run is due', { timeoutMs: 90_000 }, async ($, on) => {
     const notes = { text: note(NOW - 3 * HOUR, 'checks set up') }
     const w = acmeWorld(on, { ticketStatus: ticketWith(notes) })
     await tickOnce($, w)

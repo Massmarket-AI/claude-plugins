@@ -35,7 +35,7 @@ import {
   CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
 // (0.7.119) the "Prepare the switch" card at the weekly threshold, on the founder's own profile
-import { SWITCH_PREP_BACKGROUND, SWITCH_PREP_KEY, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, switchPrepDue, switchPrepPrompt, weeklyOf } from './switch-prep'
+import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_HOME_TITLE, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, switchPrepDue, switchPrepMove, switchPrepPrompt, switchPrepStartPrompt, weeklyOf } from './switch-prep'
 import type { SwitchPrepRec } from './switch-prep'
 import type { CacheLife, CardResult, CostSeen, RunState, RunWait, SwitchPlanFiles } from './threads'
 // (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.120'
+export const VERSION = '0.7.121'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -5245,6 +5245,8 @@ export function resetShown(): void {
   lookedAgain.clear()
   transcriptFound = null
   tailRead = null
+  // (0.7.121) the thread's own record as the switch sweep last asked for it
+  selfLooks.clear()
 }
 
 /** (0.7.40) This row fell back to the engine's: unlisted, and a row that was listed asks for one redraw, so its answer shows again. */
@@ -6655,18 +6657,37 @@ async function queuedStatusLines($: EngineInterface): Promise<string[]> {
 // a thread already commits, pushes, opens its pull request and merges it once CI passes by itself (the standing call). A `ship` value an
 // older version left in a session's state is never read.
 
-// ---------------------------------------------------------------- (0.7.119) the "Prepare the switch" card
+// ---------------------------------------------------------------- (0.7.119) the "Prepare the switch" sweep, (0.7.121) with no press
 
 /**
  * ⛔ (0.7.119, Rob 2026-12-06: "About 95% or so, each thread should be notified by the bridge, prepare their handoffs, and decide if
  * they're done or not"; "It could get started by a chip"; "I don't want to slow down my team's system anymore by adding more hooks...
- * This would probably just be for me for now") At SWITCH_PREP_AT weekly use, one card "Prepare the switch" (switch-prep.ts), from the
- * "You" strip's own usage read: only on the founder's feed (`mm.last.founder`), only in a desktop thread with start_session or
- * spawn_task, only in the running thread the person typed in last (where they will see it, as a no-thread client's card goes:
- * `noThreadHolder`), and once per weekly window per Claude profile (`mm.switchPrep`, by account): a claim first, so two threads
- * never put it up together. A card the app refused is tried again on a later pass, SWITCH_PREP_TRIES times in all. It starts and
- * sends nothing: the thread Rob starts from it runs the profile-switch skill's "Before the switch" section.
+ * This would probably just be for me for now") At SWITCH_PREP_AT weekly use the profile-switch skill's pre-switch sweep starts
+ * (switch-prep.ts), from the "You" strip's own usage read: only on the founder's feed (`mm.last.founder`), only in a desktop thread,
+ * and once per weekly window per Claude profile (`mm.switchPrep`, by account), a claim first, so two threads never start it together.
+ * ⛔ (0.7.121, Rob 2026-12-08: "I think the bridge should've automatically started telling the threads to declare if they're finished
+ * and prepare a package and then report back to a central thread. I'm not home to accept the chip.") With no press: the first pass
+ * past the threshold notes when it saw it (`seenAt`), and a running thread in Bypass permissions that is no client's thread enters
+ * the coordinator's prompt in itself (`switchPrepStartPrompt`, as the person's own message, the way Update enters one here): at once
+ * the department thread that owns the switch or the thread the person typed in last, any other such thread SWITCH_PREP_PREFER_MS
+ * later (`switchPrepMove`). ⛔ Never a thread in another mode: on 12-08 an Auto coordinator had 83 of its 84 messages refused. Only when
+ * no thread started it SWITCH_PREP_CARD_AFTER_MS after the threshold does the card "Prepare the switch" go up, in the running thread
+ * the person typed in last, as 0.7.119 put it up. A try the app refused is tried again on a later pass, SWITCH_PREP_TRIES times in all.
+ * It sends nothing to a client or to Discord: the coordinator runs the skill's "Before the switch" section.
  */
+/** (0.7.121) How long a thread's own record, asked for the switch sweep, is used again before the app is asked again. */
+const SELF_LOOK_MS = 5 * 60_000
+/** (0.7.121) Each thread's own record as the app last answered it for the sweep, and when: by this process's session. */
+const selfLooks = new Map<string, { at: number; thread: AppThread | null }>()
+/** (0.7.121) This thread's own record for the sweep (`switchPrepCard`): asked again after SELF_LOOK_MS, or at once while a turn ran. */
+async function selfForPrep($: EngineInterface, me: string, now: number): Promise<AppThread | null> {
+  const had = selfLooks.get(me)
+  if (had && had.thread && had.thread.running !== true && now - had.at < SELF_LOOK_MS) return had.thread
+  const thread = await desktopOnly(async () => asThread(await mcpJsonWithin($, 'ccd_session_mgmt', 'get_session', { session_id: 'self' })), null)
+  selfLooks.set(me, { at: now, thread })
+  return thread
+}
+
 async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[], last: Last | null, me: string, seen: Seen, now: number): Promise<void> {
   if (last?.founder !== true || !me || !THREAD_ID.test(me) || (await $.store.get('mm.paused'))) return
   const weekly = weeklyOf(windows, now)
@@ -6674,32 +6695,88 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
   if (!weekly || !acct) return
   const had = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[acct]
   if (!switchPrepDue({ founder: true, weekly, rec: had, now })) return
-  // the running thread the person typed in last; none yet: nobody is here to see a card, so none goes up
+  // (0.7.121) when the threshold was first seen in this window: the first pass past it puts it on record
+  let seenAt = had && had.window === weekly.window && Number.isFinite(Number(had.seenAt)) ? Number(had.seenAt) : NaN
+  if (!Number.isFinite(seenAt)) {
+    const noted = await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+      const rec = fresh[acct]
+      if (rec && rec.window === weekly.window && Number.isFinite(Number(rec.seenAt))) return false
+      if (rec && rec.window === weekly.window) fresh[acct] = { ...rec, seenAt: now }
+      else fresh[acct] = { window: weekly.window, state: 'seen', at: now, by: me, tries: 0, week: weekly.week, seenAt: now }
+    })
+    seenAt = Number(noted[acct]?.seenAt)
+    if (!Number.isFinite(seenAt)) seenAt = now
+  }
+  // the running thread the person typed in last
   const running = (sid: string): boolean => sid === me || now - (Number(seen[sid]?.tick) || -Infinity) <= ALIVE_MS
   let best = ''
   for (const sid of [...new Set([me, ...Object.keys(seen)])].filter(sid => THREAD_ID.test(sid) && running(sid)).sort()) {
     const h = Number(seen[sid]?.human) || 0
     if (h > 0 && (!best || h > (Number(seen[best]?.human) || 0))) best = sid
   }
-  if (best !== me) return
+  // (0.7.121) this thread as the app answers it: its permission mode, its title and whether a turn is running. Asked only while the
+  // sweep is due, and at most once a SELF_LOOK_MS a thread (a mode or a title seldom changes; the turn is asked again once it ends)
+  const self = await selfForPrep($, me, now)
+  if (!self || self.sessionId !== me || self.scheduled) return
+  // a client's thread: linked to a client, or pinned for one; an internal project's pin or link is no client's
+  const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+  const pin = (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]
+  const linkedTo = Object.entries(links).filter(([pid, sid]) => sid === me && !INTERNAL_PROJECTS.has(pid)).length > 0
+  const client = linkedTo || Boolean(pin && pin.internal !== true && isUuid(pin.projectId) && !INTERNAL_PROJECTS.has(pin.projectId))
+  // (a title as the bridge reads one: its dot and any mark before it are spaces, so the department's name is compared the same way)
+  const home = typeof self.title === 'string' && cleanTitle(self.title).includes(cleanTitle(SWITCH_PREP_HOME_TITLE))
   const tools = await sessionTools($)
-  if (!tools.start && !tools.spawn) return
-  // the claim: this thread's, unless another took it or the window's card went up meanwhile
+  const starts = had && had.window === weekly.window ? Number(had.starts) || 0 : 0
+  const move = switchPrepMove({ bypass: self.permissionMode === BYPASS_MODE, client, idle: self.running !== true, preferred: home || best === me, lastTyped: best === me, canCard: tools.start || tools.spawn, starts, seenAt, now })
+  if (!move) return
+  const how = move === 'start' ? 'thread' : 'card'
+  // the claim: this thread's, unless another took it or the window's sweep started meanwhile
   const claimed = await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
     const rec = fresh[acct]
     if (!switchPrepDue({ founder: true, weekly, rec, now })) return false
-    fresh[acct] = { window: weekly.window, state: 'claimed', at: now, by: me, tries: rec && rec.window === weekly.window ? Number(rec.tries) || 0 : 0, week: weekly.week }
+    const same = rec && rec.window === weekly.window
+    fresh[acct] = { window: weekly.window, state: 'claimed', at: now, by: me, tries: same ? Number(rec.tries) || 0 : 0, starts: same ? Number(rec.starts) || 0 : 0, week: weekly.week, seenAt: same && Number.isFinite(Number(rec.seenAt)) ? Number(rec.seenAt) : seenAt, how }
   })
   const mine = claimed[acct]
   if (!mine || mine.by !== me || mine.state !== 'claimed' || mine.at !== now) return
-  const settle = (state: 'up' | 'refused', taskId = '') =>
+  const settle = (state: 'up' | 'started' | 'refused', taskId = '') =>
     patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
       const rec = fresh[acct]
-      // (a card that went up is this window's whoever holds the claim now: an answer that came late still stops a second one)
-      if (!rec || rec.window !== weekly.window || (rec.by !== me && state !== 'up')) return false
-      fresh[acct] = { ...rec, state, at: now, by: me, tries: state === 'refused' ? (Number(rec.tries) || 0) + 1 : Number(rec.tries) || 0, ...(taskId ? { taskId } : {}) }
-    }).catch(err => noteFailure($, 'switch prep card: the record', err))
+      // (a sweep that started is this window's whoever holds the claim now: an answer that came late still stops a second one)
+      if (!rec || rec.window !== weekly.window || (rec.by !== me && state === 'refused')) return false
+      // (a refused start counts as a start, a refused card as a try: the card is still tried once the starts are spent)
+      const startRefused = state === 'refused' && how === 'thread'
+      const cardRefused = state === 'refused' && how === 'card'
+      fresh[acct] = { ...rec, state, at: now, by: me, how, tries: (Number(rec.tries) || 0) + (cardRefused ? 1 : 0), starts: (Number(rec.starts) || 0) + (startRefused ? 1 : 0), ...(taskId ? { taskId } : {}) }
+    }).catch(err => noteFailure($, 'switch prep: the record', err))
   const resetText = weekly.resetsAt !== null ? clockText(weekly.resetsAt, now) : ''
+  const tryText = `(try ${(move === 'start' ? Number(mine.starts) || 0 : Number(mine.tries) || 0) + 1} of ${SWITCH_PREP_TRIES})`
+  if (move === 'start') {
+    // ⛔ (0.7.121) entered here as the person's own message: this thread is the coordinator, in Bypass, no client's
+    const call = $.prompt.submit({ text: switchPrepStartPrompt(weekly.week, resetText), asUser: true }) as Promise<{ drop?: unknown } | undefined>
+    const droppedOf = (r: { drop?: unknown } | undefined): string => (r && typeof r === 'object' && r.drop ? short(String(r.drop), 200) : '')
+    const refused = async (why: string) => {
+      await settle('refused')
+      await noteFailure($, 'switch prep start', `${why} ${tryText}`)
+    }
+    let first: { ok: true; value: { drop?: unknown } | undefined } | { ok: false }
+    try {
+      first = await within($, call)
+    } catch (err) {
+      await refused(errorText(err))
+      return
+    }
+    if (first.ok && droppedOf(first.value)) {
+      await refused(droppedOf(first.value))
+      return
+    }
+    // entered, or taken and still waiting for the thread to be idle: the sweep is this thread's now (never a second one while the
+    // claim would lapse); a drop that comes later gives the window back, so another thread or the card can still start it
+    await settle('started')
+    if (!first.ok) void call.then(r => (droppedOf(r) ? refused(droppedOf(r)) : undefined), err => refused(errorText(err))).catch(() => undefined)
+    await logAuto($, `switch prep sweep started in this thread at ${Math.round(weekly.week)}% weekly (${weekly.window}), no press`)
+    return
+  }
   const prompt = `${switchPrepPrompt(weekly.week, resetText)}\n\n${CARD_SELF_STEP}`
   const call = proposeCall($, tools, { title: SWITCH_PREP_TITLE, tldr: `Weekly use at ${Math.round(weekly.week)}%: every thread writes its hand-over before the switch`, prompt, background: SWITCH_PREP_BACKGROUND })
   let answered: { ok: true; value: Mcp } | { ok: false }
@@ -6707,7 +6784,7 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
     answered = await within($, call)
   } catch (err) {
     await settle('refused')
-    await noteFailure($, 'switch prep card', `${errorText(err)} (try ${(Number(mine.tries) || 0) + 1} of ${SWITCH_PREP_TRIES})`)
+    await noteFailure($, 'switch prep card', `${errorText(err)} ${tryText}`)
     return
   }
   if (!answered.ok) {
@@ -6722,7 +6799,7 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
   }
   const taskId = taskIdIn(textOf(answered.value))
   await settle('up', taskId)
-  await logAuto($, `switch prep card${taskId ? ` ${taskId}` : ''} put up at ${Math.round(weekly.week)}% weekly (${weekly.window})`)
+  await logAuto($, `switch prep card${taskId ? ` ${taskId}` : ''} put up at ${Math.round(weekly.week)}% weekly (${weekly.window}): no thread in Bypass started the sweep`)
 }
 
 // ---------------------------------------------------------------- (0.7.73) the "You" strip
@@ -13914,7 +13991,9 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   }
   // the person asks for them already: their own words start them on this turn
   if (text.toLowerCase().includes(START_ALL_WORDS.toLowerCase())) return undefined
-  return list.length ? awayPromptLine(list, now, ranBefore) : undefined
+  // (0.7.121) dated only by a real switch on record (a profile before this one): with none, `since` is only when the sync first ran here
+  const switchedAt = typeof profile?.from === 'string' && profile.from !== '' ? since : 0
+  return list.length ? awayPromptLine(list, now, ranBefore, switchedAt) : undefined
 }
 
 /**
@@ -14133,6 +14212,9 @@ export const register: Register = on => {
 
   on('prompt.submit', async ($, e, next) => {
     const text = String(e.text ?? '')
+    // ⛔ (0.7.121) the prompt the bridge entered to start the switch sweep (`switchPrepCard`) is not the person's: it answers no
+    // declaration, links nothing, carries no switch or hand-over line, and never says the person is working in this thread
+    if (text.startsWith(SWITCH_PREP_LEAD)) return next(e)
     const origin = (e.origin as { kind?: string } | undefined)?.kind
     let sentence: string | undefined
     try {
