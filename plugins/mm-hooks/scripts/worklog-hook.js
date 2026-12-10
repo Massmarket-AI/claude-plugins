@@ -231,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.3";
+const HOOK_VERSION = "0.16.4";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -4635,6 +4635,15 @@ function chipCurlWithProfile(lines, profileId) {
   return out;
 }
 
+function chipTitleOneLine(value) {
+  const flat = (typeof value === "string" ? value : "")
+    .replace(/[`#*[\]<>\r\n\u0085\u2028\u2029]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (flat.length <= 200) return flat;
+  return `${flat.slice(0, 199).trimEnd()}…`;
+}
+
 /**
  * Render the verified feed into the instruction block the in-session agent
  * reads. The agent — not this hook — mints the cards, one per candidate: with
@@ -4791,7 +4800,7 @@ function renderChipContext(payload) {
 
   candidates.forEach((c, i) => {
     lines.push(`### Chip ${i + 1} of ${candidates.length}`);
-    lines.push(`- **chip title:** ${c.chip_title}`);
+    lines.push(`- **chip title:** ${chipTitleOneLine(c.chip_title)}`);
     lines.push(`- **fingerprint:** \`${c.fingerprint}\` (the task's id — mint exactly the chips listed here, one per fingerprint. The feed decides what to serve again; when a fingerprint comes back in a later feed, mint it unless THIS session already minted it.)`);
     lines.push(`- **why now:** ${c.mint_reason === "urgent_bypass" ? "URGENT — bypasses the one-at-a-time drip" : "head of your ranked queue"}`);
     if (c.warm_thread_title) {
@@ -10583,6 +10592,72 @@ function skillCheckConfig(nowMs) {
   return { mode, disabled: Array.isArray(cfg.disabled_rules) ? cfg.disabled_rules : [] };
 }
 
+// ── WORK-USED SKILLS (0.16.4) ──────────────────────────────────────────────
+// Rob, 2026-12-09: "Things that they produce when they're doing work for me are
+// mine." OW names, in the setup-report answer (`work_skills`), the member's own
+// skills their Claude loaded in tracked sessions; the proposal scan (B2.5) sends
+// each of them for review with origin "work_used". Off until OW's switch
+// (payout_config.work_skill_share) is on and its start_at has passed: OW then
+// answers {enabled: false, names: []}, and an answer older than 7 days reads as
+// off here.
+
+/** An answer saved longer ago than this reads as off. */
+const WORK_SKILLS_MAX_AGE_MS = 7 * 86400000;
+/** The most names kept from one answer. */
+const WORK_SKILLS_MAX_NAMES = 200;
+
+/** `state/work-skills.json`: OW's last word on the work-used skills. */
+function workSkillsConfigFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, "work-skills.json") : null;
+}
+
+/** The names of a `work_skills` list: strings matching SKILL_KEY_RE, each once, at most 200. */
+function workSkillNames(list) {
+  return Array.from(new Set(list.filter((n) => typeof n === "string" && SKILL_KEY_RE.test(n)))).slice(0, WORK_SKILLS_MAX_NAMES);
+}
+
+/**
+ * Keep OW's `work_skills` answer, validated: {enabled: boolean, names: [...]}.
+ * Writes {v: 1, enabled, names, at}. Anything else writes nothing. Never throws.
+ */
+function saveWorkSkillsConfig(raw) {
+  try {
+    const file = workSkillsConfigFile();
+    if (!file || !raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (typeof raw.enabled !== "boolean" || !Array.isArray(raw.names)) return;
+    const names = workSkillNames(raw.names);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeFileAtomic(
+      file,
+      `${JSON.stringify({ v: 1, enabled: raw.enabled, names, at: new Date().toISOString() })}\n`,
+      path.dirname(file),
+    );
+  } catch {
+    /* the old answer stands */
+  }
+}
+
+/**
+ * OW's work-used list now: {enabled, names}. Off ({enabled: false, names: []})
+ * when the file is missing or malformed, or was saved more than 7 days before
+ * `nowMs`. Never throws.
+ */
+function workSkillsConfig(nowMs) {
+  const off = { enabled: false, names: [] };
+  try {
+    const file = workSkillsConfigFile();
+    const cfg = file ? readJsonObject(file) : null;
+    if (!cfg || cfg.v !== 1 || typeof cfg.enabled !== "boolean" || !Array.isArray(cfg.names)) return off;
+    const at = typeof cfg.at === "string" ? Date.parse(cfg.at) : NaN;
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (!Number.isFinite(at) || now - at > WORK_SKILLS_MAX_AGE_MS) return off;
+    return { enabled: cfg.enabled, names: workSkillNames(cfg.names) };
+  } catch {
+    return off;
+  }
+}
+
 /**
  * The repair's event name. Never sent by Claude Code: only startSkillRepair
  * writes it, on the stdin of this hook's own detached child, so the child runs
@@ -10653,6 +10728,7 @@ async function sendSetupReport(payload) {
     }
     const body = res.body || {};
     if (body.skill_check) saveSkillCheckConfig(body.skill_check);
+    if (body.work_skills) saveWorkSkillsConfig(body.work_skills);
     let repaired = false;
     const repair = body.repair && Array.isArray(body.repair.skills) ? body.repair.skills : [];
     if (repair.length > 0) repaired = startSkillRepair();
@@ -10722,6 +10798,9 @@ async function skillsSyncNow() {
 //        its last touch and its newest file are 30 minutes old.
 //   B2.4 each kept copy of 0.12.3 to 0.14.x (reason edited or both_moved, not
 //        seen, under 30 days old), once.
+//   B2.5 (0.16.4) a skill of the member's own that OW lists in the setup-report
+//        answer as loaded in their tracked sessions (work-skills.json), once
+//        its newest file is 30 minutes old, with origin "work_used".
 //
 // ⛔ UPLOADS ONLY IN A DETACHED CHILD. Stop's budget is too small, so Stop starts
 // this hook again as a detached child with the event MMSkillPropose on its stdin
@@ -10736,8 +10815,8 @@ async function skillsSyncNow() {
 // 12-hex machine id, and a note only the member types (--share-skill --note).
 // Never from a linked folder, never through a link, never on a computer whose
 // skills come from a control-tower checkout, and never a folder that is not a
-// registry skill unless a tracked session wrote it (B2.3) or the member ran
-// --share-skill for it.
+// registry skill unless a tracked session wrote it (B2.3), OW lists it as used
+// at work (B2.5), or the member ran --share-skill for it.
 //
 // ⛔ FAIL OPEN AND SILENT. Any error means no proposal and the 0.14 behaviour; a
 // state file that cannot be written queues nothing and holds nothing back. Every
@@ -10809,7 +10888,7 @@ const SKILL_PROPOSAL_STATUSES = [
 const SKILL_PROPOSAL_HOLDING = ["queued", "pending", "reviewing", "held"];
 /** An uploaded proposal still waiting on review: these are polled. */
 const SKILL_PROPOSAL_OPEN = ["pending", "reviewing", "held"];
-const SKILL_PROPOSAL_ORIGINS = ["sync_edit", "kept_copy", "new_skill", "shared"];
+const SKILL_PROPOSAL_ORIGINS = ["sync_edit", "kept_copy", "new_skill", "shared", "work_used"];
 const SKILL_PROPOSAL_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SKILL_PROPOSAL_SHA_RE = /^[0-9a-f]{64}$/;
 /** B2.3: the tools whose file_path (or notebook_path) is a touch. */
@@ -11402,6 +11481,43 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
       const local = read && (read.sha || read.md_sha);
       if (!local || (e && e.local_sha === local)) continue;
       found.queue.push({ key: name, local_sha: local, origin: "new_skill" });
+    }
+  }
+
+  // B2.5 (0.16.4): work-used skills. A skill of the member's own that OW lists
+  // in the setup-report answer (work-skills.json) is sent with origin
+  // "work_used", by B2.3's folder root, registry set, settle rule and sha. The
+  // share lists (declined, shared) do not apply: a decline only stops the
+  // weekly question. Stop's probe hashes nothing: it counts a folder ready
+  // unless its entry was queued after the folder last changed (B2.3's look).
+  const work = workSkillsConfig(nowMs);
+  if (work.enabled && registry) {
+    for (let i = 0; i < work.names.length; i++) {
+      if (deadlinePassed(deadlineAt)) {
+        if (probe) return true;
+        found.timedOut = true;
+        early = true;
+        break;
+      }
+      const name = work.names[i];
+      if (registry.has(name)) continue;
+      if (found.queue.some((q) => q.key === name)) continue;
+      const info = inspectSkillFolder(root, name);
+      if (info.kind !== "foreign" && info.kind !== "adoptable") continue;
+      // SKILL.md must be a real file; the folder must be settled (same rule as B2.3).
+      if (pathKind(path.join(info.dir, "SKILL.md")) !== "file") continue;
+      const newest = skillFolderNewestFileMtime(info.dir);
+      if (!settled(newest)) continue;
+      const e = s.by_key[name];
+      if (probe) {
+        if (queuedSince(e, newest)) continue;
+        return true;
+      }
+      const read = skillFolderRead(info.dir);
+      const local = read && (read.sha || read.md_sha);
+      if (!local) continue;
+      if (e && e.local_sha === local) continue;
+      found.queue.push({ key: name, local_sha: local, origin: "work_used" });
     }
   }
 
