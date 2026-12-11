@@ -75,6 +75,12 @@ describe('0.7.73: what is needed, from the item itself', () => {
     expect(youAsk({ ...it, startBy: NOW - H }, NOW).ask).toBe('start "Inbound lead router and assignment rules"')
   })
 
+  test('(0.7.123) a booked call: prep for it, never deliver it', () => {
+    const it = item({ client: 'Alaska Law', tasks: 2, taskTitles: ['Upcoming booking: first meeting with Tayva Taylor (HighLevel directory)', 'Upcoming booking: second meeting with Tayva Taylor'], dueAt: NOW + 30 * H })
+    expect(youAsk(it, NOW)).toEqual({ ask: 'prep for your first meeting with Tayva Taylor (HighLevel directory) (+1 more)', from: 'task' })
+    expect(youAsk({ ...it, taskTitles: ['Upcoming booking: first meeting with Tayva Taylor', 'Send the plan'] }, NOW).ask).toBe('deliver "Upcoming booking first meeting with Tayva Taylor" (+1 more)') // a booking beside other work: as any ticket
+  })
+
   test('what the server found still open after our reply comes first', () => {
     const it = item({ client: 'Crucial Hire', kind: 'ready', packageId: 'pkg' })
     expect(youAsk(it, NOW, ['the invite link for Zach', 'the price'])).toEqual({ ask: 'finish what your reply to Crucial Hire left open: the invite link for Zach (+1 more)', from: 'open' })
