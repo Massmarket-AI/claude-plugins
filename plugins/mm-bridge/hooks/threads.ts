@@ -771,7 +771,7 @@ export function autoUpdatable(it: QueueItem, now: number): boolean {
   const o = it.open ?? null
   // (0.7.4) never for the viewer's undated client tickets alone (`undatedOnly`): they ride along with what does update it
   // (0.7.27) nor for its pace row alone: quoted work left is nothing new for its thread
-  // ⛔ (0.7.122) booked calls alone: only once the client pins (24 business hours before the call), when the call-prep job has
+  // ⛔ (0.7.123) booked calls alone: only once the client pins (24 business hours before the call), when the call-prep job has
   // written the run book (two business hours before the pin), never earlier, so the thread never preps by hand days ahead
   if (prepOnly(it) && !pinsNow(it, now)) return false
   return !heldInternal(it) && !it.theirs && !withTeammate(it) && !(o && withHolder(o)) && fastState(it, now) === null && !undatedOnly(it) && !paceOnly(it)
@@ -1080,7 +1080,7 @@ export function waitingText(it: QueueItem): string {
   const nodate = undatedCount(it)
   const dated = committedCount(it)
   const tasks = [
-    // (0.7.122) booked calls alone: `1 booked call to prep`
+    // (0.7.123) booked calls alone: `1 booked call to prep`
     dated > 0 ? (prepOnly(it) ? `${dated} booked call${dated > 1 ? 's' : ''} to prep` : `${dated} task${dated > 1 ? 's' : ''} due`) : '',
     eta > 0 ? `${eta} need${eta > 1 ? '' : 's'} an ETA` : '',
     owners > 0 ? `${owners} need${owners > 1 ? '' : 's'} an owner` : '',
@@ -1469,7 +1469,7 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
                         ? // (0.7.15, owner asks) listed by tickets to give an owner alone: a first line that names them, then their paragraph
                           `[mm-link ${id}] ${who} has ${assignAsksOf(it).length} ticket(s) of mine that need an owner${due ? `, the first by ${due}` : ''}. Load ${skillFor(it)} first, then ask me who should own each ticket below and wait for me. Send nothing without my go.`
                         : prepOnly(it)
-                          ? // (0.7.122) booked calls alone: show the call prep (`prepKickoff`)
+                          ? // (0.7.123) booked calls alone: show the call prep (`prepKickoff`)
                             prepKickoff(it, who, due)
                           : tasksLead(it, who, tasksDue)
   // (0.5.28, internal asks) once per open ask, after the body and before any hand-over: `askParagraph`, verbatim;
@@ -1496,7 +1496,7 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
  * committed: with no committed or undated task beside them, the first line names them (and any that owe an ETA).
  */
 /**
- * ⛔ (0.7.122) The update for a client whose only due work is booked calls (`prepOnly`), sent into its thread when it pins. Rob,
+ * ⛔ (0.7.123) The update for a client whose only due work is booked calls (`prepOnly`), sent into its thread when it pins. Rob,
  * 2026-12-10: "When the thread pins, it could also tell me what the meeting is about and should really be doing whatever needs to
  * be done before the meeting (without me even having to ask), just so that it's there for me to approve." And: "It's important that
  * the thread is updated when it's pinned and everything, so that the call prep is done ahead of time." The call-prep job (control

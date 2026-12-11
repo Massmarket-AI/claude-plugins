@@ -53,9 +53,9 @@ describe('0.7.101: an update by itself that carries only tasks waits for a warm 
   })
 })
 
-// ⛔ (0.7.122) Rob, 2026-12-10: "It's important that the thread is updated when it's pinned and everything, so that the call prep is done
+// ⛔ (0.7.123) Rob, 2026-12-10: "It's important that the thread is updated when it's pinned and everything, so that the call prep is done
 // ahead of time." A client whose only due work is a booked call: its update goes into its thread when it pins, cold or not.
-describe('0.7.122: a booked call pins its thread blue and updates it with the call prep, cold or not', () => {
+describe('0.7.123: a booked call pins its thread blue and updates it with the call prep, cold or not', () => {
   const booking = (dueH: number) => ({
     ticket_id: '0000000b-bbbb-4bbb-8bbb-00000000000b', project_id: BOLT, project_name: 'Bolt Staffing (Sam)', title: 'Upcoming booking: first meeting with Sam (LinkedIn)',
     due_at: new Date(NOW + dueH * HOUR).toISOString(), due_source: 'commitment', assignee_email: ME,

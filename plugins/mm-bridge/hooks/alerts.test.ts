@@ -91,9 +91,9 @@ describe('0.7.71: what one pass alerts for (planAlerts)', () => {
   })
 })
 
-// ⛔ (0.7.122) Rob, 2026-12-10, on a thread pinned only to prep a booked call: "It should be a different color so it doesn't draw my
+// ⛔ (0.7.123) Rob, 2026-12-10, on a thread pinned only to prep a booked call: "It should be a different color so it doesn't draw my
 // attention the same way. Just, it is nice for it to be there and updated when I'm ready to look at it before the meeting."
-describe('0.7.122: a pin for booked calls alone is quiet; anything else due brings the alert back', () => {
+describe('0.7.123: a pin for booked calls alone is quiet; anything else due brings the alert back', () => {
   const calm = (pid: string, at: number): NewPin => ({ ...pin(pid, prepSig(at)), calm: true })
   const upgrade = (pid: string, sig: string): NewPin => ({ ...pin(pid, sig), upgrade: true })
 
@@ -239,8 +239,8 @@ describe('0.7.71: a new pin for the person raises one notification and the sound
     expect(plays).toEqual([])
   })
 
-  // ⛔ (0.7.122) a booked call's ticket alone pins the thread blue and quietly; a client message after it alerts as any pin does
-  test('(0.7.122) booked calls alone: pinned, named blue prep, with no notification and no sound; a client message after it alerts once', async ($, on) => {
+  // ⛔ (0.7.123) a booked call's ticket alone pins the thread blue and quietly; a client message after it alerts as any pin does
+  test('(0.7.123) booked calls alone: pinned, named blue prep, with no notification and no sound; a client message after it alerts once', async ($, on) => {
     const prep = (): Feed => feed({ drafts: [], mail: [], tickets: { due_soon: [{ ticket_id: '0000000b-bbbb-4bbb-8bbb-00000000000b', project_id: BOLT, project_name: 'Bolt Staffing (Sam)', title: 'Upcoming booking: first meeting with Sam', due_at: new Date(NOW + 20 * HOUR).toISOString(), due_source: 'commitment', assignee_email: ME }] } })
     const w = boltWorld(on)
     const { notes, plays } = heard(on)

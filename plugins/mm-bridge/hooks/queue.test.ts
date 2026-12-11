@@ -4282,11 +4282,11 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
   })
 })
 
-// ⛔ (0.7.122) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: ...` and
+// ⛔ (0.7.123) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: ...` and
 // due at the call's start. Rob, 2026-12-10, on the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead
 // of 'task,' it should say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe ... I think meeting, or just prep, maybe is
 // easier to show." Then: "Yeah, prep." And: "It should be a different color so it doesn't draw my attention the same way."
-describe('0.7.122: a client whose only due work is booked calls reads prep, in blue', () => {
+describe('0.7.123: a client whose only due work is booked calls reads prep, in blue', () => {
   const ME = 'builder-a@example.com'
   const ALASKA = 'cc043a6a-b165-4465-9e2a-6a25aa5a0ab1'
   const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET: 23 business hours before the call, so it pins

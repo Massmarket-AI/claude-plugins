@@ -822,7 +822,7 @@ export const matesOf = (it: Pick<QueueItem, 'mates'>): MateRef[] => (Array.isArr
 export const tasksBesidesUndated = (it: Pick<QueueItem, 'tasks' | 'undatedTasks'>): number => it.tasks - (it.undatedTasks ?? 0)
 
 /**
- * ⛔ (0.7.122) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: first
+ * ⛔ (0.7.123) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: first
  * meeting with <name> (<how they found us>)` and is due at the call's start, so it pins 24 business hours before the call. Rob,
  * 2026-12-10, looking at the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead of 'task,' it should
  * say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe, is what it should say. I'm talking about the title of the
@@ -833,7 +833,7 @@ export const BOOKING_PREFIX = 'Upcoming booking: '
 export const PREP_WHAT = 'prep'
 
 /**
- * ⛔ (0.7.122) The dot of a client whose only due work is booked calls (`prepOnly`). Rob, 2026-12-10: "It should be a different
+ * ⛔ (0.7.123) The dot of a client whose only due work is booked calls (`prepOnly`). Rob, 2026-12-10: "It should be a different
  * color so it doesn't draw my attention the same way. Just, it is nice for it to be there and updated when I'm ready to look at it
  * before the meeting." Blue, and its pin raises no notification and no sound (the colour and the quiet pin: Claude's
  * recommendation). Anything else due on the client brings back the usual dot, word and alert.
@@ -841,7 +841,7 @@ export const PREP_WHAT = 'prep'
 export const PREP_DOT = '🔵'
 
 /**
- * ⛔ (0.7.122) The clock of a client whose only due work is booked calls (`prepOnly`): how long until the call, in REAL time (a call
+ * ⛔ (0.7.123) The clock of a client whose only due work is booked calls (`prepOnly`): how long until the call, in REAL time (a call
  * is not a client's wait, so business days do not apply), in clockLead's units: `21h until call`, `3d until call`, `<1h until
  * call`; once the call has started and its ticket is still open, `1h since call`. Rob, 2026-12-10: "I think the label could also
  * say '20 hours before meeting.' That actually might be more clear, or 'before call.' ... it should be the shortest version
@@ -854,7 +854,7 @@ export function callClock(start: number, now: number): string {
   return `${n} ${start < now ? 'since' : 'until'} call`
 }
 
-/** (0.7.122) Every committed task of the client is a booked call's ticket (`BOOKING_PREFIX`), and there is at least one. */
+/** (0.7.123) Every committed task of the client is a booked call's ticket (`BOOKING_PREFIX`), and there is at least one. */
 export const bookingsOnly = (it: Pick<QueueItem, 'tasks' | 'etaAsks' | 'assignAsks' | 'undatedTitles' | 'taskTitles'>): boolean => {
   const n = committedCount(it)
   const titles = Array.isArray(it.taskTitles) ? it.taskTitles : []
@@ -862,7 +862,7 @@ export const bookingsOnly = (it: Pick<QueueItem, 'tasks' | 'etaAsks' | 'assignAs
 }
 
 /**
- * (0.7.122) Booked calls are the only thing due on the client for the viewer: no client message, package, ask, queue, go, pace,
+ * (0.7.123) Booked calls are the only thing due on the client for the viewer: no client message, package, ask, queue, go, pace,
  * ETA or owner to give, nothing of a teammate's, and every committed task a booked call's (`bookingsOnly`). Undated tickets have
  * no clock and do not count. Such a client's name and row open with PREP_DOT, and its pin is quiet.
  */
@@ -1781,7 +1781,7 @@ function ownReason(it: QueueItem): string {
   return whatOf(it)
 }
 
-/** (0.7.122) A client whose committed tasks are all booked calls: `the prep for your first meeting with Tayva Taylor`, else null. */
+/** (0.7.123) A client whose committed tasks are all booked calls: `the prep for your first meeting with Tayva Taylor`, else null. */
 function meetingsReason(it: QueueItem, committed: number): string | null {
   if (!bookingsOnly(it)) return null
   const one = committed === 1 ? cleanText(String(it.taskTitles[0] ?? '').slice(BOOKING_PREFIX.length), 80) : ''
@@ -1978,7 +1978,7 @@ export function whoseLate(refs: readonly Pick<MateRef, 'by'>[]): string {
  * rate, and in 58 of the 106 the person never typed in that thread afterwards.
  */
 export const quietNews = (it: QueueItem): boolean => {
-  // ⛔ (0.7.122) booked calls alone are never quiet news: the update with the call prep goes into the thread when it pins, cold or
+  // ⛔ (0.7.123) booked calls alone are never quiet news: the update with the call prep goes into the thread when it pins, cold or
   // not. Rob, 2026-12-10: "It's important that the thread is updated when it's pinned and everything, so that the call prep is done
   // ahead of time."
   if (prepOnly(it)) return false
@@ -3602,7 +3602,7 @@ function taskWhat(it: QueueItem): string {
   if (owners > 0 && owners === tasksBesidesUndated(it)) return 'assign an owner'
   const mates = matesOf(it)
   if (it.tasks === 0 && mates.length) return mates.some(m => m.eta) ? 'no ETA' : 'past ETA'
-  // (0.7.122) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep.")
+  // (0.7.123) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep.")
   if (bookingsOnly(it)) return PREP_WHAT
   return 'task'
 }
@@ -3684,7 +3684,7 @@ export function titleFor(it: QueueItem, now: number): string {
   // ⛔ (0.7.82, Rob 2026-11-25) a reply row's clock is the reply's own (`shownDueOf`), and what is due before it follows with its
   // own clock: `🔴 1d left · Remver · reply ready · task 15d late, due Nov 9`. The dot is still the client's (`isRed`).
   const leadDue = shownDueOf(it, now)
-  // ⛔ (0.7.122) only booked calls due: blue, never red or yellow (`prepOnly`, PREP_DOT)
+  // ⛔ (0.7.123) only booked calls due: blue, never red or yellow (`prepOnly`, PREP_DOT)
   const prep = prepOnly(it)
   const lead = theirs ? `🟡 with ${it.theirs ?? it.open?.by ?? ''}` : Number.isFinite(leadDue) ? (prep ? `${PREP_DOT} ${callClock(leadDue, now)}` : `${isRed(it, now) ? '🔴' : '🟡'} ${clockAndDue(leadDue, now)}`) : ''
   // (0.7.27) the worst status names it, when it is more urgent than what is due: `🟡 Acme Legal · behind · needs 2.4 h/day, paid 1.5 · due Mon Nov 30`
@@ -3725,7 +3725,7 @@ export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pin
   // (0.7.27) the worst status names it, when it is more urgent than what is due (`statusOf`)
   const status = check || theirs ? null : statusOf(it, now)
   const named = check ? [`${checkDot(check, now)} ${it.client}`, checkWords(check, now)] : status ? [`${status.dot} ${it.client}`, status.words] : null
-  // ⛔ (0.7.122) only booked calls due: blue (`prepOnly`)
+  // ⛔ (0.7.123) only booked calls due: blue (`prepOnly`)
   const parts = named ?? [`${prepOnly(it) ? PREP_DOT : red ? '🔴' : '🟡'} ${it.client}`, what === 'needs your OK' ? 'your OK' : what]
   // (0.7.12) once late, when it was due as well (`6h late, due Mon 3 PM`); nothing dated, `no due date`
   if (!named && due) parts.push(prepOnly(it) ? callClock(leadDue, now) : clockAndDue(leadDue, now))
@@ -3838,13 +3838,13 @@ export const answerTitle = (client: string): string => `🟡 ${client} · waitin
  * two-digit rank in front. For any other title, what stands before its first ` · `.
  */
 export function clientInTitle(title: string): string {
-  // (0.7.122) 🔵: a client whose only due work is booked calls (PREP_DOT)
+  // (0.7.123) 🔵: a client whose only due work is booked calls (PREP_DOT)
   const marked = /^[🔴🟡🟢🔵✓]\s/u.test(title.replace(/^\d{2}\s+/, ''))
   const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
   const first = parts[0]?.trim() ?? ''
   // what leads the name: the clock ((0.7.12) once late, with when it was due: `3h late, due Mon 3 PM`), or (in a name
   // of the bridge's only) who holds the drafts, or (0.5.2) that the client has no thread
-  // (0.7.122) and a booked call's: `21h until call`, `1h since call` (`callClock`)
+  // (0.7.123) and a booked call's: `21h until call`, `1h since call` (`callClock`)
   const lead = /^(?:<1h|\d+[hd]) (?:late|left|until call|since call)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD')
   return lead ? (parts[1]?.trim() ?? '') : first
 }
