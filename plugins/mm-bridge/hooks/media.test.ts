@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  CACHE_DIR, ITEM_MAX, MEDIA_DIR, MEDIA_PY, PAGE_MAX, VIEWER_FILE, WRITE_MAX, mediaWords, nameOf, pageBytes, prepareViewer, readInboundMedia, viewerParts, viewerSentence,
+  CACHE_DIR, ITEM_MAX, MEDIA_DIR, MEDIA_PY, PAGE_MAX, PLAYABLE, TO_JPEG, VIEWER_FILE, WRITE_MAX, mediaWords, nameOf, pageBytes, prepareViewer, readInboundMedia, viewerParts, viewerSentence,
   type InboundMedia, type ViewerDeps,
 } from './media'
 
@@ -30,11 +30,15 @@ const PNG = bytesOf('\x89PNG ZZ_picture_bytes')
 const JPG = bytesOf('\xff\xd8 ZZ_second_picture_bytes')
 const MP4 = bytesOf('ftypisom ZZ_video_bytes')
 const MP3 = bytesOf('ID3 ZZ_audio_bytes')
+const HEIC = bytesOf('ftypheic ZZ_iphone_picture_bytes')
+/** What `sips` makes of HEIC here. */
+const HEIC_AS_JPEG = bytesOf('\xff\xd8 ZZ_converted_jpeg_bytes')
+const AMR = bytesOf('#!AMR ZZ_voice_note_bytes')
 
 type File = { b64?: string; text?: string; size?: number; mode: number; dir?: boolean }
 
 /** A pretend computer for `prepareViewer`, and OW's media route answering from `answers` by document. */
-function computer(opts: { py?: 'missing' | 'here' } = {}) {
+function computer(opts: { py?: 'missing' | 'here'; sips?: 'here' | 'missing' | 'fails' } = {}) {
   const files = new Map<string, File>()
   const runs: Array<{ argv: string[]; stdin?: string }> = []
   const notes: string[] = []
@@ -60,6 +64,9 @@ function computer(opts: { py?: 'missing' | 'here' } = {}) {
         if (!f) throw new Error(`ENOENT: no such file or directory, stat '${path}'`)
         return { kind: f.dir ? 'dir' : 'file', size: f.dir ? 0 : sizeOfFile(f), mtimeMs: 0, isLink: false }
       },
+      remove: async (path: string) => {
+        if (!files.delete(path)) throw new Error(`ENOENT: no such file or directory, unlink '${path}'`)
+      },
       rename: async (from: string, to: string) => {
         const f = files.get(from)
         if (!f) throw new Error(`ENOENT: no such file or directory, rename '${from}'`)
@@ -80,6 +87,14 @@ function computer(opts: { py?: 'missing' | 'here' } = {}) {
           const f = files.get(args[1] as string)
           if (f) f.mode = parseInt(args[0] as string, 8)
           return { exitCode: f ? 0 : 1, stdout: '', stderr: '' }
+        }
+        // macOS `sips`, turning a HEIC picture into a JPEG: the made-up JPEG's bytes at --out, 0644 as sips leaves a new file
+        if (cmd === 'sips') {
+          if (opts.sips !== 'here' && opts.sips !== 'fails') throw new Error('spawn sips ENOENT')
+          if (opts.sips === 'fails') return { exitCode: 13, stdout: '', stderr: 'Error: Unable to render destination image' }
+          if (!files.has(args[3] as string)) return { exitCode: 1, stdout: '', stderr: 'not found' }
+          files.set(args[5] as string, { b64: b64(HEIC_AS_JPEG), mode: 0o644 })
+          return { exitCode: 0, stdout: `${args[3]}\n  ${args[5]}\n`, stderr: '' }
         }
         if (argv.includes(MEDIA_PY)) {
           if (opts.py !== 'here') throw new Error(`spawn ${cmd} ENOENT`)
@@ -416,6 +431,73 @@ describe('0.7.122 the page of what they sent', () => {
     }
     expect(await prepareViewer(c.$, readInboundMedia([item(1, 'picture')]), c.deps())).toBeNull()
     expect(c.notes).toEqual([`inbound media: package ${PKG} page not written (EACCES)`])
+  })
+
+  test('only what the panel shows and plays: the manager\'s list, and HEIC/HEIF turned into a JPEG', () => {
+    expect([...PLAYABLE].sort()).toEqual(
+      ['audio/aac', 'audio/mp4', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/webm', 'image/gif', 'image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/quicktime', 'video/webm'],
+    )
+    expect([...TO_JPEG].sort()).toEqual(['image/heic', 'image/heif'])
+  })
+
+  test('an iPhone\'s HEIC picture: turned into a JPEG by sips, 0600 in the cache beside it, and shown as a JPEG; a second ask takes the JPEG from the cache', async () => {
+    const c = computer({ sips: 'here' })
+    const s = await sha(HEIC)
+    const items = readInboundMedia([item(1, 'picture', { mime: 'image/heic', bytes: HEIC.length, sha256: s })])
+    c.answers.set(doc(1), inline(1, HEIC, 'image/heic', s))
+    const v = await prepareViewer(c.$, items, c.deps())
+    expect(v).toMatchObject({ pictures: 1 })
+    const sips = c.runs.filter(r => r.argv[0] === 'sips').map(r => r.argv)
+    expect(sips).toEqual([['sips', '-s', 'format', 'jpeg', `${CACHE}/${s}`, '--out', `${CACHE}/${s}.part-t2.jpeg`]])
+    expect(c.files.get(`${CACHE}/${s}.jpeg`)).toEqual({ b64: b64(HEIC_AS_JPEG), mode: 0o600 })
+    expect(c.files.get(VIEWER)?.text).toContain(`<img alt="" src="data:image/jpeg;base64,${b64(HEIC_AS_JPEG)}">`)
+    expect(c.files.get(VIEWER)?.text).not.toContain('image/heic')
+    expect([...c.files.keys()].filter(p => p.includes('.part-'))).toEqual([])
+    // again: the JPEG is in the cache; OW is not asked and sips does not run
+    expect(await prepareViewer(c.$, items, c.deps())).toMatchObject({ pictures: 1 })
+    expect(c.asked).toEqual([doc(1)])
+    expect(c.runs.filter(r => r.argv[0] === 'sips')).toHaveLength(1)
+  })
+
+  test('HEIC with no sips (not a Mac), or a sips that fails: named by its line alone', async () => {
+    for (const [sips, code] of [['missing', 'no_sips'], ['fails', 'convert_failed']] as const) {
+      const c = computer({ sips })
+      c.answers.set(doc(1), inline(1, HEIC, 'image/heif'))
+      c.answers.set(doc(2), inline(2, PNG, 'image/png'))
+      const v = await prepareViewer(c.$, readInboundMedia([item(1, 'picture', { mime: 'image/heif' }), item(2, 'picture')]), c.deps())
+      expect(v, sips).toMatchObject({ pictures: 1 })
+      expect(c.notes[0], sips).toBe(`inbound media: package ${PKG} doc ${doc(1)} named only (${code})`)
+      const html = c.files.get(VIEWER)?.text ?? ''
+      expect(html.match(/<img /g), sips).toHaveLength(1)
+      expect(html, sips).toContain('<p>Picture from ZZ_sender, Wed 12/10 4:41 PM: <code>ZZ_file_1</code>, X, 10 B (doc <code>dddddddd</code>)</p>\n<p>Picture from')
+      expect([...c.files.keys()].filter(p => p.includes('.part-') || p.endsWith('.jpeg')), sips).toEqual([])
+    }
+  })
+
+  test('AMR audio, and any type the panel cannot play: named by its line alone, never fetched when its type is known; fetched and named when only OW\'s answer says it', async () => {
+    const c = computer()
+    const items = readInboundMedia([
+      item(1, 'audio', { mime: 'audio/amr' }),
+      item(2, 'picture', { mime: 'image/tiff' }),
+      item(3, 'video', { mime: 'video/x-msvideo' }),
+      item(4, 'audio', { mime: 'audio/x-m4a' }),
+      item(5, 'audio', { mime: '' }),
+      item(6, 'audio', { mime: 'audio/ogg', bytes: MP3.length }),
+    ])
+    c.answers.set(doc(5), inline(5, AMR, 'audio/amr'))
+    c.answers.set(doc(6), inline(6, MP3, 'audio/ogg'))
+    const v = await prepareViewer(c.$, items, c.deps())
+    expect(v).toMatchObject({ pictures: 0, videos: 0, audio: 1 })
+    expect(c.asked).toEqual([doc(5), doc(6)])
+    expect(c.notes.slice(0, 5)).toEqual([1, 2, 3, 4, 5].map(n => `inbound media: package ${PKG} doc ${doc(n)} named only (not_playable)`))
+    const html = c.files.get(VIEWER)?.text ?? ''
+    expect(html.match(/<audio /g)).toHaveLength(1)
+    expect(html).toContain(`<audio controls src="data:audio/ogg;base64,${b64(MP3)}"></audio>`)
+    expect(html).not.toMatch(/<img |<video |audio\/amr|image\/tiff/)
+    // only the AMR file: no page at all
+    const d = computer()
+    expect(await prepareViewer(d.$, readInboundMedia([item(1, 'audio', { mime: 'audio/amr' })]), d.deps())).toBeNull()
+    expect(d.asked).toEqual([])
   })
 
   test('a Windows folder: the page goes under it with its own separator', async () => {

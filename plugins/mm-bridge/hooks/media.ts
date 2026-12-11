@@ -19,6 +19,8 @@
  * - Private: the cache (`~/.claude/mm-bridge/media-cache/`) and the page's folders are 0700, every file 0600, and the page's folders
  *   hold a `.gitignore` of `*`, so git never picks them up.
  * - Bounded: 50 MB an item, 120 MB a package, 150 MB a page; past those an item is named by its line alone.
+ * - Only what the panel shows and plays (PLAYABLE); a HEIC or HEIF picture is turned into a JPEG by macOS `sips` where it is there
+ *   (TO_JPEG). Anything else (AMR audio, a TIFF) is named by its line alone.
  * - ⛔ Nothing here logs a filename, words, bytes or a name: ids and codes only. A signed URL goes from OW's answer to the download
  *   on its standard input, and nowhere else: no file, no log, no answer.
  * - Any failure leaves the answer as it was: with no page written, `mm card` answers exactly as it did before 0.7.122.
@@ -77,6 +79,19 @@ const SHA = /^[0-9a-f]{64}$/
 /** A media type safe inside a `data:` URL and an attribute: letters, digits and `.+-` alone. */
 const MIME = /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,127}$/
 const KIND_MIME: Record<Exclude<MediaKind, 'file'>, string> = { picture: 'image/', video: 'video/', audio: 'audio/' }
+/**
+ * The types the app's panel shows and plays (the manager's list, 2026-12-10): any other picture, video or audio (AMR audio, a TIFF,
+ * an AVI) is named by its line alone, and never fetched when its type is known first.
+ */
+export const PLAYABLE: ReadonlySet<string> = new Set([
+  'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+  'video/mp4', 'video/webm', 'video/quicktime',
+  'audio/mpeg', 'audio/mp4', 'audio/aac', 'audio/wav', 'audio/ogg', 'audio/webm',
+])
+/** A picture the panel cannot show but macOS `sips` turns into a JPEG for the page (an iPhone's HEIC); where `sips` is not, named alone. */
+export const TO_JPEG: ReadonlySet<string> = new Set(['image/heic', 'image/heif'])
+/** How long `sips` has to turn one picture into a JPEG. */
+export const CONVERT_MS = 60_000
 /** A code OW answers in `error`, or a code of the helper's: logged as it is. Anything else is logged as `unreadable`. */
 const CODE = /^[a-z][a-z0-9_]{0,39}$/
 /** The error codes of a write that failed, as logged: never the rest of its message, which names the path. */
@@ -379,19 +394,61 @@ export type ViewerDeps = {
   tag?: () => string
 }
 
-/** Why an item is named alone: a code, never its words. */
-type Got = { path: string; bytes: number; mime: string } | { skip: string }
+/** A file for the page (or why an item is named alone: a code, never its words). `sha`: the SHA-256 of the bytes OW sent. */
+type Got = { path: string; bytes: number; mime: string; sha?: string } | { skip: string }
+
+/**
+ * One item as the page shows it: its file as OW sent it (`fetchRaw`) when the panel can show or play its type (PLAYABLE); a HEIC or
+ * HEIF picture turned into a JPEG by `sips` (TO_JPEG), kept beside it in the cache as `<sha>.jpeg`; anything else named alone, and
+ * not fetched at all when its type is known before. `room`: the most bytes it may be.
+ */
+async function fetchItem($: EngineInterface, it: InboundMedia, deps: ViewerDeps, cache: string, room: number): Promise<Got> {
+  const told = mimeFor(it.kind, it.mime)
+  if (told && !PLAYABLE.has(told) && !TO_JPEG.has(told)) return { skip: 'not_playable' }
+  if (it.sha256 && TO_JPEG.has(told)) {
+    const size = await sizeOf($, `${cache}/${it.sha256}.jpeg`)
+    if (size !== null && size <= Math.min(ITEM_MAX, room)) return { path: `${cache}/${it.sha256}.jpeg`, bytes: size, mime: 'image/jpeg' }
+  }
+  const raw = await fetchRaw($, it, deps, cache, room)
+  if ('skip' in raw || PLAYABLE.has(raw.mime)) return raw
+  if (!TO_JPEG.has(raw.mime) || !raw.sha) return { skip: 'not_playable' }
+  return toJpeg($, raw.path, `${cache}/${raw.sha}.jpeg`, Math.min(ITEM_MAX, room), deps)
+}
+
+/** A HEIC or HEIF picture as a JPEG, by macOS `sips` (0600 in the cache), or why not: `no_sips` where it is not, else a code. */
+async function toJpeg($: EngineInterface, from: string, path: string, max: number, deps: ViewerDeps): Promise<Got> {
+  const tmp = `${path.slice(0, -'.jpeg'.length)}.part-${(deps.tag ?? randomTag)()}.jpeg`
+  let r: { exitCode: number }
+  try {
+    r = await $.process.run(['sips', '-s', 'format', 'jpeg', from, '--out', tmp], { timeoutMs: CONVERT_MS })
+  } catch {
+    return { skip: 'no_sips' }
+  }
+  const size = await sizeOf($, tmp)
+  if (r.exitCode !== 0 || size === null) {
+    await $.fs.remove(tmp).catch(() => {})
+    return { skip: 'convert_failed' }
+  }
+  await privateFile($, tmp)
+  if (size > max) {
+    await $.fs.remove(tmp).catch(() => {})
+    return { skip: 'too_large' }
+  }
+  await $.fs.rename(tmp, path)
+  await privateFile($, path)
+  return { path, bytes: size, mime: 'image/jpeg' }
+}
 
 /**
  * One item into the cache, by its SHA-256: from the cache when it is there at its size, else through OW's media route (its bytes
  * in the answer, or a signed URL the helper downloads), checked against the hash OW gave. `room`: the most bytes it may be.
  */
-async function fetchItem($: EngineInterface, it: InboundMedia, deps: ViewerDeps, cache: string, room: number): Promise<Got> {
+async function fetchRaw($: EngineInterface, it: InboundMedia, deps: ViewerDeps, cache: string, room: number): Promise<Got> {
   if (it.bytes !== null && it.bytes > Math.min(ITEM_MAX, room)) return { skip: 'too_large' }
   const cachedMime = mimeFor(it.kind, it.mime)
   if (it.sha256 && cachedMime) {
     const size = await sizeOf($, `${cache}/${it.sha256}`)
-    if (size !== null && (it.bytes === null || size === it.bytes) && size <= Math.min(ITEM_MAX, room)) return { path: `${cache}/${it.sha256}`, bytes: size, mime: cachedMime }
+    if (size !== null && (it.bytes === null || size === it.bytes) && size <= Math.min(ITEM_MAX, room)) return { path: `${cache}/${it.sha256}`, bytes: size, mime: cachedMime, sha: it.sha256 }
   }
   let a: Record<string, unknown>
   try {
@@ -430,7 +487,7 @@ async function fetchItem($: EngineInterface, it: InboundMedia, deps: ViewerDeps,
       await $.fs.rename(tmp, path)
     }
     await privateFile($, path)
-    return { path, bytes: bytes.length, mime }
+    return { path, bytes: bytes.length, mime, sha }
   }
   if (typeof a.signed_url === 'string') {
     let https = false
@@ -447,7 +504,7 @@ async function fetchItem($: EngineInterface, it: InboundMedia, deps: ViewerDeps,
     const sha = typeof r.sha256 === 'string' && SHA.test(r.sha256) ? r.sha256 : ''
     const got = typeof r.bytes === 'number' && Number.isSafeInteger(r.bytes) ? r.bytes : -1
     if (!sha || got <= 0 || got > max || (want && sha !== want)) return { skip: 'download_failed' }
-    return { path: `${cache}/${sha}`, bytes: got, mime }
+    return { path: `${cache}/${sha}`, bytes: got, mime, sha }
   }
   return { skip: 'unreadable' }
 }
