@@ -13,7 +13,8 @@ import { drawnText, pageGap } from './card-parity'
 import { CARD_PAIRS } from './card-pairs.test-helper'
 import { NEXT_LABEL as NEXT, NEXT_PAGE, NEXT_SHA, NEXT_TREE, SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
 import { ME, fakeApp, hooks, mm, pid, press } from './fake-app.test-helper'
-import { CARD_NOT_SHOWN, DRAW_FAILED, EARLIER_WAIT_MS, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, RESULT_HINT, RESULT_HINT_BELOW, ROW_AGAIN, ROW_BELOW, ROW_FAILURES_MAX, ROW_GONE, ROW_LEFT, ROW_REPLACED, ROW_REPLACED_PANE, SHOWN_WAIT_MS, firstRowFailure, noteCardAnswer, resetShown, sameVersion } from './register'
+import { CARD_NOT_SHOWN, DRAW_FAILED, EARLIER_WAIT_MS, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, RESULT_HINT, RESULT_HINT_BELOW, ROW_AGAIN, ROW_BELOW, ROW_FAILURES_MAX, ROW_GONE, ROW_LEFT, ROW_REPLACED, ROW_REPLACED_PANE, SHOWN_WAIT_MS, firstRowFailure, noteCardAnswer, resetShown, sameVersion, withViewer } from './register'
+import { viewerSentence } from './media'
 import { transcriptPath } from './threads'
 import type { Feed } from './queue'
 
@@ -3245,6 +3246,79 @@ describe('0.7.79 the card goes under the newest line', () => {
     }
     // the looks spent: its words are only after the call, so it takes the card as it did before 0.7.94
     expect(texts(await lineHook(t.$, row('msg_01R4gone', SAME(label)), engine)).join('\n')).toContain(CARD)
+    await bandHook(t.$, band(), engine)
+    await t.advance(SHOWN_WAIT_MS * 2)
+    await settle()
+    expect(t.asks).toEqual([])
+  })
+
+  // (0.7.122) A ready answer with what the client sent has the thread call SendUserFile on the page of it before its line (media.ts).
+  // That call, its row and its result sit between the answer and the line: none of them is the thread printing anything, so the line
+  // after them still takes the card, the call's row says the card is below, and nothing is owed to the screen.
+  const VIEWER = '/work/thread/.mm-package-media/aaaaaaaa-bbb/what-they-sent.html'
+  const READY_WHOLE = (label: string) =>
+    `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now, and in the side pane. Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if any of it doesn't show, ending "Package ${label}.", then wait for the person.`
+  const WITH_MEDIA = (label: string) => withViewer(READY_WHOLE(label), viewerSentence({ path: VIEWER, pictures: 2, videos: 0, audio: 0, name: 'Example Dental' }))
+  const SEND_FILE = { files: [VIEWER], display: 'render', status: 'normal', caption: 'What Example Dental sent' }
+  const fileCall = (msg: string, id: string) => JSON.stringify({ type: 'assistant', uuid: `u-${id}`, message: { id: msg, role: 'assistant', content: [{ type: 'tool_use', id, name: 'SendUserFile', input: SEND_FILE }] } })
+  const fileDone = (id: string) => JSON.stringify({ type: 'user', uuid: `r-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Shown to the person.' }] } })
+  const fileMsg = (id: string): Msg => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool: 'SendUserFile', input: SEND_FILE, text: 'Shown to the person.' }] })
+  const mediaRow = (id: string, label: string) => ({ ...useRow(id, label), props: { ...useRow(id, label).props, output: WITH_MEDIA(label) } })
+
+  test('(0.7.122) the answer with what they sent keeps its first sentence: the live call is noted, and its row draws the card', async () => {
+    const label = tag(14)
+    expect(WITH_MEDIA(label)).toMatch(new RegExp(`^card ready: Package ${label}\\.`))
+    expect(WITH_MEDIA(label)).toContain(`then do not print the page. Print one line saying the card is below`)
+    const t = watching(label)
+    t.messages.push(asked('', 'toolu_m0', WITH_MEDIA(label)))
+    await begin(t)
+    await noteCardAnswer(t.$, { args: `card ${PKG}`, toolUseId: 'toolu_m0', ownCall: true }, WITH_MEDIA(label))
+    expect(await askedOf(t.$)).toMatchObject({ packageId: PKG, label, toolUseId: 'toolu_m0' })
+    expect(texts(await rowHook(t.$, mediaRow('toolu_m0', label), engine)).join('\n')).toContain(CARD)
+  })
+
+  for (const [n, sameMessage] of [[15, false], [16, true]] as const) {
+    test(`(0.7.122) a SendUserFile call between the ready answer and the line${sameMessage ? ' (the line written first, in the same message as the call)' : ''}: the line still takes the card, and nothing is owed`, async () => {
+      const label = tag(n)
+      const t = onDisk(label)
+      const call = `toolu_m${n}`
+      const file = `toolu_f${n}`
+      const line = `msg_01M${n}line`
+      if (sameMessage) {
+        t.messages.push(asked('', call, WITH_MEDIA(label)), { ...fileMsg(file), text: SAME(label) })
+        t.write(jsonl.call(`msg_01M${n}call`, call), jsonl.answer(call, label), jsonl.said(line, SAME(label)), fileCall(line, file), fileDone(file))
+      } else {
+        t.messages.push(asked('', call, WITH_MEDIA(label)), fileMsg(file), said(SAME(label)))
+        t.write(jsonl.call(`msg_01M${n}call`, call), jsonl.answer(call, label), fileCall(`msg_01M${n}file`, file), fileDone(file), jsonl.said(line, SAME(label)))
+      }
+      await begin(t)
+      await t.advance(1_000)
+      await noteCardAnswer(t.$, { args: `card ${PKG}`, toolUseId: call, ownCall: true }, WITH_MEDIA(label))
+      await t.advance(1_000)
+      // until the line is drawn, the call's row draws the card; the line after the SendUserFile call takes it
+      expect(texts(await rowHook(t.$, mediaRow(call, label), engine)).join('\n')).toContain(CARD)
+      expect(texts(await lineHook(t.$, row(line, SAME(label)), engine)).join('\n')).toContain(CARD)
+      expect(texts(await rowHook(t.$, mediaRow(call, label), engine))).toEqual([ROW_BELOW(label)])
+      // the turn ends and a surface draws the thread: the card is on screen under the line, so the thread is never told to print the page
+      await end(t)
+      await bandHook(t.$, band(), engine)
+      await t.advance(SHOWN_WAIT_MS * 2)
+      await settle()
+      expect(t.asks).toEqual([])
+      // drawn again: the same line keeps it
+      expect(texts(await lineHook(t.$, row(line, SAME(label)), engine)).join('\n')).toContain(CARD)
+    })
+  }
+
+  test('(0.7.122) by the words alone (no transcript file): the SendUserFile call between the answer and the line is no line of its own, and the line takes the card', async () => {
+    const label = tag(17)
+    const t = watching(label)
+    t.messages.push(asked('', 'toolu_m17', WITH_MEDIA(label)), fileMsg('toolu_f17'), said(SAME(label)))
+    await begin(t)
+    await t.advance(1_000)
+    await noteCardAnswer(t.$, { args: `card ${PKG}`, toolUseId: 'toolu_m17', ownCall: true }, WITH_MEDIA(label))
+    expect(texts(await lineHook(t.$, line('msg_m17', SAME(label)), engine)).join('\n')).toContain(CARD)
+    await end(t)
     await bandHook(t.$, band(), engine)
     await t.advance(SHOWN_WAIT_MS * 2)
     await settle()

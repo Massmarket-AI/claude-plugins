@@ -215,6 +215,13 @@ export type WorldOptions = {
   /** (0.7.26) What the reply-package pickup read answers, when not the plain page. */
   pickup?: Record<string, unknown>
   /**
+   * (0.7.122) How OW answers `GET /reply-package/media?package_id=&doc=` (a document's bytes, or a signed URL): a status and a body,
+   * or no answer at all. Left out, 404 `not_in_package`.
+   */
+  media?: (url: string) => { status: number; body?: unknown } | 'network'
+  /** (0.7.122) What the media helper (media.ts `MEDIA_PY`) does when run with python: its op and its standard input. Left out, python is not here. */
+  mediaPy?: (op: string, input: Record<string, unknown>, disk: Map<string, MediaFile>) => Record<string, unknown> | 'missing'
+  /**
    * (0.7.71) How `git` and `gh` answer in this thread's folder (the band's Ship row): an exit code and what they print, or `throws` (not
    * on this computer). Left out, or undefined for a command: exit 128, `not a git repository`. Kept apart from `ran`.
    */
@@ -222,6 +229,11 @@ export type WorldOptions = {
 }
 
 /** (0.5.11, review of PR #15, F4) The parts of the time-tracking hook's text the bridge reads: 0.11.7's, and 0.11.4's. */
+/** (0.7.122) A file of the media's pretend disk: its text (base64 for bytes), whether it is bytes, and its mode. */
+export type MediaFile = { text: string; base64?: string; mode: number; dir?: boolean }
+/** (0.7.122) Where the media's pretend disk answers: the cache and every package's page folder. */
+export const isMediaPath = (path: string): boolean => path.includes('/.claude/mm-bridge/media-cache') || path.includes('/.mm-package-media')
+
 export const HOOK_TEXT = {
   current: 'const HOOK_VERSION = "0.11.7";\nconst TURN_ORIGIN_MARKER_RE =\n  /^\\[mm-link [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\]/;\n',
   old: '// worklog hook (0.11.4)\nfunction postWorklog(entry) {}\n',
@@ -382,8 +394,21 @@ export function world(on: On, opts: WorldOptions = {}) {
   const browserPosts: Array<{ method: string; headers: Record<string, string>; body: Record<string, unknown> }> = []
   /** (0.7.103) Every read of OW's usage portions, as it was made. */
   const portionAsks: Array<{ url: string; method: string; headers: Record<string, string> }> = []
+  /** (0.7.122) Every read of OW's media route, as it was made. */
+  const mediaAsks: Array<{ url: string; headers: Record<string, string> }> = []
+  /** (0.7.122) The media's pretend disk (`isMediaPath`): written, read back, renamed and given modes, unlike the rest. */
+  const mediaDisk = new Map<string, MediaFile>()
+  /** (0.7.122) The commands the media's files were made with (mkdir, chmod, python), apart from `ran`. */
+  const mediaRuns: Array<{ argv: string[]; stdin?: string }> = []
   on('http.fetch', async (_$, e) => {
     fetched.push(e.url)
+    // (0.7.122) a document's bytes, or a signed URL for them, as OW's media route answers
+    if (e.url.includes('/api/ext/reply-package/media?')) {
+      mediaAsks.push({ url: e.url, headers: { ...(e.init?.headers ?? {}) } })
+      const answer = opts.media ? opts.media(e.url) : { status: 404, body: { ok: false, error: 'not_in_package' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body ?? {}) } }
+    }
     if (e.url.endsWith('/api/ext/browser-now') || e.url.endsWith('/api/ext/browser-answer')) {
       const posting = e.url.endsWith('/browser-answer')
       const body = posting ? (JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>) : {}
@@ -484,6 +509,11 @@ export function world(on: On, opts: WorldOptions = {}) {
   // working directory in front of it. On Windows it is absolute as written, so the pretend disk drops that.
   const asGiven = (path: string) => path.replace(/^.*\/(?=[A-Za-z]:\\)/, '')
   on('fs.read', (_$, e) => {
+    if (isMediaPath(e.path)) {
+      const f = mediaDisk.get(e.path)
+      if (!f || f.dir) return { deny: `ENOENT: no such file or directory, open '${e.path}'` }
+      return { value: e.as === 'bytes' ? { base64: f.base64 ?? btoa(f.text) } : f.text }
+    }
     if (e.path.endsWith('/.claude/mm-hooks/token')) return opts.noToken ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: 'fixture-token-not-a-real-one' }
     // (0.5.11, review of PR #15, F4) the time-tracking hook, as the bridge reads it to know what it counts
     if (e.path.endsWith('/.claude/mm-hooks/worklog-hook.js')) {
@@ -510,10 +540,25 @@ export function world(on: On, opts: WorldOptions = {}) {
   })
   on('fs.write', (_$, e) => {
     written.push({ path: e.path, text: e.text })
+    // (0.7.122) a new file is 0644 here until it is given a mode, as a plain write's would be
+    if (isMediaPath(e.path)) mediaDisk.set(e.path, { text: e.text, ...(e.base64 !== undefined ? { base64: e.base64 } : {}), mode: mediaDisk.get(e.path)?.mode ?? 0o644 })
+    return { value: undefined }
+  })
+  on('fs.rename', (_$, e) => {
+    const f = mediaDisk.get(e.from)
+    if (!isMediaPath(e.from) || !f) return { deny: `ENOENT: no such file or directory, rename '${e.from}'` }
+    mediaDisk.delete(e.from)
+    mediaDisk.set(e.to, f)
     return { value: undefined }
   })
   // (0.7.14) a stat of the pretend disk: a file's own size when the test gives one, else its text's length
   on('fs.stat', (_$, e) => {
+    if (isMediaPath(e.path)) {
+      const f = mediaDisk.get(e.path)
+      if (!f) return { deny: `ENOENT: no such file or directory, stat '${e.path}'` }
+      const size = f.dir ? 0 : f.base64 !== undefined ? Math.floor((f.base64.length * 3) / 4) - (f.base64.match(/=+$/)?.[0].length ?? 0) : new TextEncoder().encode(f.text).length
+      return { value: { kind: f.dir ? ('dir' as const) : ('file' as const), size, mtimeMs: 0, isLink: false } }
+    }
     const path = asGiven(e.path)
     stats.push(path)
     const file = files[path]
@@ -532,6 +577,26 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** (0.7.36) How many of those free seconds went by. */
   let freeSeconds = 0
   on('process.run', async (_$, e) => {
+    // (0.7.122) the media's folders and files given their modes, and the media helper run with python: kept apart from `ran`
+    const argv = e.argv.map(String)
+    if ((argv[0] === 'mkdir' || argv[0] === 'chmod') && isMediaPath(argv.at(-1) ?? '')) {
+      mediaRuns.push({ argv })
+      const path = argv.at(-1) as string
+      if (argv[0] === 'mkdir') mediaDisk.set(path, { text: '', mode: 0o700, dir: true })
+      else {
+        const f = mediaDisk.get(path)
+        if (!f) return { value: { exitCode: 1, stdout: '', stderr: 'No such file or directory', isStdoutTruncated: false, isStderrTruncated: false } }
+        f.mode = parseInt(argv[1] as string, 8)
+      }
+      return { value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (argv.includes('-c') && argv.some(a => a.includes('def download(j):'))) {
+      const stdin = String((e.init as { stdin?: unknown } | undefined)?.stdin ?? '')
+      mediaRuns.push({ argv: argv.map(a => (a.includes('def download(j):') ? 'MEDIA_PY' : a)), stdin })
+      const said = opts.mediaPy?.(argv.at(-1) as string, JSON.parse(stdin) as Record<string, unknown>, mediaDisk) ?? 'missing'
+      if (said === 'missing') return { deny: `spawn ${argv[0]} ENOENT` }
+      return { value: { exitCode: 0, stdout: `${JSON.stringify(said)}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     // (0.7.33) `mm card`'s free second: short here, and long enough for a mounted pane to draw
     if (e.argv[0] === 'sleep') {
       freeSeconds++
@@ -668,6 +733,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
+    mediaAsks, mediaDisk, mediaRuns,
     clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
