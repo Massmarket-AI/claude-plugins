@@ -5,7 +5,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  CACHE_DIR, ITEM_MAX, MEDIA_DIR, MEDIA_PY, PAGE_MAX, PLAYABLE, TO_JPEG, VIEWER_FILE, WRITE_MAX, mediaWords, nameOf, pageBytes, prepareViewer, readInboundMedia, viewerParts, viewerSentence,
+  CACHE_DIR, ITEM_MAX, MEDIA_DIR, MEDIA_PY, PAGE_MAX, PLAYABLE, TO_JPEG, VIEWER_FILE, mediaWords, nameOf, pageBytes, prepareViewer, readInboundMedia, viewerParts, viewerSentence,
   type InboundMedia, type ViewerDeps,
 } from './media'
 
@@ -37,7 +37,11 @@ const AMR = bytesOf('#!AMR ZZ_voice_note_bytes')
 
 type File = { b64?: string; text?: string; size?: number; mode: number; dir?: boolean }
 
-/** A pretend computer for `prepareViewer`, and OW's media route answering from `answers` by document. */
+/**
+ * A pretend computer for `prepareViewer`, and OW's media route answering from `answers` by document. Its engine is the oldest the
+ * bridge runs on (Claude Code 2.1.330, what CI runs): text reads and writes, stats and `process.run`, and no rename or remove. Python
+ * is here unless `py: 'missing'`.
+ */
 function computer(opts: { py?: 'missing' | 'here'; sips?: 'here' | 'missing' | 'fails' } = {}) {
   const files = new Map<string, File>()
   const runs: Array<{ argv: string[]; stdin?: string }> = []
@@ -52,26 +56,17 @@ function computer(opts: { py?: 'missing' | 'here'; sips?: 'here' | 'missing' | '
       read: async (path: string, o: { as?: string } = {}) => {
         const f = files.get(path)
         if (!f || f.dir) throw new Error(`ENOENT: no such file or directory, open '${path}'`)
-        if (o.as === 'bytes') return { base64: f.b64 ?? b64(bytesOf(f.text ?? '')) }
+        if (o.as && o.as !== 'text') throw new Error(`fs.read as ${o.as}: not on this engine`)
         return f.text ?? atob(f.b64 ?? '')
       },
-      write: async (path: string, data: string | { base64: string }) => {
-        const mode = files.get(path)?.mode ?? 0o644
-        files.set(path, typeof data === 'string' ? { text: data, mode } : { b64: data.base64, mode })
+      write: async (path: string, data: unknown) => {
+        if (typeof data !== 'string') throw new Error('fs.write takes text alone on this engine')
+        files.set(path, { text: data, mode: files.get(path)?.mode ?? 0o644 })
       },
       stat: async (path: string) => {
         const f = files.get(path)
         if (!f) throw new Error(`ENOENT: no such file or directory, stat '${path}'`)
         return { kind: f.dir ? 'dir' : 'file', size: f.dir ? 0 : sizeOfFile(f), mtimeMs: 0, isLink: false }
-      },
-      remove: async (path: string) => {
-        if (!files.delete(path)) throw new Error(`ENOENT: no such file or directory, unlink '${path}'`)
-      },
-      rename: async (from: string, to: string) => {
-        const f = files.get(from)
-        if (!f) throw new Error(`ENOENT: no such file or directory, rename '${from}'`)
-        files.delete(from)
-        files.set(to, f)
       },
     },
     process: {
@@ -96,8 +91,20 @@ function computer(opts: { py?: 'missing' | 'here'; sips?: 'here' | 'missing' | '
           files.set(args[5] as string, { b64: b64(HEIC_AS_JPEG), mode: 0o644 })
           return { exitCode: 0, stdout: `${args[3]}\n  ${args[5]}\n`, stderr: '' }
         }
+        // macOS's own move and remove, for sips's file
+        if (cmd === 'mv' && args[0] === '-f') {
+          const f = files.get(args[1] as string)
+          if (!f) return { exitCode: 1, stdout: '', stderr: 'No such file or directory' }
+          files.delete(args[1] as string)
+          files.set(args[2] as string, f)
+          return { exitCode: 0, stdout: '', stderr: '' }
+        }
+        if (cmd === 'rm' && args[0] === '-f') {
+          files.delete(args[1] as string)
+          return { exitCode: 0, stdout: '', stderr: '' }
+        }
         if (argv.includes(MEDIA_PY)) {
-          if (opts.py !== 'here') throw new Error(`spawn ${cmd} ENOENT`)
+          if (opts.py === 'missing') throw new Error(`spawn ${cmd} ENOENT`)
           const op = argv.at(-1)
           const j = JSON.parse(init.stdin ?? '{}') as Record<string, unknown>
           if (op === 'download') {
@@ -109,6 +116,16 @@ function computer(opts: { py?: 'missing' | 'here'; sips?: 'here' | 'missing' | '
             if (j.sha256 && s !== j.sha256) return { exitCode: 0, stdout: '{"ok": false, "error": "hash_mismatch"}\n', stderr: '' }
             files.set(`${String(j.dir)}/${s}`, got.bytes ? { b64: b64(got.bytes), mode: 0o600 } : { size, mode: 0o600 })
             return { exitCode: 0, stdout: `${JSON.stringify({ ok: true, sha256: s, bytes: size })}\n`, stderr: '' }
+          }
+          if (op === 'save') {
+            // OW's bytes into the cache, by their hash, checked against the one given
+            const bytes = Uint8Array.from(atob(String(j.data)), c => c.charCodeAt(0))
+            if (!bytes.length) return { exitCode: 0, stdout: '{"ok": false, "error": "unreadable"}\n', stderr: '' }
+            if (bytes.length > Number(j.max)) return { exitCode: 0, stdout: '{"ok": false, "error": "too_large"}\n', stderr: '' }
+            const s = await sha(bytes)
+            if (j.sha256 && s !== j.sha256) return { exitCode: 0, stdout: '{"ok": false, "error": "hash_mismatch"}\n', stderr: '' }
+            files.set(`${String(j.dir)}/${s}`, { b64: String(j.data), mode: 0o600 })
+            return { exitCode: 0, stdout: `${JSON.stringify({ ok: true, sha256: s, bytes: bytes.length })}\n`, stderr: '' }
           }
           if (op === 'write') {
             // the page from its pieces: each file as base64 (a large file stands as its size alone)
@@ -266,8 +283,8 @@ describe('0.7.122 the page of what they sent', () => {
     expect([...c.files.keys()].filter(p => p.startsWith(DIR) && !c.files.get(p)?.dir).sort()).toEqual([`${BASE}/.gitignore`, `${FOLDER}/.gitignore`, VIEWER])
     // the log: ids and codes only, never a filename, a name or words
     expect(c.notes).toEqual([`inbound media: package ${PKG} page written: 4 shown, 2 named`])
-    // no helper ran: a page this small is the bridge's own write
-    expect(c.runs.some(r => r.argv.includes('MEDIA_PY'))).toBe(false)
+    // every byte went through the helper: each file into the cache (on standard input), then the page
+    expect(c.runs.filter(r => r.argv.includes('MEDIA_PY')).map(r => r.argv.at(-1))).toEqual(['save', 'save', 'save', 'save', 'write'])
   })
 
   test('a second ask takes each file from the cache, by its hash: OW is not asked again', async () => {
@@ -355,7 +372,7 @@ describe('0.7.122 the page of what they sent', () => {
     expect(c.files.size).toBe(0)
   })
 
-  test('a large file comes by its signed URL through the helper, on its standard input alone; the page past what the bridge writes is the helper\'s', async () => {
+  test('a large file comes by its signed URL through the helper, on its standard input alone; the helper writes the page past 4 MiB too', async () => {
     const c = computer({ py: 'here' })
     const URL_ = 'https://store.example/object/sign/project-files/zz?token=ZZ_SIGNED_TOKEN'
     const big = 20 * MIB
@@ -366,15 +383,17 @@ describe('0.7.122 the page of what they sent', () => {
     const v = await prepareViewer(c.$, readInboundMedia([item(1, 'video', { bytes: big, sha256: bigSha }), item(2, 'picture')]), c.deps())
     expect(v).toMatchObject({ pictures: 1, videos: 1, audio: 0 })
     const helper = c.runs.filter(r => r.argv.includes('MEDIA_PY'))
-    expect(helper.map(r => r.argv)).toEqual([['python3', '-c', 'MEDIA_PY', 'download'], ['python3', '-c', 'MEDIA_PY', 'write']])
+    expect(helper.map(r => r.argv)).toEqual([['python3', '-c', 'MEDIA_PY', 'download'], ['python3', '-c', 'MEDIA_PY', 'save'], ['python3', '-c', 'MEDIA_PY', 'write']])
     // the URL on standard input, and nowhere else: never an argument, a file, the page or the log
     expect(JSON.parse(helper[0]?.stdin ?? '{}')).toEqual({ url: URL_, dir: CACHE, max: ITEM_MAX, sha256: bigSha, bytes: big })
     expect(c.runs.some(r => r.argv.some(a => a.includes('ZZ_SIGNED_TOKEN')))).toBe(false)
-    expect(helper[1]?.stdin ?? '').not.toContain('ZZ_SIGNED_TOKEN')
+    expect(helper.slice(1).some(r => (r.stdin ?? '').includes('ZZ_SIGNED_TOKEN'))).toBe(false)
     expect([...c.files.values()].some(f => (f.text ?? '').includes('ZZ_SIGNED_TOKEN'))).toBe(false)
     expect(c.notes.join('\n')).not.toContain('ZZ_SIGNED_TOKEN')
+    // the picture OW sent in its answer: its base64 on standard input, the folder and the caps, nothing else
+    expect(JSON.parse(helper[1]?.stdin ?? '{}')).toEqual({ data: b64(PNG), dir: CACHE, max: ITEM_MAX, sha256: null })
     // the page from its pieces: the text, and each cached file by its path
-    const parts = (JSON.parse(helper[1]?.stdin ?? '{}') as { out: string; parts: Array<{ t?: string; f?: string }> })
+    const parts = (JSON.parse(helper[2]?.stdin ?? '{}') as { out: string; parts: Array<{ t?: string; f?: string }> })
     expect(parts.out).toBe(VIEWER)
     expect(parts.parts.filter(p => p.f).map(p => p.f)).toEqual([`${CACHE}/${bigSha}`, `${CACHE}/${await sha(PNG)}`])
     expect(c.files.get(VIEWER)?.text).toContain(`<video controls playsinline preload="metadata" src="data:video/mp4;base64,[${big} bytes as base64]"></video>`)
@@ -385,11 +404,13 @@ describe('0.7.122 the page of what they sent', () => {
     expect(MEDIA_PY).not.toMatch(/print\([^)]*url/)
   })
 
-  test('no python on this computer: a signed URL cannot be fetched, and the item is named alone', async () => {
-    const c = computer()
+  test('no python on this computer: nothing can be kept or shown, each item is named alone, and no page is written', async () => {
+    const c = computer({ py: 'missing' })
     c.answers.set(doc(1), { ok: true, doc: doc(1), mime: 'video/mp4', bytes: 9 * MIB, sha256: null, signed_url: 'https://store.example/x?token=ZZ' })
-    expect(await prepareViewer(c.$, readInboundMedia([item(1, 'video', { bytes: 9 * MIB })]), c.deps())).toBeNull()
-    expect(c.notes).toEqual([`inbound media: package ${PKG} doc ${doc(1)} named only (no_helper)`])
+    c.answers.set(doc(2), inline(2, PNG, 'image/png'))
+    expect(await prepareViewer(c.$, readInboundMedia([item(1, 'video', { bytes: 9 * MIB }), item(2, 'picture')]), c.deps())).toBeNull()
+    expect(c.notes).toEqual([1, 2].map(n => `inbound media: package ${PKG} doc ${doc(n)} named only (no_helper)`))
+    expect([...c.files.keys()].filter(p => !c.files.get(p)?.dir)).toEqual([])
     // a signed URL that is not https is never fetched
     const d = computer({ py: 'here' })
     d.answers.set(doc(1), { ok: true, doc: doc(1), mime: 'video/mp4', bytes: 9, signed_url: 'http://store.example/x' })
@@ -417,7 +438,7 @@ describe('0.7.122 the page of what they sent', () => {
     // the page, as the helper was given it, within 150 MB
     const given = JSON.parse(c.runs.findLast(r => r.argv.at(-1) === 'write')?.stdin ?? '{}') as { parts: Array<{ t?: string; f?: string }> }
     const size = pageBytes(given.parts.map(p => (p.t !== undefined ? p.t : { file: p.f as string, bytes: c.files.get(p.f as string)?.size ?? 0 })))
-    expect(size > WRITE_MAX && size <= PAGE_MAX).toBe(true)
+    expect(size > 4 * 1024 * 1024 && size <= PAGE_MAX).toBe(true)
   })
 
   test('a page the bridge cannot write (the folder refused): no page, and the log says the code alone', async () => {
@@ -448,7 +469,9 @@ describe('0.7.122 the page of what they sent', () => {
     const v = await prepareViewer(c.$, items, c.deps())
     expect(v).toMatchObject({ pictures: 1 })
     const sips = c.runs.filter(r => r.argv[0] === 'sips').map(r => r.argv)
-    expect(sips).toEqual([['sips', '-s', 'format', 'jpeg', `${CACHE}/${s}`, '--out', `${CACHE}/${s}.part-t2.jpeg`]])
+    expect(sips).toEqual([['sips', '-s', 'format', 'jpeg', `${CACHE}/${s}`, '--out', `${CACHE}/${s}.part-t1.jpeg`]])
+    // moved into place by macOS's own mv, given its mode first
+    expect(c.runs.filter(r => r.argv[0] === 'mv').map(r => r.argv)).toEqual([['mv', '-f', `${CACHE}/${s}.part-t1.jpeg`, `${CACHE}/${s}.jpeg`]])
     expect(c.files.get(`${CACHE}/${s}.jpeg`)).toEqual({ b64: b64(HEIC_AS_JPEG), mode: 0o600 })
     expect(c.files.get(VIEWER)?.text).toContain(`<img alt="" src="data:image/jpeg;base64,${b64(HEIC_AS_JPEG)}">`)
     expect(c.files.get(VIEWER)?.text).not.toContain('image/heic')

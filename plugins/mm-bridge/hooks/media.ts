@@ -24,6 +24,7 @@
  * - ⛔ Nothing here logs a filename, words, bytes or a name: ids and codes only. A signed URL goes from OW's answer to the download
  *   on its standard input, and nowhere else: no file, no log, no answer.
  * - Any failure leaves the answer as it was: with no page written, `mm card` answers exactly as it did before 0.7.122.
+ * - Python does the byte work (`MEDIA_PY`), as it draws the card: with none here, nothing is shown.
  */
 import type { EngineInterface } from 'claude-code'
 
@@ -62,8 +63,6 @@ export const ITEM_MAX = 50 * MIB
 export const PACKAGE_MAX = 120 * MIB
 /** The largest page written: an item that would take it past this is named by its line alone. */
 export const PAGE_MAX = 150 * MIB
-/** A page this size or less is written by the bridge itself; a larger one by the media helper (`$.fs.write` takes at most 4 MiB). */
-export const WRITE_MAX = Math.floor(3.5 * MIB)
 /** The most items read from one answer: OW sends at most 20. */
 export const ITEMS_MAX = 20
 /** How long OW's media route has to answer, and a download from its signed URL to finish. */
@@ -233,11 +232,16 @@ export function pageBytes(parts: readonly Part[]): number {
 
 /**
  * The media helper, run by python (as the card's renderer is): `download` streams OW's signed URL, read from standard input, into
- * the cache (0600 from its first byte, the folder 0700), checked against its size and SHA-256, and named by that hash; `write`
- * writes a page from its pieces, each cached file as base64, then puts it in place. It prints one JSON line: `ok`, and a code when
- * not ok. ⛔ It prints, logs and keeps no URL, no name and no bytes.
+ * the cache (0600 from its first byte, the folder 0700), checked against its size and SHA-256, and named by that hash; `save` does
+ * the same with bytes OW sent in its answer (base64 on standard input); `write` writes a page from its pieces, each cached file as
+ * base64, then puts it in place. It prints one JSON line: `ok`, and a code when not ok. ⛔ It prints, logs and keeps no URL, no name
+ * and no bytes. Every byte goes through it, so the bridge needs nothing of the engine's but text writes, stats and `process.run`:
+ * the engine of Claude Code 2.1.330 (what CI runs) has no `fs.rename`, and its `fs.write` takes text alone. With no python here
+ * nothing is shown, and `mm card` answers as before.
  */
 export const MEDIA_PY = `import base64, hashlib, json, os, sys, tempfile, urllib.request
+class Code(Exception):
+    pass
 def out(**k):
     print(json.dumps(k))
 def tmp_in(d):
@@ -265,22 +269,43 @@ def download(j):
                         break
                     n += len(b)
                     if n > j["max"]:
-                        raise ValueError("too_large")
+                        raise Code("too_large")
                     h.update(b)
                     f.write(b)
         s = h.hexdigest()
         if j.get("sha256") and s != j["sha256"]:
-            raise ValueError("hash_mismatch")
+            raise Code("hash_mismatch")
         if j.get("bytes") is not None and n != j["bytes"]:
-            raise ValueError("size_mismatch")
+            raise Code("size_mismatch")
         os.replace(tmp, os.path.join(j["dir"], s))
         out(ok=True, sha256=s, bytes=n)
-    except ValueError as e:
+    except Code as e:
         gone(tmp)
         out(ok=False, error=str(e))
     except Exception as e:
         gone(tmp)
         out(ok=False, error="download_" + type(e).__name__.lower()[:24])
+def save(j):
+    fd, tmp = tmp_in(j["dir"])
+    try:
+        with os.fdopen(fd, "wb") as f:
+            b = base64.b64decode(j["data"], validate=True)
+            if not b:
+                raise Code("unreadable")
+            if len(b) > j["max"]:
+                raise Code("too_large")
+            s = hashlib.sha256(b).hexdigest()
+            if j.get("sha256") and s != j["sha256"]:
+                raise Code("hash_mismatch")
+            f.write(b)
+        os.replace(tmp, os.path.join(j["dir"], s))
+        out(ok=True, sha256=s, bytes=len(b))
+    except Code as e:
+        gone(tmp)
+        out(ok=False, error=str(e))
+    except Exception as e:
+        gone(tmp)
+        out(ok=False, error="save_" + type(e).__name__.lower()[:24])
 def write(j):
     fd, tmp = tmp_in(os.path.dirname(j["out"]))
     try:
@@ -302,11 +327,11 @@ def write(j):
         gone(tmp)
         out(ok=False, error="write_" + type(e).__name__.lower()[:24])
 os.umask(0o077)
-{"download": download, "write": write}[sys.argv[1]](json.load(sys.stdin))
+{"download": download, "save": save, "write": write}[sys.argv[1]](json.load(sys.stdin))
 `
 
 /** The helper's answer: its one JSON line, or null when no interpreter here ran it. */
-async function helper($: EngineInterface, op: 'download' | 'write', input: unknown, timeoutMs: number): Promise<Record<string, unknown> | null> {
+async function helper($: EngineInterface, op: 'download' | 'save' | 'write', input: unknown, timeoutMs: number): Promise<Record<string, unknown> | null> {
   for (const py of [['python3'], ['python'], ['py', '-3']]) {
     let r: { exitCode: number; stdout: string }
     try {
@@ -371,10 +396,6 @@ function fromBase64(s: string): Uint8Array | null {
   }
 }
 
-async function sha256Of(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', bytes)
-  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')
-}
 
 /** What the page needs: where things go, OW's media route, and the bridge's notice log (ids and codes only). */
 export type ViewerDeps = {
@@ -424,17 +445,23 @@ async function toJpeg($: EngineInterface, from: string, path: string, max: numbe
   } catch {
     return { skip: 'no_sips' }
   }
+  // sips is macOS's, so its file is moved and dropped with macOS's own commands (no engine has a rename or a remove for every version)
+  const drop = () => $.process.run(['rm', '-f', tmp], { timeoutMs: 5_000 }).catch(() => null)
   const size = await sizeOf($, tmp)
   if (r.exitCode !== 0 || size === null) {
-    await $.fs.remove(tmp).catch(() => {})
+    await drop()
     return { skip: 'convert_failed' }
   }
   await privateFile($, tmp)
   if (size > max) {
-    await $.fs.remove(tmp).catch(() => {})
+    await drop()
     return { skip: 'too_large' }
   }
-  await $.fs.rename(tmp, path)
+  const moved = await $.process.run(['mv', '-f', tmp, path], { timeoutMs: 5_000 }).catch(() => null)
+  if (moved?.exitCode !== 0) {
+    await drop()
+    return { skip: 'convert_failed' }
+  }
   await privateFile($, path)
   return { path, bytes: size, mime: 'image/jpeg' }
 }
@@ -477,17 +504,15 @@ async function fetchRaw($: EngineInterface, it: InboundMedia, deps: ViewerDeps, 
     if (!bytes || !bytes.length) return { skip: 'unreadable' }
     if (bytes.length > max) return { skip: 'too_large' }
     if (size !== null && bytes.length !== size) return { skip: 'size_mismatch' }
-    const sha = await sha256Of(bytes)
-    if (want && sha !== want) return { skip: 'hash_mismatch' }
-    const path = `${cache}/${sha}`
-    if ((await sizeOf($, path)) !== bytes.length) {
-      const tmp = `${cache}/.part-${sha.slice(0, 16)}-${(deps.tag ?? randomTag)()}`
-      await $.fs.write(tmp, { base64: a.data_base64 })
-      await privateFile($, tmp)
-      await $.fs.rename(tmp, path)
-    }
-    await privateFile($, path)
-    return { path, bytes: bytes.length, mime, sha }
+    if (want && (await sizeOf($, `${cache}/${want}`)) === bytes.length) return { path: `${cache}/${want}`, bytes: bytes.length, mime, sha: want }
+    // ⛔ the helper puts the bytes in the cache, checked against the hash: `$.fs.write` takes text alone on older engines, and
+    // they have no rename (a hooks module that names one does not load there at all)
+    const r = await helper($, 'save', { data: a.data_base64, dir: cache, max, sha256: want }, FETCH_MS)
+    if (!r) return { skip: 'no_helper' }
+    if (r.ok !== true) return { skip: typeof r.error === 'string' && CODE.test(r.error) ? r.error : 'save_failed' }
+    const sha = typeof r.sha256 === 'string' && SHA.test(r.sha256) ? r.sha256 : ''
+    if (!sha || r.bytes !== bytes.length || (want && sha !== want)) return { skip: 'save_failed' }
+    return { path: `${cache}/${sha}`, bytes: bytes.length, mime, sha }
   }
   if (typeof a.signed_url === 'string') {
     let https = false
@@ -510,20 +535,9 @@ async function fetchRaw($: EngineInterface, it: InboundMedia, deps: ViewerDeps, 
 }
 
 function randomTag(): string {
-  const b = new Uint8Array(6)
-  crypto.getRandomValues(b)
-  return [...b].map(x => x.toString(16).padStart(2, '0')).join('')
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 }
 
-/** The page written by the bridge itself: each cached file read back as base64 (each under 4 MiB, as the whole page is). */
-async function writeHere($: EngineInterface, parts: readonly Part[], tmp: string): Promise<void> {
-  let html = ''
-  for (const p of parts) {
-    if (typeof p === 'string') html += p
-    else html += ((await $.fs.read(p.file, { as: 'bytes' })) as { base64: string }).base64
-  }
-  await $.fs.write(tmp, html)
-}
 
 /**
  * The page of what the client sent, written in the thread's folder, or null when none is: nothing to show, nothing could be
@@ -581,17 +595,11 @@ export async function prepareViewer($: EngineInterface, items: readonly InboundM
       await say(`page not written (too_large)`)
       return null
     }
-    if (size <= WRITE_MAX) {
-      const tmp = `${folder}${sep}.part-${(deps.tag ?? randomTag)()}`
-      await writeHere($, parts, tmp)
-      await privateFile($, tmp)
-      await $.fs.rename(tmp, path)
-    } else {
-      const r = await helper($, 'write', { out: path, parts: parts.map(p => (typeof p === 'string' ? { t: p } : { f: p.file })) }, DOWNLOAD_MS)
-      if (r?.ok !== true) {
-        await say(`page not written (${r && typeof r.error === 'string' && CODE.test(r.error) ? r.error : 'no_helper'})`)
-        return null
-      }
+    // the helper writes the page beside it and puts it in place (0600): the files are bytes, and no engine renames
+    const r = await helper($, 'write', { out: path, parts: parts.map(p => (typeof p === 'string' ? { t: p } : { f: p.file })) }, DOWNLOAD_MS)
+    if (r?.ok !== true) {
+      await say(`page not written (${r && typeof r.error === 'string' && CODE.test(r.error) ? r.error : 'no_helper'})`)
+      return null
     }
     await privateFile($, path)
   } catch (err) {

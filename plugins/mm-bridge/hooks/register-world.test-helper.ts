@@ -219,8 +219,11 @@ export type WorldOptions = {
    * or no answer at all. Left out, 404 `not_in_package`.
    */
   media?: (url: string) => { status: number; body?: unknown } | 'network'
-  /** (0.7.122) What the media helper (media.ts `MEDIA_PY`) does when run with python: its op and its standard input. Left out, python is not here. */
-  mediaPy?: (op: string, input: Record<string, unknown>, disk: Map<string, MediaFile>) => Record<string, unknown> | 'missing'
+  /**
+   * (0.7.122) What the media helper (media.ts `MEDIA_PY`) does when run with python: its op and its standard input, and 'missing'
+   * where python is not here. Left out, python is here and does what the helper does (`pythonHere`).
+   */
+  mediaPy?: (op: string, input: Record<string, unknown>, disk: Map<string, MediaFile>) => Record<string, unknown> | 'missing' | Promise<Record<string, unknown> | 'missing'>
   /**
    * (0.7.71) How `git` and `gh` answer in this thread's folder (the band's Ship row): an exit code and what they print, or `throws` (not
    * on this computer). Left out, or undefined for a command: exit 128, `not a git repository`. Kept apart from `ran`.
@@ -233,6 +236,31 @@ export type WorldOptions = {
 export type MediaFile = { text: string; base64?: string; mode: number; dir?: boolean }
 /** (0.7.122) Where the media's pretend disk answers: the cache and every package's page folder. */
 export const isMediaPath = (path: string): boolean => path.includes('/.claude/mm-bridge/media-cache') || path.includes('/.mm-package-media')
+
+/**
+ * (0.7.122) The media helper as python would run it, on the pretend disk: `save` puts OW's bytes in the cache by their SHA-256,
+ * checked against the hash given; `write` writes the page from its pieces, each cached file as base64. Both leave files 0600.
+ */
+export async function pythonHere(op: string, j: Record<string, unknown>, disk: Map<string, MediaFile>): Promise<Record<string, unknown>> {
+  if (op === 'save') {
+    const data = String(j.data)
+    const bin = atob(data)
+    if (!bin.length) return { ok: false, error: 'unreadable' }
+    if (bin.length > Number(j.max)) return { ok: false, error: 'too_large' }
+    const digest = await crypto.subtle.digest('SHA-256', Uint8Array.from(bin, c => c.charCodeAt(0)))
+    const sha = [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('')
+    if (j.sha256 && j.sha256 !== sha) return { ok: false, error: 'hash_mismatch' }
+    disk.set(`${String(j.dir)}/${sha}`, { text: bin, base64: data, mode: 0o600 })
+    return { ok: true, sha256: sha, bytes: bin.length }
+  }
+  if (op === 'write') {
+    let text = ''
+    for (const p of j.parts as Array<{ t?: string; f?: string }>) text += p.t !== undefined ? p.t : (disk.get(String(p.f))?.base64 ?? '')
+    disk.set(String(j.out), { text, mode: 0o600 })
+    return { ok: true, bytes: text.length }
+  }
+  return { ok: false, error: 'download_httperror' }
+}
 
 export const HOOK_TEXT = {
   current: 'const HOOK_VERSION = "0.11.7";\nconst TURN_ORIGIN_MARKER_RE =\n  /^\\[mm-link [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\]/;\n',
@@ -396,7 +424,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   const portionAsks: Array<{ url: string; method: string; headers: Record<string, string> }> = []
   /** (0.7.122) Every read of OW's media route, as it was made. */
   const mediaAsks: Array<{ url: string; headers: Record<string, string> }> = []
-  /** (0.7.122) The media's pretend disk (`isMediaPath`): written, read back, renamed and given modes, unlike the rest. */
+  /** (0.7.122) The media's pretend disk (`isMediaPath`): written by the helper and given modes, unlike the rest. */
   const mediaDisk = new Map<string, MediaFile>()
   /** (0.7.122) The commands the media's files were made with (mkdir, chmod, python), apart from `ran`. */
   const mediaRuns: Array<{ argv: string[]; stdin?: string }> = []
@@ -512,7 +540,7 @@ export function world(on: On, opts: WorldOptions = {}) {
     if (isMediaPath(e.path)) {
       const f = mediaDisk.get(e.path)
       if (!f || f.dir) return { deny: `ENOENT: no such file or directory, open '${e.path}'` }
-      return { value: e.as === 'bytes' ? { base64: f.base64 ?? btoa(f.text) } : f.text }
+      return { value: f.text }
     }
     if (e.path.endsWith('/.claude/mm-hooks/token')) return opts.noToken ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: 'fixture-token-not-a-real-one' }
     // (0.5.11, review of PR #15, F4) the time-tracking hook, as the bridge reads it to know what it counts
@@ -541,14 +569,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   on('fs.write', (_$, e) => {
     written.push({ path: e.path, text: e.text })
     // (0.7.122) a new file is 0644 here until it is given a mode, as a plain write's would be
-    if (isMediaPath(e.path)) mediaDisk.set(e.path, { text: e.text, ...(e.base64 !== undefined ? { base64: e.base64 } : {}), mode: mediaDisk.get(e.path)?.mode ?? 0o644 })
-    return { value: undefined }
-  })
-  on('fs.rename', (_$, e) => {
-    const f = mediaDisk.get(e.from)
-    if (!isMediaPath(e.from) || !f) return { deny: `ENOENT: no such file or directory, rename '${e.from}'` }
-    mediaDisk.delete(e.from)
-    mediaDisk.set(e.to, f)
+    if (isMediaPath(e.path)) mediaDisk.set(e.path, { text: e.text, mode: mediaDisk.get(e.path)?.mode ?? 0o644 })
     return { value: undefined }
   })
   // (0.7.14) a stat of the pretend disk: a file's own size when the test gives one, else its text's length
@@ -593,7 +614,7 @@ export function world(on: On, opts: WorldOptions = {}) {
     if (argv.includes('-c') && argv.some(a => a.includes('def download(j):'))) {
       const stdin = String((e.init as { stdin?: unknown } | undefined)?.stdin ?? '')
       mediaRuns.push({ argv: argv.map(a => (a.includes('def download(j):') ? 'MEDIA_PY' : a)), stdin })
-      const said = opts.mediaPy?.(argv.at(-1) as string, JSON.parse(stdin) as Record<string, unknown>, mediaDisk) ?? 'missing'
+      const said = await (opts.mediaPy ?? pythonHere)(argv.at(-1) as string, JSON.parse(stdin) as Record<string, unknown>, mediaDisk)
       if (said === 'missing') return { deny: `spawn ${argv[0]} ENOENT` }
       return { value: { exitCode: 0, stdout: `${JSON.stringify(said)}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
