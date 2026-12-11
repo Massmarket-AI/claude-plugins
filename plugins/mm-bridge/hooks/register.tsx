@@ -4310,6 +4310,7 @@ import type { TeamNow, TeamSeen } from './team'
 import { sampleNotBuilt } from './card-parity'
 import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, cardVerdict, checkMissOf, checkedOf, clearCard, currentOf, drawCard, feedbackOf, fillWords, isOnScreen, marksOf, noteAsked, noteDrawn, notePending, noteVersion, onWindows, packagesOfLabel, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, refreshCard, resetCard, sha256Hex, showKept, toggleDoc, togglePage, turnBegan, turnEnded, turnMark, type Els, type PageRead } from './card'
 import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf, postPress, registerPressKey, type PressDeps } from './press'
+import { prepareViewer, readInboundMedia, showable, viewerSentence, type InboundMedia } from './media'
 import { holderName } from './queue'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
@@ -4363,9 +4364,11 @@ async function readOwPage($: EngineInterface, packageId: string): Promise<PageRe
       headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
     })
     if (r.ok) {
-      const j = JSON.parse(r.text) as { markdown?: unknown; package_sha256?: unknown }
+      const j = JSON.parse(r.text) as { markdown?: unknown; package_sha256?: unknown; inbound_media?: unknown }
       // (0.7.26) the package's hash as it stands: the card is offered for signing only when drawn from it
       await noteVersion($, packageId, j.package_sha256)
+      // (0.7.122) the pictures, videos and files the client sent, as this read lists them (`withInbound`)
+      noteInbound(packageId, readInboundMedia(j.inbound_media))
       return {
         markdown: typeof j.markdown === 'string' && j.markdown ? j.markdown : null,
         sha: typeof j.package_sha256 === 'string' && /^[0-9a-f]{64}$/.test(j.package_sha256) ? j.package_sha256 : null,
@@ -4375,6 +4378,16 @@ async function readOwPage($: EngineInterface, packageId: string): Promise<PageRe
     // no page from OW
   }
   return { markdown: null, sha: null }
+}
+
+/** (0.7.122) By package: what the client sent besides words, as OW's pickup read here last listed it (`readOwPage`). At most INBOUND_KEPT. */
+const inboundRead = new Map<string, InboundMedia[]>()
+const INBOUND_KEPT = 50
+
+function noteInbound(packageId: string, items: InboundMedia[]): void {
+  inboundRead.delete(packageId)
+  inboundRead.set(packageId, items)
+  for (const old of [...inboundRead.keys()].slice(0, Math.max(0, inboundRead.size - INBOUND_KEPT))) inboundRead.delete(old)
 }
 
 /** (0.7.33) The page folded under the card as OW prints it now: a person who opens it reads what the fresh card was checked against. */
@@ -5537,18 +5550,45 @@ const CARD_DRAW_WAIT_S = 3
  * names the tag: that reply row grows to the card's height, where the call's own row scrolls inside 70% of the window (ROW_BELOW). ⛔ Its
  * first sentence is the one the send gate parses.
  */
-function cardReady(label: string): string {
-  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now, and in the side pane. Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if any of it doesn't show, ending "Package ${label}.", then wait for the person.`
+function cardReady(label: string, media = ''): string {
+  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now, and in the side pane. ${mediaThen(media, `Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if any of it doesn't show, ending "Package ${label}.", then wait for the person.`)}`
 }
 /** (0.7.36) Ready with the pane not on a screen: most pickups run with the thread in the background. Its first sentence is the one the send gate parses, as `cardReady`'s is. */
-function cardReadyOffScreen(label: string): string {
-  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now; the side pane draws it too when this thread is open on a screen. Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if they can't see it or any of it doesn't show, ending "Package ${label}.", then wait for the person.`
+function cardReadyOffScreen(label: string, media = ''): string {
+  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now; the side pane draws it too when this thread is open on a screen. ${mediaThen(media, `Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if they can't see it or any of it doesn't show, ending "Package ${label}.", then wait for the person.`)}`
+}
+/**
+ * (0.7.122) An answer's instructions, after the sentence that opens what the client sent (media.ts `viewerSentence`, which ends
+ * `then `) when a page of it was written: the same words, the first letter small. With none, the words as they were.
+ */
+function mediaThen(media: string, rest: string): string {
+  return media ? `${media}${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : rest
 }
 /** (0.7.69) The answer when the page's Findings say a lead sample the package promises is not built (`sampleNotBuilt`): not through `cardNotReady`, which says to print the page. */
 const CARD_SAMPLE_NOT_BUILT =
   'card not ready: a lead sample this package promises is not built yet. Build it first (client-reply-prep §9.2a step 2), then ask mm card again. Do not ask for the go on this package until then.'
-function cardNotReady(reason: string): string {
-  return `card not ready: ${reason}. Print the whole page.`
+function cardNotReady(reason: string, media = ''): string {
+  return `card not ready: ${reason}. ${mediaThen(media, 'Print the whole page.')}`
+}
+
+/**
+ * (0.7.122) The answer with the sentence that opens what the client sent (`viewerSentence`), for exactly the three answers that carry
+ * it: ready (`cardReady`, `cardReadyOffScreen`) and not ready with the page to print (`cardNotReady`). Any other answer, and one that
+ * is not word for word one of those, is returned as it is. The first sentence, which the send gate and `CARD_READY_HEAD` read, never
+ * changes.
+ */
+export function withViewer(answer: string, media: string): string {
+  if (!media) return answer
+  const ready = CARD_READY_HEAD.exec(answer)
+  if (ready) {
+    const label = ready[1] as string
+    if (answer === cardReady(label)) return cardReady(label, media)
+    if (answer === cardReadyOffScreen(label)) return cardReadyOffScreen(label, media)
+    return answer
+  }
+  const notReady = /^card not ready: ([\s\S]*)\. Print the whole page\.$/.exec(answer)
+  if (notReady && answer === cardNotReady(notReady[1] as string)) return cardNotReady(notReady[1] as string, media)
+  return answer
 }
 /** (0.7.36) A tag is not an id, and there is nothing yet to print: the thread asks again with the whole id. */
 const CARD_WHOLE_ID = 'card not ready: give the whole package id, not the 8-character tag, and ask again.'
@@ -5599,6 +5639,91 @@ async function aSecond($: EngineInterface): Promise<void> {
  * (`putOwnClient`), and then judges: the pane's state is never on its own a reason to answer not ready.
  */
 async function cardCommand($: EngineInterface, arg: string, ownCall: boolean): Promise<string> {
+  const packageId = arg.trim().toLowerCase()
+  // (0.7.122) this call's own pickup read says what the client sent: not one from before it
+  if (ownCall) inboundRead.delete(packageId)
+  const answer = await cardAnswer($, arg, ownCall)
+  return ownCall ? withInbound($, packageId, answer) : answer
+}
+
+/**
+ * (0.7.122) The pictures, videos and audio the client sent, beside the package (Rob, 2026-12-10: "Well, play videos and see images.").
+ * For the main thread's own `mm card` alone (a typed /mm card is the person's, who has no SendUserFile to call, and a sub-agent's
+ * call is not on the person's screen), and only on the answers that carry it (`withViewer`): when OW's pickup read lists a stored
+ * picture, video or audio file, they are fetched and the page of them written in the thread's folder (media.ts `prepareViewer`), and
+ * the answer opens with the sentence that has the thread call SendUserFile on that page before its line. No page written, and the
+ * answer is as it was. Never throws.
+ */
+async function withInbound($: EngineInterface, packageId: string, answer: string): Promise<string> {
+  try {
+    // an answer that takes no sentence (`withViewer` leaves it as it is: no page to print or stand in for) fetches nothing
+    if (!isUuid(packageId) || withViewer(answer, ' ') === answer) return answer
+    if (!inboundRead.has(packageId)) await readOwPage($, packageId)
+    const items = inboundRead.get(packageId) ?? []
+    if (!items.some(showable)) return answer
+    const viewer = await prepareViewer($, items, {
+      home: await home($),
+      dir: await threadDir($),
+      packageId,
+      client: await clientNameOf($, packageId),
+      fetch: (doc, part) => fetchMedia($, packageId, doc, part),
+      note: line => logAuto($, line),
+    })
+    return viewer ? withViewer(answer, viewerSentence(viewer)) : answer
+  } catch {
+    return answer
+  }
+}
+
+/** (0.7.122) The thread's folder, absolute: where it started (`$.session.root()`), else where it runs now; '' with neither. */
+async function threadDir($: EngineInterface): Promise<string> {
+  for (const where of [() => $.session.root(), () => $.session.cwd()]) {
+    const dir = await Promise.resolve()
+      .then(where)
+      .catch(() => '')
+    if (typeof dir === 'string' && (dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir))) return dir
+  }
+  return ''
+}
+
+/** (0.7.122) The client's name as the card names it, else as the last sync lists the package's client; '' with neither. */
+async function clientNameOf($: EngineInterface, packageId: string): Promise<string> {
+  const card = await cardOf($)
+  if (card.packageId === packageId && (card.client || card.tree?.client)) return card.client || card.tree?.client || ''
+  const it = listedIn(await storeGet<Last | null>($, 'mm.last', null)).find(i => pickupOf(i) === packageId)
+  return it?.client ?? ''
+}
+
+/**
+ * (0.7.122) OW's media route for one item of a package (`GET /reply-package/media`, `&part=` for one file of a document that holds
+ * several): its JSON answer, `{ status }` for any status but 200 with OW's own error code when it gave one, or null with no answer.
+ * Never throws. ⛔ The answer may hold a signed URL: it goes to the download alone (media.ts), never a log.
+ */
+async function fetchMedia($: EngineInterface, packageId: string, doc: string, part: number | null): Promise<unknown> {
+  try {
+    // (the contract, later on 2026-12-10) one file of a document that holds several (a HighLevel text's pictures) by its part
+    const r = await $.http.fetch(`${EXT}/reply-package/media?package_id=${packageId}&doc=${doc}${part === null ? '' : `&part=${part}`}`, {
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+      timeoutMs: MEDIA_FETCH_MS,
+    })
+    let body: unknown = null
+    try {
+      body = JSON.parse(r.text)
+    } catch {
+      // no JSON
+    }
+    if (r.ok) return body
+    const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
+    return { ok: false, status: r.status, ...(typeof error === 'string' ? { error } : {}) }
+  } catch {
+    return null
+  }
+}
+/** (0.7.122) How long OW's media route has to answer one document. */
+const MEDIA_FETCH_MS = 60_000
+
+/** (0.7.33) `mm card`'s answer, before what the client sent is added to it (`cardCommand`, `withInbound`). */
+async function cardAnswer($: EngineInterface, arg: string, ownCall: boolean): Promise<string> {
   try {
     const turn = turnMark()
     const packageId = arg.trim().toLowerCase()
