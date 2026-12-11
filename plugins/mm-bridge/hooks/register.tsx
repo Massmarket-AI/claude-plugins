@@ -25,7 +25,7 @@ import {
   teamCount, teamHeading, teamOf, teamPane, teamPerson,
   START_ALL_MAX, startAllKickoff, START_MISSING, notStartedText, packageReady, awaitingPackage, readyPackages, packageArrived, rowPinWords, rowPinsOf, startMissingLabel, AWAY_REASON, ownThreads, START_ALL_WORDS, startWords, startFillSaid, kickoffsAnswer,
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
-  lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
+  fitPinReport, lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
   awayHandoverText, awayPromptLine, awaySorted, cardedClients, carryKickoff, switchPromptLine, transcriptPath,
   DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.123'
+export const VERSION = '0.7.124'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -3819,8 +3819,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       refused: new Map(refused.filter(r => r.pinned && !r.why.includes(SCHEDULED_RUN)).map(r => [r.thread, r.why.replace(/^ccd_sidebar\.set_pinned:\s*/, '')])),
       // (0.7.70) and a client whose thread a scheduled wait holds unpinned: off the person's plate until the run says otherwise
       checkedOff: new Set([...checkedOff, ...runHeld]),
-      // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread alone, never the question or its kind
+      // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread
       waiting: new Map([...asking, ...[...askHeld].map(sid => [sid, { pid: ownerOf(sid, links) ?? '' }] as const)].map(([sid, a]) => [a.pid, sid] as const)),
+      // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
+      // standing on each linked thread, as this pass holds it: its kind and question go to OW on the client's items (`waiting`),
+      // used only in the person's own morning email and DM; OW strips the question from every other reader
+      declared: sid => (Object.hasOwn(declared, sid) ? declared[sid] : undefined),
       byUs: sid => pins[sid]?.byUs === true,
       client: (pid, sid) => listedNow.find(i => i.projectId === pid)?.client ?? pins[sid]?.client ?? askNames.get(pid),
     })
@@ -12200,7 +12204,8 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
     if (Number(was.missingUntil) > now) return
     // (0.7.80) and the last failed open on this computer, within a day (`openFailureFor`): a new one, or its end, is a new report
     const openFailure = openFailureFor(await storeGet<unknown>($, 'mm.openFailed', null), now)
-    const report: PinReport = openFailure ? { ...given, open_failure: openFailure } : given
+    // (0.7.124) still within what OW takes once it is on (`fitPinReport`: ids come off first, never an item)
+    const report: PinReport = openFailure ? fitPinReport({ ...given, open_failure: openFailure }) : given
     const hash = sigHash(JSON.stringify({ items: report.items, extra: report.extra, ...(openFailure ? { open_failure: openFailure } : {}) }))
     if (was.hash === hash && now - (Number(was.at) || 0) < PIN_REPORT_EVERY_MS) return
     const post = async (r: PinReport) => within($, $.http.fetch(`${EXT}/bridge-pins`, { method: 'POST', headers: { ...(await authHeaders($)), 'Content-Type': 'application/json' }, body: JSON.stringify(r) }))

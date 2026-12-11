@@ -20,7 +20,8 @@ import type { Feed, FeedAsk, FeedFollowups, FeedQueueTicket, FeedTicket, QueueIt
 import { assignParagraph, autoUpdatable, etaParagraph, goKickoff, goParagraph, handoverText, kickoffText, queueParagraph, rowExtra, signatureOf, waitingText } from './threads'
 import { buildOf, paneText, recommend, rowFor, teamCount, teamHeading, teamLines, teamOf, teamPane, teamPerson } from './threads'
 import { isRed, replyDueOf, shownDueOf, soonerPartOf } from './queue'
-import { pinReport } from './threads'
+import { ASK_MAX, PIN_REPORT_BYTES_MAX, PIN_REPORT_IDS_MAX, fitPinReport, pinReport } from './threads'
+import type { Declared, PinReport } from './threads'
 import { youRow } from './you'
 
 // Most tests here run on clocks in early October 2026, before the list's floor (LIST_FLOOR_MS, Wed Oct 14 12:00 AM
@@ -4233,10 +4234,11 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
     expect(pinsFor(it, WED)).toBe(true)
     expect(titleFor(it, WED)).toBe('🔴 3d left · Remver Consulting · reply ready · task 11d late, due Nov 9')
     expect(pinReason(it, WED)).toBe('Pinned for you, 11d late, due Nov 9: your task "Ship the intake form". The reply to Remver Consulting is due Mon 9:29 PM.')
-    // two items for the one thread, each with its own words and date, both with the thread's pin
+    // two items for the one thread, each with its own words and date, both with the thread's pin; (0.7.124) the reply's names
+    // its package, the task's its ticket
     expect(report(it)).toEqual([
-      { project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-12-01T02:29:00.000Z', pinned: true, why_not: null, clock: 'client' },
-      { project_id: REMVER, client: 'Remver Consulting', kind: 'task', tone: 'red', due_at: '2026-11-09T22:00:00.000Z', pinned: true, why_not: null, clock: 'client' },
+      { project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-12-01T02:29:00.000Z', pinned: true, why_not: null, clock: 'client', package_id: PKG },
+      { project_id: REMVER, client: 'Remver Consulting', kind: 'task', tone: 'red', due_at: '2026-11-09T22:00:00.000Z', pinned: true, why_not: null, clock: 'client', ticket_ids: ['00000001-aaaa-4aaa-8aaa-000000000001'] },
     ])
     // the person's unpin stands: both say why
     expect(report(it, WED, { pinned: false, stayedOff: true }).map(i => [i.kind, i.pinned, i.why_not])).toEqual([['ready', false, 'person_unpinned'], ['task', false, 'person_unpinned']])
@@ -4279,6 +4281,186 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
       ['ready', 'yellow', '2026-11-26T20:00:00.000Z', 'client'],
       ['behind', 'yellow', '2026-11-25T14:00:00.000Z', 'internal'],
     ])
+  })
+})
+
+// ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation to build the morning "Your day" email from each person's pin
+// report: "I agree on all the recommendations") Each item says WHY it is pinned: its reply package, the viewer's own tickets
+// and open internal asks it counts, and the `mm waiting` declaration standing on the client's linked thread. Each key only when
+// it has something; past PIN_REPORT_BYTES_MAX the ids come off, the last item first, never an item.
+describe('0.7.124: the pin report says why each item is pinned', () => {
+  const WED = Date.parse('2026-11-25T17:30:00Z') // Wed Nov 25, 12:30 PM ET
+  const ME = 'builder-a@example.com'
+  const REMVER = '9e594776-0000-4000-8000-0000000000a1'
+  const OTHER = '9e594776-0000-4000-8000-0000000000b2'
+  const PKG = '9e594776-1111-4111-8111-000000000001'
+  const ASK_A = '5c1e2f3a-8b4d-4e6f-9a0b-1c2d3e4f5a6b'
+  const ASK_B = '6d2f3a4b-9c5e-4f70-8b1c-2d3e4f5a6b7c'
+  const QUESTION = 'Send the recap to Pat as printed?'
+  const tid = (n: number) => `0000000${n}-aaaa-4aaa-8aaa-00000000000${n}`
+  const ticket = (n: number, due: string, title = `Deliver part ${n}`) => ({
+    ticket_id: tid(n), project_id: REMVER, project_name: 'Remver Consulting', title, due_at: due, due_source: 'commitment', commitment_basis: 'client_eta', assignee_email: ME,
+  })
+  const pkg = (due = '2026-11-26T02:29:00Z') => ({
+    package_id: PKG, project_id: REMVER, project_name: 'Remver Consulting', status: 'prepared', covers_through: '2026-11-25T02:29:00Z', due_at: due, drafts_ready: 2, project_owner_email: ME,
+  })
+  const ask = (id: string, due: string): FeedAsk => ({
+    ask_id: id, project_id: REMVER, project_name: 'Remver Consulting', internal: false, asker_name: 'Shezan', asker_email: 'shezan@massmarket.ai', asked_email: ME,
+    asked_at: '2026-11-25T15:00:00Z', due_at: due, snippet: 'Which one should we use?', has_draft: false, draft_sha256: null, updated_at: '2026-11-25T15:00:00Z',
+  })
+  const one = (f: Partial<Feed>): QueueItem => buildQueue(feed({ member: ME, ...f }), WED)[0] as QueueItem
+  const declared = (type: string, ask: string, at = WED - 60_000) => ({ type, ask, at }) as Declared
+  const report = (listed: QueueItem[], o: { links?: Record<string, string>; waiting?: Map<string, string>; declared?: Record<string, Declared>; names?: Record<string, string> } = {}): PinReport =>
+    pinReport({
+      now: WED,
+      listed,
+      links: o.links ?? Object.fromEntries(listed.map((it, i) => [it.projectId, `local_${i}`])),
+      thread: () => ({ pinned: true }) as never,
+      hidden: () => false,
+      stayedOff: new Set(),
+      capped: new Set(),
+      ...(o.waiting ? { waiting: o.waiting } : {}),
+      ...(o.declared ? { declared: (sid: string) => o.declared?.[sid] } : {}),
+      byUs: () => true,
+      client: pid => o.names?.[pid] ?? listed.find(i => i.projectId === pid)?.client,
+    })
+  const WHY_KEYS = ['package_id', 'ticket_ids', 'ask_ids', 'waiting']
+  const whyKeys = (item: object | undefined) => Object.keys(item ?? {}).filter(k => WHY_KEYS.includes(k))
+  const bytes = (r: unknown) => new TextEncoder().encode(JSON.stringify(r)).length
+
+  test('a single item carries every key that applies: its package, its tickets, its asks and the declaration on its thread', async () => {
+    // the reply due tonight, a ticket and two asks due after it: nothing sooner, so one item
+    const it = one({ drafts: [pkg()], tickets: { due_soon: [ticket(1, '2026-11-27T22:00:00Z'), ticket(2, '2026-11-30T22:00:00Z')] }, asks: [ask(ASK_A, '2026-11-26T15:00:00Z'), ask(ASK_B, '2026-11-27T15:00:00Z')] })
+    expect(soonerPartOf(it)).toBeNull()
+    const r = report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('send', QUESTION) } })
+    expect(r.items).toEqual([
+      {
+        project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-11-26T02:29:00.000Z', pinned: true, why_not: null, clock: 'client',
+        package_id: PKG, ticket_ids: [tid(1), tid(2)], ask_ids: [ASK_A, ASK_B], waiting: { kind: 'send', question: QUESTION },
+      },
+    ])
+  })
+
+  test('keys with nothing are left out: never an empty array, never null', async () => {
+    // a client message alone: no package, no ticket, no ask, no declaration
+    const mail = {
+      message_id_key: `${REMVER}-m1`, received_at: '2026-11-25T15:00:00Z', reply_due_at: '2026-11-26T15:00:00Z', sender: 'Pat <pat@remver.example>', subject: 'Next steps',
+      snippet: 'hello', project_id: REMVER, project_name: 'Remver Consulting', reply_status: 'unanswered', project_owner_email: ME,
+    }
+    const it = one({ mail: [mail] })
+    expect(it.packageId).toBeNull()
+    const [item] = report([it]).items
+    expect(item).toMatchObject({ project_id: REMVER, kind: 'reply', pinned: true })
+    expect(whyKeys(item)).toEqual([])
+    // and a declaration with a kind the bridge does not know, or a question that cleans to nothing, is no `waiting`
+    expect(whyKeys(report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('urgent', QUESTION) } }).items[0])).toEqual([])
+    expect(whyKeys(report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('risk', ' \n\t ') } }).items[0])).toEqual([])
+    // a declaration on another thread is not this client's
+    expect(whyKeys(report([it], { links: { [REMVER]: 'local_r' }, declared: { local_other: declared('risk', QUESTION) } }).items[0])).toEqual([])
+  })
+
+  test('a split (0.7.82): the reply\'s item carries the package and the declaration, the sooner part\'s the tickets and asks', async () => {
+    // the reply due Mon, an overdue ticket before it, and an ask
+    const it = one({ drafts: [pkg('2026-12-01T02:29:00Z')], tickets: { overdue: [ticket(1, '2026-11-09T22:00:00Z')] }, asks: [ask(ASK_A, '2026-11-26T15:00:00Z')] })
+    expect(soonerPartOf(it)).toMatchObject({ kind: 'task' })
+    const r = report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('money', QUESTION) } })
+    expect(r.items.map(i => i.kind)).toEqual(['ready', 'task'])
+    expect(r.items[0]).toMatchObject({ package_id: PKG, waiting: { kind: 'money', question: QUESTION } })
+    expect(whyKeys(r.items[0])).toEqual(['package_id', 'waiting'])
+    expect(r.items[1]).toMatchObject({ ticket_ids: [tid(1)], ask_ids: [ASK_A] })
+    expect(whyKeys(r.items[1])).toEqual(['ticket_ids', 'ask_ids'])
+    // with no declaration, the reply's carries the package alone
+    expect(whyKeys(report([it]).items[0])).toEqual(['package_id'])
+  })
+
+  test('a `waiting` item and a feed item both carry the declaration standing on their thread; a missed run\'s pin carries none', async () => {
+    const it = one({ drafts: [pkg()] })
+    const RUN = '9e594776-0000-4000-8000-0000000000c3'
+    const r = report([it], {
+      links: { [REMVER]: 'local_r', [OTHER]: 'local_o', [RUN]: 'local_run' },
+      waiting: new Map([[OTHER, 'local_o'], [RUN, 'local_run']]),
+      declared: { local_r: declared('send', QUESTION), local_o: declared('only-you', 'Sign in to the client\'s HighLevel?') },
+      names: { [OTHER]: 'Other Client', [RUN]: 'Run Client' },
+    })
+    expect(r.items).toEqual([
+      { project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-11-26T02:29:00.000Z', pinned: true, why_not: null, clock: 'client', package_id: PKG, waiting: { kind: 'send', question: QUESTION } },
+      { project_id: OTHER, client: 'Other Client', kind: 'waiting', tone: 'yellow', due_at: null, pinned: true, why_not: null, clock: 'internal', waiting: { kind: 'only-you', question: "Sign in to the client's HighLevel?" } },
+      { project_id: RUN, client: 'Run Client', kind: 'waiting', tone: 'yellow', due_at: null, pinned: true, why_not: null, clock: 'internal' },
+    ])
+  })
+
+  test(`caps: at most ${PIN_REPORT_IDS_MAX} ticket and ask ids, each once; ids of the wrong shape dropped; the question at most ${ASK_MAX} characters`, async () => {
+    const base = one({ drafts: [pkg()], asks: [ask(ASK_A, '2026-11-26T15:00:00Z')] })
+    const ref = openAsks(base)[0] as NonNullable<QueueItem['asks']>[number]
+    const tickets = Array.from({ length: 12 }, (_, n) => `0000${String(n).padStart(4, '0')}-aaaa-4aaa-8aaa-000000000000`)
+    const askIds = Array.from({ length: 12 }, (_, n) => `ask_${n}-X`)
+    const it: QueueItem = {
+      ...base,
+      // not uuids, upper case, a repeat: dropped
+      taskIds: ['t1', tickets[0] as string, 'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA', tickets[0] as string, ...tickets.slice(1)],
+      // a space, a slash, an empty id, 65 characters, a repeat: dropped
+      asks: ['bad id', 'a/b', '', 'x'.repeat(65), askIds[0] as string, askIds[0] as string, ...askIds.slice(1), 'y'.repeat(64)].map(id => ({ ...ref, id })),
+    }
+    const long = `Approve "the plan"\nfor ${'every one of the four follow-ups '.repeat(8)}now?`
+    const [item] = report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('risk', long) } }).items
+    expect(item?.ticket_ids).toEqual(tickets.slice(0, PIN_REPORT_IDS_MAX))
+    expect(item?.ask_ids).toEqual(askIds.slice(0, PIN_REPORT_IDS_MAX))
+    const question = item?.waiting?.question ?? ''
+    expect([...question].length).toBeLessThanOrEqual(ASK_MAX)
+    expect(question.endsWith('…')).toBe(true)
+    expect(question.startsWith("Approve 'the plan' for every one")).toBe(true)
+    expect(question).not.toMatch(/[\n"]/)
+    // only ids of the wrong shape: no key at all
+    const none = report([{ ...base, taskIds: ['t1', 'T2'], asks: [{ ...ref, id: 'bad id' }] }]).items[0]
+    expect(whyKeys(none)).toEqual(['package_id'])
+  })
+
+  test(`past ${PIN_REPORT_BYTES_MAX} bytes the ids come off, the last item first; never an item, never the package or the declaration`, async () => {
+    const base = one({ drafts: [pkg()], asks: [ask(ASK_A, '2026-11-26T15:00:00Z')] })
+    const ref = openAsks(base)[0] as NonNullable<QueueItem['asks']>[number]
+    const pid = (n: number) => `${String(n).padStart(8, '0')}-cccc-4ccc-8ccc-000000000000`
+    const listed: QueueItem[] = Array.from({ length: 120 }, (_, n) => ({
+      ...base,
+      projectId: pid(n),
+      client: `Client ${n}`,
+      taskIds: Array.from({ length: 10 }, (_, k) => `${String(n).padStart(4, '0')}${String(k).padStart(4, '0')}-aaaa-4aaa-8aaa-000000000000`),
+      asks: Array.from({ length: 10 }, (_, k) => ({ ...ref, id: `${'a'.repeat(56)}${String(n).padStart(4, '0')}${String(k).padStart(4, '0')}` })),
+    }))
+    const links = Object.fromEntries(listed.map((it, n) => [it.projectId, `local_${n}`]))
+    const decl = Object.fromEntries(listed.map((_, n) => [`local_${n}`, declared('send', `${QUESTION} (${n})`)]))
+    const r = report(listed, { links, declared: decl })
+    // every item is still there, with its package and its declaration, and the report fits
+    expect(r.items).toHaveLength(120)
+    expect(bytes(r)).toBeLessThanOrEqual(PIN_REPORT_BYTES_MAX)
+    expect(r.items.every((i, n) => i.package_id === PKG && i.waiting?.question === `${QUESTION} (${n})`)).toBe(true)
+    // the ids came off the last items, and the first keep theirs, in one cut: a run of items with ids, then a run without
+    const kept = r.items.map(i => i.ticket_ids !== undefined || i.ask_ids !== undefined)
+    const cut = kept.indexOf(false)
+    expect(cut).toBeGreaterThan(0)
+    expect(kept.slice(0, cut).every(Boolean)).toBe(true)
+    expect(kept.slice(cut).some(Boolean)).toBe(false)
+    expect(r.items[0]).toMatchObject({ ticket_ids: listed[0]?.taskIds, ask_ids: listed[0]?.asks?.map(a => a.id) })
+    // only as many as it took: one item more with its ids would not fit
+    const back = { ...r, items: r.items.map((i, n) => (n === cut ? report([listed[n] as QueueItem], { links, declared: decl }).items[0] : i)) }
+    expect(bytes(back)).toBeGreaterThan(PIN_REPORT_BYTES_MAX)
+  })
+
+  test('fitPinReport: a report that fits is the same object; one that cannot fit keeps every item and every other key', async () => {
+    const item = (n: number) => ({ project_id: `${String(n).padStart(8, '0')}-cccc-4ccc-8ccc-000000000000`, client: `Client ${n}`, kind: 'task', tone: 'yellow' as const, due_at: null, pinned: true, why_not: null, clock: 'client' as const, package_id: PKG, ticket_ids: [tid(1)], ask_ids: [ASK_A], waiting: { kind: 'send' as const, question: QUESTION } })
+    const small: PinReport = { at: new Date(WED).toISOString(), items: [item(1), item(2), item(3)], extra: [] }
+    expect(fitPinReport(small)).toBe(small)
+    // room for the ids of the first item alone
+    const strip = (i: ReturnType<typeof item>) => {
+      const { ticket_ids: _t, ask_ids: _a, ...rest } = i
+      return rest
+    }
+    const room = bytes({ ...small, items: [small.items[0], strip(item(2)), strip(item(3))] })
+    const fit = fitPinReport(small, room)
+    expect(fit.items).toEqual([item(1), strip(item(2)), strip(item(3))])
+    expect(bytes(fit)).toBeLessThanOrEqual(room)
+    // and no room at all: every id off, every item and every other key kept
+    expect(fitPinReport(small, 10).items).toEqual([strip(item(1)), strip(item(2)), strip(item(3))])
+    expect(small.items[2]).toEqual(item(3))
   })
 })
 

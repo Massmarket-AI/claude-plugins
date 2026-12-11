@@ -3823,7 +3823,8 @@ export const ANSWER_LABEL: Readonly<Record<AnswerType, string>> = {
 
 /**
  * (0.7.68) Why a thread is pinned when its own declaration alone pins it: the kind and the thread's question, as the thread
- * gave it (`cutAsk`). ⛔ Shown in that thread's band only: the question never leaves this computer.
+ * gave it (`cutAsk`). ⛔ Shown here in that thread's band only. (0.7.124) The question also goes to OW in the pin report, used only
+ * in the person's own morning email and DM; OW strips it from every other reader.
  */
 export const answerWhy = (type: AnswerType, ask: string): string => `Pinned for you: this thread needs your answer (${ANSWER_LABEL[type]}): "${ask}".`
 
