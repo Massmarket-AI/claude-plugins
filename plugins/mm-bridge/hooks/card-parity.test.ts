@@ -27,13 +27,27 @@ describe('0.7.33 the card against the page: real pairs, from the two renderers t
     expect(pageGap(SMS_PAGE, realTree())).toBe('')
   })
 
-  for (const name of ['everything', 'source links', "rob's mail, plan not approved", "rob's mail, plan approved", 'html email', 'no reply', 'closed no reply', 'later messages', 'ticket check unreadable', 'follow-ups live', 'follow-ups switched off', 'tickets from the call', 'tickets from the call, all decided', 'tickets from the call, unread', 'tickets from the call, ticket check off', 'ticket gap under enforce, a teammate', "ticket gap under enforce, rob's machine", 'quotes', 'quotes, revised', 'date moves', 'date moves, ticket check off', 'answered', 'every ticket answered', 'quotes, columns', 'linkedin reply', 'sent after the build']) {
+  for (const name of ['everything', 'source links', "rob's mail, plan not approved", "rob's mail, plan approved", 'html email', 'no reply', 'closed no reply', 'later messages', 'ticket check unreadable', 'follow-ups live', 'follow-ups switched off', 'tickets from the call', 'tickets from the call, all decided', 'tickets from the call, unread', 'tickets from the call, ticket check off', 'ticket gap under enforce, a teammate', "ticket gap under enforce, rob's machine", 'quotes', 'quotes, revised', 'date moves', 'date moves, ticket check off', 'answered', 'every ticket answered', 'quotes, columns', 'linkedin reply', 'sent after the build', 'linkedin check-in']) {
     test(`${name}: the page and the card agree`, () => {
       const { page, tree } = pair(name)
       expect(contentPieces(page).length).toBeGreaterThan(5)
       expect(pageGap(page, tree)).toBe('')
     })
   }
+
+  test('a check-in: their newest message and our last reply print in full on the page, and a card without our reply is a gap', () => {
+    // Rob, 2026-12-11, on a LinkedIn prospect's check-in: the prospect's "message to us is missing from the package here". With no
+    // message from them after our last reply, Their message prints their newest message and our last reply, each in full.
+    const { page, tree } = pair('linkedin check-in')
+    expect(page).toContain('_Nothing from them since our last reply. This package follows these two messages, oldest first:_')
+    expect(page).toContain('#### They sent · Taylor Sample · Mon Nov 2, 8:02 AM ET · linkedin')
+    expect(page).toContain('#### We sent · Tue Nov 3, 11:35 AM ET · linkedin')
+    expect(pageGap(page, tree)).toBe('')
+    const dropped = JSON.parse(JSON.stringify(tree).replaceAll('open to a quick call to see if it fits?', 'ZZ_other words')) as MmCardTree
+    expect(pageGap(page, dropped)).toContain('the page holds a line the card does not')
+    const unsaid = JSON.parse(JSON.stringify(tree).replaceAll('This package follows these two messages', 'ZZ_other line')) as MmCardTree
+    expect(pageGap(page, unsaid)).toContain('the page holds a line the card does not')
+  })
 
   test('an html email: the page prints its tags, the card what its reader sees, and a word changed on the card is a gap', () => {
     const { page, tree } = pair('html email')
