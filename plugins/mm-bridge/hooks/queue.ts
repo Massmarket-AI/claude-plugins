@@ -821,6 +821,24 @@ export const matesOf = (it: Pick<QueueItem, 'mates'>): MateRef[] => (Array.isArr
  */
 export const tasksBesidesUndated = (it: Pick<QueueItem, 'tasks' | 'undatedTasks'>): number => it.tasks - (it.undatedTasks ?? 0)
 
+/**
+ * ⛔ (0.7.122) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: first
+ * meeting with <name> (<how they found us>)` and is due at the call's start, so it pins 24 business hours before the call. Rob,
+ * 2026-12-10, looking at the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead of 'task,' it should
+ * say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe, is what it should say. I'm talking about the title of the
+ * thread." Then: "I think meeting, or just prep, maybe is easier to show." A client whose every committed task is such a ticket
+ * reads `meeting` (`bookingsOnly`); one with any other task keeps `task`. The pin and its clock are unchanged.
+ */
+export const BOOKING_PREFIX = 'Upcoming booking: '
+export const MEETING_WHAT = 'meeting'
+
+/** (0.7.122) Every committed task of the client is a booked call's ticket (`BOOKING_PREFIX`), and there is at least one. */
+export const bookingsOnly = (it: Pick<QueueItem, 'tasks' | 'etaAsks' | 'assignAsks' | 'undatedTitles' | 'taskTitles'>): boolean => {
+  const n = committedCount(it)
+  const titles = Array.isArray(it.taskTitles) ? it.taskTitles : []
+  return n > 0 && titles.length === n && titles.every(t => typeof t === 'string' && t.startsWith(BOOKING_PREFIX))
+}
+
 /** (0.7.4, ETA asks) A client listed by tickets that owe an ETA and nothing else: no client message, no package, no ask. */
 export const etaOnly = (it: QueueItem): boolean =>
   etaAsksOf(it).length > 0 && etaAsksOf(it).length === tasksBesidesUndated(it) && it.messages === 0 && !it.packageId && !(it.open ?? null) && openAsks(it).length === 0
@@ -999,7 +1017,7 @@ export function soonerPartOf(it: QueueItem): SoonerPart | null {
   if (client < reply) {
     if (openAsks(it).some(a => a.dueAt === client)) return { kind: 'ask', what: 'internal ask', due: client, internal: false }
     if (goOf(it)?.firstAt === client) return { kind: 'go', what: 'follow-ups go', due: client, internal: false }
-    return { kind: 'task', what: 'task', due: client, internal: false }
+    return { kind: 'task', what: bookingsOnly(it) ? MEETING_WHAT : 'task', due: client, internal: false }
   }
   const inner = typeof it.internalDue === 'number' && Number.isFinite(it.internalDue) ? it.internalDue : Infinity
   if (!(inner < reply)) return null
@@ -1723,9 +1741,18 @@ function ownReason(it: QueueItem): string {
   const owners = assignAsksOf(it).length
   if (owners) return `${several(owners, 'ticket')} ${owners === 1 ? 'needs' : 'need'} an owner from you`
   const committed = committedCount(it)
+  const meetings = meetingsReason(it, committed)
+  if (meetings) return meetings
   if (committed === 1 && it.taskTitles[0]) return `your task "${cleanText(it.taskTitles[0], 60)}"`
   if (committed > 0) return `${several(committed, 'task')} of yours`
   return whatOf(it)
+}
+
+/** (0.7.122) A client whose committed tasks are all booked calls: `the prep for your first meeting with Tayva Taylor`, else null. */
+function meetingsReason(it: QueueItem, committed: number): string | null {
+  if (!bookingsOnly(it)) return null
+  const one = committed === 1 ? cleanText(String(it.taskTitles[0] ?? '').slice(BOOKING_PREFIX.length), 80) : ''
+  return one ? `the prep for your ${one}` : `${several(committed, 'upcoming meeting')} to prep`
 }
 
 /** (0.7.82) What of a reply row's client is due before its reply (`soonerPartOf`), in plain words: what a pinned thread's reason names. */
@@ -1740,6 +1767,8 @@ function partReason(it: QueueItem, p: SoonerPart): string {
   const owners = assignAsksOf(it).length
   if (p.what === 'assign an owner' && owners) return `${several(owners, 'ticket')} ${owners === 1 ? 'needs' : 'need'} an owner from you`
   const committed = committedCount(it)
+  const meetings = meetingsReason(it, committed)
+  if (meetings) return meetings
   if (committed === 1 && it.taskTitles[0]) return `your task "${cleanText(it.taskTitles[0], 60)}"`
   if (committed > 0) return `${several(committed, 'task')} of yours`
   return 'a task of yours'
@@ -3536,6 +3565,8 @@ function taskWhat(it: QueueItem): string {
   if (owners > 0 && owners === tasksBesidesUndated(it)) return 'assign an owner'
   const mates = matesOf(it)
   if (it.tasks === 0 && mates.length) return mates.some(m => m.eta) ? 'no ETA' : 'past ETA'
+  // (0.7.122) only booked calls: `meeting` (Rob, 2026-12-10)
+  if (bookingsOnly(it)) return MEETING_WHAT
   return 'task'
 }
 

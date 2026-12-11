@@ -4280,3 +4280,60 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
     ])
   })
 })
+
+// ⛔ (0.7.122) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: ...` and
+// due at the call's start. Rob, 2026-12-10, on the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead
+// of 'task,' it should say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe ... I think meeting, or just prep, maybe is
+// easier to show."
+describe('0.7.122: a client whose only tasks are booked calls reads meeting, not task', () => {
+  const ME = 'builder-a@example.com'
+  const ALASKA = 'cc043a6a-b165-4465-9e2a-6a25aa5a0ab1'
+  const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET: 23 business hours before the call, so it pins
+  const CALL = '2026-12-11T21:00:00Z' // Fri Dec 11, 4 PM ET
+  const tk = (n: number, title: string, due = CALL, over: Partial<FeedTicket> = {}): FeedTicket => ({
+    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: ALASKA, project_name: 'Alaska Law & Mediation — Tayva Taylor',
+    title, due_at: due, due_source: 'commitment', assignee_email: ME, ...over,
+  })
+  const booking = (n = 1, who = 'Tayva Taylor') => tk(n, `Upcoming booking: first meeting with ${who}`)
+  const one = (tickets: FeedTicket[], now = THU): QueueItem =>
+    buildQueue(feed({ member: ME, tickets: { due_soon: tickets } }), now)[0] as QueueItem
+
+  test('one booked call: the name, the row, the due line and the pin reason say meeting', () => {
+    const it = one([booking()])
+    expect(titleFor(it, THU)).toBe('🟡 23h left · Alaska Law & Mediation · meeting')
+    expect(dueLine(it, THU)).toBe('meeting due tomorrow 4 PM')
+    expect(pinReason(it, THU)).toContain('the prep for your first meeting with Tayva Taylor')
+    expect(pinReason(it, THU)).not.toContain('your task')
+  })
+
+  test('two booked calls: meeting, and the reason counts them', () => {
+    const it = one([booking(1), tk(2, 'Upcoming booking: second meeting with Tayva Taylor (HighLevel directory)', '2026-12-14T15:00:00Z')])
+    expect(titleFor(it, THU)).toBe('🟡 23h left · Alaska Law & Mediation · meeting')
+    expect(pinReason(it, THU)).toContain('2 upcoming meetings to prep')
+  })
+
+  test('a booked call beside any other task, or a sample to approve, still reads task', () => {
+    expect(titleFor(one([booking(), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+    const sample = tk(3, 'Rob 1v1 with Tayva Taylor: approve the custom sample before the call', '2026-12-11T19:00:00Z')
+    expect(titleFor(one([sample]), THU)).toBe('🟡 21h left · Alaska Law & Mediation · task') // due two hours before the call
+    expect(titleFor(one([tk(4, 'Rob 1v1 with Tayva Taylor: prep')]), THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+  })
+
+  test('the meeting word only names it: the pin and its clock are as they were', () => {
+    const it = one([booking()])
+    const plain = one([tk(1, 'Send the plan')])
+    expect(pinsNow(it, THU)).toBe(pinsNow(plain, THU))
+    expect(it.dueAt).toBe(plain.dueAt)
+    // once the call has started and the ticket is still open, it reads late like any task (closed after the call)
+    expect(titleFor(it, Date.parse('2026-12-11T22:00:00Z'))).toBe('🔴 1h late, due 4 PM · Alaska Law & Mediation · meeting')
+  })
+
+  test('a reply row with a booked call due first names it meeting', () => {
+    const msg = {
+      message_id_key: `${ALASKA}-m1`, received_at: '2026-12-10T18:00:00Z', reply_due_at: '2026-12-14T18:00:00Z', sender: 'Tayva <office@alaska.example>',
+      subject: 'Our call', snippet: 'hello', project_id: ALASKA, project_name: 'Alaska Law & Mediation — Tayva Taylor', reply_status: 'unanswered', project_owner_email: ME,
+    }
+    const it = buildQueue(feed({ member: ME, mail: [msg] as never, tickets: { due_soon: [booking()] } }), THU)[0] as QueueItem
+    expect(soonerPartOf(it)?.what).toBe('meeting')
+  })
+})
