@@ -1891,8 +1891,10 @@ export function recordLooksFinished(record: unknown): boolean {
  * recommended four kinds: "Yes, build it".) What a client's thread declared through `mm waiting <type> -- <question>`, by
  * thread (`mm.waiting`): the kind (`ANSWER_TYPES`), the question as the thread put it (`cutAsk`), and when. It stands until the
  * first of: the person's own prompt in that thread at or after `at`; `mm waiting clear` there; a newer declaration there; the
- * thread archived, gone or unlinked. ⛔ LOCAL ONLY: the question and the kind never leave this computer (the pin report sends
- * kind `waiting`, never either).
+ * thread archived, gone or unlinked. ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the
+ * recommendations") Until 0.7.124 the question and the kind never left this computer. Now both go to OW in the pin report, on
+ * the client's items (`waiting`), used only in the person's own morning email and DM; OW strips the question from every other
+ * reader. Nothing else of it leaves this computer.
  */
 export type Declared = { type: AnswerType; ask: string; at: number }
 
@@ -1966,7 +1968,8 @@ export function answerArgs(arg: string): { clear: true } | { type: AnswerType; a
  * What a linked thread declared through `mm waiting scheduled <when>[, <when>] ticket <id> -- <what>`, by thread
  * (`mm.runwait`): what the runs check (`what`, cut as a question is), the OW ticket every run notes its result on (`ticket`),
  * when it was declared (`at`), each run's due time and, once the bridge found it, when its report was stamped (`seen`), and
- * what the client had for the viewer then (`base`). ⛔ LOCAL ONLY, as a declaration is: the pin report sends no part of it.
+ * what the client had for the viewer then (`base`). ⛔ LOCAL ONLY: the pin report sends no part of it (a declaration's kind and
+ * question go since 0.7.124; a scheduled wait's words, ticket and runs do not).
  */
 export type RunWait = {
   what: string; ticket: string; at: number; runs: WaitRun[]; base?: RunBaseline; project?: string; repinned?: number
@@ -3342,6 +3345,23 @@ export type PinReportItem = {
    * `client` for every other. OW before it ignores the key.
    */
   clock: 'client' | 'internal'
+  /**
+   * ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation to build the morning "Your day" email from each person's pin
+   * report: "I agree on all the recommendations") WHY the item is pinned, for that email and the person's DM. Each key is left
+   * out when it has nothing (never an empty array, never null), and OW before it ignores keys it does not list.
+   * `package_id`: the reply package the item counts (`packageId`), a lower-case uuid.
+   */
+  package_id?: string
+  /** (0.7.124) The viewer's own tickets the item counts (`taskIds`): lower-case uuids, at most PIN_REPORT_IDS_MAX. */
+  ticket_ids?: string[]
+  /** (0.7.124) The viewer's open internal asks on the client (`openAsks`): ids of PIN_REPORT_ASK_ID's shape, at most PIN_REPORT_IDS_MAX. */
+  ask_ids?: string[]
+  /**
+   * ⛔ (0.7.124) The `mm waiting` declaration standing on the client's linked thread (`Declared`): its kind and its question
+   * (`cutAsk`, at most ASK_MAX characters). It goes to OW for the person's own morning email and DM alone; OW strips the
+   * question from every other reader.
+   */
+  waiting?: { kind: AnswerType; question: string }
 }
 
 /** (0.7.23) A client thread that is pinned though its client is not in the report's items: who pinned it. */
@@ -3358,12 +3378,70 @@ export type PinReport = { at: string; items: PinReportItem[]; extra: PinReportEx
 /** (0.7.23) The most items and extra rows a report carries: past that it is trimmed, never refused. */
 export const PIN_REPORT_ITEMS_MAX = 200
 export const PIN_REPORT_EXTRA_MAX = 100
+/** (0.7.124) The most ticket ids, and the most ask ids, one item carries (`ticket_ids`, `ask_ids`). */
+export const PIN_REPORT_IDS_MAX = 10
+/** (0.7.124) The shape of an internal ask's id that may go in an item's `ask_ids`. */
+export const PIN_REPORT_ASK_ID = /^[A-Za-z0-9_-]{1,64}$/
+/**
+ * (0.7.124) The most bytes the report's JSON may take: OW refuses a body over 64 KB. Past it, `fitPinReport` takes `ticket_ids`
+ * and `ask_ids` off items, the last item first, until it fits; it never drops an item for this.
+ */
+export const PIN_REPORT_BYTES_MAX = 60_000
 
 /** (0.7.27) A status's colour as the pin report says it. */
 const REPORT_TONE: Record<StatusDot, PinReportItem['tone']> = { '🔴': 'red', '🟡': 'yellow', '🟢': 'green' }
 
 /** (0.7.23) A text cut to `max` characters (by code point), as the report's contract caps its strings. */
 const capText = (text: string, max: number): string => [...text].slice(0, max).join('')
+
+/** (0.7.124) How many bytes a text takes in UTF-8, as the report goes to OW. */
+function utf8Bytes(text: string): number {
+  let n = 0
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+/** (0.7.124) The ids that pass `ok`, each once, in their order, at most PIN_REPORT_IDS_MAX. */
+const reportIds = (raw: readonly unknown[], ok: (id: unknown) => id is string): string[] => [...new Set(raw.filter(ok))].slice(0, PIN_REPORT_IDS_MAX)
+const isAskId = (id: unknown): id is string => typeof id === 'string' && PIN_REPORT_ASK_ID.test(id)
+
+/** (0.7.124) The reply package an item counts, as the report names it (`package_id`): none when it has none. */
+const packageRef = (it: QueueItem): Pick<PinReportItem, 'package_id'> => (isUuid(it.packageId) ? { package_id: it.packageId } : {})
+
+/** (0.7.124) The viewer's own tickets and open internal asks an item counts, as the report names them: each key only with ids. */
+function partRefs(it: QueueItem): Pick<PinReportItem, 'ticket_ids' | 'ask_ids'> {
+  const tickets = reportIds(Array.isArray(it.taskIds) ? it.taskIds : [], isUuid)
+  const asks = reportIds(openAsks(it).map(a => (a && typeof a === 'object' ? a.id : undefined)), isAskId)
+  return { ...(tickets.length ? { ticket_ids: tickets } : {}), ...(asks.length ? { ask_ids: asks } : {}) }
+}
+
+/** (0.7.124) The declaration standing on a client's linked thread, as the report names it (`waiting`): none without one. */
+function waitingRef(d: Declared | undefined): Pick<PinReportItem, 'waiting'> {
+  if (!d || typeof d !== 'object' || !isAnswerType(d.type)) return {}
+  const question = capText(cutAsk(d.ask), ASK_MAX)
+  return question ? { waiting: { kind: d.type, question } } : {}
+}
+
+/**
+ * (0.7.124) The report as OW takes it in size: past PIN_REPORT_BYTES_MAX bytes of JSON, `ticket_ids` and `ask_ids` come off the
+ * items, the last item first, until it fits. ⛔ Never an item, and never any other key: what is left is sent as it is.
+ */
+export function fitPinReport<R extends PinReport>(report: R, max: number = PIN_REPORT_BYTES_MAX): R {
+  let size = utf8Bytes(JSON.stringify(report))
+  if (size <= max) return report
+  const items = [...report.items]
+  for (let i = items.length - 1; i >= 0 && size > max; i--) {
+    const item = items[i]
+    if (!item || (item.ticket_ids === undefined && item.ask_ids === undefined)) continue
+    const { ticket_ids: _ticketIds, ask_ids: _askIds, ...rest } = item
+    size -= utf8Bytes(JSON.stringify(item)) - utf8Bytes(JSON.stringify(rest))
+    items[i] = rest
+  }
+  return { ...report, items }
+}
 
 /**
  * (0.7.23, Rob 2026-11-05, for the team's daily "Pins by person" image: "it should be everything that should be pinned, and
@@ -3379,7 +3457,12 @@ const capText = (text: string, max: number): string => [...text].slice(0, max).j
  * it is given. (0.7.23, coordinator 2026-11-05) A client whose thread the pass named through the checking loop
  * (`checkedOff`: R8, a newer send being checked, its thread unpinned whoever pinned it) is not in `items`: it is off the
  * person's plate, so it is not one that should be pinned. One the loop did not name that way stays in, as the pass treats
- * it; its thread, if still pinned, may be in `extra`.
+ * it; its thread, if still pinned, may be in `extra`. ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation to build the
+ * morning "Your day" email from this report: "I agree on all the recommendations") Each item also says WHY it is pinned, each
+ * key only when it has something: `package_id`, `ticket_ids`, `ask_ids` (a 0.7.82 split puts the package on the reply's item
+ * and the tickets and asks on the sooner part's) and `waiting`, the declaration standing on the client's linked thread
+ * (`declared`; on the first of a split's two items). A `waiting`-kind item carries `waiting` alone. Past PIN_REPORT_BYTES_MAX
+ * the ids come off (`fitPinReport`).
  */
 export function pinReport(o: {
   now: number
@@ -3397,10 +3480,17 @@ export function pinReport(o: {
   checkedOff?: ReadonlySet<string>
   /**
    * ⛔ (0.7.68) The client threads whose own declaration (`mm waiting`) should pin them this pass, the feed not pinning them:
-   * project id → thread. Each is an item of kind `waiting`, with no due time. ⛔ Only the ids go in: the thread's question and
-   * its kind never reach the report.
+   * project id → thread. Each is an item of kind `waiting`, with no due time. (0.7.124) Its kind and question go on the item as
+   * `waiting` through `declared`, never through this map.
    */
   waiting?: ReadonlyMap<string, string>
+  /**
+   * ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") The declaration
+   * (`mm waiting`) standing on a thread, by thread id: its kind and question go on every item of the client whose linked thread
+   * it is (`waiting`), a `waiting`-kind item or one the feed listed. Until 0.7.124 they never left this computer; now they go to
+   * OW in this report, used only in the person's own morning email and DM, and OW strips the question from every other reader.
+   */
+  declared?: (sid: string) => Declared | undefined
   byUs: (sid: string) => boolean
   client: (projectId: string, sid: string) => string | undefined
 }): PinReport {
@@ -3439,15 +3529,20 @@ export function pinReport(o: {
     // 0.7.82 one item said `ready` at the ticket's date (Remver: `reply ready · 15d late`). Both carry the thread's one pin.
     const part = c === null && !status ? soonerPartOf(it) : null
     const reply = part ? replyDueOf(it) : NaN
+    // ⛔ (0.7.124) why it is pinned: its package, tickets and asks, and the declaration standing on its linked thread
+    const waits = waitingRef(sid ? o.declared?.(sid) : undefined)
     if (part && Number.isFinite(reply)) {
       const one = { project_id: it.projectId, client: capText(cleanText(it.client, 80), 80), pinned, why_not: whyNot, ...(whyText ? { why_text: whyText } : {}) }
-      items.push({ ...one, kind: capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client' })
+      // (0.7.124) the reply's item carries the package (and the declaration, on the first of the two); the sooner part's, the
+      // tickets and asks
+      items.push({ ...one, kind: capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client', ...packageRef(it), ...waits })
       items.push({
         ...one,
         kind: part.internal && part.due < o.now ? 'behind' : part.kind,
         tone: !part.internal && part.due <= o.now ? 'red' : 'yellow',
         due_at: new Date(part.due).toISOString(),
         clock: part.internal ? 'internal' : 'client',
+        ...partRefs(it),
       })
       continue
     }
@@ -3469,6 +3564,9 @@ export function pinReport(o: {
       why_not: whyNot,
       ...(whyText ? { why_text: whyText } : {}),
       clock: internal ? 'internal' : 'client',
+      ...packageRef(it),
+      ...partRefs(it),
+      ...waits,
     })
   }
   // ⛔ (0.7.68, Rob 2026-11-23) a thread that waits on the person's answer by its own declaration, the feed not pinning it: kind
@@ -3505,6 +3603,8 @@ export function pinReport(o: {
       why_not: whyNot,
       ...(whyText ? { why_text: whyText } : {}),
       clock: 'internal',
+      // ⛔ (0.7.124) the declaration it is pinned for (a missed or failed scheduled run's pin has none: nothing goes)
+      ...waitingRef(o.declared?.(sid)),
     })
   }
   const inItems = new Set(items.map(i => i.project_id))
@@ -3514,5 +3614,6 @@ export function pinReport(o: {
     const name = cleanText(o.client(pid, sid) ?? '', 80)
     extra.push({ project_id: isUuid(pid) ? pid : null, client: name ? capText(name, 80) : null, by: o.byUs(sid) ? 'bridge' : 'person' })
   }
-  return { at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX) }
+  // (0.7.124) and never more bytes than OW takes: ids come off before anything else (`fitPinReport`)
+  return fitPinReport({ at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX) })
 }

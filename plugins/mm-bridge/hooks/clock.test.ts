@@ -72,7 +72,8 @@ describe('(0.7.60) only a client date turns a thread red', () => {
     expect(pinReason(it, NOW)).toBe('Pinned for you, behind since 10 AM: your task "Build the intake form".')
     expect(surfaces(it)).not.toMatch(/late|overdue|\d+[hd] /i)
     const [r] = report(it)
-    expect(r).toEqual({ project_id: P1, client: 'Acme Legal', kind: 'behind', tone: 'yellow', due_at: iso(-1), pinned: false, why_not: 'no_thread', clock: 'internal' })
+    // (0.7.124) and the ticket it counts
+    expect(r).toEqual({ project_id: P1, client: 'Acme Legal', kind: 'behind', tone: 'yellow', due_at: iso(-1), pinned: false, why_not: 'no_thread', clock: 'internal', ticket_ids: [T1] })
   })
 
   test('3. a client_eta ticket 1 hour past due is red and late, as before', () => {
