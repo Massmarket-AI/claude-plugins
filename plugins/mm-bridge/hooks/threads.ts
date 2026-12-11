@@ -26,6 +26,7 @@ import {
   goOf, goOnly, goWithMail, stepWord,
   NO_REPLY_WHAT, afterPackage, checkDot, noReplyNow, owesNoReply, paceOf, paceOnly, paceStatus, paceWord, statusOf,
   askHandoff, dateText,
+  BOOKING_PREFIX, pinsNow, prepOnly,
 } from './queue'
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
@@ -770,6 +771,9 @@ export function autoUpdatable(it: QueueItem, now: number): boolean {
   const o = it.open ?? null
   // (0.7.4) never for the viewer's undated client tickets alone (`undatedOnly`): they ride along with what does update it
   // (0.7.27) nor for its pace row alone: quoted work left is nothing new for its thread
+  // ⛔ (0.7.122) booked calls alone: only once the client pins (24 business hours before the call), when the call-prep job has
+  // written the run book (two business hours before the pin), never earlier, so the thread never preps by hand days ahead
+  if (prepOnly(it) && !pinsNow(it, now)) return false
   return !heldInternal(it) && !it.theirs && !withTeammate(it) && !(o && withHolder(o)) && fastState(it, now) === null && !undatedOnly(it) && !paceOnly(it)
 }
 
@@ -1076,7 +1080,8 @@ export function waitingText(it: QueueItem): string {
   const nodate = undatedCount(it)
   const dated = committedCount(it)
   const tasks = [
-    dated > 0 ? `${dated} task${dated > 1 ? 's' : ''} due` : '',
+    // (0.7.122) booked calls alone: `1 booked call to prep`
+    dated > 0 ? (prepOnly(it) ? `${dated} booked call${dated > 1 ? 's' : ''} to prep` : `${dated} task${dated > 1 ? 's' : ''} due`) : '',
     eta > 0 ? `${eta} need${eta > 1 ? '' : 's'} an ETA` : '',
     owners > 0 ? `${owners} need${owners > 1 ? '' : 's'} an owner` : '',
     nodate > 0 ? `${nodate} task${nodate > 1 ? 's' : ''} with no date` : '',
@@ -1463,7 +1468,10 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
                       : assignOnly(it)
                         ? // (0.7.15, owner asks) listed by tickets to give an owner alone: a first line that names them, then their paragraph
                           `[mm-link ${id}] ${who} has ${assignAsksOf(it).length} ticket(s) of mine that need an owner${due ? `, the first by ${due}` : ''}. Load ${skillFor(it)} first, then ask me who should own each ticket below and wait for me. Send nothing without my go.`
-                        : tasksLead(it, who, tasksDue)
+                        : prepOnly(it)
+                          ? // (0.7.122) booked calls alone: show the call prep (`prepKickoff`)
+                            prepKickoff(it, who, due)
+                          : tasksLead(it, who, tasksDue)
   // (0.5.28, internal asks) once per open ask, after the body and before any hand-over: `askParagraph`, verbatim;
   // (0.7.4, ETA asks) then the tickets that owe an ETA (`etaParagraph`); (0.7.15, owner asks) then the tickets to give an
   // owner (`assignParagraph`); (0.7.3, internal queue) then the queue, in rank order (`queueParagraph`). (0.7.88, handoffs) A
@@ -1487,6 +1495,26 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
  * the need for a new reply"). (0.7.15) Tickets that need an owner have their own paragraph and are never called
  * committed: with no committed or undated task beside them, the first line names them (and any that owe an ETA).
  */
+/**
+ * ⛔ (0.7.122) The update for a client whose only due work is booked calls (`prepOnly`), sent into its thread when it pins. Rob,
+ * 2026-12-10: "When the thread pins, it could also tell me what the meeting is about and should really be doing whatever needs to
+ * be done before the meeting (without me even having to ask), just so that it's there for me to approve." And: "It's important that
+ * the thread is updated when it's pinned and everything, so that the call prep is done ahead of time." The call-prep job (control
+ * tower, com.massmarket.call-prep) writes the run book before the pin and puts it on the ticket; this asks the thread to show it,
+ * or to prep the call now when there is none (meeting-prep). The meetings come from the tickets' titles, cleaned (`cleanText`).
+ */
+function prepKickoff(it: QueueItem, who: string, due: string): string {
+  const calls = (Array.isArray(it.taskTitles) ? it.taskTitles : [])
+    .filter((t): t is string => typeof t === 'string' && t.startsWith(BOOKING_PREFIX))
+    .map(t => cleanText(t.slice(BOOKING_PREFIX.length), 80))
+    .filter(Boolean)
+  const n = Math.max(calls.length, committedCount(it))
+  const list = calls.length ? ` (${calls.slice(0, 3).join('; ')}${calls.length > 3 ? `; +${calls.length - 3} more` : ''})` : ''
+  const nodate = undatedCount(it)
+  const open = nodate ? ` I also have ${nodate} open ticket(s) here with no due date.` : ''
+  return `[mm-link ${it.projectId}] ${who} has ${n === 1 ? 'a booked call' : `${n} booked calls`} to prep${list}${due ? `, the first at ${due}` : ''}.${open} Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), what needs me before the call and the run book's path, and ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go.`
+}
+
 function tasksLead(it: QueueItem, who: string, tasksDue: string): string {
   const id = it.projectId
   const nodate = undatedCount(it)

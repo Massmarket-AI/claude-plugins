@@ -7,7 +7,7 @@ import {
   peopleRows, routeChoices, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, sourceLink, threadTitle, threadTitleShort, titleFor, withHolder,
   asksMarkdown, assignAsksOf, assignOnly, etaAsksOf, etaOnly, heldInternal, internalQueueThread, matesOf, needsYouNow, newestFirst, olderHeading, olderMarkdown, olderOf, olderTotal, openAsks, queueHome, queueMarkdown, queueTotal, queuedOf, shownText,
   hasDue, clientActivity, isRecent, mayStart,
-  shownDueOf, pinsFor, pinTitle, threadWhy,
+  shownDueOf, pinsFor, pinTitle, threadWhy, prepOnly,
   answerTitle, shortName,
   teamLate, teamLateCount, teamLateSegment, teamLateSplit, teamSplitText, teamLateWho, LATE_WITH_TEAM,
   teamLateOnly,
@@ -915,12 +915,12 @@ const errorText = (err: unknown) => short(err instanceof Error ? err.message : S
 /** The member's address as the feed gave it, kept to what an address is made of. */
 const memberText = (member: unknown) => (typeof member === 'string' ? member : '').replace(/[^A-Za-z0-9._%+@-]/g, '').slice(0, 120)
 /** A thread name the bridge wrote itself: never anybody's original title. */
-const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|✓)\s/u.test(title)
+const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓)\s/u.test(title)
 /**
  * (0.7.20) A name of the bridge's when it is read as evidence of whose a thread is (`ownHere`): its marks, or an older
  * bridge's with a two-digit rank in front, as `clientInTitle` and `threadTitleShort` read them.
  */
-const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|✓)\s/u
+const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓)\s/u
 
 async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = (await $.mcp.call(server, tool, args)) as Mcp
@@ -3507,6 +3507,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * one pinned again over the person's unpin (`back`) or one a handover carried. `alertPlan` decides which are new and alerts once.
    */
   const newPins: NewPin[] = []
+  const newPin = (it: QueueItem, sid: string, title: string): NewPin => ({ pid: it.projectId, sid, client: it.client, sig: pinSig(it.kind, it.actBy ?? it.dueAt), text: pinAlertText(title) })
   for (const [sid, it] of want) {
     const s = live.get(sid)
     if (s && writes >= MAX_WRITES) outOfWrites.add(sid)
@@ -3539,7 +3540,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       }
       s.pinned = true
       writes++
-      if (!back) newPins.push({ pid: it.projectId, sid, client: it.client, sig: pinSig(it.kind, it.actBy ?? it.dueAt), text: pinAlertText(title) })
+      // ⛔ (0.7.122) a pin for booked calls alone is quiet (`calm`): on record, with no notification and no sound
+      if (!back) newPins.push(prepOnly(it) ? { ...newPin(it, sid, title), sig: prepSig(it.actBy ?? it.dueAt), calm: true } : newPin(it, sid, title))
+    } else if (!back) {
+      // ⛔ (0.7.122) already pinned: booked calls alone are put on record quietly; anything else due alerts once, only when the
+      // record says the pin was a quiet one (`upgrade`): the usual alert comes back when something besides the prep is due
+      newPins.push(prepOnly(it) ? { ...newPin(it, sid, title), sig: prepSig(it.actBy ?? it.dueAt), calm: true } : { ...newPin(it, sid, title), upgrade: true })
     }
   }
 
@@ -4305,7 +4311,7 @@ import { sampleNotBuilt } from './card-parity'
 import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, cardVerdict, checkMissOf, checkedOf, clearCard, currentOf, drawCard, feedbackOf, fillWords, isOnScreen, marksOf, noteAsked, noteDrawn, notePending, noteVersion, onWindows, packagesOfLabel, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, refreshCard, resetCard, sha256Hex, showKept, toggleDoc, togglePage, turnBegan, turnEnded, turnMark, type Els, type PageRead } from './card'
 import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf, postPress, registerPressKey, type PressDeps } from './press'
 import { holderName } from './queue'
-import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, waitingAlertText, waitingSig } from './alerts'
+import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
 import type { Overdue, RateWindow } from './health'
@@ -6919,7 +6925,7 @@ async function pressYou($: EngineInterface, key: MmYou['dots'][number]['key']): 
 // ---------------------------------------------------------------- (0.7.71) alerts: a new pin notifies, a pin or a package sounds
 
 /** (0.7.71) What `/mm alerts on` and `/mm alerts off` answer. */
-export const ALERTS_ON_SAID = 'Alerts are on on this computer: a thread newly pinned for you raises one notification and a quiet sound, and a reply package of yours landing plays the sound.'
+export const ALERTS_ON_SAID = 'Alerts are on on this computer: a thread newly pinned for you raises one notification and a quiet sound, and a reply package of yours landing plays the sound. A thread pinned only to prep a booked call (🔵) raises neither.'
 export const ALERTS_OFF_SAID = 'Alerts are off on this computer: no notification and no sound. Pins and packages still show in the sidebar and the pane.'
 
 /** (0.7.71) Whether this session may alert: a person's, never a `-p` run, never one where MM_UNATTENDED=1 is set. */

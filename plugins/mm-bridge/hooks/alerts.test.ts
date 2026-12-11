@@ -6,11 +6,11 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { AlertDue, Alerted, NewPin } from './alerts'
-import { ALERTS_DUE, ALERT_CHARS, ALERT_GAP_MS, ALERT_MAX, ALERT_TITLE, DUE_MAX_MS, HANDOFF_MS, PIN_KEEP_MS, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, cutAlert, moreAlertText, pinAlertText, pinSig, planAlerts, waitingAlertText, waitingSig } from './alerts'
+import { ALERTS_DUE, ALERT_CHARS, ALERT_GAP_MS, ALERT_MAX, ALERT_TITLE, DUE_MAX_MS, HANDOFF_MS, PIN_KEEP_MS, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, cutAlert, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { Feed } from './queue'
 import { ALERTS_OFF_SAID, ALERTS_ON_SAID } from './register'
 import type { WorldOptions } from './register-world.test-helper'
-import { NOW, HOUR, LONG, ACME, BOLT, PAIRS, SELF, thread, feed, world, mm, tool, tickOnce, minutesOn } from './register-world.test-helper'
+import { NOW, HOUR, LONG, ACME, BOLT, ME, PAIRS, SELF, thread, feed, world, mm, tool, tickOnce, minutesOn } from './register-world.test-helper'
 import { runMissedTitle } from './threads'
 
 const pin = (pid: string, sig: string, text = `Pinned for you: ${pid}`): NewPin => ({ pid, sid: `local_${pid}`, client: pid, sig, text })
@@ -88,6 +88,49 @@ describe('0.7.71: what one pass alerts for (planAlerts)', () => {
     expect(pinSig('reply', NOW)).toBe(`reply:${NOW}`)
     expect(pinSig('task', Infinity)).toBe('task:none')
     expect(waitingSig('send', 5)).toBe('waiting:send:5')
+  })
+})
+
+// ⛔ (0.7.122) Rob, 2026-12-10, on a thread pinned only to prep a booked call: "It should be a different color so it doesn't draw my
+// attention the same way. Just, it is nice for it to be there and updated when I'm ready to look at it before the meeting."
+describe('0.7.122: a pin for booked calls alone is quiet; anything else due brings the alert back', () => {
+  const calm = (pid: string, at: number): NewPin => ({ ...pin(pid, prepSig(at)), calm: true })
+  const upgrade = (pid: string, sig: string): NewPin => ({ ...pin(pid, sig), upgrade: true })
+
+  test('a quiet pin: on record, with no notification and no sound', () => {
+    const plan = planAlerts(record(), { ...loud, pins: [calm(BOLT, 5)], ready: [] })
+    expect(plan.notify).toEqual([])
+    expect(plan.more).toBe(0)
+    expect(plan.sound).toBe(false)
+    expect(plan.next.pins).toEqual({ [BOLT]: { sig: 'prep:5', at: NOW } })
+  })
+
+  test('a thread pinned quietly that gets anything else due: one notification and the sound, once', () => {
+    const quiet = planAlerts(record(), { ...loud, pins: [calm(BOLT, 5)], ready: [] })
+    const back = planAlerts(quiet.next, { ...loud, now: NOW + HOUR, pins: [upgrade(BOLT, 'reply:9')], ready: [] })
+    expect(back.notify.map(p => p.sig)).toEqual(['reply:9'])
+    expect(back.sound).toBe(true)
+    const again = planAlerts(back.next, { ...loud, now: NOW + 2 * HOUR, pins: [upgrade(BOLT, 'reply:9')], ready: [] })
+    expect(again.notify).toEqual([])
+    expect(again.sound).toBe(false)
+  })
+
+  test('a thread already pinned for anything else: nothing, and its record stands', () => {
+    const had = record({ pins: { [BOLT]: { sig: 'reply:1', at: NOW - HOUR } } })
+    const plan = planAlerts(had, { ...loud, pins: [upgrade(BOLT, 'ready:2')], ready: [] })
+    expect(plan.notify).toEqual([])
+    expect(plan.sound).toBe(false)
+    expect(plan.next.pins).toEqual({ [BOLT]: { sig: 'reply:1', at: NOW - HOUR } })
+    // no record at all (pinned before this computer kept one): nothing either
+    expect(planAlerts(record(), { ...loud, pins: [upgrade(BOLT, 'ready:2')], ready: [] }).notify).toEqual([])
+  })
+
+  test('a thread pinned for a reply whose only due work is now the prep: put on record quietly, so the next thing alerts', () => {
+    const had = record({ pins: { [BOLT]: { sig: 'reply:1', at: NOW - HOUR } } })
+    const quiet = planAlerts(had, { ...loud, pins: [calm(BOLT, 5)], ready: [] })
+    expect(quiet.notify).toEqual([])
+    expect(quiet.next.pins[BOLT]?.sig).toBe('prep:5')
+    expect(planAlerts(quiet.next, { ...loud, now: NOW + HOUR, pins: [upgrade(BOLT, 'reply:2')], ready: [] }).notify.map(p => p.sig)).toEqual(['reply:2'])
   })
 })
 
@@ -194,6 +237,37 @@ describe('0.7.71: a new pin for the person raises one notification and the sound
     expect(w.writes().filter(x => x.startsWith('set_pinned'))).toEqual([])
     expect(notes).toEqual([])
     expect(plays).toEqual([])
+  })
+
+  // ⛔ (0.7.122) a booked call's ticket alone pins the thread blue and quietly; a client message after it alerts as any pin does
+  test('(0.7.122) booked calls alone: pinned, named blue prep, with no notification and no sound; a client message after it alerts once', async ($, on) => {
+    const prep = (): Feed => feed({ drafts: [], mail: [], tickets: { due_soon: [{ ticket_id: '0000000b-bbbb-4bbb-8bbb-00000000000b', project_id: BOLT, project_name: 'Bolt Staffing (Sam)', title: 'Upcoming booking: first meeting with Sam', due_at: new Date(NOW + 20 * HOUR).toISOString(), due_source: 'commitment', assignee_email: ME }] } })
+    const w = boltWorld(on)
+    const { notes, plays } = heard(on)
+    await mm($, '')
+    w.setFeed(prep())
+    await minute(w)
+    await mm($, '')
+    expect(pinned(w)).toBe(true)
+    expect(String(w.threads.get(SELF)?.title)).toMatch(/^🔵 \S+ until call · Bolt Staffing · prep$/u)
+    expect(notes).toEqual([])
+    expect(plays).toEqual([])
+    // still only the prep, sync after sync: nothing
+    await minute(w)
+    await mm($, '')
+    expect(notes).toEqual([])
+    // the client writes: the usual dot and word, and the alert comes back, once
+    w.setFeed({ ...boltDue(), tickets: prep().tickets })
+    await minute(w)
+    await mm($, '')
+    const title = String(w.threads.get(SELF)?.title)
+    expect(title.startsWith('🔵')).toBe(false)
+    expect(title).toContain('Bolt Staffing · reply')
+    expect(notes).toEqual([{ text: `Pinned for you: ${title}`, title: ALERT_TITLE, key: `pin:${BOLT}` }])
+    expect(plays).toHaveLength(1)
+    await minute(w)
+    await mm($, '')
+    expect(notes).toHaveLength(1)
   })
 
   test('threads already pinned when the bridge starts: nothing, though they need the person', async ($, on) => {

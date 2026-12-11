@@ -826,17 +826,50 @@ export const tasksBesidesUndated = (it: Pick<QueueItem, 'tasks' | 'undatedTasks'
  * meeting with <name> (<how they found us>)` and is due at the call's start, so it pins 24 business hours before the call. Rob,
  * 2026-12-10, looking at the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead of 'task,' it should
  * say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe, is what it should say. I'm talking about the title of the
- * thread." Then: "I think meeting, or just prep, maybe is easier to show." A client whose every committed task is such a ticket
- * reads `meeting` (`bookingsOnly`); one with any other task keeps `task`. The pin and its clock are unchanged.
+ * thread." Then: "I think meeting, or just prep, maybe is easier to show." And: "Yeah, prep." A client whose every committed
+ * task is such a ticket reads `prep` (`bookingsOnly`); one with any other task keeps `task`. The pin and its clock are unchanged.
  */
 export const BOOKING_PREFIX = 'Upcoming booking: '
-export const MEETING_WHAT = 'meeting'
+export const PREP_WHAT = 'prep'
+
+/**
+ * ⛔ (0.7.122) The dot of a client whose only due work is booked calls (`prepOnly`). Rob, 2026-12-10: "It should be a different
+ * color so it doesn't draw my attention the same way. Just, it is nice for it to be there and updated when I'm ready to look at it
+ * before the meeting." Blue, and its pin raises no notification and no sound (the colour and the quiet pin: Claude's
+ * recommendation). Anything else due on the client brings back the usual dot, word and alert.
+ */
+export const PREP_DOT = '🔵'
+
+/**
+ * ⛔ (0.7.122) The clock of a client whose only due work is booked calls (`prepOnly`): how long until the call, in REAL time (a call
+ * is not a client's wait, so business days do not apply), in clockLead's units: `21h until call`, `3d until call`, `<1h until
+ * call`; once the call has started and its ticket is still open, `1h since call`. Rob, 2026-12-10: "I think the label could also
+ * say '20 hours before meeting.' That actually might be more clear, or 'before call.' ... it should be the shortest version
+ * possible. until call" and "Still do the prep at the end too, but sometimes it's hard to see the whole thing if it's a long
+ * company name." So the clock leads and `prep` stays last: `🔵 21h until call · Alaska Law & Mediation · prep`.
+ */
+export function callClock(start: number, now: number): string {
+  const span = Math.abs(start - now)
+  const n = span < HOUR ? '<1h' : span < DAY ? `${Math.min(23, Math.round(span / HOUR))}h` : `${Math.floor(span / DAY)}d`
+  return `${n} ${start < now ? 'since' : 'until'} call`
+}
 
 /** (0.7.122) Every committed task of the client is a booked call's ticket (`BOOKING_PREFIX`), and there is at least one. */
 export const bookingsOnly = (it: Pick<QueueItem, 'tasks' | 'etaAsks' | 'assignAsks' | 'undatedTitles' | 'taskTitles'>): boolean => {
   const n = committedCount(it)
   const titles = Array.isArray(it.taskTitles) ? it.taskTitles : []
   return n > 0 && titles.length === n && titles.every(t => typeof t === 'string' && t.startsWith(BOOKING_PREFIX))
+}
+
+/**
+ * (0.7.122) Booked calls are the only thing due on the client for the viewer: no client message, package, ask, queue, go, pace,
+ * ETA or owner to give, nothing of a teammate's, and every committed task a booked call's (`bookingsOnly`). Undated tickets have
+ * no clock and do not count. Such a client's name and row open with PREP_DOT, and its pin is quiet.
+ */
+export function prepOnly(it: QueueItem): boolean {
+  return it.kind === 'task' && bookingsOnly(it) && it.noReply !== true && it.messages === 0 && !it.packageId && !(it.open ?? null) && !it.flagged &&
+    openAsks(it).length === 0 && queuedOf(it).length === 0 && goOf(it) === null && paceOf(it) === null &&
+    etaAsksOf(it).length === 0 && assignAsksOf(it).length === 0 && matesOf(it).length === 0 && !withTeammate(it)
 }
 
 /** (0.7.4, ETA asks) A client listed by tickets that owe an ETA and nothing else: no client message, no package, no ask. */
@@ -1017,7 +1050,7 @@ export function soonerPartOf(it: QueueItem): SoonerPart | null {
   if (client < reply) {
     if (openAsks(it).some(a => a.dueAt === client)) return { kind: 'ask', what: 'internal ask', due: client, internal: false }
     if (goOf(it)?.firstAt === client) return { kind: 'go', what: 'follow-ups go', due: client, internal: false }
-    return { kind: 'task', what: bookingsOnly(it) ? MEETING_WHAT : 'task', due: client, internal: false }
+    return { kind: 'task', what: bookingsOnly(it) ? PREP_WHAT : 'task', due: client, internal: false }
   }
   const inner = typeof it.internalDue === 'number' && Number.isFinite(it.internalDue) ? it.internalDue : Infinity
   if (!(inner < reply)) return null
@@ -1945,6 +1978,10 @@ export function whoseLate(refs: readonly Pick<MateRef, 'by'>[]): string {
  * rate, and in 58 of the 106 the person never typed in that thread afterwards.
  */
 export const quietNews = (it: QueueItem): boolean => {
+  // ⛔ (0.7.122) booked calls alone are never quiet news: the update with the call prep goes into the thread when it pins, cold or
+  // not. Rob, 2026-12-10: "It's important that the thread is updated when it's pinned and everything, so that the call prep is done
+  // ahead of time."
+  if (prepOnly(it)) return false
   if (it.open || it.packageId || it.noReply === true || it.kind === 'ok' || it.messages > 0 || it.flagged || it.theirs || it.okLate || it.check) return false
   if (goOf(it) || openAsks(it).length || etaAsksOf(it).length || assignAsksOf(it).length || matesOf(it).length) return false
   return committedCount(it) + undatedCount(it) + queuedOf(it).length > 0 || paceOf(it) !== null
@@ -3565,8 +3602,8 @@ function taskWhat(it: QueueItem): string {
   if (owners > 0 && owners === tasksBesidesUndated(it)) return 'assign an owner'
   const mates = matesOf(it)
   if (it.tasks === 0 && mates.length) return mates.some(m => m.eta) ? 'no ETA' : 'past ETA'
-  // (0.7.122) only booked calls: `meeting` (Rob, 2026-12-10)
-  if (bookingsOnly(it)) return MEETING_WHAT
+  // (0.7.122) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep.")
+  if (bookingsOnly(it)) return PREP_WHAT
   return 'task'
 }
 
@@ -3647,7 +3684,9 @@ export function titleFor(it: QueueItem, now: number): string {
   // ⛔ (0.7.82, Rob 2026-11-25) a reply row's clock is the reply's own (`shownDueOf`), and what is due before it follows with its
   // own clock: `🔴 1d left · Remver · reply ready · task 15d late, due Nov 9`. The dot is still the client's (`isRed`).
   const leadDue = shownDueOf(it, now)
-  const lead = theirs ? `🟡 with ${it.theirs ?? it.open?.by ?? ''}` : Number.isFinite(leadDue) ? `${isRed(it, now) ? '🔴' : '🟡'} ${clockAndDue(leadDue, now)}` : ''
+  // ⛔ (0.7.122) only booked calls due: blue, never red or yellow (`prepOnly`, PREP_DOT)
+  const prep = prepOnly(it)
+  const lead = theirs ? `🟡 with ${it.theirs ?? it.open?.by ?? ''}` : Number.isFinite(leadDue) ? (prep ? `${PREP_DOT} ${callClock(leadDue, now)}` : `${isRed(it, now) ? '🔴' : '🟡'} ${clockAndDue(leadDue, now)}`) : ''
   // (0.7.27) the worst status names it, when it is more urgent than what is due: `🟡 Acme Legal · behind · needs 2.4 h/day, paid 1.5 · due Mon Nov 30`
   const status = theirs ? null : statusOf(it, now)
   const parts = status ? [`${status.dot} ${it.client}`, status.words] : lead ? [lead, it.client, whatOf(it)] : [`🟡 ${it.client}`, whatOf(it), ...(saysNoDue(it, theirs) ? [NO_DUE_DATE] : [])]
@@ -3686,9 +3725,10 @@ export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pin
   // (0.7.27) the worst status names it, when it is more urgent than what is due (`statusOf`)
   const status = check || theirs ? null : statusOf(it, now)
   const named = check ? [`${checkDot(check, now)} ${it.client}`, checkWords(check, now)] : status ? [`${status.dot} ${it.client}`, status.words] : null
-  const parts = named ?? [`${red ? '🔴' : '🟡'} ${it.client}`, what === 'needs your OK' ? 'your OK' : what]
+  // ⛔ (0.7.122) only booked calls due: blue (`prepOnly`)
+  const parts = named ?? [`${prepOnly(it) ? PREP_DOT : red ? '🔴' : '🟡'} ${it.client}`, what === 'needs your OK' ? 'your OK' : what]
   // (0.7.12) once late, when it was due as well (`6h late, due Mon 3 PM`); nothing dated, `no due date`
-  if (!named && due) parts.push(clockAndDue(leadDue, now))
+  if (!named && due) parts.push(prepOnly(it) ? callClock(leadDue, now) : clockAndDue(leadDue, now))
   else if (!named && saysNoDue(it, theirs)) parts.push(NO_DUE_DATE)
   if (it.messages > 1) parts.push(`${it.messages} new`)
   // (0.7.27, the PM) from the teammate's pin report: `pinned for Asif` or `not pinned for Asif`; neither with no report to read
@@ -3798,12 +3838,14 @@ export const answerTitle = (client: string): string => `🟡 ${client} · waitin
  * two-digit rank in front. For any other title, what stands before its first ` · `.
  */
 export function clientInTitle(title: string): string {
-  const marked = /^[🔴🟡🟢✓]\s/u.test(title.replace(/^\d{2}\s+/, ''))
-  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢✓]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
+  // (0.7.122) 🔵: a client whose only due work is booked calls (PREP_DOT)
+  const marked = /^[🔴🟡🟢🔵✓]\s/u.test(title.replace(/^\d{2}\s+/, ''))
+  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
   const first = parts[0]?.trim() ?? ''
   // what leads the name: the clock ((0.7.12) once late, with when it was due: `3h late, due Mon 3 PM`), or (in a name
   // of the bridge's only) who holds the drafts, or (0.5.2) that the client has no thread
-  const lead = /^(?:<1h|\d+[hd]) (?:late|left)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD')
+  // (0.7.122) and a booked call's: `21h until call`, `1h since call` (`callClock`)
+  const lead = /^(?:<1h|\d+[hd]) (?:late|left|until call|since call)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD')
   return lead ? (parts[1]?.trim() ?? '') : first
 }
 
@@ -3834,7 +3876,7 @@ const SHORT_TITLE_MAX = 40
 export function threadTitleShort(title: unknown): string {
   const raw = typeof title === 'string' ? title : ''
   // (our marks, read before the name is cleaned: cleaning takes them off)
-  if (/^(?:\d{2}\s+)?[🔴🟡🟢✓]\s/u.test(raw)) {
+  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓]\s/u.test(raw)) {
     const client = cleanName(clientInTitle(raw))
     if (client) return client
   }
