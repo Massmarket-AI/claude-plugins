@@ -21,8 +21,8 @@ const week = (pct: number, resetsAt: string | undefined = RESET) => [{ kind: 'fi
 const ACCT = 'acct-rob/org-rob'
 
 describe('0.7.119: when the "Prepare the switch" card is due', () => {
-  test('the threshold is 90% weekly (Claude\'s recommendation over 95, Rob\'s yes 12-07: the 12-06 sweep alone cost about 7 points)', () => {
-    expect(SWITCH_PREP_AT).toBe(90)
+  test('(0.7.125) the threshold is 95% weekly (Rob 12-12: at 90 the 12-10 hand-overs were 30 hours old by the switch)', () => {
+    expect(SWITCH_PREP_AT).toBe(95)
   })
 
   test('weeklyOf: the highest seven_day read and its reset name the window; no weekly read is null', () => {
@@ -36,10 +36,10 @@ describe('0.7.119: when the "Prepare the switch" card is due', () => {
   })
 
   test('only the founder, only at or past the threshold, once per window; a stale claim or a refusal is tried again, up to the limit', () => {
-    const w = weeklyOf(week(92), NOW)
+    const w = weeklyOf(week(97), NOW)
     expect(switchPrepDue({ founder: false, weekly: w, rec: undefined, now: NOW })).toBe(false)
-    expect(switchPrepDue({ founder: true, weekly: weeklyOf(week(89.9), NOW), rec: undefined, now: NOW })).toBe(false)
-    expect(switchPrepDue({ founder: true, weekly: weeklyOf(week(90), NOW), rec: undefined, now: NOW })).toBe(true)
+    expect(switchPrepDue({ founder: true, weekly: weeklyOf(week(94.9), NOW), rec: undefined, now: NOW })).toBe(false)
+    expect(switchPrepDue({ founder: true, weekly: weeklyOf(week(95), NOW), rec: undefined, now: NOW })).toBe(true)
     expect(switchPrepDue({ founder: true, weekly: null, rec: undefined, now: NOW })).toBe(false)
     const rec = (over: object) => ({ window: w?.window, state: 'up', at: NOW, by: SELF, tries: 0, ...over })
     expect(switchPrepDue({ founder: true, weekly: w, rec: rec({}), now: NOW })).toBe(false)
@@ -96,14 +96,14 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
     await ui.unmount()
   }
 
-  test('(0.7.121, the fallback) at 92% weekly on the founder\'s profile, no Bypass thread having started the sweep 15 minutes after the threshold: one card, its prompt and background as switch-prep.ts gives them; once a window, over three passes; nothing started or sent', LONG, async ($, on) => {
+  test('(0.7.121, the fallback) at 97% weekly on the founder\'s profile, no Bypass thread having started the sweep 15 minutes after the threshold: one card, its prompt and background as switch-prep.ts gives them; once a window, over three passes; nothing started or sent', LONG, async ($, on) => {
     const w = robWorld(on, { store: LATE })
-    usage(on, () => 92)
+    usage(on, () => 97)
     await passes($, w, 3)
     const cards = prep(w)
     expect(cards).toHaveLength(1)
     expect(cards[0]?.args).toMatchObject({ initiation: 'own_initiative', context: 'fresh', background: SWITCH_PREP_BACKGROUND })
-    expect(String(cards[0]?.args.prompt).startsWith("Prepare the switch of Claude profiles: this profile's weekly use is at 92% (it resets ")).toBe(true)
+    expect(String(cards[0]?.args.prompt).startsWith("Prepare the switch of Claude profiles: this profile's weekly use is at 97% (it resets ")).toBe(true)
     expect(String(cards[0]?.args.prompt).endsWith(`\n\n${CARD_SELF_STEP}`)).toBe(true)
     expect((w as unknown as { stored: Record<string, unknown> }).stored[SWITCH_PREP_KEY]).toMatchObject({ [ACCT]: { state: 'up', window: `reset ${RESET}`, by: SELF } })
     expect(starts(w)).toEqual([])
@@ -112,14 +112,14 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
 
   test('just under the threshold (89%): no card over two passes', LONG, async ($, on) => {
     const w = robWorld(on)
-    usage(on, () => 89)
+    usage(on, () => 94)
     await passes($, w, 2)
     expect(prep(w)).toHaveLength(0)
   })
 
-  test('at exactly the threshold (90%), 15 minutes after it was first seen: the card', LONG, async ($, on) => {
+  test('at exactly the threshold (95%), 15 minutes after it was first seen: the card', LONG, async ($, on) => {
     const w = robWorld(on, { store: LATE })
-    usage(on, () => 90)
+    usage(on, () => 95)
     await passes($, w, 1)
     expect(prep(w)).toHaveLength(1)
   })
@@ -151,13 +151,13 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
   const BYPASS = { permissionMode: BYPASS_MODE }
   const recOf = (w: unknown) => ((w as { stored: Record<string, Record<string, Record<string, unknown>>> }).stored[SWITCH_PREP_KEY] ?? {})[ACCT]
 
-  test('(0.7.121, Rob 12-08: "I\'m not home to accept the chip") at 92% in the Bypass thread Rob typed in last, no client\'s: the sweep starts here with no press, once over three passes; no card, nothing started or sent', LONG, async ($, on) => {
+  test('(0.7.121, Rob 12-08: "I\'m not home to accept the chip") at 97% in the Bypass thread Rob typed in last, no client\'s: the sweep starts here with no press, once over three passes; no card, nothing started or sent', LONG, async ($, on) => {
     const w = robWorld(on, { self: BYPASS })
-    usage(on, () => 92)
+    usage(on, () => 97)
     await passes($, w, 3)
     const entered = startedHere(w)
     expect(entered).toHaveLength(1)
-    expect(entered[0]?.text).toBe(switchPrepStartPrompt(92, String(entered[0]?.text.match(/\(it resets ([^)]*) ET\)/)?.[1] ?? '')))
+    expect(entered[0]?.text).toBe(switchPrepStartPrompt(97, String(entered[0]?.text.match(/\(it resets ([^)]*) ET\)/)?.[1] ?? '')))
     expect(prep(w)).toHaveLength(0)
     expect(starts(w)).toEqual([])
     expect(sends(w)).toEqual([])
@@ -184,21 +184,21 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
   test('(0.7.121) a client\'s thread in Bypass is never the coordinator: linked to a client, or pinned for one', LONG, async ($, on) => {
     const P = '44444444-4444-4444-8444-444444444444'
     const w = robWorld(on, { self: BYPASS, store: { 'mm.links': { [P]: SELF } } })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 2)
     expect(startedHere(w)).toHaveLength(0)
   })
 
   test('(0.7.121) a thread linked only to our own internal project (Massmarket AI) may coordinate', LONG, async ($, on) => {
     const w = robWorld(on, { self: BYPASS, store: { 'mm.links': { 'e6deffc3-2713-4def-a11d-b75a1efba9c1': SELF } } })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 1)
     expect(startedHere(w)).toHaveLength(1)
   })
 
   test('(0.7.121) a Bypass thread in the middle of a turn waits: the prompt goes in where it is read now', LONG, async ($, on) => {
     const w = robWorld(on, { self: { ...BYPASS, isRunning: true } })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 2)
     expect(startedHere(w)).toHaveLength(0)
   })
@@ -206,7 +206,7 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
   test('(0.7.121) another Bypass thread, not the preferred one: waits SWITCH_PREP_PREFER_MS after the threshold was first seen, then starts it', LONG, async ($, on) => {
     const seen = { [SELF]: { tick: NOW, human: NOW - 3_600_000 }, local_busy: { tick: NOW, human: NOW - 60_000 } }
     const early = robWorld(on, { self: BYPASS, seen, store: seenAgo(60_000) })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, early, 1)
     expect(startedHere(early)).toHaveLength(0)
   })
@@ -214,7 +214,7 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
   test('(0.7.121) another Bypass thread, the preferred one\'s time past: it starts the sweep', LONG, async ($, on) => {
     const seen = { [SELF]: { tick: NOW, human: NOW - 3_600_000 }, local_busy: { tick: NOW, human: NOW - 60_000 } }
     const w = robWorld(on, { self: BYPASS, seen, store: seenAgo(SWITCH_PREP_PREFER_MS) })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 1)
     expect(startedHere(w)).toHaveLength(1)
   })
@@ -222,21 +222,21 @@ describe('0.7.119: the bridge puts the card up from the "You" strip\'s usage rea
   test(`(0.7.121) the department thread that owns the switch ("${SWITCH_PREP_HOME_TITLE}"), though Rob typed elsewhere last: it starts the sweep at once`, LONG, async ($, on) => {
     const seen = { [SELF]: { tick: NOW, human: NOW - 3_600_000 }, local_busy: { tick: NOW, human: NOW - 60_000 } }
     const w = robWorld(on, { self: { ...BYPASS, title: SWITCH_PREP_HOME_TITLE }, seen })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 1)
     expect(startedHere(w)).toHaveLength(1)
   })
 
   test('(0.7.121) a start the app drops is counted, never settled as started; tried again on the next pass', LONG, async ($, on) => {
     const w = robWorld(on, { self: BYPASS, submit: 'drop' })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 1)
     expect(recOf(w)).toMatchObject({ state: 'refused', how: 'thread', starts: 1, tries: 0 })
   })
 
   test('(0.7.121) every start dropped: the card is what is left, at once, in the thread Rob typed in last', LONG, async ($, on) => {
     const w = robWorld(on, { self: BYPASS, submit: 'drop', store: seenAgo(60_000, { state: 'refused', starts: SWITCH_PREP_TRIES, how: 'thread' }) })
-    usage(on, () => 93)
+    usage(on, () => 98)
     await passes($, w, 1)
     expect(prep(w)).toHaveLength(1)
   })
