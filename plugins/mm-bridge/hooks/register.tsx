@@ -35,7 +35,7 @@ import {
   CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
 // (0.7.119) the "Prepare the switch" card at the weekly threshold, on the founder's own profile
-import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepStartPrompt, weeklyOf } from './switch-prep'
+import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_BUSY_MS, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepStartPrompt, weeklyOf } from './switch-prep'
 import type { SwitchPrepRec } from './switch-prep'
 import type { CacheLife, CardResult, CostSeen, RunState, RunWait, SwitchPlanFiles } from './threads'
 // (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
@@ -6928,7 +6928,14 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
   const resetText = weekly.resetsAt !== null ? clockText(weekly.resetsAt, now) : ''
   const tryText = `(try ${(move === 'send' ? starts : tries) + 1} of ${SWITCH_PREP_TRIES})`
   if (move === 'send') {
-    await switchPrepSend($, { acct, me, self, mode, links, pins, weekly, resetText, carded: Number.isFinite(cardAt), cardAt, taskId: had?.taskId, tryText, settle })
+    // (a pass that cannot send yet gives the claim back with no try spent: the app gave no list, or the department thread is mid-turn)
+    const release = () =>
+      patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+        const rec = fresh[acct]
+        if (!rec || rec.window !== weekly.window || rec.by !== me || rec.state !== 'claimed' || rec.at !== now) return false
+        fresh[acct] = { ...rec, state: Number.isFinite(cardAtOf(rec)) ? 'up' : 'seen', at: had && same ? Number(had.at) || now : now }
+      }).catch(err => noteFailure($, 'switch prep: the record', err))
+    await switchPrepSend($, { acct, me, self, mode, links, pins, weekly, resetText, carded: Number.isFinite(cardAt), cardAt, waitFrom: Number.isFinite(cardAt) ? cardAt : seenAt, now, taskId: had?.taskId, tryText, settle, release })
     return
   }
   const prompt = `${switchPrepPrompt(weekly.week, resetText)}\n\n${CARD_SELF_STEP}`
@@ -6979,9 +6986,12 @@ async function switchPrepSend(
     resetText: string
     carded: boolean
     cardAt: number
+    waitFrom: number
+    now: number
     taskId: string | undefined
     tryText: string
     settle: (state: 'up' | 'started' | 'pressed' | 'refused', extra?: Partial<SwitchPrepRec>) => Promise<unknown>
+    release: () => Promise<unknown>
   },
 ): Promise<void> {
   const refused = async (why: string) => {
@@ -6989,7 +6999,10 @@ async function switchPrepSend(
     await noteFailure($, 'switch prep send', `${why} ${o.tryText}`)
   }
   const listed = await sessions($)
-  if (!listed) return refused('the app did not list its threads')
+  if (!listed) {
+    await o.release()
+    return
+  }
   const clientOf = (sid: string) => clientThread(sid, o.links, o.pins)
   const rec = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[o.acct]
   let dept = switchPrepHome(listed.threads, clientOf)
@@ -7010,6 +7023,12 @@ async function switchPrepSend(
   }
   if (!dept) return refused('no open thread titled "Massmarket · Team, IT and security" that is no client\'s: the card stays up')
   if (!homeModeOk({ homeSid: dept.sessionId, me: o.me, selfMode: o.mode, rec })) return refused(`the department thread is not in Bypass permissions: the card stays up`)
+  // ⛔ (0.7.126, review) never into the department thread mid-turn (its report would land inside that turn's work, the 12-10 failure):
+  // a later pass sends once it is idle, or SWITCH_PREP_BUSY_MS after the wait began whatever it is doing
+  if (dept.sessionId !== o.me && dept.running === true && o.now - o.waitFrom < SWITCH_PREP_PRESS_MS + SWITCH_PREP_BUSY_MS) {
+    await o.release()
+    return
+  }
   // a press that landed while this pass looked: nothing sent
   const latest = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[o.acct]
   if (latest?.state === 'pressed') return

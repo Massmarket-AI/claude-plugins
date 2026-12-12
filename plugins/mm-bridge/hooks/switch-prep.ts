@@ -55,6 +55,9 @@ export const SWITCH_PREP_TRIES = 3
  */
 export const SWITCH_PREP_PRESS_MS = 15 * 60_000
 
+/** (0.7.126) How much longer a send waits for the department thread to end a turn it is in the middle of, before it goes anyway. */
+export const SWITCH_PREP_BUSY_MS = 15 * 60_000
+
 /** (0.7.121) The department thread that owns the profile switch (`massmarket-internal-ops`): (0.7.126) the only thread the sweep is sent to. */
 export const SWITCH_PREP_HOME_TITLE = 'Massmarket · Team, IT and security'
 

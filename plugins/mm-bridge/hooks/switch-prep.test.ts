@@ -356,6 +356,22 @@ describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
     expect(dismissed(w)).toEqual([])
   })
 
+  test('(0.7.126, review) the department thread mid-turn: nothing sent yet and no try spent', LONG, async ($, on) => {
+    const busy = thread(HOME, SWITCH_PREP_HOME_TITLE, 0, { isRunning: true })
+    const w = robWorld(on, { self: BYPASS, threads: [busy], store: UNPRESSED })
+    usage(on, () => 97)
+    await passes($, w, 1)
+    expect(sends(w)).toEqual([])
+    expect(recOf(w)).toMatchObject({ state: 'up', starts: 0 })
+  })
+
+  test('(0.7.126, review) the department thread still mid-turn 30 minutes after the card: sent anyway', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [thread(HOME, SWITCH_PREP_HOME_TITLE, 0, { isRunning: true })], store: cardAgo(2 * SWITCH_PREP_PRESS_MS) })
+    usage(on, () => 97)
+    await passes($, w, 1)
+    expect(sends(w)).toHaveLength(1)
+  })
+
   test('(0.7.126) a send the app refuses is counted, never settled as started, and the card is kept (tried again five minutes on: switchPrepMove)', LONG, async ($, on) => {
     const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], store: UNPRESSED, sendFails: 'CLI refused input' })
     usage(on, () => 97)
