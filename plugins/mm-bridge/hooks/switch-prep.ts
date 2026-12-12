@@ -7,9 +7,11 @@
 // So: when this Claude profile's weekly use reaches SWITCH_PREP_AT, the bridge puts up ONE card, "Prepare the switch", on the
 // founder's own profile only, once per weekly window, from the usage read its "You" strip already makes every minute (no new
 // hook, nothing on a teammate's machine). The card starts nothing: the thread Rob starts from it runs the profile-switch skill's
-// "Before the switch" section as the coordinator. The threshold is 90, not 95 (Claude's recommendation, 12-06: the 12-06 sweep
-// alone cost about 7 points of the week, 91% to 98%, so at 95% the threads would run out before their hand-overs land). Rob said
-// yes to it on 2026-12-07: "Keep 90%".
+// "Before the switch" section as the coordinator. The threshold was 90 from 12-07 (Claude's recommendation over 95: the 12-06
+// sweep alone cost about 7 points of the week). ⛔ (0.7.125) It is 95 since 2026-12-12. At 90 the old profile's sweep ran Thu 12-10
+// 6:22 PM ET and Rob kept working there until the switch at Sat 12-12 12:06 AM ET, so every hand-over was 30 hours old when the
+// next profile read it. Rob, 2026-12-12: "probably move back the trigger for handoffs to 95 percent instead of 90 to prevent
+// going forward". A thread that runs out before it writes is no loss: the plan on the other side reads its transcript instead.
 //
 // ⛔ (0.7.121) With no press. On 12-08 the card went up at about 1:00 PM ET in a thread Rob was not watching, and he was away. Rob,
 // 2026-12-08: "I think the bridge should've automatically started telling the threads to declare if they're finished and prepare a
@@ -26,7 +28,7 @@
 import type { RateWindow } from './health'
 
 /** The weekly use, in percent, at which the card goes up. Change with the profile-switch skill's "The trigger" line. */
-export const SWITCH_PREP_AT = 90
+export const SWITCH_PREP_AT = 95
 
 /** Where the bridge keeps, per Claude profile (account/org), the weekly window it last put the card up for. */
 export const SWITCH_PREP_KEY = 'mm.switchPrep'
