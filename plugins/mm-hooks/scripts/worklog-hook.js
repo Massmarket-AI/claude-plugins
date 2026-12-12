@@ -231,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.4";
+const HOOK_VERSION = "0.16.5";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -7970,6 +7970,11 @@ async function handlePostToolUse(payload) {
     skillLoad.inAgent = inAgent;
     markSkillLoaded(sessionId, skillLoad);
   }
+  // ⛔ WORK-USED SKILL FOLDERS (0.16.5): a Read of a SKILL.md says where that
+  // skill's folder is. Kept in state/skill-paths.json, on this computer only.
+  if (toolName === "Read" && skillLoad && skillLoad.via === "read") {
+    noteSkillLoadDir(skillLoad.name, toolInput.file_path, Date.now());
+  }
   codexReads.forEach((read) => {
     if (!skillLoad || read.name !== skillLoad.name) markSkillLoaded(sessionId, { name: read.name, via: "read", inAgent });
   });
@@ -10106,16 +10111,20 @@ function skillFolderRead(dir) {
 
 /**
  * Every skill folder under `~/.claude/skills`: `{key: [sha, md_sha, kind]}`, with
- * ours also carrying the sha its marker names; where they come from; and the
- * copies of a local edit the sync kept.
+ * ours also carrying the sha its marker names; where they come from; the
+ * copies of a local edit the sync kept; and, for each skill OW lists as used at
+ * work, where B2.5 finds it (`work_found`, 0.16.5: a name and one word).
  */
 function localSkillShas(deadlineAt) {
-  const out = { source: null, shas: {}, count: 0, linked: 0, marked: 0, truncated: false, kept_edits: [] };
+  const out = { source: null, shas: {}, count: 0, linked: 0, marked: 0, truncated: false, kept_edits: [], work_found: {} };
   const claude = homeClaudeDir();
   if (!claude) return out;
   // First: the walk below can spend the whole deadline.
   out.kept_edits = keptSkillEditsForReport(deadlineAt);
   const root = path.join(claude, "skills");
+  // WORK-USED SKILL FOLDERS (0.16.5): where B2.5 finds each listed skill, by
+  // name and one word. Never a path.
+  out.work_found = workSkillsFoundForReport(root, deadlineAt);
   // Where this machine's skills come from, by the sync's own test: a control-
   // tower machine is never registry-synced, so OW offers it no repair.
   out.source = skillsComeFromControlTower(root) ? "control_tower" : "registry";
@@ -10333,14 +10342,28 @@ function gateState(commands, fileName) {
   return rec;
 }
 
-/** The control-tower checkout this machine's rules come from, read without running git. */
-function controlTowerState() {
+/**
+ * The root of the control-tower checkout this machine's rules come from (the
+ * real path of `~/.claude/CLAUDE.md`, a link to `<root>/global-config/CLAUDE.md`),
+ * or null. Never throws.
+ */
+function controlTowerRoot() {
   try {
     const link = path.join(os.homedir(), ".claude", "CLAUDE.md");
     if (!fs.lstatSync(link).isSymbolicLink()) return null;
     const target = fs.realpathSync(link);
     if (!/[\\/]global-config[\\/]CLAUDE\.md$/.test(target)) return null;
-    const root = path.dirname(path.dirname(target));
+    return path.dirname(path.dirname(target));
+  } catch {
+    return null;
+  }
+}
+
+/** The control-tower checkout this machine's rules come from, read without running git. */
+function controlTowerState() {
+  try {
+    const root = controlTowerRoot();
+    if (!root) return null;
     const out = { branch: null, head: null, files: {} };
     const gitDir = path.join(root, ".git");
     if (pathKind(gitDir) === "dir") {
@@ -10658,6 +10681,346 @@ function workSkillsConfig(nowMs) {
   }
 }
 
+// ── WORK-USED SKILL FOLDERS (0.16.5, 2026-12-10) ───────────────────────────
+// Rob, 2026-12-10: "If it's used during client work, doesn't that mean it's in
+// the projects folder, or no?", then "Yes, build it" (spec
+// docs/plans/work-skill-paths-2026-12-10.md). 0.16.4 looked for a work-used
+// skill only at ~/.claude/skills/<name>, so a skill Claude loaded from a
+// project's own .claude/skills/<name> was never found.
+//
+// A. Where each skill was loaded from, kept on this computer only:
+//    state/skill-paths.json {v: 1, by_name: {<name>: {dir, at}}}, at most 400
+//    names (the oldest `at` goes first). A Read of `.../skills/<name>/SKILL.md`
+//    records its folder at PostToolUse. A Skill load carries no path, so at Stop,
+//    only while OW's work list is on and only for a listed name this session
+//    loaded with no usable recorded folder, the transcript's "Base directory for
+//    this skill: <path>" lines are read (the required-skill check's head and tail
+//    bounds; never a Codex rollout; once per name per session).
+// B. B2.5 takes a listed skill's folder from the record first, then from
+//    ~/.claude/skills/<name> (the 0.16.4 rule). A recorded folder is used only
+//    when every check passes: absolute, named <name>, inside the home folder,
+//    no link at or below the home folder (the folder, any folder on the way,
+//    SKILL.md), not a registry copy (our marker), and not inside an app's
+//    plugin or skill cache (~/.claude/plugins, Claude Desktop's and Codex's own
+//    folders), our own state, a node_modules folder or a control-tower checkout
+//    (a massmarket-ops-control-tower/skills segment pair, the root ~/.claude/CLAUDE.md
+//    links into, or any folder on the way holding global-config/CLAUDE.md). A
+//    recorded ~/.claude/skills/<name> is judged by the 0.16.4 rule alone.
+// C. On a control-tower computer B2.5 runs and nothing else of the scan.
+// D. The setup report says, per listed name, where it was found: "home",
+//    "loaded_from", "linked" (only a link, never sent) or "missing".
+//
+// ⛔ NOTHING NEW LEAVES THE COMPUTER. Never a path: the record stays here, and
+// an upload is what 0.16.4 sends (skillFolderRead's files, the name, the sha,
+// origin work_used, the machine id). ⛔ FAIL OPEN AND SILENT: any error means
+// no record, or the 0.16.4 look at ~/.claude/skills.
+
+const SKILL_PATHS_STATE_NAME = "skill-paths.json";
+/** skill-paths.json keeps at most this many names, the newest. */
+const SKILL_PATHS_MAX = 400;
+const SKILL_PATHS_MAX_BYTES = 1024 * 1024;
+/** The same folder recorded again within this long is not written again. */
+const SKILL_PATHS_REFRESH_MS = 3600 * 1000;
+/** The setup report's `work_found` names at most this many skills (OW's own cap). */
+const WORK_FOUND_MAX = 50;
+/** `.skills/p-<sha16>.json`: this session's transcript was read for that name's folder. */
+const SKILL_PATH_LOOKED_PREFIX = "p-";
+/**
+ * Folders under the home folder that an app fills, never the member: plugin
+ * and skill caches (Claude Code, Claude Desktop on macOS, Windows and Linux,
+ * Codex's built-in skills) and this hook's own state. Compared by path segment,
+ * case-insensitively.
+ */
+const SKILL_PATHS_APP_FOLDERS = [
+  [".claude", "plugins"],
+  [".claude", "mm-hooks"],
+  [".codex", "plugins"],
+  [".codex", "skills", ".system"],
+  ["library", "application support", "claude"],
+  ["appdata", "roaming", "claude"],
+  ["appdata", "local", "anthropicclaude"],
+  [".config", "claude"],
+];
+
+/** `state/skill-paths.json`, or null without a usable home. */
+function skillPathsStateFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, SKILL_PATHS_STATE_NAME) : null;
+}
+
+/** A folder path as the record keeps it: absolute, resolved, no control character; or null. */
+function skillPathValue(dir) {
+  if (typeof dir !== "string" || !dir || dir.length > 4096 || /[\x00-\x1f]/.test(dir)) return null;
+  if (!path.isAbsolute(dir)) return null;
+  return path.resolve(dir);
+}
+
+/** skill-paths.json, validated; a missing or corrupt file reads as empty. Never throws. */
+function readSkillPaths() {
+  const out = { v: 1, by_name: {} };
+  try {
+    const file = skillPathsStateFile();
+    if (!file) return out;
+    const raw = JSON.parse(readTextBounded(file, SKILL_PATHS_MAX_BYTES));
+    const byName = raw && raw.v === 1 && raw.by_name && typeof raw.by_name === "object" && !Array.isArray(raw.by_name) ? raw.by_name : {};
+    Object.keys(byName).forEach((name) => {
+      const rec = byName[name];
+      if (!SKILL_KEY_RE.test(name) || !rec || typeof rec !== "object") return;
+      const dir = skillPathValue(rec.dir);
+      const at = proposalIso(rec.at);
+      if (dir && at && path.basename(dir) === name) out.by_name[name] = { dir, at };
+    });
+  } catch {
+    /* nothing recorded */
+  }
+  return out;
+}
+
+/**
+ * Record where these skills were loaded from: `[{name, dir}]`. A folder that
+ * passes every check is never replaced by one that fails them (a plugin's skill
+ * of the same name, a file that was not there). Keeps the newest 400. Never
+ * throws; true when the file was written.
+ */
+function recordSkillDirs(entries, nowMs) {
+  try {
+    if (!CONSENT_OK || !Array.isArray(entries) || entries.length === 0) return false;
+    const file = skillPathsStateFile();
+    if (!file) return false;
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const cur = readSkillPaths();
+    const towerRoot = controlTowerRoot();
+    let changed = false;
+    entries.forEach((e) => {
+      const name = e && e.name;
+      const dir = skillPathValue(e && e.dir);
+      if (typeof name !== "string" || !SKILL_KEY_RE.test(name) || !dir || path.basename(dir) !== name) return;
+      const prev = cur.by_name[name];
+      if (prev && prev.dir === dir && now - Date.parse(prev.at) < SKILL_PATHS_REFRESH_MS) return;
+      if (prev && prev.dir !== dir && !recordedSkillDirProblem(name, prev.dir, towerRoot) && recordedSkillDirProblem(name, dir, towerRoot)) return;
+      cur.by_name[name] = { dir, at: new Date(now).toISOString() };
+      changed = true;
+    });
+    if (!changed) return false;
+    const out = { v: 1, by_name: {} };
+    Object.keys(cur.by_name)
+      .map((n) => ({ n, at: Date.parse(cur.by_name[n].at) }))
+      .sort((a, b) => b.at - a.at || (a.n < b.n ? -1 : a.n > b.n ? 1 : 0))
+      .slice(0, SKILL_PATHS_MAX)
+      .forEach((t) => {
+        out.by_name[t.n] = cur.by_name[t.n];
+      });
+    const d = path.dirname(file);
+    fs.mkdirSync(d, { recursive: true });
+    if (pathKind(d) !== "dir") return false;
+    return writeFileAtomic(file, `${JSON.stringify(out)}\n`, d);
+  } catch {
+    return false;
+  }
+}
+
+/** PostToolUse: a Read of `<dir>/SKILL.md` loaded `name`; record `dir`. Never throws. */
+function noteSkillLoadDir(name, filePath, nowMs) {
+  try {
+    const file = skillPathValue(filePath);
+    if (!file || path.basename(file) !== "SKILL.md") return;
+    recordSkillDirs([{ name, dir: path.dirname(file) }], nowMs);
+  } catch {
+    /* not recorded */
+  }
+}
+
+/** True when `child` is `parent` or inside it, by path segment. */
+function pathAtOrInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..");
+}
+
+/**
+ * Why a recorded folder may not be used for `name`, or null when it may:
+ * "link" (a link at or below the home folder: the folder, a folder on the way,
+ * or SKILL.md) or "invalid" (anything else). Never throws.
+ */
+function recordedSkillDirProblem(name, dir, towerRoot) {
+  try {
+    const abs = skillPathValue(dir);
+    if (!abs || path.basename(abs) !== name) return "invalid";
+    const home = os.homedir();
+    if (typeof home !== "string" || !home || !path.isAbsolute(home)) return "invalid";
+    const homeAbs = path.resolve(home);
+    // ⛔ The member's own file: inside the home folder.
+    const rel = path.relative(homeAbs, abs);
+    if (!rel || path.isAbsolute(rel) || rel.split(path.sep)[0] === "..") return "invalid";
+    const segs = rel.split(/[\\/]+/).map((p) => p.toLowerCase());
+    // ⛔ Never an app's own cache or our state, never node_modules.
+    const startsWith = (prefix) => prefix.every((p, i) => segs[i] === p);
+    if (SKILL_PATHS_APP_FOLDERS.some(startsWith)) return "invalid";
+    if (segs.indexOf("node_modules") !== -1) return "invalid";
+    // ⛔ Never a control-tower checkout's skills.
+    for (let i = 0; i + 1 < segs.length; i++) {
+      if (segs[i] === "massmarket-ops-control-tower" && segs[i + 1] === "skills") return "invalid";
+    }
+    // ⛔ No link at or below the home folder. A link above it (macOS /var to
+    // /private/var) is the system's, not the member's.
+    const kind = pathKind(abs);
+    if (kind === "symlink") return "link";
+    if (kind !== "dir") return "invalid";
+    const real = fs.realpathSync(abs);
+    if (real !== path.join(fs.realpathSync(homeAbs), rel)) return "link";
+    const md = pathKind(path.join(abs, "SKILL.md"));
+    if (md === "symlink") return "link";
+    if (md !== "file") return "invalid";
+    // A registry copy the sync wrote is never B2.5's.
+    if (pathKind(path.join(abs, SKILL_MARKER_NAME)) !== "missing") return "invalid";
+    if (towerRoot && pathAtOrInside(towerRoot, real)) return "invalid";
+    for (let cur = path.dirname(abs); cur !== homeAbs && pathAtOrInside(homeAbs, cur); cur = path.dirname(cur)) {
+      if (pathKind(path.join(cur, "global-config", "CLAUDE.md")) !== "missing") return "invalid";
+    }
+    return null;
+  } catch {
+    return "invalid";
+  }
+}
+
+/**
+ * B2.5's folder for a listed skill: `{dir, found}`, `found` one of "loaded_from"
+ * (the recorded folder), "home" (`<root>/<name>`, foreign or adoptable, with a
+ * real SKILL.md), or, with `dir` null, "linked" (only a link: never sent) or
+ * "missing". `recorded` is readSkillPaths().by_name. Never throws.
+ */
+function workSkillFolder(name, root, recorded, towerRoot) {
+  let linked = false;
+  try {
+    const rec = recorded && Object.prototype.hasOwnProperty.call(recorded, name) ? recorded[name] : null;
+    const dir = rec ? skillPathValue(rec.dir) : null;
+    // A recorded ~/.claude/skills/<name> is judged by the home rule below.
+    if (dir && !(root && pathAtOrInside(root, dir))) {
+      const problem = recordedSkillDirProblem(name, dir, towerRoot);
+      if (!problem) return { dir, found: "loaded_from" };
+      if (problem === "link") linked = true;
+    }
+  } catch {
+    /* the home rule */
+  }
+  try {
+    if (root && pathKind(root) === "dir") {
+      const info = inspectSkillFolder(root, name);
+      if ((info.kind === "foreign" || info.kind === "adoptable") && pathKind(path.join(info.dir, "SKILL.md")) === "file") {
+        return { dir: info.dir, found: "home" };
+      }
+      if (info.kind === "linked") linked = true;
+    }
+  } catch {
+    /* not found */
+  }
+  return { dir: null, found: linked ? "linked" : "missing" };
+}
+
+/** The setup report's `work_found`: `{<name>: word}` for each listed name, at most 50. Never throws. */
+function workSkillsFoundForReport(root, deadlineAt) {
+  const out = {};
+  try {
+    const names = workSkillsConfig(Date.now()).names.slice(0, WORK_FOUND_MAX);
+    if (names.length === 0) return out;
+    const recorded = readSkillPaths().by_name;
+    const towerRoot = controlTowerRoot();
+    for (let i = 0; i < names.length; i++) {
+      if (deadlinePassed(deadlineAt)) break;
+      out[names[i]] = workSkillFolder(names[i], root, recorded, towerRoot).found;
+    }
+  } catch {
+    /* what was found so far */
+  }
+  return out;
+}
+
+/**
+ * True when this session's transcript was already read for `name`'s folder;
+ * claims it otherwise (so it is read at most once per name per session). Any
+ * error answers false. Never throws.
+ */
+function skillPathLooked(sessionId, name) {
+  try {
+    const dir = sessionSkillsDir(sessionId);
+    if (!dir) return false;
+    fs.mkdirSync(dir, { recursive: true });
+    const id = require("crypto").createHash("sha256").update(String(name)).digest("hex").slice(0, 16);
+    fs.writeFileSync(path.join(dir, `${SKILL_PATH_LOOKED_PREFIX}${id}.json`), "{}", { encoding: "utf8", flag: "wx" });
+    return false;
+  } catch (err) {
+    return Boolean(err && err.code === "EEXIST");
+  }
+}
+
+/**
+ * Each "Base directory for this skill: <path>" line of a transcript whose folder
+ * is named one of `wanted`: `{<name>: dir}`, the last one found winning. The
+ * same bounds as transcriptSkills; never a Codex rollout. Never throws.
+ */
+function transcriptSkillDirs(transcriptPath, wanted) {
+  const out = {};
+  try {
+    if (isCodexTranscriptPath(transcriptPath)) return out;
+    const text = skillCheckTranscriptText(transcriptPath);
+    if (!text) return out;
+    // The line sits inside a JSON string: the path runs to its `\n` escape or
+    // closing quote. An escaped backslash (`\\`) is one character of the path.
+    const re = /Base directory for this skill: ((?:[^"\\\r\n]|\\[^nrt])*)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      let dir = null;
+      try {
+        dir = JSON.parse(`"${m[1]}"`);
+      } catch {
+        dir = null;
+      }
+      const abs = skillPathValue(typeof dir === "string" ? dir.trim() : null);
+      if (!abs) continue;
+      const name = path.basename(abs);
+      if (wanted.has(name)) out[name] = abs;
+    }
+  } catch {
+    /* what was found so far */
+  }
+  return out;
+}
+
+/**
+ * Stop: record the folder of each work-listed skill this session loaded with no
+ * usable recorded folder, from the transcript. Only while OW's work list is on;
+ * never in a Codex session. Bounded, silent, never throws.
+ */
+function recordSkillDirsAtStop(payload, nowMs) {
+  try {
+    if (!CONSENT_OK || CODEX_RUN) return;
+    const p = payload && typeof payload === "object" ? payload : {};
+    const work = workSkillsConfig(nowMs);
+    if (!work.enabled || work.names.length === 0) return;
+    const marked = markedSkills(p.session_id);
+    if (marked.size === 0) return;
+    const transcript = transcriptPathKept(p.transcript_path);
+    if (!transcript || isCodexTranscriptPath(transcript)) return;
+    const recorded = readSkillPaths().by_name;
+    const towerRoot = controlTowerRoot();
+    const wanted = new Set();
+    work.names.forEach((name) => {
+      if (!marked.has(name)) return;
+      const rec = recorded[name];
+      if (rec && !recordedSkillDirProblem(name, rec.dir, towerRoot)) return;
+      if (skillPathLooked(p.session_id, name)) return;
+      wanted.add(name);
+    });
+    if (wanted.size === 0) return;
+    const found = transcriptSkillDirs(transcript, wanted);
+    recordSkillDirs(
+      Object.keys(found).map((name) => ({ name, dir: found[name] })),
+      nowMs,
+    );
+  } catch {
+    /* silent */
+  }
+}
+
 /**
  * The repair's event name. Never sent by Claude Code: only startSkillRepair
  * writes it, on the stdin of this hook's own detached child, so the child runs
@@ -10800,7 +11163,11 @@ async function skillsSyncNow() {
 //        seen, under 30 days old), once.
 //   B2.5 (0.16.4) a skill of the member's own that OW lists in the setup-report
 //        answer as loaded in their tracked sessions (work-skills.json), once
-//        its newest file is 30 minutes old, with origin "work_used".
+//        its newest file is 30 minutes old, with origin "work_used". Since
+//        0.16.5 from the folder Claude loaded it from (skill-paths.json) when
+//        that passes every check, else from ~/.claude/skills/<name>; and on a
+//        control-tower computer too, where it is the only step that runs (see
+//        WORK-USED SKILL FOLDERS).
 //
 // ⛔ UPLOADS ONLY IN A DETACHED CHILD. Stop's budget is too small, so Stop starts
 // this hook again as a detached child with the event MMSkillPropose on its stdin
@@ -10814,9 +11181,12 @@ async function skillsSyncNow() {
 // registry's size caps), its name, the sha it started from, the origin, the
 // 12-hex machine id, and a note only the member types (--share-skill --note).
 // Never from a linked folder, never through a link, never on a computer whose
-// skills come from a control-tower checkout, and never a folder that is not a
-// registry skill unless a tracked session wrote it (B2.3), OW lists it as used
-// at work (B2.5), or the member ran --share-skill for it.
+// skills come from a control-tower checkout (except B2.5, 0.16.5: never a
+// linked folder there either, so a repo-linked team skill is never sent), never
+// from a plugin cache, node_modules or a control-tower checkout, never a path,
+// and never a folder that is not a registry skill unless a tracked session wrote
+// it (B2.3), OW lists it as used at work (B2.5), or the member ran --share-skill
+// for it.
 //
 // ⛔ FAIL OPEN AND SILENT. Any error means no proposal and the 0.14 behaviour; a
 // state file that cannot be written queues nothing and holds nothing back. Every
@@ -10827,7 +11197,9 @@ async function skillsSyncNow() {
 //                         the child's slot (child_at, child_nonce), the scan's
 //                         time (last_scan_at) and the registry's keys from the
 //                         last sync (registry_keys);
-//   skill-touched.json    {v, keys: {<name>: {last_at}}}.
+//   skill-touched.json    {v, keys: {<name>: {last_at}}};
+//   skill-paths.json      {v, by_name: {<name>: {dir, at}}} (0.16.5): where each
+//                         skill was loaded from. Never sent.
 // ───────────────────────────────────────────────────────────────────────────
 
 const SKILL_PROPOSALS_URL = `${API_BASE}/api/ext/skill-proposals`;
@@ -11356,8 +11728,8 @@ function skillProposalPollDue(s, nowMs) {
  * The scan. With `probe`, Stop's cheap look: true as soon as anything is ready
  * to be found (or the look runs out of time), with no file hashed. Without it,
  * the child's scan: `{queue: [{key, local_sha, origin}], kept: [...], keptKnown:
- * {<key>/<stamp>: id|null}, timedOut, cursor, complete}`. Never on a
- * control-tower computer. Throws nothing it does not catch per folder.
+ * {<key>/<stamp>: id|null}, timedOut, cursor, complete}`. On a control-tower
+ * computer, B2.5 alone (0.16.5). Throws nothing it does not catch per folder.
  *
  * ⛔ H4 (review finding 19): on a slow computer one run cannot check every
  * registry folder, and a scan that starts at the first folder each time never
@@ -11375,20 +11747,22 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
   if (!claude) return none;
   const root = path.join(claude, "skills");
   const rootIsDir = pathKind(root) === "dir";
-  if (rootIsDir && skillsComeFromControlTower(root)) return none;
+  // ⛔ C (0.16.5): a computer whose skills come from a control-tower checkout
+  // runs B2.5 alone. B2.2, B2.3 and B2.4 stay skipped there, as before.
+  const towerOnly = rootIsDir && skillsComeFromControlTower(root);
   const settled = (ms) => typeof ms === "number" && ms > 0 && nowMs - ms >= SKILL_PROPOSE_SETTLE_MS;
   /** Was this entry queued after the folder last changed? Then it is this version. */
   const queuedSince = (e, newest) => Boolean(e) && Date.parse(e.queued_at || "") >= newest;
   // ⛔ STALE TEAM COPIES (0.15.1, C): the histories the sync last stored. The
   // child's scan only: Stop's probe hashes nothing.
-  const histories = probe ? Object.create(null) : readSkillHistories();
+  const histories = probe || towerOnly ? Object.create(null) : readSkillHistories();
 
   // Out of time before B2.2 (child only): B2.2 still checks one folder.
   let early = false;
 
   // B2.4: the kept copies of 0.12.3 to 0.14.x, once each.
   const editsRoot = skillEditsRoot();
-  if (editsRoot && pathKind(editsRoot) === "dir") {
+  if (!towerOnly && editsRoot && pathKind(editsRoot) === "dir") {
     let keys = [];
     try {
       keys = fs.readdirSync(editsRoot).sort();
@@ -11454,8 +11828,11 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
   }
 
   // B2.3: a new skill a tracked session wrote, once it has been left alone.
-  const registry = s.registry_keys ? new Set(s.registry_keys) : null;
-  if (registry && !early) {
+  // A control-tower computer never syncs, so it has no registry keys: there
+  // B2.5 runs with an empty set (OW's list already leaves registry skills out,
+  // and the route refuses a name it does not list).
+  const registry = s.registry_keys ? new Set(s.registry_keys) : towerOnly ? new Set() : null;
+  if (registry && !early && !towerOnly) {
     const declined = new Set(s.share.declined);
     const touched = readSkillTouched();
     const names = Object.keys(touched.keys).sort();
@@ -11486,12 +11863,18 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
 
   // B2.5 (0.16.4): work-used skills. A skill of the member's own that OW lists
   // in the setup-report answer (work-skills.json) is sent with origin
-  // "work_used", by B2.3's folder root, registry set, settle rule and sha. The
-  // share lists (declined, shared) do not apply: a decline only stops the
-  // weekly question. Stop's probe hashes nothing: it counts a folder ready
-  // unless its entry was queued after the folder last changed (B2.3's look).
+  // "work_used", by B2.3's registry set, settle rule and sha. The share lists
+  // (declined, shared) do not apply: a decline only stops the weekly question.
+  // Stop's probe hashes nothing: it counts a folder ready unless its entry was
+  // queued after the folder last changed (B2.3's look).
+  // ⛔ 0.16.5 (WORK-USED SKILL FOLDERS): the folder is the one Claude loaded the
+  // skill from when that passes every check, else ~/.claude/skills/<name>
+  // (foreign or adoptable, a real SKILL.md; never a linked one). It runs on a
+  // control-tower computer too, and nothing else of the scan does there.
   const work = workSkillsConfig(nowMs);
   if (work.enabled && registry) {
+    const recorded = readSkillPaths().by_name;
+    const towerRoot = controlTowerRoot();
     for (let i = 0; i < work.names.length; i++) {
       if (deadlinePassed(deadlineAt)) {
         if (probe) return true;
@@ -11502,23 +11885,28 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
       const name = work.names[i];
       if (registry.has(name)) continue;
       if (found.queue.some((q) => q.key === name)) continue;
-      const info = inspectSkillFolder(root, name);
-      if (info.kind !== "foreign" && info.kind !== "adoptable") continue;
-      // SKILL.md must be a real file; the folder must be settled (same rule as B2.3).
-      if (pathKind(path.join(info.dir, "SKILL.md")) !== "file") continue;
-      const newest = skillFolderNewestFileMtime(info.dir);
+      const where = workSkillFolder(name, root, recorded, towerRoot);
+      if (!where.dir) continue;
+      // The folder must be settled (same rule as B2.3).
+      const newest = skillFolderNewestFileMtime(where.dir);
       if (!settled(newest)) continue;
       const e = s.by_key[name];
       if (probe) {
         if (queuedSince(e, newest)) continue;
         return true;
       }
-      const read = skillFolderRead(info.dir);
+      const read = skillFolderRead(where.dir);
       const local = read && (read.sha || read.md_sha);
       if (!local) continue;
       if (e && e.local_sha === local) continue;
       found.queue.push({ key: name, local_sha: local, origin: "work_used" });
     }
+  }
+  if (towerOnly) {
+    if (probe) return false;
+    // Out of time in B2.5: not a full pass, so the next run looks again.
+    found.complete = !found.timedOut;
+    return found;
   }
 
   // B2.2: an edit of an up-to-date registry skill, which the sync never sees.
@@ -11748,18 +12136,31 @@ async function uploadLiveProposal(key, entry, deadlineAt) {
   const claude = homeClaudeDir();
   const root = claude ? path.join(claude, "skills") : null;
   if (!root || pathKind(root) !== "dir") return false;
-  const info = inspectSkillFolder(root, key);
+  let info = null;
   let kind = "new";
   let base = null;
-  if (info.kind === "ours") {
-    if (info.marker.updating_to) return false; // our own write is under way: a later run
-    kind = "edit";
-    base = SKILL_PROPOSAL_SHA_RE.test(info.marker.sha) ? info.marker.sha : null;
-  } else if ((info.kind === "adoptable" || info.kind === "foreign") && entry.origin !== "sync_edit") {
-    kind = entry.origin === "kept_copy" ? "edit" : "new";
+  if (entry.origin === "work_used") {
+    // ⛔ 0.16.5: B2.5's folder, found again by B2.5's own rule (the recorded
+    // folder when it passes every check, else ~/.claude/skills/<name>, never a
+    // linked one). Nothing found drops the entry.
+    const where = workSkillFolder(key, root, readSkillPaths().by_name, controlTowerRoot());
+    if (!where.dir) {
+      drop();
+      return false;
+    }
+    info = { kind: "work_used", dir: where.dir };
   } else {
-    drop();
-    return false;
+    info = inspectSkillFolder(root, key);
+    if (info.kind === "ours") {
+      if (info.marker.updating_to) return false; // our own write is under way: a later run
+      kind = "edit";
+      base = SKILL_PROPOSAL_SHA_RE.test(info.marker.sha) ? info.marker.sha : null;
+    } else if ((info.kind === "adoptable" || info.kind === "foreign") && entry.origin !== "sync_edit") {
+      kind = entry.origin === "kept_copy" ? "edit" : "new";
+    } else {
+      drop();
+      return false;
+    }
   }
   if (pathKind(path.join(info.dir, "SKILL.md")) !== "file") {
     drop();
@@ -12707,31 +13108,37 @@ function skillBaseName(name) {
   return parts[parts.length - 1];
 }
 
+/**
+ * A transcript's text as the required-skill check reads it: the whole file up to
+ * SKILL_CHECK_TRANSCRIPT_MAX, else its head and tail. "" when there is none.
+ * Throws on a read error (its callers catch).
+ */
+function skillCheckTranscriptText(transcriptPath) {
+  const file = transcriptPathKept(transcriptPath);
+  if (!file) return "";
+  const st = fs.statSync(file);
+  if (!st.isFile()) return "";
+  if (st.size <= SKILL_CHECK_TRANSCRIPT_MAX) return fs.readFileSync(file, "utf8");
+  const fd = fs.openSync(file, "r");
+  try {
+    const headLen = SKILL_CHECK_TRANSCRIPT_HEAD;
+    const tailLen = SKILL_CHECK_TRANSCRIPT_MAX - headLen;
+    const head = Buffer.alloc(headLen);
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, head, 0, headLen, 0);
+    fs.readSync(fd, tail, 0, tailLen, st.size - tailLen);
+    return `${head.toString("utf8")}\n${tail.toString("utf8")}`;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** The skills a transcript shows loaded: Skill calls, slash commands, skill headers, SKILL.md reads. */
 function transcriptSkills(transcriptPath) {
   const out = new Set();
   try {
-    const file = transcriptPathKept(transcriptPath);
-    if (!file) return out;
-    const st = fs.statSync(file);
-    if (!st.isFile()) return out;
-    let text = "";
-    if (st.size <= SKILL_CHECK_TRANSCRIPT_MAX) {
-      text = fs.readFileSync(file, "utf8");
-    } else {
-      const fd = fs.openSync(file, "r");
-      try {
-        const headLen = SKILL_CHECK_TRANSCRIPT_HEAD;
-        const tailLen = SKILL_CHECK_TRANSCRIPT_MAX - headLen;
-        const head = Buffer.alloc(headLen);
-        const tail = Buffer.alloc(tailLen);
-        fs.readSync(fd, head, 0, headLen, 0);
-        fs.readSync(fd, tail, 0, tailLen, st.size - tailLen);
-        text = `${head.toString("utf8")}\n${tail.toString("utf8")}`;
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
+    const text = skillCheckTranscriptText(transcriptPath);
+    if (!text) return out;
     const res = [
       /"name":"Skill","input":\{"(?:skill|command)":"\/?([A-Za-z0-9][A-Za-z0-9:._-]{0,127})/g,
       /<command-name>\/?([A-Za-z0-9][A-Za-z0-9:._-]{0,127})<\/command-name>/g,
@@ -14458,13 +14865,20 @@ async function handleStop(payload) {
   //
   // ⛔ SKILL PROPOSALS (0.15.0): after the sync, its uploader is started as a
   // detached child when there is work for it. Stop never waits on an upload.
+  //
+  // ⛔ WORK-USED SKILL FOLDERS (0.16.5): before both, the folder of each listed
+  // skill this session loaded by the Skill tool, from the transcript, so the
+  // uploader's look sees it. Local only; silent; at most once per name a session.
   await Promise.allSettled([
     postWorklog({
       contentMd: `🛑 Session ended. ${state.toolCallCount} tool call(s) streamed.`,
       source: worklogSource(),
       declarations: declarationFields(sessionId, state, null),
     }),
-    syncRegistrySkills().then(() => maybeStartSkillPropose()),
+    Promise.resolve()
+      .then(() => recordSkillDirsAtStop(payload, Date.now()))
+      .then(() => syncRegistrySkills())
+      .then(() => maybeStartSkillPropose()),
     // ⛔ CODEX SESSIONS (0.14.0): no token counts from a Codex run.
     CODEX_RUN ? Promise.resolve() : reportSessionTokens(payload),
   ]);
