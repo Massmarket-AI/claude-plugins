@@ -45780,4 +45780,447 @@ export const CARD_PAIRS: Record<string, { page: string; tree: unknown }> = {
 ]
 }
 }
+,"linkedin check-in":{
+"page":"## Sample Advisors (Taylor Sample) · reply package · Package `c4ec41a00000`\n\n### Every question answered?\nThey asked no questions (checked).\n\n## Already said\n_Sent or received before this package. Nothing here sends._\n\n### What we said before\n\n#### We sent · Mon Nov 2, 8:00 AM ET · linkedin\n> ```text\n> Test connection note: you help owners sell, and we help their companies run better first. Would be glad to connect.\n> ```\n\n### Their message\n_Nothing from them since our last reply. This package follows these two messages, oldest first:_\n\n#### They sent · Taylor Sample · Mon Nov 2, 8:02 AM ET · linkedin\n> ```text\n> Hi ; Test question: tell me more about your services .  What is your website\n> ```\n\n#### We sent · Tue Nov 3, 11:35 AM ET · linkedin\n> ```text\n> Hey Taylor, thanks for connecting. Happy to tell you more.\n>\n> Here's our website:\n>\n> https://example.com\n>\n> Test reply line three: open to a quick call to see if it fits?\n>\n> Test Seat\n> ```\n\n## Proposed\n_What the go sends or schedules. Each item says where it goes and when, or that it already went._\n\n### Client reply\n\n#### 1. LinkedIn check-in to Taylor from the test seat\n**Proposed:** goes at the go\n**Kind:** Other · **channel:** linkedin_message · **seat:** test · **seat_owner:** sender@example.com · **unipile_account_id:** test-account-0061 · **chat_id:** test-chat-0061 · **lead_id:** test-lead-0061 · hash `616161616161`\n```text\nHey Taylor, test check-in: here is the one piece I think fits you best.\n\nTest Seat\n```\n\n## Also in this package\n_What else the go does, and what to read before it._\n\n### Team post\n_No team post in this package._\n\n### Findings\n_Nothing for Rob to decide._\n\nOne go sends 1 item. Package `c4ec41a00000`.\n",
+"tree":{
+"v":1,
+"package_id":"f6f6f6f6-0000-4000-8000-000000000061",
+"project_id":"99999999-0000-4000-8000-000000000061",
+"client":"Sample Advisors (Taylor Sample)",
+"package_sha256":"c4ec41a000000000000000000000000000000000000000000000000000000000",
+"label":"c4ec41a00000",
+"blocks":9,
+"signer":"Test Signer",
+"can_sign":true,
+"images":0,
+"rendered_at":"2026-11-06T15:00:00Z",
+"nodes":[
+{
+"c":"rp-head",
+"k":[
+{
+"r":[
+{
+"s":"SA"
+}
+],
+"c":"rp-av rp-av-client"
+},
+{
+"c":"rp-grow",
+"k":[
+{
+"r":[
+{
+"s":"Sample Advisors (Taylor Sample)"
+}
+],
+"c":"rp-title"
+},
+{
+"r":[
+{
+"s":"Reply package · "
+},
+{
+"s":"c4ec41a00000",
+"c":"rp-mono"
+}
+],
+"c":"rp-sub"
+}
+]
+},
+{
+"r":[
+{
+"s":"Amber",
+"c":"rp-chip rp-warn"
+},
+{
+"s":" "
+},
+{
+"s":"✋ ",
+"c":"rp-chip rp-n rp-icon"
+},
+{
+"s":"picked up",
+"c":"rp-chip rp-n"
+}
+],
+"c":"rp-chips"
+}
+]
+},
+{
+"c":"rp-sec",
+"k":[
+{
+"r":[
+{
+"s":"Every question answered?"
+}
+],
+"c":"rp-h"
+},
+{
+"r":[
+{
+"s":"They asked no questions (checked)."
+}
+],
+"c":"rp-foot"
+}
+]
+},
+{
+"c":"rp-band rp-band-said",
+"k":[
+{
+"c":"rp-grow",
+"k":[
+{
+"r":[
+{
+"s":"Already said"
+}
+],
+"c":"rp-band-h rp-band-h-said"
+},
+{
+"r":[
+{
+"s":"Sent or received before this package. Nothing here sends."
+}
+],
+"c":"rp-band-sub"
+}
+]
+}
+]
+},
+{
+"c":"rp-sec",
+"k":[
+{
+"r":[
+{
+"s":"What we said before"
+}
+],
+"c":"rp-h"
+},
+{
+"c":"rp-said",
+"k":[
+{
+"r":[
+{
+"s":"We sent · Mon Nov 2, 8:00 AM ET · linkedin"
+}
+],
+"c":"rp-tag rp-tag-out",
+"fp":"1c54747d"
+},
+{
+"r":[
+{
+"s":"Test connection note: you help owners sell, and we help their companies run better first. Would be glad to connect."
+}
+],
+"c":"rp-body rp-quote rp-said-words",
+"fp":"cb6e0fce"
+}
+]
+}
+]
+},
+{
+"c":"rp-sec",
+"k":[
+{
+"r":[
+{
+"s":"Their message"
+}
+],
+"c":"rp-h"
+},
+{
+"r":[
+{
+"s":"Nothing from them since our last reply. This package follows these two messages, oldest first:"
+}
+],
+"c":"rp-foot",
+"fp":"e7d48608"
+},
+{
+"r":[
+{
+"s":"They sent"
+}
+],
+"c":"rp-tag rp-tag-in"
+},
+{
+"c":"rp-phone rp-sms",
+"k":[
+{
+"r":[
+{
+"s":"Taylor Sample · linkedin"
+}
+],
+"c":"rp-phone-head"
+},
+{
+"c":"rp-row rp-in",
+"k":[
+{
+"r":[
+{
+"s":"Hi ; Test question: tell me more about your services .  What is your website"
+}
+],
+"c":"rp-bub rp-bub-in",
+"fp":"5e1de54f"
+},
+{
+"r":[
+{
+"s":"Taylor Sample · Mon Nov 2, 8:02 AM ET"
+}
+],
+"c":"rp-bmeta"
+}
+]
+}
+]
+},
+{
+"c":"rp-said",
+"k":[
+{
+"r":[
+{
+"s":"We sent · Tue Nov 3, 11:35 AM ET · linkedin"
+}
+],
+"c":"rp-tag rp-tag-out",
+"fp":"53f727ec"
+},
+{
+"r":[
+{
+"s":"Hey Taylor, thanks for connecting. Happy to tell you more.\n\nHere's our website:\n\nhttps://example.com\n\nTest reply line three: open to a quick call to see if it fits?\n\nTest Seat"
+}
+],
+"c":"rp-body rp-quote rp-said-words",
+"fp":"bfb58332"
+}
+]
+}
+]
+},
+{
+"c":"rp-band rp-band-proposed",
+"k":[
+{
+"c":"rp-grow",
+"k":[
+{
+"r":[
+{
+"s":"Proposed"
+}
+],
+"c":"rp-band-h rp-band-h-proposed"
+},
+{
+"r":[
+{
+"s":"What the go sends or schedules. Each item says where it goes and when, or that it already went."
+}
+],
+"c":"rp-band-sub"
+}
+]
+}
+]
+},
+{
+"c":"rp-sec",
+"k":[
+{
+"r":[
+{
+"s":"Our reply to the client"
+}
+],
+"c":"rp-h"
+},
+{
+"r":[
+{
+"s":"1. LinkedIn check-in to Taylor from the test seat "
+},
+{
+"s":"616161616161",
+"c":"rp-chip rp-n rp-mono"
+}
+],
+"c":"rp-dtitle"
+},
+{
+"r":[
+{
+"s":"Proposed: goes at the go"
+}
+],
+"c":"rp-tag rp-proposed"
+},
+{
+"r":[
+{
+"s":"Kind: Other · channel: linkedin_message · seat: test · seat_owner: sender@example.com · unipile_account_id: test-account-0061 · chat_id: test-chat-0061 · lead_id: test-lead-0061"
+}
+],
+"c":"rp-foot",
+"fp":"8b3ac7fa"
+},
+{
+"c":"rp-phone rp-sms",
+"k":[
+{
+"r":[
+{
+"s":"LinkedIn · test seat"
+}
+],
+"c":"rp-phone-head"
+},
+{
+"c":"rp-row rp-out",
+"k":[
+{
+"r":[
+{
+"s":"Hey Taylor, test check-in: here is the one piece I think fits you best.\n\nTest Seat"
+}
+],
+"c":"rp-bub rp-bub-out",
+"fp":"8f4db92a"
+},
+{
+"r":[
+{
+"s":"Our reply · sends on the go"
+}
+],
+"c":"rp-bmeta"
+}
+]
+}
+]
+}
+]
+},
+{
+"c":"rp-band rp-band-also",
+"k":[
+{
+"c":"rp-grow",
+"k":[
+{
+"r":[
+{
+"s":"Also in this package"
+}
+],
+"c":"rp-band-h rp-band-h-also"
+},
+{
+"r":[
+{
+"s":"What else the go does, and what to read before it."
+}
+],
+"c":"rp-band-sub"
+}
+]
+}
+]
+},
+{
+"c":"rp-sec",
+"k":[
+{
+"r":[
+{
+"s":"Team post"
+}
+],
+"c":"rp-h"
+},
+{
+"r":[
+{
+"s":"No team post in this package."
+}
+],
+"c":"rp-foot"
+}
+]
+},
+{
+"c":"rp-sec",
+"k":[
+{
+"r":[
+{
+"s":"Findings"
+}
+],
+"c":"rp-h"
+},
+{
+"r":[
+{
+"s":"Nothing for Rob to decide."
+}
+],
+"c":"rp-foot"
+}
+]
+},
+{
+"c":"rp-go",
+"k":[
+{
+"r":[
+{
+"s":"One go sends 1 item. Package c4ec41a00000."
+}
+],
+"c":"rp-closing",
+"fp":"ba7cb031"
+},
+{
+"c":"rp-actions",
+"k":[
+{
+"sign":{
+"label":"c4ec41a00000",
+"signer":"Test Signer"
+}
+}
+]
+}
+]
+}
+]
+}
+}
 }
