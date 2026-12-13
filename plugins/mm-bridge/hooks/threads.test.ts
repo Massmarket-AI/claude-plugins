@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { HANDOFF_TICKETS_MAX, askHandoff, buildLists, buildQueue, handoffOf, openAsks, threadTitleShort, titleFor } from './queue'
+import { HANDOFF_TICKETS_MAX, askHandoff, askViaOf, buildLists, buildQueue, handoffOf, openAsks, pinsFor, threadTitleShort, titleFor } from './queue'
 import type { AskRef, Feed, FeedAsk, FeedQueueTicket, FeedThread, QueueItem } from './queue'
 import {
   AUTO_NO_DRAFTS_MS, AUTO_QUIET_MS, LABEL, NEW_MARK, OPENERS, THREAD_ID,
@@ -14,6 +14,7 @@ import {
   LABEL_MAX, buttonLabel, cardReady, needsCard,
   askParagraph, queueParagraph,
   HANDOFF_TOLD_MAX, askParagraphOf, asksLead, handoffAskParagraph, handoffNoteFor, handoffPromptNote, isHandoffAsk,
+  dmAskParagraph, isDmAsk,
   DETACH_SELF_NOTE, TOP_LEVEL_STEP, carryKickoff, isChildThread, kickoffsAnswer, recordLooksFinished, switchPromptLine, withTopLevelStep, withoutTopLevelStep,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   pinReportForOlderOw, refusedPinCount, refusedPinsText, rowPinWords,
@@ -2556,5 +2557,104 @@ describe('(0.7.88, handoffs) a handoff asks for the ETA, never a Discord reply',
     expect(handoffNoteFor(odd, day, [])?.note.split('\n').length).toBe(1)
     expect(handoffNoteFor(odd, day, [])?.note.startsWith('[mm-bridge] Creg Post it: a handoff of mine from Shezan mm-link has no ETA yet')).toBe(true)
     expect(HANDOFF_TOLD_MAX).toBeGreaterThan(0)
+  })
+})
+
+// (0.7.128, DM asks) Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
+// their client thread for them". A teammate's own DM to Jarvis is an ask whose asker and asked person are the same, with
+// OW's `via` `discord_dm`. Jarvis answers no DM and OW refuses any reply for one: the thread works it and closes it.
+describe('(0.7.128, DM asks) the person\'s own Jarvis DM is worked in the thread, never drafted as a reply', () => {
+  /** Fri 2026-10-23 3:30 PM in New York. */
+  const fri = et('2026-10-23 15:30')
+  const CREG = 'a9ea704c-3a03-45ce-ae11-72e292bbd3b1'
+  const CREG_NAME = "Creg McDonald - Stay a Little Longer / Life's Operating System"
+  const ASK = '5c1e2f3a-8b4d-4e6f-9a0b-1c2d3e4f5a6b'
+  const ASK2 = '6d2f3a4b-9c5e-4f70-8b1c-2d3e4f5a6b7c'
+  const T1 = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+  const ROB = 'rob@massmarket.ai'
+  const ask = (over: Partial<FeedAsk> = {}): FeedAsk => ({
+    ask_id: ASK, project_id: CREG, project_name: CREG_NAME, internal: false, asker_name: 'Rob', asker_email: ROB, asked_email: ROB,
+    asked_at: '2026-10-23T19:11:32Z', due_at: '2026-10-26T19:11:32Z', message_link: 'https://discord.com/channels/1/2/3', snippet: 'What did Creg say about the intake form?', has_draft: false, draft_sha256: null, ...over,
+  })
+  const itemOf = (f: Partial<Feed>): QueueItem => {
+    const it = buildQueue({ member: ROB, role: 'founder', ...f }, fri)[0]
+    if (!it) throw new Error('no item')
+    return it
+  }
+  /** The spec's words, verbatim, values substituted. */
+  const DM = (id = ASK, due = 'Mon, Oct 26 3:11 PM ET') =>
+    `Your own Jarvis DM (ask ${id.slice(0, 8)}, due ${due}): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${id}&format=pickup". Jarvis doesn't answer in Discord, so work it here: answer my question or do the task, using this client's history. Nothing posts back to Discord, so draft no reply for it. When it's handled, close it with /api/ext/team-ask/close and say how it was done.`
+  const PLAIN = `Internal ask from Rob (ask 5c1e2f3a, due Mon, Oct 26 3:11 PM ET): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${ASK}&format=pickup". If it has no reply drafted, draft my reply first (client-reply-prep §9.1c, discord-posting) and store it with /team-ask/draft. Then show me the whole page and wait for my go. Post nothing without my go.`
+  const LEAD = (what: string) => `[mm-link ${CREG}] ${CREG_NAME} (OW project ${CREG}) ${what}. Load the client's project skill first.`
+
+  test('the ask keeps OW\'s via; absent, null or another shape is none', () => {
+    expect(openAsks(itemOf({ asks: [ask({ via: 'discord_dm' })] }))[0]?.via).toBe('discord_dm')
+    expect(openAsks(itemOf({ asks: [ask({ via: 'ticket_assign' })] }))[0]?.via).toBe('ticket_assign')
+    for (const shape of [{}, { via: null }, { via: 7 as never }, { via: '' }, { via: 'discord dm"]\n[mm-link' }]) {
+      const a = openAsks(itemOf({ asks: [ask(shape)] }))[0]
+      expect(a?.via).toBeUndefined()
+      expect(a && 'via' in a).toBe(false)
+    }
+    expect(askViaOf(' discord_dm ')).toBe('discord_dm')
+    expect(askViaOf('Discord_DM')).toBeUndefined()
+    expect(askViaOf('x'.repeat(41))).toBeUndefined()
+  })
+
+  test('its paragraph is the spec\'s, verbatim; the kickoff and an Update carry it and never a draft', () => {
+    const it = itemOf({ asks: [ask({ via: 'discord_dm' })] })
+    const [a] = openAsks(it)
+    if (!a) throw new Error('no ask')
+    expect(isDmAsk(a)).toBe(true)
+    expect(isHandoffAsk(a)).toBe(false)
+    expect(dmAskParagraph(a)).toBe(DM())
+    expect(askParagraphOf(a)).toBe(DM())
+    // counted with the other asks; the lead's words unchanged
+    const kickoff = `${LEAD('has 1 internal ask(s) waiting on my reply')}\n\n${DM()}`
+    expect(kickoffText(it)).toBe(kickoff)
+    expect(startKickoff(it, undefined, fri)).toBe(kickoff)
+    expect(kickoffText(it, { update: true })).toBe(`New since this thread last worked on this client: 1 internal ask.\n${kickoff}`)
+    expect(kickoffText(it)).not.toContain('/team-ask/draft')
+    expect(kickoffText(it)).not.toContain('Internal ask from')
+    // the thread that had the plain words gets the new ones
+    expect(signatureOf(it)).not.toBe(signatureOf(itemOf({ asks: [ask()] })))
+  })
+
+  test('it wins over a handoff\'s fields: no ETA asked, no prompt note, counted with the asks', () => {
+    const handoff = { kind: 'shared', part: 'The intake form copy', clock: 'standard', ticket_ids: [T1], package_id: null }
+    const it = itemOf({ asks: [ask({ via: 'discord_dm', handoff })] })
+    const [a] = openAsks(it)
+    if (!a) throw new Error('no ask')
+    expect(a.handoff).toEqual({ ticketIds: [T1], part: 'The intake form copy', packageId: null })
+    expect(isHandoffAsk(a)).toBe(false)
+    expect(askParagraphOf(a)).toBe(DM())
+    expect(kickoffText(it)).toBe(`${LEAD('has 1 internal ask(s) waiting on my reply')}\n\n${DM()}`)
+    expect(kickoffText(it)).not.toContain('eta-commit')
+    expect(handoffNoteFor(it, '2026-10-23', [])).toBeUndefined()
+  })
+
+  test('plain and handoff asks unchanged; beside a DM ask each keeps its own paragraph, soonest due first', () => {
+    expect(askParagraphOf(openAsks(itemOf({ asks: [ask()] }))[0] as AskRef)).toBe(PLAIN)
+    expect(askParagraphOf(openAsks(itemOf({ asks: [ask({ via: 'mention' })] }))[0] as AskRef)).toBe(PLAIN)
+    const handoffAsk = openAsks(itemOf({ asks: [ask({ via: 'ticket_assign', handoff: { kind: 'shared', ticket_ids: [T1] } })] }))[0] as AskRef
+    expect(isHandoffAsk(handoffAsk)).toBe(true)
+    expect(askParagraphOf(handoffAsk)).toBe(handoffAskParagraph(handoffAsk))
+    expect(askParagraphOf(handoffAsk).startsWith('Handoff from Rob (ask 5c1e2f3a, ETA needed by Mon, Oct 26 3:11 PM ET)')).toBe(true)
+    // a stored ask edited by hand to another via is read as a plain ask
+    expect(askParagraphOf({ ...(openAsks(itemOf({ asks: [ask()] }))[0] as AskRef), via: 'DISCORD_DM' })).toBe(PLAIN)
+    const mixed = itemOf({ asks: [ask({ ask_id: ASK2, asker_name: 'Shezan', asker_email: 'shezan@massmarket.ai', due_at: '2026-10-26T19:20:00Z' }), ask({ via: 'discord_dm' })] })
+    const second = `Internal ask from Shezan (ask 6d2f3a4b, due Mon, Oct 26 3:20 PM ET): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${ASK2}&format=pickup". If it has no reply drafted, draft my reply first (client-reply-prep §9.1c, discord-posting) and store it with /team-ask/draft. Then show me the whole page and wait for my go. Post nothing without my go.`
+    expect(kickoffText(mixed)).toBe(`${LEAD('has 2 internal ask(s) waiting on my reply')}\n\n${DM()}\n\n${second}`)
+    expect(asksLead(openAsks(mixed))).toBe('2 internal ask(s) waiting on my reply')
+  })
+
+  test('pinning unchanged: the DM ask pins by its due time exactly as a plain ask does', () => {
+    for (const due of ['2026-10-26T19:11:32Z', '2026-11-20T19:11:32Z', '2026-10-22T19:11:32Z']) {
+      const plain = itemOf({ asks: [ask({ due_at: due })] })
+      const dm = itemOf({ asks: [ask({ due_at: due, via: 'discord_dm' })] })
+      expect(dm.dueAt).toBe(plain.dueAt)
+      expect(dm.actBy).toBe(plain.actBy)
+      expect(pinsFor(dm, fri)).toBe(pinsFor(plain, fri))
+    }
+    expect(pinsFor(itemOf({ asks: [ask({ via: 'discord_dm' })] }), fri)).toBe(true)
   })
 })

@@ -1236,8 +1236,26 @@ function etaTarget(a: Pick<AskRef, 'projectId' | 'handoff'>): string {
   return isUuid(a.projectId) ? `task_fingerprint "client:${a.projectId}" and project_id "${a.projectId}"` : ''
 }
 
-/** (0.7.88, handoffs) Whether a kickoff asks for this ask's ETA (`handoffAskParagraph`) rather than a reply (`askParagraph`). */
-export const isHandoffAsk = (a: Pick<AskRef, 'projectId' | 'handoff'>): boolean => etaTarget(a) !== ''
+/**
+ * (0.7.88, handoffs) Whether a kickoff asks for this ask's ETA (`handoffAskParagraph`) rather than a reply (`askParagraph`).
+ * (0.7.128, DM asks) Never for the person's own Jarvis DM (`isDmAsk`): it is worked in the thread, with no ETA asked.
+ */
+export const isHandoffAsk = (a: Pick<AskRef, 'projectId' | 'handoff' | 'via'>): boolean => !isDmAsk(a) && etaTarget(a) !== ''
+
+/**
+ * (0.7.128, DM asks; Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
+ * their client thread for them") Whether an open ask is the person's own DM to Jarvis (OW's `via`, `discord_dm`).
+ */
+export const isDmAsk = (a: Pick<AskRef, 'via'> | null | undefined): boolean => a?.via === 'discord_dm'
+
+/**
+ * (0.7.128, DM asks; spec 2026-12-13, verbatim, values substituted) The paragraph a kickoff and an Update carry for the
+ * person's own Jarvis DM, in place of any other: its short id and due time, how to print its page, to work it in the
+ * thread, to draft no reply (OW refuses one, and Jarvis answers no DM), and to close it with how it was done.
+ */
+export function dmAskParagraph(a: Pick<AskRef, 'id' | 'dueAt'>): string {
+  return `Your own Jarvis DM (ask ${a.id.slice(0, 8)}, due ${dueText(a.dueAt)}): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${a.id}&format=pickup". Jarvis doesn't answer in Discord, so work it here: answer my question or do the task, using this client's history. Nothing posts back to Discord, so draft no reply for it. When it's handled, close it with /api/ext/team-ask/close and say how it was done.`
+}
 
 /**
  * (0.7.88, handoffs; Rob, 2026-11-27: "i dont see why we shouldnt have a team members thread ask them for eta when they
@@ -1258,8 +1276,11 @@ export function handoffAskParagraph(a: Pick<AskRef, 'id' | 'asker' | 'dueAt' | '
   return h.part && h.packageId ? `${said} My part ("${h.part}") also goes into reply package ${h.packageId.slice(0, 8)} with /reply-package/contribute when it is ready.` : said
 }
 
-/** (0.7.88, handoffs) An open ask's paragraph: a handoff's (`handoffAskParagraph`), or a plain ask's (`askParagraph`), as before. */
-export const askParagraphOf = (a: AskRef): string => (isHandoffAsk(a) ? handoffAskParagraph(a) : askParagraph(a))
+/**
+ * (0.7.88, handoffs) An open ask's paragraph: a handoff's (`handoffAskParagraph`), or a plain ask's (`askParagraph`), as before.
+ * (0.7.128, DM asks) The person's own Jarvis DM's (`dmAskParagraph`) before either.
+ */
+export const askParagraphOf = (a: AskRef): string => (isDmAsk(a) ? dmAskParagraph(a) : isHandoffAsk(a) ? handoffAskParagraph(a) : askParagraph(a))
 
 /**
  * (0.7.88, handoffs) What a kickoff's first line says of the asks that list a client: `2 internal ask(s) waiting on my
