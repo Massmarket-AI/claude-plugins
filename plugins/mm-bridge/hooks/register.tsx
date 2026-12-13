@@ -35,7 +35,7 @@ import {
   CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
 // (0.7.119) the "Prepare the switch" card at the weekly threshold, on the founder's own profile
-import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_BUSY_MS, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepStartPrompt, weeklyOf } from './switch-prep'
+import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_BUSY_MS, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy, switchPrepStartPrompt, weeklyOf } from './switch-prep'
 import type { SwitchPrepRec } from './switch-prep'
 import type { CacheLife, CardResult, CostSeen, RunState, RunWait, SwitchPlanFiles } from './threads'
 // (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.126'
+export const VERSION = '0.7.127'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -357,6 +357,8 @@ const RECORD_MAX_AGE_MS = 30 * DAY_MS
 const RECORD_FILE = /^(local_[A-Za-z0-9_-]{1,100})\.json$/
 /** The most record files opened in one sync. */
 const RECORDS_PER_SYNC = 40
+/** (0.7.127) The files opened at most for the syncing thread's own record, outside RECORDS_PER_SYNC (a thread's record in each profile's folder). */
+const OWN_RECORD_TRIES = 4
 /** (0.7.44) The most record files a switch's handover opens, apart from RECORDS_PER_SYNC: one per client thread here, at most. */
 const HANDOVER_RECORDS = 40
 const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/
@@ -1884,10 +1886,16 @@ function recordReader(
     return said
   }
   const list = () => (files ??= listRecords($, now).catch(() => null))
+  // ⛔ (0.7.127, 12-12: Roman Seges's new thread here was called "in the other profile" 19 hours after the switch, and a second
+  // thread was started for him) this thread's own record is read outside the sync's budget: read last, after the records of the
+  // profile left had spent RECORDS_PER_SYNC, it went unread, and every linked thread came back away
   const ownDir = () =>
     (mine ??= (async () => {
       const all = await list()
-      return all && me ? (await read(all, me))?.dir : undefined
+      if (!all || !me) return undefined
+      const said = await recordOf($, all, me, { left: OWN_RECORD_TRIES })
+      if (said) opened.set(me, said)
+      return said?.dir
     })())
   return {
     where: async sid => {
@@ -1899,7 +1907,9 @@ function recordReader(
       const said = await read(all, sid)
       if (!said) return budget.left <= 0 ? 'unknown' : 'none'
       if (said.archived) return 'archived'
-      return own !== undefined && said.dir === own ? 'here' : 'away'
+      // (0.7.127) with this profile's own folder unknown, here or away cannot be told (`elsewhere` says nothing either)
+      if (own === undefined) return 'unknown'
+      return said.dir === own ? 'here' : 'away'
     },
     elsewhere: async sid => {
       const all = await list()
@@ -6857,6 +6867,24 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
   if (!weekly || !acct) return
   const had = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[acct]
   if (!switchPrepDue({ founder: true, weekly, rec: had, now })) return
+  // ⛔ (0.7.127, Rob 12-12: "it was triggered by the wrong profile when I wasn't logged in") only a reading of the profile the person
+  // is signed in to and typing in, whose week is the app's own, and a window opened only where the app's usage card agrees
+  const usageKept = await storeGet<{ at?: unknown; plans?: { live?: { weekResetsAt?: unknown; weekPct?: unknown } | null } | null }>($, 'mm.usage', {})
+  const appReset = Number(usageKept.plans?.live?.weekResetsAt)
+  const appWeek = usageKept.plans?.live?.weekPct
+  const appAt = Number(usageKept.at)
+  const why = switchPrepReadingWhy({
+    acct,
+    typedAccount: (await storeGet<{ key?: unknown } | null>($, 'mm.account', null))?.key,
+    profileAccount: profileAccountOf((await storeGet<{ dir?: unknown } | null>($, 'mm.profile', null))?.dir),
+    readingReset: weekly.resetsAt,
+    appReset: Number.isFinite(appReset) && appReset > 0 ? appReset : null,
+    appWeek: typeof appWeek === 'number' && Number.isFinite(appWeek) ? appWeek : null,
+    appAt: Number.isFinite(appAt) && appAt > 0 ? appAt : null,
+    opening: !(had && had.window === weekly.window),
+    now,
+  })
+  if (why) return
   // (0.7.121) when the threshold was first seen in this window: the first pass past it puts it on record
   let seenAt = had && had.window === weekly.window && Number.isFinite(Number(had.seenAt)) ? Number(had.seenAt) : NaN
   if (!Number.isFinite(seenAt)) {
@@ -7847,6 +7875,8 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
   const me = await selfId($)
   const now = await $.clock.now()
   const up = await storeGet<Record<string, CardUp>>($, CARDS_UP_KEY, {})
+  // ⛔ (0.7.127) the bridge's own card for a client with no thread here (`chipsTick`), still up: a client entry puts up no second one
+  const bridgeCards = (await chipsOf($, now)).filter(c => isCard(c) && !c.superseded)
   const results: CardResult[] = []
   const inFile = new Set<string>()
   let count = 0
@@ -7876,6 +7906,11 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
       continue
     }
     inFile.add(key)
+    const theirs = !again && e.client ? bridgeCards.find(c => c.projectId.toLowerCase() === e.client?.toLowerCase()) : undefined
+    if (theirs) {
+      results.push({ title, state: 'already', taskId: theirs.taskId, at: theirs.at, why: `the bridge's own card for this client is up since ${clockText(theirs.at, now)} ET`, ...kind })
+      continue
+    }
     const had = up[key]
     // (with no id for this thread the record cannot say whose a card was: none is held back)
     if (!again && me && had && had.by === me && typeof had.at === 'number' && now - had.at < CARDS_KEEP_MS) {
@@ -10224,7 +10259,11 @@ async function storedNeeds($: EngineInterface, now: number): Promise<Need[] | nu
   // ⛔ (0.7.55) on a shared login, no card from a list stored for the other person's token (asked only there, so a login one
   // person uses reads nothing more than before)
   if (where.shared && !(await lastIsHolders($, last, true))) return null
-  return tools.spawn ? needs : needs.filter(n => n.kind === 'nothread')
+  // ⛔ (0.7.127, the 12-12 switch: Roman Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both) a
+  // client whose switch card is up (`mm cards`, `cardedSince`) gets no card of its own here, and one already up is withdrawn
+  const carded = await cardedSince($, now)
+  const kept = carded.size ? needs.filter(n => !(n.kind === 'nothread' && carded.has(n.it.projectId.toLowerCase()))) : needs
+  return tools.spawn ? kept : kept.filter(n => n.kind === 'nothread')
 }
 
 /**

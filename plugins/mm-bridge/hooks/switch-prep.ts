@@ -58,6 +58,58 @@ export const SWITCH_PREP_PRESS_MS = 15 * 60_000
 /** (0.7.126) How much longer a send waits for the department thread to end a turn it is in the middle of, before it goes anyway. */
 export const SWITCH_PREP_BUSY_MS = 15 * 60_000
 
+/** (0.7.127) How old the app's own usage card may be and still say which account's week a reading is (`switchPrepReadingWhy`). */
+export const SWITCH_PREP_CARD_FRESH_MS = 30 * 60_000
+
+/** (0.7.127) How far a reading's weekly reset may sit from the app card's and still be the same account's week (plans.ts SAME_RESET_MS). */
+export const SWITCH_PREP_SAME_RESET_MS = 10 * 60_000
+
+/**
+ * The account a profile folder names: `<account>/<org>`, the last two parts of the app's `claude-code-sessions/<account>/<org>`
+ * folder, as `accountKey` writes it. '' when the folder is not one.
+ */
+export function profileAccountOf(dir: unknown): string {
+  if (typeof dir !== 'string') return ''
+  const m = /claude-code-sessions[\\/]([0-9a-f-]{36})[\\/]([0-9a-f-]{36})[\\/]*$/i.exec(dir.trim())
+  return m ? `${m[1]}/${m[2]}`.toLowerCase() : ''
+}
+
+/**
+ * ⛔ (0.7.127, Rob 2026-12-12: "I think it may be a glitch in detecting when I hit the percentage. Really, it was triggered by the
+ * wrong profile when I wasn't logged in.") Why this thread's weekly reading may not move the switch prep, or '' when it may. Every
+ * running thread reads its own process's usage, keyed by its own account (`acct`), and a thread of a profile the app has left keeps
+ * running. So a reading counts only when:
+ * - this thread's account is the profile the person is signed in to and typing in: the account of the thread they last typed in
+ *   (`typedAccount`, `mm.account`) and the profile the sync runs in (`profileAccount`, `mm.profile`), each where it is known;
+ * - its week is the one the app's own usage card shows (`appReset`, read `appAt`): the same reset within SWITCH_PREP_SAME_RESET_MS,
+ *   where the card was read less than SWITCH_PREP_CARD_FRESH_MS ago and both resets are known;
+ * - and, to open a window (`opening`: none of this window on record yet), the card read that fresh says the line is reached too
+ *   (`appWeek` at or past SWITCH_PREP_AT): what the person sees decides. With no fresh card the reading stands alone.
+ * Who typed where is not asked: the week also fills from threads working while the person is away (Rob, 12-08: "I'm not home to
+ * accept the chip"), and a thread's figures, from its own last answer from the API, can only read low when they are old.
+ */
+export function switchPrepReadingWhy(o: {
+  acct: string
+  typedAccount: unknown
+  profileAccount: string
+  readingReset: number | null
+  appReset: number | null
+  appWeek: number | null
+  appAt: number | null
+  opening: boolean
+  now: number
+}): string {
+  const acct = o.acct.toLowerCase()
+  if (typeof o.typedAccount === 'string' && o.typedAccount !== '' && o.typedAccount.toLowerCase() !== acct) return 'this thread runs in another profile than the one the person types in'
+  if (o.profileAccount && o.profileAccount !== acct) return 'this thread runs in another profile than the one the app is in'
+  const cardFresh = o.appAt !== null && Number.isFinite(o.appAt) && o.now - o.appAt >= 0 && o.now - o.appAt < SWITCH_PREP_CARD_FRESH_MS
+  if (!cardFresh) return ''
+  const known = (n: number | null): n is number => n !== null && Number.isFinite(n)
+  if (known(o.appReset) && known(o.readingReset) && Math.abs(o.appReset - o.readingReset) > SWITCH_PREP_SAME_RESET_MS) return "the reading's week is not the one the app's usage card shows"
+  if (o.opening && known(o.appWeek) && o.appWeek < SWITCH_PREP_AT) return `the app's usage card shows ${Math.round(o.appWeek)}%, under ${SWITCH_PREP_AT}%`
+  return ''
+}
+
 /** (0.7.121) The department thread that owns the profile switch (`massmarket-internal-ops`): (0.7.126) the only thread the sweep is sent to. */
 export const SWITCH_PREP_HOME_TITLE = 'Massmarket · Team, IT and security'
 

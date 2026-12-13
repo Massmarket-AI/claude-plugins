@@ -2618,6 +2618,8 @@ export function cardsAnswer(results: readonly CardResult[], now: number): string
   const lines = results.map(r => {
     const t = `"${cardTitleLine(r.title)}"`
     if (r.state === 'up') return `- ${r.taskId || '(no task id given)'} ${t}: ${kind(r)}`
+    // (0.7.127) a client whose card the bridge itself put up: that card is the one the person presses
+    if (r.state === 'already' && r.why) return `- ${r.taskId || '(no task id given)'} ${t}: ${r.why}, so no second card was put up (${kind(r)}). Add " again" after the file only if that card is gone.`
     if (r.state === 'already') return `- ${r.taskId || '(no task id given)'} ${t}: already up from this thread since ${clockText(r.at ?? now, now)} ET, not put up again (${kind(r)}). Add " again" after the file only if the person dismissed it.`
     if (r.state === 'waiting') return `- ${t}: the app has not answered yet, so its card may still show; ${kind(r)}`
     if (r.state === 'refused') return `- ${t}: the app refused it: ${r.why ?? 'no reason given'}`
