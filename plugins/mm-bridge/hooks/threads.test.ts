@@ -2560,10 +2560,10 @@ describe('(0.7.88, handoffs) a handoff asks for the ETA, never a Discord reply',
   })
 })
 
-// (0.7.127, DM asks) Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
+// (0.7.128, DM asks) Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
 // their client thread for them". A teammate's own DM to Jarvis is an ask whose asker and asked person are the same, with
 // OW's `via` `discord_dm`. Jarvis answers no DM and OW refuses any reply for one: the thread works it and closes it.
-describe('(0.7.127, DM asks) the person\'s own Jarvis DM is worked in the thread, never drafted as a reply', () => {
+describe('(0.7.128, DM asks) the person\'s own Jarvis DM is worked in the thread, never drafted as a reply', () => {
   /** Fri 2026-10-23 3:30 PM in New York. */
   const fri = et('2026-10-23 15:30')
   const CREG = 'a9ea704c-3a03-45ce-ae11-72e292bbd3b1'

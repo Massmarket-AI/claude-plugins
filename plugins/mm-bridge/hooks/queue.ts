@@ -291,7 +291,7 @@ export type FeedAsk = {
   updated_at?: string | null
   /**
    * (0.7.88) How OW made the ask (`detection.via`): a Discord path (`mention`, `reply`, ...), `filed`, or a handoff path
-   * (`team_post`, `ticket_assign`, `team_ask_answer`). `handoff` says what a handoff is. (0.7.127) `discord_dm`: the
+   * (`team_post`, `ticket_assign`, `team_ask_answer`). `handoff` says what a handoff is. (0.7.128) `discord_dm`: the
    * teammate's own DM to Jarvis (asker and asked the same person), worked in the thread, never answered in Discord.
    */
   via?: string | null
@@ -328,7 +328,7 @@ export type AskHandoff = { ticketIds: string[]; part: string | null; packageId: 
  * (0.7.88, handoffs) `projectId`: the ask's project (a lower-case uuid; absent otherwise, and on an ask an older version
  * stored). `handoff`: what a handoff hands over (`handoffOf`); absent for a plain ask and on an ask an older version stored,
  * which is read as a plain ask.
- * (0.7.127, DM asks) `via`: how OW made the ask (the feed's `via`, checked by `askViaOf`); absent when the feed sends none
+ * (0.7.128, DM asks) `via`: how OW made the ask (the feed's `via`, checked by `askViaOf`); absent when the feed sends none
  * or another shape, and on an ask an older version stored. `discord_dm` is the person's own Jarvis DM (`dmAskParagraph`).
  */
 export type AskRef = { id: string; asker: string; askedAt: number; dueAt: number; snippet: string; hasDraft: boolean; link: string; draftSha: string | null; projectId?: string; handoff?: AskHandoff; via?: string }
@@ -2778,7 +2778,7 @@ export function askHandoff(a: Pick<AskRef, 'handoff'> | null | undefined): AskHa
 }
 
 /**
- * (0.7.127, DM asks) The feed's `via` as an ask keeps it: OW's words (`discord_dm`, `ticket_assign`, `mention`, ...) are
+ * (0.7.128, DM asks) The feed's `via` as an ask keeps it: OW's words (`discord_dm`, `ticket_assign`, `mention`, ...) are
  * lower-case letters, digits and underscores, at most 40; anything else (not a string, empty, another shape) is none.
  * `cleanText` is not used: it would turn the underscore into a space.
  */
@@ -2792,7 +2792,7 @@ export function askViaOf(raw: unknown): string | undefined {
 function askRefOf(a: FeedAsk, askedAt: number, dueAt: number): AskRef {
   // (0.7.88, handoffs) its project (a lower-case uuid) and, for a handoff, what it hands over
   const handoff = handoffOf(a.handoff)
-  // (0.7.127, DM asks) how OW made it, checked; none when absent or of another shape
+  // (0.7.128, DM asks) how OW made it, checked; none when absent or of another shape
   const via = askViaOf(a.via)
   return {
     id: a.ask_id,

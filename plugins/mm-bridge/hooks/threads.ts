@@ -1238,18 +1238,18 @@ function etaTarget(a: Pick<AskRef, 'projectId' | 'handoff'>): string {
 
 /**
  * (0.7.88, handoffs) Whether a kickoff asks for this ask's ETA (`handoffAskParagraph`) rather than a reply (`askParagraph`).
- * (0.7.127, DM asks) Never for the person's own Jarvis DM (`isDmAsk`): it is worked in the thread, with no ETA asked.
+ * (0.7.128, DM asks) Never for the person's own Jarvis DM (`isDmAsk`): it is worked in the thread, with no ETA asked.
  */
 export const isHandoffAsk = (a: Pick<AskRef, 'projectId' | 'handoff' | 'via'>): boolean => !isDmAsk(a) && etaTarget(a) !== ''
 
 /**
- * (0.7.127, DM asks; Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
+ * (0.7.128, DM asks; Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
  * their client thread for them") Whether an open ask is the person's own DM to Jarvis (OW's `via`, `discord_dm`).
  */
 export const isDmAsk = (a: Pick<AskRef, 'via'> | null | undefined): boolean => a?.via === 'discord_dm'
 
 /**
- * (0.7.127, DM asks; spec 2026-12-13, verbatim, values substituted) The paragraph a kickoff and an Update carry for the
+ * (0.7.128, DM asks; spec 2026-12-13, verbatim, values substituted) The paragraph a kickoff and an Update carry for the
  * person's own Jarvis DM, in place of any other: its short id and due time, how to print its page, to work it in the
  * thread, to draft no reply (OW refuses one, and Jarvis answers no DM), and to close it with how it was done.
  */
@@ -1278,7 +1278,7 @@ export function handoffAskParagraph(a: Pick<AskRef, 'id' | 'asker' | 'dueAt' | '
 
 /**
  * (0.7.88, handoffs) An open ask's paragraph: a handoff's (`handoffAskParagraph`), or a plain ask's (`askParagraph`), as before.
- * (0.7.127, DM asks) The person's own Jarvis DM's (`dmAskParagraph`) before either.
+ * (0.7.128, DM asks) The person's own Jarvis DM's (`dmAskParagraph`) before either.
  */
 export const askParagraphOf = (a: AskRef): string => (isDmAsk(a) ? dmAskParagraph(a) : isHandoffAsk(a) ? handoffAskParagraph(a) : askParagraph(a))
 
@@ -2639,6 +2639,8 @@ export function cardsAnswer(results: readonly CardResult[], now: number): string
   const lines = results.map(r => {
     const t = `"${cardTitleLine(r.title)}"`
     if (r.state === 'up') return `- ${r.taskId || '(no task id given)'} ${t}: ${kind(r)}`
+    // (0.7.127) a client whose card the bridge itself put up: that card is the one the person presses
+    if (r.state === 'already' && r.why) return `- ${r.taskId || '(no task id given)'} ${t}: ${r.why}, so no second card was put up (${kind(r)}). Add " again" after the file only if that card is gone.`
     if (r.state === 'already') return `- ${r.taskId || '(no task id given)'} ${t}: already up from this thread since ${clockText(r.at ?? now, now)} ET, not put up again (${kind(r)}). Add " again" after the file only if the person dismissed it.`
     if (r.state === 'waiting') return `- ${t}: the app has not answered yet, so its card may still show; ${kind(r)}`
     if (r.state === 'refused') return `- ${t}: the app refused it: ${r.why ?? 'no reason given'}`

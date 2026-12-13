@@ -14,7 +14,8 @@ import { CARD_SELF_STEP, awayBandText, awayPromptLine, cardedClients, kickoffsAn
 import { resetShown } from './register'
 import {
   BYPASS_MODE, SWITCH_PREP_AT, SWITCH_PREP_BACKGROUND, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_CLAIM_MS, SWITCH_PREP_HOME_TITLE, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS,
-  SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepStartPrompt, weeklyOf,
+  SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy,
+  switchPrepStartPrompt, weeklyOf,
 } from './switch-prep'
 
 const DAY = 24 * 3_600_000
@@ -159,12 +160,43 @@ describe('0.7.126: the card first, the department thread only with no press', ()
   })
 })
 
+describe('0.7.127: a reading counts only for the profile the person is in (Rob 12-12: "it was triggered by the wrong profile when I wasn\'t logged in")', () => {
+  const R = Date.parse(RESET)
+  const base = { acct: ACCT, typedAccount: ACCT, profileAccount: '', readingReset: R, appReset: R, appWeek: 96, appAt: NOW - 60_000, opening: true, now: NOW }
+  test('switchPrepReadingWhy: the account the person types in and the profile the sync runs in, where known', () => {
+    expect(switchPrepReadingWhy(base)).toBe('')
+    expect(switchPrepReadingWhy({ ...base, typedAccount: undefined })).toBe('')
+    expect(switchPrepReadingWhy({ ...base, typedAccount: 'ACCT-ROB/ORG-ROB' })).toBe('')
+    expect(switchPrepReadingWhy({ ...base, typedAccount: 'acct-dobby/org-rob' })).toBe('this thread runs in another profile than the one the person types in')
+    expect(switchPrepReadingWhy({ ...base, profileAccount: 'acct-dobby/org-rob' })).toBe('this thread runs in another profile than the one the app is in')
+    expect(switchPrepReadingWhy({ ...base, profileAccount: ACCT })).toBe('')
+  })
+  test('switchPrepReadingWhy: the app card, read in the last 30 minutes, names the week; it must show the line to open a window', () => {
+    expect(switchPrepReadingWhy({ ...base, appReset: R + 9 * 60_000 })).toBe('')
+    expect(switchPrepReadingWhy({ ...base, appReset: R + 3 * 86_400_000 })).toBe("the reading's week is not the one the app's usage card shows")
+    expect(switchPrepReadingWhy({ ...base, appWeek: 90 })).toBe(`the app's usage card shows 90%, under ${SWITCH_PREP_AT}%`)
+    // a window already open goes on (the card may lag); a card 30 minutes old or unread says nothing; a reset unknown on either side is not compared
+    expect(switchPrepReadingWhy({ ...base, appWeek: 90, opening: false })).toBe('')
+    expect(switchPrepReadingWhy({ ...base, appWeek: 90, appReset: R + 3 * 86_400_000, appAt: NOW - 30 * 60_000 })).toBe('')
+    expect(switchPrepReadingWhy({ ...base, appWeek: null, appAt: null, appReset: null })).toBe('')
+    expect(switchPrepReadingWhy({ ...base, readingReset: null, appReset: R + 3 * 86_400_000 })).toBe('')
+  })
+  test('profileAccountOf: the account and organization a profile folder names, as accountKey writes them', () => {
+    const a = '11111111-1111-1111-1111-111111111111'
+    const o = '22222222-2222-2222-2222-222222222222'
+    expect(profileAccountOf(`/Users/rob/Library/Application Support/Claude/claude-code-sessions/${a}/${o}`)).toBe(`${a}/${o}`)
+    expect(profileAccountOf(`C:\\Users\\rob\\AppData\\Roaming\\Claude\\claude-code-sessions\\${a}\\${o}\\`)).toBe(`${a}/${o}`)
+    expect(profileAccountOf('/tmp/elsewhere')).toBe('')
+    expect(profileAccountOf(undefined)).toBe('')
+  })
+})
+
 describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
   /** This session's usage, as `$.session.usage()` answers it. */
   const usage = (on: On, pct: () => number) =>
     on('session.usage', () => ({ value: { startedAt: NOW - 3_600_000, context: { tokens: 10_000, window: 1_000_000 }, rateLimits: week(pct()) } }) as never)
   /** Rob's desktop thread in his own profile: the founder's feed, the account the app names, and this the thread he typed in last. */
-  const robWorld = (on: On, over: { role?: string; seen?: Record<string, unknown>; env?: Record<string, string>; store?: Record<string, unknown>; self?: Record<string, unknown>; submit?: 'drop'; threads?: ReturnType<typeof thread>[]; sendFails?: string } = {}) => {
+  const robWorld = (on: On, over: { role?: string; seen?: Record<string, unknown>; env?: Record<string, string>; store?: Record<string, unknown>; self?: Record<string, unknown>; submit?: 'drop'; threads?: ReturnType<typeof thread>[]; sendFails?: string; usage?: () => unknown } = {}) => {
     // as a new process: the thread's own record, kept a few minutes for the sweep, is not carried from another test
     resetShown()
     return world(on, {
@@ -176,6 +208,7 @@ describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
       ...(over.self ? { self: { ...thread(SELF, 'Morning hub', 0), ...over.self } } : {}),
       ...(over.submit ? { submit: over.submit } : {}),
       ...(over.sendFails ? { sendFails: over.sendFails } : {}),
+      ...(over.usage ? { usage: over.usage } : {}),
     } as WorldOptions)
   }
   const rec = (over: Record<string, unknown>) => ({ [SWITCH_PREP_KEY]: { [ACCT]: { window: `reset ${RESET}`, state: 'seen', at: NOW, by: 'local_other', tries: 0, seenAt: NOW, ...over } } })
@@ -216,6 +249,58 @@ describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
       expect(sends(w)).toEqual([])
     })
   }
+
+  // ⛔ (0.7.127, Rob 12-12: "Really, it was triggered by the wrong profile when I wasn't logged in.")
+  /** The app's own usage card at this weekly use, for the week resetting at `reset`: what the person sees. */
+  const appCard = (pct: number, reset = RESET) => ({
+    usage: () => ({ plan: { status: 'ok', windows: [{ label: 'Weekly · all models', percentUsed: pct, resetsAt: reset }] }, context: { session: 'self', status: 'unavailable' } }),
+    store: { 'mm.usage': { at: NOW, asked: NOW, plans: { live: { weekPct: pct, weekResetsAt: Date.parse(reset), fivePct: null, fiveResetsAt: null, fablePct: null, fableResetsAt: null } } } },
+  })
+  for (const [name, store] of [
+    ['the person last typed in a thread of another profile (mm.account)', { 'mm.account': { key: 'acct-dobby/org-rob', since: NOW - 3_600_000 } }],
+    ['the sync runs in another profile (mm.profile)', { 'mm.profile': { dir: '/home/someone/Library/Application Support/Claude/claude-code-sessions/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222', since: NOW - 3_600_000 } }],
+  ] as const) {
+    test(`(0.7.127) ${name}: this thread's 97% moves nothing, and nothing is put on record`, LONG, async ($, on) => {
+      const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], store })
+      usage(on, () => 97)
+      await passes($, w, 2)
+      expect(prep(w)).toHaveLength(0)
+      expect(recOf(w)).toBeUndefined()
+      expect(sends(w)).toEqual([])
+      expect(enteredHere(w)).toHaveLength(0)
+    })
+  }
+
+  test('(0.7.127) the same profile on record (mm.account, mm.profile): the card goes up as before', LONG, async ($, on) => {
+    const dir = '/home/someone/Library/Application Support/Claude/claude-code-sessions/acct-rob/org-rob'
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], store: { 'mm.account': { key: ACCT, since: NOW - 3_600_000 }, 'mm.profile': { dir, since: NOW - 3_600_000 } } })
+    usage(on, () => 97)
+    await passes($, w, 2)
+    expect(prep(w)).toHaveLength(1)
+  })
+
+  test('(0.7.127) the app\'s usage card, read now, shows 90% for the same week: no card and nothing on record until it shows the line', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], ...appCard(90) })
+    usage(on, () => 97)
+    await passes($, w, 2)
+    expect(prep(w)).toHaveLength(0)
+    expect(recOf(w)).toBeUndefined()
+  })
+
+  test('(0.7.127) the app\'s usage card shows the line too (96%): the card goes up', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], ...appCard(96) })
+    usage(on, () => 97)
+    await passes($, w, 2)
+    expect(prep(w)).toHaveLength(1)
+  })
+
+  test('(0.7.127) the reading\'s week resets at another time than the app card\'s (another account\'s week): nothing', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], ...appCard(97, new Date(NOW + 5 * DAY).toISOString()) })
+    usage(on, () => 97)
+    await passes($, w, 2)
+    expect(prep(w)).toHaveLength(0)
+    expect(recOf(w)).toBeUndefined()
+  })
 
   test('just under the threshold (94%): nothing over two passes', LONG, async ($, on) => {
     const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD] })
