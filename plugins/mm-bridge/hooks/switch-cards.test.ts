@@ -13,7 +13,8 @@ import {
 } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
 import {
-  NOW, HOUR, ACME, BOLT, SELF, DAYS, PROFILE_A, PROFILE_B, thread, feed, world, tool, mm, starts, proposals, sends, tickOnce, profileRec,
+  NOW, HOUR, ACME, BOLT, CEDAR, SELF, DAYS, PROFILE_A, PROFILE_B, thread, feed, world, tool, mm, starts, proposals, sends, tickOnce, profileRec,
+  cedarAlone, sessionCalls, kickoffsOf,
 } from './register-world.test-helper'
 
 const HOME = '/home/someone'
@@ -155,6 +156,26 @@ describe('0.7.100: mm cards puts up every start of the switch routine at once', 
     expect(proposals(w)).toHaveLength(27)
   })
 
+  test('⛔ (0.7.127) a client whose bridge card is already up (the 12-12 Roman Stone pair): no second card, named with that card\'s id; the lanes still go up; " again" puts it up', async ($, on) => {
+    const bridgeCard = { projectId: ACME, signature: 'sig of acme', taskId: 'task_0000cafe', threadId: 'local_other', at: NOW - 30 * 60_000, prompt: `[mm-link ${ACME}] a kickoff`, auto: true, gen: 4, need: 'start' }
+    const w = world(on, withCards(ROUTINE, { store: { 'mm.chips': [bridgeCard] } }))
+    const said = await tool($, `cards ${CARDS_FILE}`)
+    expect(proposals(w).map(c => c.args.title)).toEqual(LANES.map(t => `Lane: ${t}`))
+    expect(said.split('\n')[0]).toBe('Put up 8 start cards at once (1 already up): nothing started and nothing sent, and this thread waits for none of them. The person presses each one, in any order, here or from the phone.')
+    expect(said).toContain('- task_0000cafe "Acme Roofing: reply to the client": the bridge\'s own card for this client is up since ')
+    expect(said).toContain(', so no second card was put up (a client\'s thread: the bridge links and pins it). Add " again" after the file only if that card is gone.')
+    // a superseded one (the person started from it) or the same client's card gone: put up as before
+    await tool($, `cards ${CARDS_FILE} again`)
+    expect(proposals(w).filter(c => c.args.title === 'Acme Roofing: reply to the client')).toHaveLength(1)
+  })
+
+  test('(0.7.127) a bridge chip already superseded is no card up: the client\'s card goes up', async ($, on) => {
+    const spent = { projectId: ACME, signature: 'sig of acme', taskId: 'task_0000cafe', threadId: 'local_other', at: NOW - 30 * 60_000, prompt: `[mm-link ${ACME}] a kickoff`, auto: true, gen: 4, need: 'start', superseded: true }
+    const w = world(on, withCards(ROUTINE, { store: { 'mm.chips': [spent] } }))
+    await tool($, `cards ${CARDS_FILE}`)
+    expect(proposals(w)).toHaveLength(9)
+  })
+
   test('what cannot be a card is named and the rest go up: a folder (start_session instead), a brief not on disk, the same card twice, a card the app refuses', async ($, on) => {
     const cards = [
       laneEntry('Bridge'),
@@ -222,6 +243,49 @@ describe('0.7.100: mm cards puts up every start of the switch routine at once', 
     const w = world(on, { tools: 'start' })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     expect(w.registered.join('\n')).toContain('"cards <file>" (starts and sends nothing) is how the profile-switch routine starts its threads')
+  })
+})
+
+describe('0.7.127: one card per client across a switch: the bridge\'s own no-thread card and the routine\'s switch card never both', () => {
+  // ⛔ (0.7.127, the 12-12 switch: Roman Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both)
+  const switchCard = (at: number) => ({ 'mm.cardsUp': { k1: { taskId: 'task_0000beef', title: 'Cedar Dental: reply to the client', at, by: 'local_routine', pin: false, client: CEDAR } } })
+  test('(0.7.127) a client whose switch card is up (mm cards): no card of its own, tick after tick', async ($, on) => {
+    const w = world(on, { tools: 'start', feed: cedarAlone(), store: switchCard(NOW - 60_000) })
+    await tickOnce($, w)
+    for (let i = 0; i < 3; i++) await w.clock.advance(60_000)
+    expect(sessionCalls(w)).toEqual([])
+    expect(starts(w)).toEqual([])
+  })
+
+  test('(0.7.127) its own card already up when the switch card goes up: withdrawn on the next tick', async ($, on) => {
+    const w = world(on, { tools: 'start', feed: cedarAlone() })
+    await tickOnce($, w)
+    for (let i = 0; i < 2; i++) await w.clock.advance(60_000)
+    expect(sessionCalls(w).length).toBe(1)
+    const minted = ((w.stored['mm.chips'] as Array<{ taskId: string }>)[0]?.taskId) ?? ''
+    w.stored['mm.cardsUp'] = switchCard(NOW + 2 * 60_000)['mm.cardsUp']
+    for (let i = 0; i < 2; i++) await w.clock.advance(60_000)
+    expect(w.calls.filter(c => c.tool === 'dismiss_task').map(c => c.args.task_id)).toEqual([minted])
+    expect(sessionCalls(w).length).toBe(1)
+  })
+
+})
+
+describe('0.7.127: a thread of this profile is never called away when the sync cannot tell which profile it runs in (12-12: Roman Seges)', () => {
+  test('this thread\'s own record unreadable: Cedar\'s thread here, which the app does not list, is not "in another profile", and kickoffs hands out no away client', async ($, on) => {
+    const w = world(on, {
+      tools: 'start',
+      feed: cedarAlone(),
+      threads: [thread('local_other', 'Unrelated notes', 100)],
+      // (no record of this thread's own: which profile it runs in cannot be told)
+      files: { ...profileRec(PROFILE_B, 'local_here') },
+      store: { 'mm.profile': { dir: PROFILE_B, since: NOW - DAYS, from: PROFILE_A }, 'mm.links': { [CEDAR]: 'local_here' }, 'mm.titles': { local_here: 'Cedar build' } },
+    })
+    await mm($, '')
+    const last = w.stored['mm.last'] as { away?: Array<{ projectId: string }>; recs: Record<string, { away?: boolean }> }
+    expect((last.away ?? []).map(a => a.projectId)).not.toContain(CEDAR)
+    expect(last.recs[CEDAR]?.away).not.toBe(true)
+    expect((await kickoffsOf($)).map(k => k.arguments.prompt).filter(p => p.includes('is in another Claude profile'))).toEqual([])
   })
 })
 
