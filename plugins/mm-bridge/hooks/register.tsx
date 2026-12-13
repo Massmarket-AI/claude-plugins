@@ -357,7 +357,7 @@ const RECORD_MAX_AGE_MS = 30 * DAY_MS
 const RECORD_FILE = /^(local_[A-Za-z0-9_-]{1,100})\.json$/
 /** The most record files opened in one sync. */
 const RECORDS_PER_SYNC = 40
-/** (0.7.127) The files opened at most for the syncing thread's own record, outside RECORDS_PER_SYNC (a thread's record in each profile's folder). */
+/** (0.7.127) The files opened at most for the syncing thread's own record, first in the sync and within RECORDS_PER_SYNC (a thread's record in each profile's folder). */
 const OWN_RECORD_TRIES = 4
 /** (0.7.44) The most record files a switch's handover opens, apart from RECORDS_PER_SYNC: one per client thread here, at most. */
 const HANDOVER_RECORDS = 40
@@ -1887,13 +1887,18 @@ function recordReader(
   }
   const list = () => (files ??= listRecords($, now).catch(() => null))
   // ⛔ (0.7.127, 12-12: Roman Seges's new thread here was called "in the other profile" 19 hours after the switch, and a second
-  // thread was started for him) this thread's own record is read outside the sync's budget: read last, after the records of the
-  // profile left had spent RECORDS_PER_SYNC, it went unread, and every linked thread came back away
+  // thread was started for him) this thread's own record is read before any other file of the sync, from its budget: `read`
+  // never asked for it first, so once the records of the profile left had spent RECORDS_PER_SYNC it went unread, and every
+  // linked thread came back away. Every path that opens a file from `budget` waits for it first, so the sync still opens at
+  // most RECORDS_PER_SYNC files in all.
   const ownDir = () =>
     (mine ??= (async () => {
       const all = await list()
       if (!all || !me) return undefined
-      const said = await recordOf($, all, me, { left: OWN_RECORD_TRIES })
+      const tries = { left: Math.min(OWN_RECORD_TRIES, budget.left) }
+      const had = tries.left
+      const said = await recordOf($, all, me, tries)
+      budget.left -= had - tries.left
       if (said) opened.set(me, said)
       return said?.dir
     })())
@@ -1946,7 +1951,10 @@ function recordReader(
       const had = opened.get(sid)
       if (had) return had
       const all = await list()
-      return all ? read(all, sid) : undefined
+      if (!all) return undefined
+      // (0.7.127) this thread's own record first, so the files read here never leave it unread
+      await ownDir()
+      return opened.get(sid) ?? read(all, sid)
     },
   }
 }
