@@ -26,7 +26,7 @@ import {
   START_ALL_MAX, startAllKickoff, START_MISSING, notStartedText, packageReady, awaitingPackage, readyPackages, packageArrived, rowPinWords, rowPinsOf, startMissingLabel, AWAY_REASON, ownThreads, START_ALL_WORDS, startWords, startFillSaid, kickoffsAnswer,
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
   fitPinReport, lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
-  awayHandoverText, awayPromptLine, awaySorted, cardedClients, carryKickoff, switchPromptLine, transcriptPath,
+  awayHandoverText, awayPromptLine, awaySorted, cardedClients, carryKickoff, replacedLine, switchPromptLine, transcriptPath,
   DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, answerArgs, answerNoted, declaredOf,
@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.128'
+export const VERSION = '0.7.129'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -14309,6 +14309,38 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   return list.length ? awayPromptLine(list, now, ranBefore, switchedAt) : undefined
 }
 
+/** (0.7.129) The replacement `replacedNote` last told each running thread of, by its instance: `<client> <newer thread>`. */
+const replacedTold = new Map<string, string>()
+
+/**
+ * ⛔ (0.7.129, Roman Stone 2026-12-14; see `replacedLine`) A thread the client's newer thread has replaced (`replacedChecked`: its
+ * record is the bridge's word on the client, and the client's linked thread opened with the client's marker after it): the next
+ * message into it, whoever sends it (the person, a peer, a task's notification: what led Roman Stone's old thread on), carries
+ * `replacedLine`, once a replacement. The person's own word on the client in this thread (a band press, their /mm link) is never
+ * read as replaced, and an internal project's threads (one client, several department threads) are left out. Nothing for a
+ * kickoff (its marker), a started thread's first task or a SINGLE-SESSION run. Two store reads on any other message; the
+ * marker records only when the thread could be replaced.
+ */
+async function replacedNote($: EngineInterface, text: string): Promise<string | undefined> {
+  const { prompt, task } = promptOf(text)
+  if (task || prompt !== text || MARKER.test(prompt.trimStart()) || /^SINGLE-SESSION\b/.test(text.trimStart())) return undefined
+  const key = await knownKey($)
+  if (!key) return undefined
+  const all = await currents($)
+  const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+  const rep = await replacedChecked($, all, links, key)
+  if (!rep || INTERNAL_PROJECTS.has(rep.pid)) return undefined
+  const id = await instanceId($)
+  const told = `${rep.pid} ${rep.by}`
+  if (replacedTold.get(id) === told) return undefined
+  const last = await storeGet<Last | null>($, 'mm.last', null)
+  const it = listedIn(last).find(i => i.projectId === rep.pid)
+  if (it && (it.internal === true || INTERNAL_PROJECTS.has(it.projectId))) return undefined
+  replacedTold.set(id, told)
+  const client = (it ? cleanName(it.client) : '') || `this client (OW project ${rep.pid})`
+  return replacedLine(client, rep.by)
+}
+
 /**
  * (0.6.0) The person closed the pane: it is not opened by itself again for the same project in this session. (0.7.49) And
  * the band is drawn again: in that client's own thread it now offers the pane (`bandLine`). A redraw that fails is let go.
@@ -14545,6 +14577,8 @@ export const register: Register = on => {
       // (0.7.11) the first prompt the person types after a switch of Claude profiles: one line for Claude, once a switch
       // ⛔ (0.7.33) never on the person's go: the send gate clears a signed card only on exactly `Send package <12>`. The line
       // waits for their next prompt.
+      // ⛔ (0.7.129) a thread the client's newer thread replaced: the next message of any kind says so, once a replacement
+      if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await replacedNote($, text).catch(() => undefined)
       if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await awayNote($, text, origin).catch(() => undefined)
       // (0.7.88, Rob 2026-11-27: "threads should chase them for eta.") an open handoff of the person's on this thread's client
       // with no ETA yet: one sentence, at most once a handoff a day here. ⛔ Never on the person's go, and never beside another line.

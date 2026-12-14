@@ -1017,7 +1017,7 @@ export function freshParagraph(name: string, r: FreshReading): string {
   const why = r.isCold
     ? `This thread re-reads ${k} tokens on every step and has sat ${sat(r.idleMs)} since it last worked, longer than its cache keeps (${r.life === '1h' ? 'an hour' : 'five minutes'}), so ${fresh} would save about ${pct}% of what comes next.`
     : `This thread re-reads ${k} tokens on every step, so ${fresh} would save about ${pct}% of what comes next.`
-  return `${why} Unless this thread already shows a card for one, call mm with "kickoffs ${name}" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread's hand-over and takes over the client's link and pin. Then carry on with the update above.`
+  return `${why} Unless this thread already shows a card for one, call mm with "kickoffs ${name}" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread's hand-over and takes over the client's link and pin. Then carry on with the update above until that thread is started: once it is, it has this client, so do nothing more for them here (send, book, draft, approve or file nothing for them, and stop any watcher this thread started for them).`
 }
 
 /**
@@ -2454,6 +2454,16 @@ export function awayBandText(list: readonly AwayClient[], now: number, since = 0
   // profiles" as if it were news) the switch's date and time, when the sync has it on record (`mm.profile.since`)
   const when = Number.isFinite(since) && since > 0 && since <= now + 60_000 ? ` on ${dateText(since)} ET` : ''
   return `You switched Claude profiles${when}. ${n} client${n === 1 ? ' that needs you has its' : 's that need you have their'} thread in the other one: ${awayNames(list, now)}.`
+}
+
+/**
+ * ⛔ (0.7.129, Roman Stone 2026-12-14: the client's old thread proposed a fresh one as `freshParagraph` asked, Rob started it at
+ * 10:52 AM ET, and the old thread kept working the same client: its watcher's news led it on while the new thread asked Rob for
+ * a go on the same booking) The one line the next message of any kind into a thread the client's newer thread replaced carries
+ * for Claude (`replacedNote`): the newer thread has the client, so this one does nothing more for them.
+ */
+export function replacedLine(client: string, by: string): string {
+  return `[mm-bridge] ${client}'s newer thread (${by}) has this client now: it replaced this thread and holds the client's link and pin. Do nothing more for ${client} here: send, book, draft, approve or file nothing for them, and stop any watcher or background job this thread started for them. If this message is about ${client}, say in one line that ${by} has it, and leave it there. Work for anyone else goes on as before.`
 }
 
 /** (0.7.11) The band's one button: it puts START_ALL_WORDS in the prompt box, as Start missing threads does. */
