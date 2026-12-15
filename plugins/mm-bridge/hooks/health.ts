@@ -163,13 +163,21 @@ export function trackDot(task: string | null): Dot {
  * loaded threads, swap nearly full). `now`, while Remote Control follows the pin, the last pass's count of threads with it on
  * beside the number this computer allows (memory, never past the app's ceiling): amber when more are on than that.
  */
-export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: number; cap: number } | null } = {}): Dot {
+export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: number; cap: number } | null; team?: boolean } = {}): Dot {
   // ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
   // especially in the server, without a manual approval.") Red only where /mm rc is off: there no cap holds what the app's default
   // turns on (the 2026-12-04 memory problem). With /mm rc on, the default on is the setup intended (the app then asks no box) and the
   // bridge caps it: no red dot and no Turn it off, the count beside the cap as for any computer that follows the pin.
   if (more.app === true && !on) {
     return { key: 'rc', level: 'red', short: 'every new thread', says: 'The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer\'s memory and slow it down. Press Turn it off.' }
+  }
+  // ⛔ (0.7.135, Rob 2026-12-15: "Remote control should only be turned on when something is needed from that team member on that
+  // thread.") A teammate's computer: Remote Control follows the threads that need them, not every pin
+  if (on && more.team) {
+    const n = more.now?.on
+    const cap = more.now?.cap
+    const count = typeof n === 'number' && typeof cap === 'number' ? ` ${n} thread${n === 1 ? '' : 's'} have it on now, and this computer allows ${cap}.` : ''
+    return { key: 'rc', level: typeof n === 'number' && typeof cap === 'number' && n > cap ? 'amber' : 'green', short: typeof n === 'number' && typeof cap === 'number' ? `${n}/${cap}` : 'on', says: `Remote Control is on only for the threads that need you on this computer, and goes off once you have answered.${count}` }
   }
   if (on && more.now) {
     const { on: n, cap } = more.now
@@ -202,11 +210,13 @@ export type YouInput = {
   /** (0.7.104) The app's default for new threads, and the last pass's count beside the cap (`rcDot`). */
   rcApp?: boolean | null
   rcNow?: { on: number; cap: number } | null
+  /** (0.7.135) A teammate's computer: Remote Control follows only the threads that need them (`rcDot`). */
+  rcTeam?: boolean
 }
 
 /** The eight dots, in the strip's order. */
 export const youDots = (i: YouInput): Dot[] =>
-  strip([pinsDot(i.needing), lateDot(i.overdue), repliesDot(i.ready), sessionsDot(i.running, i.waiting), paceDot(i.pace), tierDot(i.tier), trackDot(i.task), rcDot(i.rc, { app: i.rcApp, now: i.rcNow })])
+  strip([pinsDot(i.needing), lateDot(i.overdue), repliesDot(i.ready), sessionsDot(i.running, i.waiting), paceDot(i.pace), tierDot(i.tier), trackDot(i.task), rcDot(i.rc, { app: i.rcApp, now: i.rcNow, team: i.rcTeam === true })])
 
 /** A dot as its button reads: the glyph, the name and the short count (`🟡 Pins 6/7`). */
 export const dotLabel = (d: Pick<Dot, 'key' | 'level' | 'short'>): string => `${LEVEL_GLYPH[d.level]} ${DOT_NAME[d.key]} ${d.short}`

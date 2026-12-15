@@ -69,7 +69,8 @@ describe('0.7.73: the "You" strip at the top of the side pane', () => {
     expect(dots).toHaveLength(8)
     expect(Object.fromEntries(dots)['mm-you:pace']).toBe('🟢 Pace on pace')
     await ui.press({ key: 'mm-you:rc' })
-    expect(await lines(ui)).toContain('Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory and the app allow.')
+    // ⛔ (0.7.135) a teammate's computer (the feed's role is builder): Remote Control follows the threads that need them
+    expect(await lines(ui)).toContain('Remote Control is on only for the threads that need you on this computer, and goes off once you have answered.')
     await ui.unmount()
   })
 
@@ -106,11 +107,11 @@ describe('0.7.73: the "You" strip at the top of the side pane', () => {
 
   // ⛔ (0.7.104, Rob 2026-12-04: "it really does need to be based on each machine's memory, rule is Broken") the app's "Connect new
   // sessions to Remote Control" keeps every new thread loaded: the dot goes red on every computer, with or without /mm rc, and one press
-  // asks Claude in this thread to turn it off
+  // asks Claude in this thread to turn it off. (0.7.135) The founder's computer with /mm rc off; on a teammate's the bridge caps it (below)
   test('(0.7.104) the app starting every new thread with Remote Control: the dot is red, and Turn it off asks Claude here', LONG, async ($, on) => {
     const APP = '/home/someone/.config/Claude/claude_desktop_config.json'
     const appSays = (v: boolean) => ({ text: JSON.stringify({ preferences: { ccRemoteControlDefaultEnabled: v } }), mtimeMs: NOW })
-    const w = world(on, { feed: clear(), files: { [APP]: appSays(true) } })
+    const w = world(on, { feed: { ...clear(), role: 'founder' }, files: { [APP]: appSays(true) } })
     usage(on, {})
     await mm($, '')
     const ui = await pane($)
@@ -119,6 +120,23 @@ describe('0.7.73: the "You" strip at the top of the side pane', () => {
     expect((await buttons(ui)).map(([k]) => k)).toContain('mm-rc-fix')
     await ui.press({ key: 'mm-rc-fix' })
     expect(w.prompts.map(p => p.text)).toEqual([expect.stringContaining('"Connect new sessions to Remote Control"')])
+    await ui.unmount()
+  })
+
+  // ⛔ (0.7.135, Rob 2026-12-15: "Remote control should only be turned on when something is needed from that team member on that
+  // thread.") A teammate's computer with the app's default on and /mm rc never typed: the bridge switches Remote Control off on every
+  // thread that does not need them, so the default is the setup intended there too: green, and nothing to press
+  test('(0.7.135) a teammate\'s computer with the app\'s default on: green, the threads that need them, and no Turn it off', LONG, async ($, on) => {
+    const APP = '/home/someone/.config/Claude/claude_desktop_config.json'
+    const w = world(on, { feed: clear(), files: { [APP]: { text: JSON.stringify({ preferences: { ccRemoteControlDefaultEnabled: true } }), mtimeMs: NOW } } })
+    usage(on, {})
+    await mm($, '')
+    const ui = await pane($)
+    await w.clock.advance(1_000)
+    expect(Object.fromEntries(await strip(ui))['mm-you:rc']).toMatch(/^🟢 Remote Control /)
+    expect((await buttons(ui)).map(([k]) => k)).not.toContain('mm-rc-fix')
+    await ui.press({ key: 'mm-you:rc' })
+    expect((await lines(ui)).some(l => l.startsWith('Remote Control is on only for the threads that need you on this computer, and goes off once you have answered.'))).toBe(true)
     await ui.unmount()
   })
 
