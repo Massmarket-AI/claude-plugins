@@ -3237,8 +3237,8 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
   const buildVerdicts = new Map<string, { name: string; vs: BuildVerdict[] }>()
   const raiseAt = typeof feed.build_raise_at === 'number' ? feed.build_raise_at : NaN
   // ⛔ (0.7.133, plan prep) plan runs come through the same list: a scope ready to review pins at once (📐), due 4 business hours
-  // after it was ready (its internal clock); one planning only names the thread. The founder only on his own clients (`buildRunsOf`).
-  for (const run of buildRunsOf(t.build_runs, viewer, { founder })) {
+  // after it was ready (its internal clock); one planning only names the thread. (0.7.134) Its ticket's assignee's, as a build's.
+  for (const run of buildRunsOf(t.build_runs, viewer)) {
     if (!usable(run.projectId, run.projectName)) continue
     const v = runVerdict(run, now)
     if (v.kind === 'clear') continue
