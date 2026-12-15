@@ -1160,7 +1160,12 @@ async function sessions($: EngineInterface): Promise<Listed | null> {
     const others = await mcpJsonWithin($, 'ccd_session_mgmt', 'list_sessions', { limit: 60 })
     if (!Array.isArray(others)) return null
     const me = asThread(await mcpJsonWithin($, 'ccd_session_mgmt', 'get_session', { session_id: 'self' }))
-    if (others.length === 0) return me ? { threads: [me], complete: false } : null
+    if (others.length === 0) {
+      if (!me) return null
+      // (0.7.135) a list of one is still a full count of what is mid-turn: this thread alone
+      await noteWorking($, [{ sid: me.sessionId, running: me.running === true }], await $.clock.now())
+      return { threads: [me], complete: false }
+    }
     const threads: AppThread[] = []
     for (const raw of [me, ...others]) {
       const t = asThread(raw)
@@ -6617,8 +6622,9 @@ async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: str
 async function workingNow($: EngineInterface, now: number, fresh = false): Promise<Working | null> {
   const had = workingOf(await $.store.get('mm.working'))
   if (!fresh && had && now - had.at >= 0 && now - had.at < WORKING_FRESH_MS) return had
+  // a list of one (this thread alone) is not `complete` for links and pins, but it does count what is mid-turn (`sessions`)
   const listed = await sessions($)
-  if (!listed || !listed.complete) return had
+  if (!listed) return had
   return workingOf(await $.store.get('mm.working')) ?? had
 }
 
@@ -6642,6 +6648,7 @@ async function sentSince($: EngineInterface, now: number, since: number): Promis
   for (const t of await autoUpdatesOf($)) if (t.ok !== false && Number(t.at) >= since && Number(t.at) <= now && typeof t.sid === 'string') out.push(t.sid)
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   for (const k of validHanded(await storeGet<unknown>($, 'mm.kickoffs', []), now)) {
+    // still starting (once linked, its thread counts as working from the next list of running threads, at most 90 seconds on)
     if (now - k.at < KICKOFF_PENDING_MS && links[k.projectId] === k.had) out.push(`kick:${k.projectId}`)
   }
   return out
@@ -12207,7 +12214,12 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.135, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
-      capLine(await loadNow($, await $.clock.now()), workingOf(await $.store.get('mm.working'))?.sids.length ?? null),
+      await (async () => {
+        const now = await $.clock.now()
+        // (review of PR #193) a count older than the cap's own reading interval is not shown as now
+        const w = workingOf(await $.store.get('mm.working'))
+        return capLine(await loadNow($, now), w && now - w.at >= 0 && now - w.at < LOAD_EVERY_MS ? w.sids.length : null)
+      })(),
       // (0.7.87) and while it does: the cap, the memory it was set by, and each thread waiting with why
       ...(await rcStatusLines($)),
       // (0.7.115) each Queued wait on record here: the thread, what the automation does, where it stands

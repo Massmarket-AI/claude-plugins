@@ -85,7 +85,7 @@ describe('0.7.135 the cap on threads at once: what the bridge wakes waits for ro
     await w.advance(4_000)
     await settleAll()
     expect(w.stored('mm.load')).toMatchObject({ cap: 1, base: 8, level: 'critical' })
-    expect(await mm(hub, 'status')).toContain('\nthreads at once: 1 on this computer (48 GB of memory: 8 at once · memory critical: 1 · plan normal) · working now not counted yet · over it the bridge starts and wakes nothing')
+    expect(await mm(hub, 'status')).toContain('\nthreads at once: 1 on this computer (48 GB of memory: 8 at once · memory critical: 1 · plan normal) · 0 working now · over it the bridge starts and wakes nothing')
   })
 })
 
