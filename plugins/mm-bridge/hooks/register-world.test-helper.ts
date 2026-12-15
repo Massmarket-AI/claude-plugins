@@ -142,6 +142,8 @@ export type WorldOptions = {
    * app before 10-14), `start_session` alone (since), or both. Left out, the listing names neither, as before 0.5.7.
    */
   tools?: 'spawn' | 'start' | 'both'
+  /** (0.7.141) The bridge starts a missing client thread by itself here (`/mm autostart`'s default). Left out: off, as before 0.7.141. */
+  startMissing?: boolean
   /** (0.5.7) start_session refuses a start with this text (its proposals still go). */
   startFails?: string
   /** (0.5.7) With `tools`: the engine's listing names none of them (the session has them all the same). */
@@ -300,6 +302,9 @@ export function world(on: On, opts: WorldOptions = {}) {
   on('store.get', (_$, e) => {
     storeCalls.gets++
     storeCalls.getKeys[e.key] = (storeCalls.getKeys[e.key] ?? 0) + 1
+    // (0.7.141) the bridge's own start of a missing thread is off in a world unless it asks for it (`startMissing`): the card tests
+    // before it go on testing the card
+    if (e.key === 'mm.startMissing' && stored[e.key] === undefined && opts.startMissing !== true) return { value: { on: false } }
     return { value: stored[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(stored[e.key])) }
   })
   on('store.set', (_$, e) => {
