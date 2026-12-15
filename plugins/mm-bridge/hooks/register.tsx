@@ -14344,7 +14344,7 @@ type BuildPinRecord = { kind: BuildPin['kind']; client: string; asks: string[]; 
 /** (0.7.130) A line waiting to be told in a client's thread: what it says and when the pin came off. */
 type BuildTold = { text: string; at: number }
 /** (0.7.130) How long a line waits for its thread to run: past it, it is dropped (the thread shows its new name anyway). */
-const BUILD_TOLD_KEEP_MS = 7 * 24 * 60 * 60_000
+const BUILD_TOLD_KEEP_MS = 24 * 60 * 60_000
 
 /**
  * (0.7.130) This pass's build pins against the last pass's (`mm.buildpins`): a client pinned by a build run then and not now
@@ -14365,7 +14365,10 @@ async function noteBuildPins($: EngineInterface, listed: ReadonlyMap<string, Que
   for (const [pid, w] of Object.entries(was)) {
     if (next[pid] || !w || typeof w !== 'object' || !isUuid(pid)) continue
     const kind = w.kind === 'delivered' || w.kind === 'stopped' ? w.kind : 'blocked'
-    told.push([pid, { text: buildUnpinLine(cleanName(w.client) || 'this client', kind, Array.isArray(w.asks) ? w.asks.filter(a => typeof a === 'string') : [], now, clockText(now, now)), at: now }])
+    // what was done is named only when the run is seen working again; reassigned, closed or gone, it just no longer needs them
+    const working = listed.get(pid)?.buildRun?.kind === 'building'
+    const asks = working && Array.isArray(w.asks) ? w.asks.filter(a => typeof a === 'string') : []
+    told.push([pid, { text: buildUnpinLine(cleanName(w.client) || 'this client', kind, asks, now, clockText(now, now)), at: now }])
   }
   if (JSON.stringify(was) !== JSON.stringify(next)) await $.store.set('mm.buildpins', next)
   if (!told.length) return
