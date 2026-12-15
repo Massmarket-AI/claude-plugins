@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.130'
+export const VERSION = '0.7.131'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -11339,20 +11339,45 @@ async function peopleShown($: EngineInterface, people: unknown, now: number): Pr
   const text = (v: unknown): string => (typeof v === 'string' ? v : '')
   return list
     .filter(p => !(now - Number(done[p.id]) < PEOPLE_DONE_MS))
-    .map(p => ({
-      id: p.id, name: text(p.name) || p.title, title: p.title, subject: text(p.subject), when: text(p.when),
-      warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === 'string') : [], known: text(p.known), link: sourceLink(p.link),
+    .map(p => {
+      // ⛔ (0.7.131, OW #1191) a held email's row: its sender and its labels alone, whatever a stored row carries
+      const planted = p.directory !== true && p.planted === true
+      return {
+      id: p.id, name: text(p.name) || p.title, title: p.title, subject: planted ? '' : text(p.subject), when: text(p.when),
+      warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === 'string') : [], known: planted ? '' : text(p.known), link: sourceLink(p.link),
       ...(p.directory === true ? { directory: true as const } : {}),
+      ...(planted ? { planted: true as const } : {}),
       // (0.7.116) a HighLevel sub-account row (Mark handled), and a row with no email (no Route, no Start project): absent from a row an older version stored
       ...(p.directory !== true && p.inbound === true ? { inbound: true as const } : {}),
       ...(p.directory !== true && p.noEmail === true ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess, cleaned again: a value an older version stored, or none
-      ...(p.directory !== true && shownText(p.guess, 80) ? { guess: shownText(p.guess, 80) } : {}),
-      ...(p.directory !== true && p.suggested && typeof p.suggested === 'object' && isUuid(p.suggested.projectId)
+      ...(p.directory !== true && !planted && shownText(p.guess, 80) ? { guess: shownText(p.guess, 80) } : {}),
+      ...(p.directory !== true && !planted && p.suggested && typeof p.suggested === 'object' && isUuid(p.suggested.projectId)
         ? { suggested: { projectId: p.suggested.projectId, reason: shownText(p.suggested.reason, 120) } }
         : {}),
-    }))
+      }
+    })
 }
+
+/**
+ * ⛔ (0.7.131, OW #1191) I read it, on a held row (`planted`): the person says they opened the email from Source and read it
+ * themselves. In this thread's pane only: Route to project and Start project appear, and send `planted_read: true`. Nothing is
+ * fetched or sent, and nothing of the email is read here.
+ */
+async function readPerson($: EngineInterface, id: string): Promise<void> {
+  try {
+    const { value: queue } = await $.state.get(QUEUE)
+    const person = (queue?.people ?? []).find(p => p.id === id)
+    if (!person || person.planted !== true) return
+    const ui = await peopleUi($)
+    await $.state.set(PEOPLE, { ...ui, read: { ...(ui.read ?? {}), [id]: await $.clock.now() } } satisfies MmPeople)
+  } catch {
+    // a press that does not land is pressed again
+  }
+}
+
+/** (0.7.131) A held row (`planted`) the person has not said they read: no Route to project, no Start project (OW answers 409 planted_hold). */
+const heldUnread = (p: MmPerson, ui: MmPeople): boolean => p.planted === true && !(Number(ui.read?.[p.id]) > 0)
 
 /** This thread's own `New people` presses as its pane holds them (a value of another shape is none). */
 async function peopleUi($: EngineInterface): Promise<MmPeople> {
@@ -11370,9 +11395,11 @@ async function openRoute($: EngineInterface, id: string): Promise<void> {
     const { value: queue } = await $.state.get(QUEUE)
     const person = (queue?.people ?? []).find(p => p.id === id)
     if (!person || person.directory || person.noEmail) return
+    const ui = await peopleUi($)
+    // (0.7.131) a held email: only once the person said they read it
+    if (heldUnread(person, ui)) return
     const routeTo = queue?.routeTo ?? []
     const first = routePrePick(routeTo, person)?.project
-    const ui = await peopleUi($)
     await $.state.set(PEOPLE, { ...ui, open: id, pick: first?.projectId ?? '', page: first ? routePageOf(routeTo, first.projectId) : 0, query: '' } satisfies MmPeople)
   } catch {
     // a picker that does not open is not worth an error
@@ -11487,13 +11514,15 @@ async function resolvePerson($: EngineInterface, id: string, action: PersonActio
       person &&
       (person.directory ? action === 'handled' || action === 'not_client'
       : action === 'handled' ? person.inbound === true
-      : action === 'route' || action === 'bootstrap' ? person.noEmail !== true
+      : action === 'route' || action === 'bootstrap' ? person.noEmail !== true && !heldUnread(person, ui)
       : true)
     if (!person || !fits || (action === 'route' && !project)) return
     const { [id]: _was, ...errors } = ui.errors ?? {}
     await $.state.set(PEOPLE, { ...ui, busy: { ...(ui.busy ?? {}), [id]: await $.clock.now() }, errors } satisfies MmPeople)
     try {
-      const body = JSON.stringify({ alert_id: id, action, ...(project ? { project_id: project.projectId } : {}) })
+      // (0.7.131, OW #1191) a held email the person said they read: route and bootstrap say so
+      const plantedRead = person.planted === true && (action === 'route' || action === 'bootstrap')
+      const body = JSON.stringify({ alert_id: id, action, ...(project ? { project_id: project.projectId } : {}), ...(plantedRead ? { planted_read: true } : {}) })
       const r = await $.http.fetch(`${EXT}/person-alert/resolve`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER },
@@ -15095,7 +15124,9 @@ export const register: Register = on => {
       const busy = Boolean(ui.busy?.[p.id]) && resolving.has(p.id)
       // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only;
       // (0.7.116) nor does any row with no email (OW answers 409 to both): no Route, no Start project
-      const canRoute = !p.directory && !p.noEmail
+      // (0.7.131, OW #1191) a held email: Route and Start project only after I read it
+      const held = heldUnread(p, ui)
+      const canRoute = !p.directory && !p.noEmail && !held
       const routable = Boolean(Select) && canRoute
       // (0.7.116) a Directory lead and a HighLevel sub-account row are marked handled
       const handles = p.directory === true || p.inbound === true
@@ -15125,7 +15156,8 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" marginTop={1}>
           <Text>{`• ${p.title}`}</Text>
-          <Text dimColor>{p.subject}</Text>
+          {/* (0.7.131) a held email's row has no subject line: nothing of the email is drawn */}
+          {p.subject ? <Text dimColor>{p.subject}</Text> : null}
           <Text dimColor>{p.when}</Text>
           {p.known ? <Text dimColor>{p.known}</Text> : null}
           {p.warnings.length ? (
@@ -15182,7 +15214,11 @@ export const register: Register = on => {
           ) : (
             <Box flexDirection="column">
               {Select || !canRoute ? null : <Text dimColor>Route to project is in the desktop app.</Text>}
+              {/* (0.7.131) a held email: open it from Source, read it, then I read it */}
+              {held && !p.noEmail ? <Text dimColor>Open it from Source and read it yourself. Route and Start project come after I read it.</Text> : null}
+              {p.planted === true && !held ? <Text dimColor>You read it: Route and Start project tell OW so.</Text> : null}
               <Box flexDirection="row" gap={1}>
+                {held && !p.noEmail ? <Button key={`mm-person:read:${p.id}`} label="I read it" variant="primary" onPress={() => void readPerson($, p.id)} /> : null}
                 {/* (0.7.116) first: OW's own pick, one press, the same call and notice as Route to <project> in the picker */}
                 {quick ? <Button key={`mm-person:suggested:${p.id}`} label={`Route to ${quick.name}`} variant="primary" onPress={() => void resolvePerson($, p.id, 'route', quick.projectId)} /> : null}
                 {routable ? <Button key={`mm-person:route:${p.id}`} label="Route to project" {...(quick ? {} : { variant: 'primary' as const })} onPress={() => void openRoute($, p.id)} /> : null}

@@ -2417,7 +2417,12 @@ export const WARNING_LABELS: Readonly<Record<string, string>> = {
   attachment_only: 'attachment only',
   spam_label: 'Gmail marked a copy spam',
   dmarc_fail: 'sender authentication failed',
+  // ⛔ (0.7.131, OW #1191) an email held at the planted-instruction check: the row shows this and the sender, nothing else of it
+  planted_instruction: 'held: reads like instructions to an AI, open it yourself',
 }
+
+/** (0.7.131) OW's warning on an email it held because it reads like instructions to an AI (OW #1191). */
+export const PLANTED_WARNING = 'planted_instruction'
 
 /**
  * Text of a stranger's as the pane draws it: control and format characters (line breaks, bidirectional
@@ -2527,12 +2532,16 @@ export function peopleRows(feed: Feed, now: number): MmPerson[] {
     seen.add(a.id)
     const at = ms(a.received_at)
     const directory = a.source === 'hl_directory'
-    const name = shownText(a.sender_name, 80) || shownText(a.sender_email, 120) || 'Unknown sender'
-    const company = shownText(a.company, 80)
+    // ⛔ (0.7.131, OW #1191) an email held because it reads like instructions to an AI: the sender's address and the label, and
+    // nothing else of it, whatever else the feed carries (OW sends no subject, name or guess for one; a feed that did is not trusted)
+    const planted = !directory && Array.isArray(a.warnings) && a.warnings.includes(PLANTED_WARNING)
+    const name = planted ? shownText(a.sender_email, 120) || 'Unknown sender' : shownText(a.sender_name, 80) || shownText(a.sender_email, 120) || 'Unknown sender'
+    const company = planted ? '' : shownText(a.company, 80)
     const title = [name, company, directory ? 'via HighLevel Directory' : ''].filter(Boolean).join(' · ')
-    const subject = shownText(a.subject, 160)
+    const subject = planted ? '' : shownText(a.subject, 160)
     const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(w => (typeof w === 'string' ? WARNING_LABELS[w] : undefined)).filter((w, i, all): w is string => Boolean(w) && all.indexOf(w) === i)
-    const known = shownText(a.relationship_summary, 160)
+    if (planted) warnings.sort((x, y) => Number(y === WARNING_LABELS[PLANTED_WARNING]) - Number(x === WARNING_LABELS[PLANTED_WARNING]))
+    const known = planted ? '' : shownText(a.relationship_summary, 160)
     const when = Number.isFinite(at) ? `Received ${dateText(at)} ET · ${waitedText(at, now)}` : 'Received at a time the feed did not give'
     // (0.7.116) someone who wrote to, texted or called our HighLevel sub-account: their line says what they said, and the row offers Mark handled
     const inbound = a.source === 'hl_inbound'
@@ -2540,15 +2549,16 @@ export function peopleRows(feed: Feed, now: number): MmPerson[] {
     // (0.7.116) no email (a wrong type is none): OW answers 409 to route and bootstrap for one, so the row offers neither
     const noEmail = !directory && !shownText(a.sender_email, 120)
     const row: MmPerson = {
-      id: a.id, name, title, subject: inbound ? inboundLine(a, asBefore) : asBefore, when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),
+      id: a.id, name, title, subject: planted ? '' : inbound ? inboundLine(a, asBefore) : asBefore, when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),
+      ...(planted ? { planted: true as const } : {}),
       // (a Directory lead has no email: OW refuses route and bootstrap for it, so its row offers Mark handled and Not client mail only)
       ...(directory ? { directory: true as const } : {}),
       ...(!directory && inbound ? { inbound: true as const } : {}),
       ...(noEmail ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess at the project, one cleaned line: what the picker pre-picks from (never for a Directory lead, which is not routed)
-      ...(!directory && shownText(a.project_guess, 80) ? { guess: shownText(a.project_guess, 80) } : {}),
+      ...(!directory && !planted && shownText(a.project_guess, 80) ? { guess: shownText(a.project_guess, 80) } : {}),
       // (0.7.66) and OW's own pick, by id, with its reason as one cleaned line: picked first when it is a route project
-      ...(!directory && a.suggested_project && isUuid(a.suggested_project.id) ? { suggested: { projectId: a.suggested_project.id, reason: shownText(a.suggested_project.reason, 120) } } : {}),
+      ...(!directory && !planted && a.suggested_project && isUuid(a.suggested_project.id) ? { suggested: { projectId: a.suggested_project.id, reason: shownText(a.suggested_project.reason, 120) } } : {}),
     }
     rows.push({ at: Number.isFinite(at) ? at : -Infinity, row })
   }
