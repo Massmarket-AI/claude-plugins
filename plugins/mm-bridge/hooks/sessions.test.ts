@@ -2083,6 +2083,8 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   const RC_OFF = 'Remote Control no longer follows the pin on this computer. Threads keep the Remote Control they have now.'
   const rcSays = (state: 'on' | 'off') => `Remote Control follows the pin: ${state} on this computer. Type /mm rc on or /mm rc off.`
   const HUB = 'local_rc_hub'
+  /** ⛔ (0.7.132) What /mm status says, verbatim, while Remote Control follows the pin and the app's default is not on. */
+  const SETTING_OFF = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
   const DAY = 24 * 3_600_000
   const WAIT = 15 * 60_000
   const quiet = (): Feed => ({ member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [] })
@@ -2098,11 +2100,14 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   /**
    * The app with this thread (HUB, which polls) and the given threads; its first tick has run. Remote Control follows
    * the pin unless `on` is false. `before` is run before that tick.
+   * ⛔ (0.7.132) The app's "Connect new sessions to Remote Control" is on unless `appDefault` says otherwise ('left out': not in
+   * its file): with it off the bridge switches nothing on, since the app would ask the person in a box each time.
    */
-  async function running(threads: Array<Partial<FakeThread> & { sessionId: string }>, opts: { on?: boolean; hub?: Partial<FakeThread>; before?: (w: World) => void; unlisted?: string[] } = {}) {
+  async function running(threads: Array<Partial<FakeThread> & { sessionId: string }>, opts: { on?: boolean; hub?: Partial<FakeThread>; before?: (w: World) => void; unlisted?: string[]; appDefault?: boolean | 'left out' } = {}) {
     const w = fakeApp(quiet(), [{ sessionId: HUB, ...opts.hub }, ...threads], opts.unlisted ?? [], { every: true })
     const hub = w.session(HUB)
     if (opts.on !== false) w.put('mm.rcpin', { on: true })
+    if (opts.appDefault !== 'left out') w.appConfig.rcDefault = opts.appDefault ?? true
     opts.before?.(w)
     await startIn(hub)
     await w.advance(4_000)
@@ -2129,8 +2134,9 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(await mm(hub, 'rc on')).toBe(RC_ON)
     expect(w.stored('mm.rcpin')).toEqual({ on: true })
     expect(await mm(hub, 'rc')).toBe(rcSays('on'))
-    // (0.7.87) and, while it is on, the cap: no pass has read this computer's memory yet
-    expect(await mm(hub, 'status')).toContain("\nauto-update: on\nremote control follows the pin: on · memory not checked yet · 0 on the bridge's record\nlast error: ")
+    // (0.7.87) and, while it is on, the cap: no pass has read this computer's memory yet. ⛔ (0.7.132) The app's setting is left out of
+    // its file here, so the bridge says it links no thread
+    expect(await mm(hub, 'status')).toContain(`\nauto-update: on\nremote control follows the pin: on · memory not checked yet · 0 on the bridge's record\n${SETTING_OFF}\nlast error: `)
     expect(await mm(hub, 'rc off')).toBe(RC_OFF)
     expect(w.stored('mm.rcpin')).toEqual({ on: false })
     expect(await mm(hub, 'rc maybe')).toBe(rcSays('off'))
@@ -2186,8 +2192,9 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect((w.stored('mm.rc') as Record<string, { person?: true }>).local_rc_b2.person).toBe(true)
   })
 
+  // (0.7.132) with the app's default off, Remote Control on is the person's own (the app turned none on); with it on, see C below
   test('rule c: a pinned thread that has Remote Control already: no call and no record, so unpinning it later leaves it on', async () => {
-    const { w } = await running([{ sessionId: 'local_rc_c', pinned: true, remoteControlActive: true }])
+    const { w } = await running([{ sessionId: 'local_rc_c', pinned: true, remoteControlActive: true }], { appDefault: 'left out' })
     for (let i = 0; i < 3; i++) await tickOnce(w)
     expect(rcCalls(w)).toEqual([])
     expect(w.stored('mm.rc')).toBeUndefined()
@@ -2217,7 +2224,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   })
 
   test('rule f: ⛔ the person\'s own Remote Control on an unpinned thread, this one included, is never switched off', async () => {
-    const { w } = await running([{ sessionId: 'local_rc_f', remoteControlActive: true }], { hub: { remoteControlActive: true } })
+    const { w } = await running([{ sessionId: 'local_rc_f', remoteControlActive: true }], { hub: { remoteControlActive: true }, appDefault: 'left out' })
     for (let i = 0; i < 5; i++) await tickOnce(w)
     expect(rcCalls(w)).toEqual([])
     expect(thread(w, 'local_rc_f').remoteControlActive).toBe(true)
@@ -2369,10 +2376,11 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(rcCalls(w).length).toBe(12)
   })
 
+  // (0.7.132) running a turn, so not the app's yet (C): with the app's default on, one not running goes on record as the app's
   test('(0.7.87) Remote Control the bridge did not switch on uses a place in the cap and is never switched off; once the person turns it off, the next pinned thread gets the place', async () => {
     const threads = pinnedThreads('local_rc_h', 11)
     const ids = threads.map(t => t.sessionId)
-    const { w } = await running([...threads, { sessionId: 'local_rc_hown', remoteControlActive: true }])
+    const { w } = await running([...threads, { sessionId: 'local_rc_hown', remoteControlActive: true, isRunning: true }])
     expect(onNow(w, ids)).toEqual(ids.slice(0, 9))
     expect(thread(w, 'local_rc_hown').remoteControlActive).toBe(true)
     thread(w, 'local_rc_hown').remoteControlActive = false
@@ -2625,7 +2633,10 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(onNow(w, ids)).toEqual([...ids.slice(0, 9), 'local_rc_ro11'])
   })
 
-  test('(0.7.87) ⛔ a dropped thread the app would not switch back on, which the person then switches on by hand, is theirs: never switched off by the bridge, even past the cap', async () => {
+  // ⛔ (0.7.132) C: with the app's default on the bridge cannot tell the person's switch-on from the app's, and every new thread starts
+  // with it: once the thread is not running a turn it is the app's, and past the cap it is switched off like any other (0.7.87 to 0.7.131
+  // kept it the person's for good). With the default off it is still theirs (rule c, rule f).
+  test('(0.7.87, 0.7.132) a dropped thread the app would not switch back on, which the person then switches on by hand: the person\'s for one pass, then, with the app\'s default on, the app\'s, and switched off once it is past the cap; it stays pinned', async () => {
     const threads = pinnedThreads('local_rc_hd', 10)
     const { w } = await running([{ sessionId: 'local_rc_hand', pinned: true, lastActivityAt: ago(0.5) }, ...threads], {
       before: w => {
@@ -2634,16 +2645,22 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
       },
     })
     expect((w.stored('mm.rc') as Record<string, { dropped?: number }>).local_rc_hand.dropped).toBe(NOW + 4_000)
-    // the person switches it on by hand; then ten other threads are used after it
+    // the person switches it on by hand (so the app has it loaded now): off the record as theirs, and on the next pass back on it as
+    // the app's
     thread(w, 'local_rc_hand').remoteControlActive = true
+    w.refuseRc.delete('local_rc_hand')
     await tickOnce(w)
     expect(Object.hasOwn(w.stored('mm.rc') as object, 'local_rc_hand')).toBe(false)
+    await tickOnce(w)
+    expect(w.stored('mm.rc')).toMatchObject({ local_rc_hand: { app: true } })
+    // then ten other threads are used after it: it is the least recently used, past the ten, and switched off once the wait its
+    // refused switch-on left (15 minutes, unused) is over
     for (const t of threads) thread(w, t.sessionId).lastActivityAt = new Date(w.now()).toISOString()
-    for (let i = 0; i < 3; i++) await tickOnce(w)
-    expect(rcCalls(w).filter(([sid, on]) => sid === 'local_rc_hand' && on === false)).toEqual([])
-    expect(thread(w, 'local_rc_hand').remoteControlActive).toBe(true)
-    // its place counts: nine of the ten others
-    expect(onNow(w, threads.map(t => t.sessionId)).length).toBe(9)
+    for (let i = 0; i < 14; i++) await tickOnce(w)
+    expect(rcCalls(w).filter(([sid, on]) => sid === 'local_rc_hand' && on === false)).toEqual([['local_rc_hand', false]])
+    expect(thread(w, 'local_rc_hand').remoteControlActive).toBe(false)
+    expect(thread(w, 'local_rc_hand').pinned).toBe(true)
+    expect(onNow(w, threads.map(t => t.sessionId)).length).toBe(10)
   })
 
   test('(0.7.87) a thread the app refused (unloaded) gives its place to the next until it is used; used, it takes it back and the least recently used is switched off', async () => {
@@ -2736,47 +2753,46 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   // none on the bridge's record, so the cap switched none of them off and the app could unload none of them.
   const setSettings = (w: World) => w.calls.filter(c => c.tool === 'set_setting').map(c => c.args)
 
-  test('(0.7.104) the app starting every thread with Remote Control: idle ones become the bridge\'s, the unpinned are switched off, the pinned kept to the cap, and the app is asked once a day to turn its default off', async () => {
+  // ⛔ (0.7.132, Rob 2026-12-14: "The pinning rules basically control what shows up in remote control, but with a limit to keep the
+  // machine from running too slow.") C: what the app's default turns on is the app's as soon as its thread is not running a turn
+  // (0.7.104 waited until it had sat idle 30 minutes), and B: the app is never asked to turn the default off.
+  test('(0.7.104, 0.7.132) C: the app starting every thread with Remote Control: each becomes the app\'s once it is not running a turn, the unpinned are switched off (one used a minute ago too), the pinned kept to the cap; a turn running keeps it until it ends', async () => {
     const { w } = await running([
       { sessionId: 'local_rc_loose', remoteControlActive: true, lastActivityAt: ago(2) },
-      { sessionId: 'local_rc_phone', remoteControlActive: true, lastActivityAt: ago(0.1) },
+      { sessionId: 'local_rc_phone', remoteControlActive: true, lastActivityAt: ago(0.02) },
       { sessionId: 'local_rc_busy', remoteControlActive: true, isRunning: true, lastActivityAt: ago(2) },
       { sessionId: 'local_rc_pin', pinned: true, remoteControlActive: true, lastActivityAt: ago(3) },
-    ], { before: w => void (w.appConfig.rcDefault = true) })
-    // the one idle unpinned thread loses it; one used minutes ago (maybe from a phone) and one running a turn keep it
-    expect(rcCalls(w)).toEqual([['local_rc_loose', false]])
+    ])
+    // the unpinned ones not running lose it, the least recently used first; the one running a turn and the pinned one keep it
+    expect(rcCalls(w)).toEqual([['local_rc_loose', false], ['local_rc_phone', false]])
     expect(thread(w, 'local_rc_loose').remoteControlActive).toBe(false)
-    expect(thread(w, 'local_rc_phone').remoteControlActive).toBe(true)
+    expect(thread(w, 'local_rc_phone').remoteControlActive).toBe(false)
     expect(thread(w, 'local_rc_busy').remoteControlActive).toBe(true)
     expect(thread(w, 'local_rc_pin').remoteControlActive).toBe(true)
     expect(Object.keys(w.stored('mm.rc') as object)).toEqual(['local_rc_pin'])
     expect(w.stored('mm.rc')).toMatchObject({ local_rc_pin: { app: true, seen: expect.any(Number) } })
-    expect(setSettings(w)).toEqual([{ key: 'connect_new_sessions_to_remote_control', value: false }])
-    expect(w.appConfig.rcDefault).toBe(false)
-    expect(w.stored('mm.rcdefault')).toMatchObject({ said: 'Connect new sessions to Remote Control is now Off.' })
-    // with the default off again, nothing more is taken on and the app is not asked again
-    for (let i = 0; i < 3; i++) await tickOnce(w)
-    expect(rcCalls(w)).toEqual([['local_rc_loose', false]])
-    expect(setSettings(w).length).toBe(1)
+    // its turn ends: the next pass takes it on and switches it off
+    thread(w, 'local_rc_busy').isRunning = false
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_loose', false], ['local_rc_phone', false], ['local_rc_busy', false]])
+    expect(thread(w, 'local_rc_busy').remoteControlActive).toBe(false)
+    // ⛔ B: the app is never asked to change its default
+    expect(setSettings(w)).toEqual([])
+    expect(w.appConfig.rcDefault).toBe(true)
   })
 
-  test('(0.7.104) an app that refuses to turn its default off is asked again only a day later; the cap still holds meanwhile', async () => {
-    const { w } = await running([{ sessionId: 'local_rc_x', remoteControlActive: true, lastActivityAt: ago(2) }], {
-      before: w => Object.assign(w.appConfig, { rcDefault: true, refuse: 'That setting is locked by your organization.' }),
+  test('(0.7.132) B: with /mm rc on and the app\'s default on, the bridge never asks the app to turn the default off, even with a once-a-day ask from 0.7.131 due; /mm status shows no alarm about it', async () => {
+    const { w, hub } = await running([{ sessionId: 'local_rc_x', remoteControlActive: true, lastActivityAt: ago(2) }, { sessionId: 'local_rc_xp', pinned: true }], {
+      before: w => w.put('mm.rcdefault', { at: NOW - 2 * DAY, said: 'Connect new sessions to Remote Control is now Off.' }),
     })
-    expect(setSettings(w).length).toBe(1)
-    expect(w.stored('mm.rcdefault')).toMatchObject({ said: expect.stringContaining('locked by your organization') })
-    expect(rcCalls(w)).toEqual([['local_rc_x', false]])
-    w.app.set('local_rc_y', { sessionId: 'local_rc_y', title: 'y', pinned: false, isArchived: false, lastActivityAt: ago(1), remoteControlActive: true })
-    for (let i = 0; i < 3; i++) await tickOnce(w)
-    expect(setSettings(w).length).toBe(1)
-    expect(rcCalls(w)).toEqual([['local_rc_x', false], ['local_rc_y', false]])
-    const status = await mm(w.session(HUB), 'status')
-    expect(status).toContain("\napp default for new threads: Remote Control on · every new thread starts with it and the app never unloads those, so they fill this computer's memory · the bridge asked the app to turn it off at 2026-10-13T13:00")
-    // a day after the last ask, it is asked again
-    w.put('mm.rcdefault', { ...(w.stored('mm.rcdefault') as object), at: w.now() - DAY - 1 })
-    await tickOnce(w)
-    expect(setSettings(w).length).toBe(2)
+    for (let i = 0; i < 5; i++) await tickOnce(w)
+    expect(setSettings(w)).toEqual([])
+    expect(w.calls.filter(c => c.tool === 'set_setting' || c.tool === 'get_settings')).toEqual([])
+    expect(rcCalls(w)).toEqual([['local_rc_x', false], ['local_rc_xp', true]])
+    const status = await mm(hub, 'status')
+    expect(status).not.toContain('app default for new threads')
+    expect(status).not.toContain(SETTING_OFF)
+    expect(status).not.toContain('the bridge asked the app to turn it off')
   })
 
   test('(0.7.104) with /mm rc off the bridge switches nothing and asks the app nothing, but says so (the red dot and its press: you.test.ts)', async () => {
@@ -2801,12 +2817,149 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   })
 
   test('(0.7.104) /mm status says how many threads have Remote Control on now beside the number this computer allows', async () => {
+    // (0.7.132) the bridge's own three, and one of the app's still running a turn (not the app's yet: C)
     const { w, hub } = await running([
       ...['a', 'b', 'c'].map((x, i) => ({ sessionId: `local_rc_n${x}`, pinned: true, lastActivityAt: ago(1 + i) })),
-      { sessionId: 'local_rc_own', remoteControlActive: true, lastActivityAt: ago(0.2) },
+      { sessionId: 'local_rc_own', remoteControlActive: true, isRunning: true, lastActivityAt: ago(0.2) },
     ])
-    expect(w.stored('mm.rcnow')).toMatchObject({ on: 4, cap: 10, app: null })
+    expect(w.stored('mm.rcnow')).toMatchObject({ on: 4, cap: 10, app: true })
     expect(await mm(hub, 'status')).toContain('remote control follows the pin: on · 4 on now, this computer allows 10 · the 10 most recently used pinned threads (')
+  })
+
+  // ======================================================================== 0.7.132
+  // ⛔ (0.7.132, Rob 2026-12-14 ~10:15 PM ET: "This needs to be able to be controlled automatically so that things can be showing up
+  // on my phone, especially in the server, without a manual approval." Earlier: "It shouldn't be all sessions. It should only be a
+  // certain number. There's a limit that keeps you from getting slowed down.") The app shows its box "Turn on remote control for this
+  // session?" for a switch-on unless the thread already has a link or "Connect new sessions to Remote Control" is on. On 12-14, after
+  // a profile switch, 16 switch-ons in 11 minutes, each a box: "It seems like a thousand threads just asked me to turn on the remote
+  // control."
+
+  const setDefault: ReadonlyArray<readonly [string, (w: World) => void]> = [
+    ['off', w => void (w.appConfig.rcDefault = false)],
+    ['left out of its file', w => void (w.appConfig.rcDefault = undefined)],
+    ['in no file', w => void (w.appConfig.none = true)],
+    ['in a file that does not read', w => void (w.appConfig.raw = '{ "preferences": { "ccRemoteControlDefaultEnabled": tr')],
+  ]
+  for (const [how, set] of setDefault) {
+    test(`(0.7.132) A, E: the app's default ${how}: no switch-on at all, the switch-offs still run, and /mm status says why; read true, the switch-ons follow`, async () => {
+      // two places: the most recently used pinned thread is off; three the bridge switched on before are on record, one of them unpinned
+      const { w, hub } = await running([
+        { sessionId: 'local_rc_a1', pinned: true, lastActivityAt: ago(0.5) },
+        { sessionId: 'local_rc_ap1', pinned: true, remoteControlActive: true, lastActivityAt: ago(1) },
+        { sessionId: 'local_rc_ap2', pinned: true, remoteControlActive: true, lastActivityAt: ago(2) },
+        { sessionId: 'local_rc_a2', remoteControlActive: true, lastActivityAt: ago(5) },
+      ], {
+        before: w => {
+          set(w)
+          w.memory.meminfo = meminfoFor(48, 2)
+          w.put('mm.rc', { local_rc_ap1: { at: NOW - DAY }, local_rc_ap2: { at: NOW - DAY }, local_rc_a2: { at: NOW - DAY } })
+        },
+      })
+      // the unpinned one, then the pinned one past the two: switched off, least recently used first; local_rc_a1 is not switched on
+      expect(rcCalls(w)).toEqual([['local_rc_a2', false], ['local_rc_ap2', false]])
+      for (let i = 0; i < 5; i++) await tickOnce(w)
+      expect(rcCalls(w).filter(([, on]) => on === true)).toEqual([])
+      expect(thread(w, 'local_rc_a1').remoteControlActive).toBe(false)
+      expect(thread(w, 'local_rc_ap1').remoteControlActive).toBe(true)
+      expect(Object.keys(w.stored('mm.rc') as object)).toEqual(['local_rc_ap1'])
+      // E, verbatim, in the Remote Control part
+      expect(await mm(hub, 'status')).toContain(`\nremote control follows the pin: on · 1 on now, this computer allows 2 · the 2 most recently used pinned threads (`)
+      expect(await mm(hub, 'status')).toContain(`\n${SETTING_OFF}\n`)
+      // the person turns the setting on: the next pass switches it on, and /mm status no longer says it
+      Object.assign(w.appConfig, { rcDefault: true, none: false, raw: undefined })
+      await tickOnce(w)
+      expect(rcCalls(w)).toEqual([['local_rc_a2', false], ['local_rc_ap2', false], ['local_rc_a1', true]])
+      expect(thread(w, 'local_rc_a1').remoteControlActive).toBe(true)
+      expect(await mm(hub, 'status')).not.toContain(SETTING_OFF)
+    })
+  }
+
+  test('(0.7.132) C, F: Remote Control the app turned on, on pinned threads past the cap, is switched off, least recently used first; ⛔ load only ever turns Remote Control off: the pins stay and no set_pinned is called', async () => {
+    const threads = pinnedThreads('local_rc_ov', 5).map(t => ({ ...t, remoteControlActive: true }))
+    const ids = threads.map(t => t.sessionId)
+    const { w } = await running(threads, { before: w => void (w.memory.meminfo = meminfoFor(48, 2)) })
+    expect(rcCalls(w)).toEqual([['local_rc_ov5', false], ['local_rc_ov4', false], ['local_rc_ov3', false]])
+    expect(onNow(w, ids)).toEqual(ids.slice(0, 2))
+    expect(w.stored('mm.rc')).toMatchObject({ local_rc_ov1: { app: true }, local_rc_ov2: { app: true } })
+    for (let i = 0; i < 3; i++) await tickOnce(w)
+    expect(rcCalls(w).length).toBe(3)
+    expect(ids.every(id => thread(w, id).pinned)).toBe(true)
+    expect(w.calls.filter(c => c.tool === 'set_pinned')).toEqual([])
+  })
+
+  test('(0.7.132) D: the person says no to the app\'s box: a refusal, not asked again while the thread stays pinned (not after 15 minutes, not once it is used, not a day on), and asked again once it is unpinned and pinned again', async () => {
+    const NO = 'Remote Control for session local_rc_no ("local_rc_no") stays off: the user said no when asked about Remote Control.'
+    const BOX_NO = "the person said no to the app's box"
+    const { w, hub } = await running([{ sessionId: 'local_rc_no', pinned: true }], { before: w => w.wordsRc.set('local_rc_no', NO) })
+    expect(rcCalls(w)).toEqual([['local_rc_no', true]])
+    expect(w.stored('mm.rc')).toBeUndefined()
+    expect(w.stored('mm.rcwait')).toEqual({ local_rc_no: { until: NOW + 4_000 + WAIT, activity: thread(w, 'local_rc_no').lastActivityAt, why: BOX_NO, title: 'local_rc_no', box: true } })
+    expect(await mm(hub, 'status')).toContain(`\nremote control waiting: local_rc_no · ${BOX_NO} · not asked again while it stays pinned: asked again once it is unpinned and pinned again\n`)
+    // before 0.7.132 asked again (another box) 15 minutes later
+    for (let i = 0; i < 20; i++) await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    thread(w, 'local_rc_no').lastActivityAt = new Date(w.now()).toISOString()
+    await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    // written over a day ago: the day's cleanup leaves it
+    const wait = (w.stored('mm.rcwait') as Record<string, object>).local_rc_no
+    w.put('mm.rcwait', { local_rc_no: { ...wait, until: w.now() - DAY - 60_000 + WAIT } })
+    await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    expect(Object.keys(w.stored('mm.rcwait') as object)).toEqual(['local_rc_no'])
+    // unpinned: it comes off; pinned again: asked again
+    w.wordsRc.delete('local_rc_no')
+    thread(w, 'local_rc_no').pinned = false
+    await tickOnce(w)
+    expect(w.stored('mm.rcwait')).toEqual({})
+    expect(rcCalls(w).length).toBe(1)
+    thread(w, 'local_rc_no').pinned = true
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_no', true], ['local_rc_no', true]])
+    expect(thread(w, 'local_rc_no').remoteControlActive).toBe(true)
+    expect(Object.keys(w.stored('mm.rc') as object)).toEqual(['local_rc_no'])
+  })
+
+  test('(0.7.132) D: "for this session", as the app says it of the thread itself, is a box refusal too', async () => {
+    const { w } = await running([], { hub: { pinned: true }, before: w => w.wordsRc.set(HUB, 'Remote Control for this session stays off: the user said no when asked about Remote Control.') })
+    expect(rcCalls(w)).toEqual([[HUB, true]])
+    expect(w.stored('mm.rcwait')).toMatchObject({ [HUB]: { why: "the person said no to the app's box", box: true } })
+    for (let i = 0; i < 20; i++) await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+  })
+
+  test('(0.7.132) D: the app could not show its box (an error, the words past 200 characters): a refusal held while the thread stays pinned; the default read off and then on again, it is asked again', async () => {
+    const TITLE = 'Client Nine · reply ready · due in 3 business hours · the Phase 2 nurture sequence and the intake form changes for Acme Roofing'
+    const COULD_NOT = `Remote Control for session local_rc_cs ("${TITLE}") stays off: the app asks the user first, and could not just now. They need to have Claude in front on this computer. They can also turn it on themselves.`
+    const BOX_COULD_NOT = 'the app could not show its box'
+    expect(COULD_NOT.indexOf('could not just now')).toBeGreaterThan(200)
+    const { w, hub } = await running([{ sessionId: 'local_rc_cs', pinned: true, title: TITLE }], { before: w => w.refuseRc.set('local_rc_cs', COULD_NOT) })
+    expect(rcCalls(w)).toEqual([['local_rc_cs', true]])
+    expect(w.stored('mm.rcwait')).toMatchObject({ local_rc_cs: { why: BOX_COULD_NOT, box: true } })
+    for (let i = 0; i < 20; i++) await tickOnce(w)
+    expect(rcCalls(w).length).toBe(1)
+    // the person turns the setting off: the refusal is marked, and /mm status says both
+    w.appConfig.rcDefault = false
+    await tickOnce(w)
+    expect(w.stored('mm.rcwait')).toMatchObject({ local_rc_cs: { box: true, unset: true } })
+    const status = await mm(hub, 'status')
+    expect(status).toContain(`\n${SETTING_OFF}\n`)
+    expect(status).toContain(`\nremote control waiting: ${TITLE.slice(0, 80)} · ${BOX_COULD_NOT} · not asked again while it stays pinned: asked again once it is unpinned and pinned again, or once the app's setting "Connect new sessions to Remote Control" is on again\n`)
+    expect(rcCalls(w).length).toBe(1)
+    // and on again: the refusal comes off and the thread is asked
+    w.refuseRc.delete('local_rc_cs')
+    w.appConfig.rcDefault = true
+    await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_cs', true], ['local_rc_cs', true]])
+    expect(thread(w, 'local_rc_cs').remoteControlActive).toBe(true)
+    expect(w.stored('mm.rcwait')).toEqual({})
+  })
+
+  test('(0.7.132) D: any other refusal still waits 15 minutes, as before', async () => {
+    const { w } = await running([{ sessionId: 'local_rc_ot', pinned: true }], { before: w => w.refuseRc.set('local_rc_ot', 'the session is waiting for the user to answer a request') })
+    expect(Object.keys((w.stored('mm.rcwait') as Record<string, { box?: true }>).local_rc_ot ?? {})).not.toContain('box')
+    for (let i = 0; i < 16; i++) await tickOnce(w)
+    expect(rcCalls(w)).toEqual([['local_rc_ot', true], ['local_rc_ot', true]])
   })
 })
 

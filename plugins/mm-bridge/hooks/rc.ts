@@ -177,23 +177,15 @@ export function rcStale(record: Readonly<Record<string, unknown>>, seen: Readonl
 }
 
 /**
- * (0.7.104) A thread whose Remote Control the app's default turned on is the bridge's only once it has sat idle this long:
- * one used just now may be the person's, talking to it from their phone, and switching it off would cut them off.
+ * (0.7.104) While the app's default is on, the threads with Remote Control on that are not on the record and not running a turn:
+ * they go on record as the app's (`app`), so the cap counts them as the bridge's to switch off.
+ * ⛔ (0.7.132, Rob 2026-12-14: "The pinning rules basically control what shows up in remote control, but with a limit to keep the
+ * machine from running too slow.") No idle wait any more (0.7.104 waited RC_ADOPT_IDLE_MS, 30 minutes, for one used just now): with
+ * the app's default on (the setup now, so the app asks no box), every new thread starts with Remote Control, and the bridge only
+ * holds the cap if it counts each of them as soon as its turn ends. A thread running a turn is still left alone until it ends.
  */
-export const RC_ADOPT_IDLE_MS = 30 * 60_000
-
-/**
- * (0.7.104) While the app's default is on, the threads with Remote Control on that are not on the record, neither running nor
- * used in RC_ADOPT_IDLE_MS: they go on record as the app's (`app`), so the cap counts them as the bridge's to switch off.
- */
-export function rcAdopt(threads: readonly RcView[], record: Readonly<Record<string, unknown>>, now: number): string[] {
-  return threads
-    .filter(t => t.on && !t.running && !Object.hasOwn(record, t.sid))
-    .filter(t => {
-      const used = Date.parse(t.activity)
-      return Number.isFinite(used) && now - used >= RC_ADOPT_IDLE_MS
-    })
-    .map(t => t.sid)
+export function rcAdopt(threads: readonly RcView[], record: Readonly<Record<string, unknown>>): string[] {
+  return threads.filter(t => t.on && !t.running && !Object.hasOwn(record, t.sid)).map(t => t.sid)
 }
 export type RcRecord = Record<string, RcEntry>
 /**

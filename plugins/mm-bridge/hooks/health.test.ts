@@ -105,11 +105,14 @@ describe('0.7.73: Time tracking, Remote Control, and the band\'s one line', () =
     expect(rcDot(true).level).toBe('green')
     expect(rcDot(false)).toMatchObject({ level: 'amber', short: 'off' })
   })
-  test('(0.7.104) the app starting every new thread with Remote Control is red, on or off; the count beside the cap, amber when over', () => {
+  // ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
+  // especially in the server, without a manual approval.") red only while /mm rc is off; with it on, the default on is the setup intended
+  test('(0.7.104, 0.7.132) the app starting every new thread with Remote Control is red only where /mm rc is off; the count beside the cap, amber when over', () => {
     expect(rcDot(false, { app: true })).toMatchObject({ level: 'red', short: 'every new thread' })
-    expect(rcDot(true, { app: true, now: { on: 3, cap: 10 } })).toMatchObject({ level: 'red', short: 'every new thread' })
-    expect(rcDot(true, { app: true }).says).toContain('The bridge switches off, past what this computer allows, the Remote Control that setting turned on.')
-    expect(rcDot(false, { app: true }).says).not.toContain('The bridge switches off')
+    expect(rcDot(false, { app: true }).says).toBe('The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer\'s memory and slow it down. Press Turn it off.')
+    expect(rcDot(true, { app: true, now: { on: 3, cap: 10 } })).toMatchObject({ level: 'green', short: '3/10' })
+    expect(rcDot(true, { app: true, now: { on: 12, cap: 10 } })).toMatchObject({ level: 'amber', short: '12/10' })
+    expect(rcDot(true, { app: true })).toMatchObject({ level: 'green', short: 'on' })
     expect(rcDot(true, { app: false, now: { on: 4, cap: 10 } })).toMatchObject({ level: 'green', short: '4/10' })
     expect(rcDot(true, { app: null, now: { on: 12, cap: 10 } })).toMatchObject({ level: 'amber', short: '12/10' })
     expect(rcDot(true, { now: { on: 1, cap: 4 } }).says).toBe('Remote Control follows the pin on this computer: 1 thread have it on now, and this computer allows 4. Your most recently used pinned threads keep it.')

@@ -122,9 +122,10 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
   /**
    * (0.7.104) The desktop app's claude_desktop_config.json (the fake is a Linux computer: ~/.config/Claude): `rcDefault` is its
    * `preferences.ccRemoteControlDefaultEnabled` (undefined: left out of the file); `none`, no such file. `refuse`, set_setting
-   * answers with this error instead of changing it.
+   * answers with this error instead of changing it. (0.7.132) `raw`, the file reads as these words instead (one that is not JSON:
+   * unreadable).
    */
-  const appConfig: { rcDefault?: boolean | null; none?: boolean; refuse?: string } = {}
+  const appConfig: { rcDefault?: boolean | null; none?: boolean; refuse?: string; raw?: string } = {}
   /** (0.7.104) Every prompt a thread submitted, as the person's or not. */
   const submits: Array<{ thread: string; text: string; asUser?: boolean }> = []
   /** (0.7.87) When `touches` is set, the app counts a Remote Control switch as the thread's activity (not measured: a case the bridge guards against). */
@@ -232,6 +233,7 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
           if (path === '/proc/meminfo' && memory.meminfo !== undefined) return memory.meminfo
           // (0.7.104) the app's own settings file, with its Remote Control default where a test gives one
           if (path === '/home/someone/.config/Claude/claude_desktop_config.json' && !appConfig.none) {
+            if (appConfig.raw !== undefined) return appConfig.raw
             return JSON.stringify({ mcpServers: {}, preferences: { sidebarMode: 'code', ...(appConfig.rcDefault !== undefined ? { ccRemoteControlDefaultEnabled: appConfig.rcDefault } : {}) } })
           }
           // (0.5.11, review of PR #15, F4) a time-tracking hook that counts the bridge's turns as automatic (0.11.7's rule)

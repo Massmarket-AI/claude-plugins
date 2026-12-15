@@ -15,6 +15,7 @@
  * 7. Time tracking: whether this thread has declared its task with the worklog hook. Amber until it has.
  * 8. Remote Control: whether it follows the pin on this computer (`/mm rc`). Amber while off. (0.7.104) Red while the app starts every new
  *    thread with Remote Control, with a press that asks Claude to turn that off; while it follows the pin, the count on now beside the cap.
+ *    (0.7.132) Red only while /mm rc is off: with it on, the app's default on is the setup intended, and the bridge caps it.
  */
 
 /** A dot's level. */
@@ -163,9 +164,12 @@ export function trackDot(task: string | null): Dot {
  * beside the number this computer allows (memory, never past the app's ceiling): amber when more are on than that.
  */
 export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: number; cap: number } | null } = {}): Dot {
-  if (more.app === true) {
-    const also = on ? ' The bridge switches off, past what this computer allows, the Remote Control that setting turned on.' : ''
-    return { key: 'rc', level: 'red', short: 'every new thread', says: `The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer's memory and slow it down. Press Turn it off.${also}` }
+  // ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
+  // especially in the server, without a manual approval.") Red only where /mm rc is off: there no cap holds what the app's default
+  // turns on (the 2026-12-04 memory problem). With /mm rc on, the default on is the setup intended (the app then asks no box) and the
+  // bridge caps it: no red dot and no Turn it off, the count beside the cap as for any computer that follows the pin.
+  if (more.app === true && !on) {
+    return { key: 'rc', level: 'red', short: 'every new thread', says: 'The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer\'s memory and slow it down. Press Turn it off.' }
   }
   if (on && more.now) {
     const { on: n, cap } = more.now
