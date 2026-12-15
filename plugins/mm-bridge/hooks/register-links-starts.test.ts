@@ -545,7 +545,7 @@ describe('R6: the commands', () => {
         '"card <package id>" sends nothing, starts nothing and picks up nothing. Ask it last at pickup, after your checks, with the whole package id. On "card ready: ..." the bridge draws the card under the one line you print next: follow its words and do not print the page. On "card not ready: ..." follow its words.',
         '"line <line_key>", "propose <title> -- <why> -- <N>h" and "bank" count this thread\'s work toward a quote line, new scope or the hour bank. Call them only when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns.',
         '"waiting <send|money|only-you|risk> -- <question>" says this thread\'s work stops until the person answers that question, and pins the thread until they answer: send = a go on something that reaches a client, prospect or the team (email, text, LinkedIn, follow-up schedule, reply package, Discord post); money = a price off the price book, a discount, credit or refund that needs them, or spend over $10; only-you = something only they can do (sign in, a fact or promise only they have, a call only they take); risk = a client relationship at risk, client data or privacy, or a security problem. Never for a go to merge, migrate or deploy our own code, housekeeping, a choice you can make yourself, or anything that can wait. "waiting clear" takes it back.',
-        '"waiting queued ..." ("help waiting" has its format; "waiting scheduled" is the older word) says this thread is Queued: what is left in it is held only by automation that is already armed. The bridge keeps its pin off until that automation\'s result needs the person, it reports a failure, or it misses its time. Never for automation that is not armed yet, or while anything else in the thread still needs the person.',
+        '"waiting queued ..." ("help waiting" has its format; "waiting scheduled" is the older word) says this thread is Queued: what is left in it is held only by automation that is already armed. The bridge keeps a client thread\'s pin off until that automation\'s result needs the person, it reports a failure, or it misses its time; a non-client thread keeps its pin. Never for automation that is not armed yet, or while anything else in the thread still needs the person.',
         'Updating a thread is for the person only: they type /mm update <client>, or choose Update this thread in its right-click menu. Use it only when the person asks; it never sends anything to a client.',
       ].join('\n'),
     )
@@ -5380,13 +5380,15 @@ describe('fix round 1: the reviewer\'s findings', () => {
     expect(w.minted()).toEqual([])
   })
 
-  test('L8 (P3b): an internal thread the bridge pinned for a dated task is unpinned by it when the task clears, and gets its own title back', async ($, on) => {
+  // 0.7.140 (Rob, 2026-12-15: "I manage the non-client threads"): the pin stays; the person takes it off
+  test('L8 (P3b): an internal thread the bridge pinned for a dated task keeps its pin when the task clears, and gets its own title back', async ($, on) => {
     const w = world(on, { feed: { member: ME, role: 'builder', drafts: [], mail: [], tickets: { due_today: [iTicket] }, threads: [] }, threads: [thread('local_i', 'Ops notes', 1)], store: { 'mm.links': { [INTERNAL_OPS]: 'local_i' } } })
     await mm($, '')
     expect(w.threads.get('local_i')).toMatchObject({ title: '🔴 3h left · Massmarket AI · task', pinned: true })
     w.setFeed({ member: ME, role: 'builder', drafts: [], mail: [], tickets: {}, threads: [] })
     await mm($, '')
-    expect(w.threads.get('local_i')).toMatchObject({ title: 'Ops notes', pinned: false })
+    expect(w.threads.get('local_i')).toMatchObject({ title: 'Ops notes', pinned: true })
+    expect(w.writes().filter(c => c === 'set_pinned | local_i | false')).toEqual([])
   })
 
   test('L10: a second message to a client while the first is still going out is refused, with its line', async ($, on) => {
@@ -8404,13 +8406,14 @@ describe('(0.5.28, internal asks) the bridge lists, pins and shows an internal a
     expect(sends(w)).toEqual([])
   })
 
-  test('the Massmarket internal thread, pinned by the bridge for an ask: its own pin comes off once the ask is answered', async ($, on) => {
+  // 0.7.140 (Rob, 2026-12-15: "I manage the non-client threads"): the bridge's pin stays; the person takes it off
+  test('the Massmarket internal thread, pinned by the bridge for an ask: its pin stays once the ask is answered, and it gets its own name back', async ($, on) => {
     const w = world(on, { feed: feed({ asks: [askFor(OPS, 'Massmarket AI', { internal: true })] }), threads: [thread('local_ops', 'Massmarket ops', 1)], store: { 'mm.links': { [OPS]: 'local_ops' } } })
     await mm($, '')
     expect(w.threads.get('local_ops')).toMatchObject({ title: '🟡 23h left · Massmarket AI · internal ask', pinned: true })
     w.setFeed(feed())
     await mm($, '')
-    expect(w.threads.get('local_ops')).toMatchObject({ title: 'Massmarket ops', pinned: false })
+    expect(w.threads.get('local_ops')).toMatchObject({ title: 'Massmarket ops', pinned: true })
   })
 
   test('the Massmarket internal thread is a normal link key: its kickoff\'s marker links the thread that opens with it', async ($, on) => {

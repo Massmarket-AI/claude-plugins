@@ -26,7 +26,7 @@ export const MM_TOOL_TEXT = [
   '"line <line_key>", "propose <title> -- <why> -- <N>h" and "bank" count this thread\'s work toward a quote line, new scope or the hour bank. Call them only when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns.',
   ANSWER_TOOL_TEXT,
   // (0.7.115) the scheduled wait is the Queued state; "waiting scheduled" is the older word and still works
-  '"waiting queued ..." ("help waiting" has its format; "waiting scheduled" is the older word) says this thread is Queued: what is left in it is held only by automation that is already armed. The bridge keeps its pin off until that automation\'s result needs the person, it reports a failure, or it misses its time. Never for automation that is not armed yet, or while anything else in the thread still needs the person.',
+  '"waiting queued ..." ("help waiting" has its format; "waiting scheduled" is the older word) says this thread is Queued: what is left in it is held only by automation that is already armed. The bridge keeps a client thread\'s pin off until that automation\'s result needs the person, it reports a failure, or it misses its time; a non-client thread keeps its pin. Never for automation that is not armed yet, or while anything else in the thread still needs the person.',
   'Updating a thread is for the person only: they type /mm update <client>, or choose Update this thread in its right-click menu. Use it only when the person asks; it never sends anything to a client.',
 ].join('\n')
 

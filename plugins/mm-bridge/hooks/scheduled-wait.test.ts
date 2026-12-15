@@ -431,23 +431,30 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     expect(waitHere(w)).toBeDefined()
   })
 
-  test('a thread linked to no project (an internal thread of the person\'s own): it unpins itself; the bridge pins it once for a missed run, and takes that pin off when the note lands', LONG, async ($, on) => {
+  // ⛔ (0.7.140, Rob 2026-12-15: "I manage the non-client threads") until 0.7.139 the answer told the thread to unpin itself and the
+  // bridge took the missed run's pin off once the note landed. A non-client thread's pin now stays: the person's pin through the
+  // wait, and the bridge's missed-run pin after the note lands.
+  test('a thread linked to no project (an internal thread of the person\'s own): its pin stays through the wait; the bridge pins it once for a missed run, and that pin stays when the note lands', LONG, async ($, on) => {
     const notes = { text: '' }
     const w = world(on, { feed: committed(), ticketStatus: ticketWith(notes), self: { sessionId: SELF, title: 'Seat watch fix', pinned: true, isArchived: false, lastActivityAt: ago(0) } })
     await tickOnce($, w)
-    expect(await declare($, ET('09:10'))).toBe(runWaitNotedUnlinked({ runs: [{ at: runTime(ET('09:10')) }], ticket: RUN_TICKET, tag: TAG }))
+    const said = await declare($, ET('09:10'))
+    expect(said).toBe(runWaitNotedUnlinked({ runs: [{ at: runTime(ET('09:10')) }], ticket: RUN_TICKET, tag: TAG }))
+    expect(said).not.toContain('pinned false')
     expect(waitHere(w)?.project).toBeUndefined()
-    // the thread's own unpin, as the answer tells it to
-    ;(w.threads.get(SELF) as { pinned: boolean }).pinned = false
+    // the person's pin stays through the wait: nothing takes it off
     await minutesOn(w, 6)
-    expect(pinnedHere(w)).toBe(false)
+    expect(pinnedHere(w)).toBe(true)
+    // the person unpins it; the missed run pins it again
+    ;(w.threads.get(SELF) as { pinned: boolean }).pinned = false
     await minutesOn(w, 6)
     expect(pinnedHere(w)).toBe(true)
     expect(titleHere(w)).toBe('Seat watch fix')
     expect(waitHere(w)?.repinned).toBeDefined()
     notes.text = note(NOW + 13 * MIN, 'Fix check: on plan.')
     await minutesOn(w, 6)
-    expect(pinnedHere(w)).toBe(false)
+    // the note landed and every run reported: the wait is over, and the pin stays for the person
+    expect(pinnedHere(w)).toBe(true)
     expect(waitHere(w)).toBeUndefined()
   })
 
@@ -522,7 +529,7 @@ describe('0.7.115: the scheduled wait is the Queued state', () => {
     expect(runWaitWhy(w, { kind: 'waiting', due: runTime(ET('14:00')) })).toBe('Queued, so no pin: the day-one launch check, due Mon, Oct 12 2 PM ET. It is pinned again if its result needs you or it has not noted ticket c3710000 by Mon, Oct 12 4 PM ET.')
     expect(runWaitWhy(w, { kind: 'done', last: runTime(ET('14:00')) })).toBe('No pin needed: the queued automation (the day-one launch check) reported on ticket c3710000 and nothing new for you came of it.')
     // the answers: one run, and several
-    expect(runWaitNotedUnlinked({ ...w, tag: 'check (' })).toBe(`Recorded as Queued: this thread waits on one armed run (Mon, Oct 12 2 PM ET), each noting ticket c3710000 in a note that carries "check (". It is linked to no project here, so unpin it yourself now (mcp__ccd_sidebar__set_pinned with pinned false). The bridge pins it again if a run's note says SHORT or a run has not noted the ticket within 2 hours of its time, and takes a missed run's pin off once the note lands. "waiting clear" takes it back.`)
+    expect(runWaitNotedUnlinked({ ...w, tag: 'check (' })).toBe(`Recorded as Queued: this thread waits on one armed run (Mon, Oct 12 2 PM ET), each noting ticket c3710000 in a note that carries "check (". It is not a client's thread, so its pin stays as it is: a non-client thread is unpinned by the person alone (Rob, 2026-12-15: "I manage the non-client threads"). The bridge pins it if a run's note says SHORT or a run has not noted the ticket within 2 hours of its time, and leaves that pin on. "waiting clear" takes it back.`)
     const two = { ...w, runs: [{ at: runTime(ET('14:00')) }, { at: runTime(ET('16:15')) }], tag: 'check (' }
     expect(runWaitNoted(two).startsWith('Recorded as Queued: this thread waits on 2 armed runs (Mon, Oct 12 2 PM ET, Mon, Oct 12 4:15 PM ET), each noting ticket c3710000')).toBe(true)
     expect(runWaitNotedUnlinked(two).startsWith('Recorded as Queued: this thread waits on 2 armed runs (')).toBe(true)
