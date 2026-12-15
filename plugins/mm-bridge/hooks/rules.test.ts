@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { fakeApp, mm, pid as appPid } from './fake-app.test-helper'
 import type { FakeThread } from './fake-app.test-helper'
 import {
-  INTERNAL_OPS, NO_REPLY_WHAT, afterPackage, buildLists, checkNow, clientInTitle, clientMarkdown, clockAndDue, committedCount, draftsLine, etaAsksOf, fastState, goWithMail, holdBanner, keptPace, mayStart, needsYouNow, noDateGroup, noReplyNow, noteText, owesNoReply, paceOf, parkedWait, pastCutClients, pinReason, pinsFor, pinTitle, rowLine, shownDue, statusOf, teamLate, threadTitle, threadTitleShort, threadWhy, titleFor, titleNames, undatedCount, undatedOnly, waitingOnClient, waitingOnProspect, waitingOnRob, withTeammate,
+  INTERNAL_OPS, NO_REPLY_WHAT, afterPackage, buildLists, checkNow, clientInTitle, clientMarkdown, clockAndDue, committedCount, draftsLine, etaAsksOf, fastState, goWithMail, holdBanner, keptPace, mayStart, needsYouNow, noDateGroup, noReplyNow, noteText, owesNoReply, paceOf, parkedWait, pastCutClients, pinReason, pinsFor, pinTitle, rowLine, shownDue, statusOf, teamLate, teamLateCount, threadTitle, threadTitleShort, threadWhy, titleFor, titleNames, undatedCount, undatedOnly, waitingOnClient, waitingOnProspect, waitingOnRob, withTeammate,
 } from './queue'
 import type { Feed, FeedAsk, FeedDraft, FeedMail, FeedPace, FeedTicket, QueueItem } from './queue'
 import { asksForPrep, autoUpdatable, draftsComing, kickoffText, pinReport, rowExtra, signatureOf, waitingText } from './threads'
@@ -202,6 +202,32 @@ describe("Rob's pin and clock rules, one test each (0.7.25)", () => {
     expect(titleFor(it, NOW)).toContain('late')
     // the wait taken off: a teammate's ticket is theirs to do again
     expect(pins(feed({ tickets: { overdue: [{ ...robs, waiting_on: null }] } }))).toBe(true)
+  })
+
+  test('P9d (0.7.139, Rob\'s brief 2026-12-15: waiting on Rob is not late anywhere, his Team · late list included): a teammate\'s ticket parked for them never reaches the founder\'s Team · late or its counts; his own waiting on Rob still lists and pins', () => {
+    const DEC_15 = Date.parse('2026-12-15T12:00:00-05:00')
+    // Nayan's internal ticket, due Thu 2026-11-26 10:29 AM ET, waiting on Rob
+    const nayans = ticket(1, Date.parse('2026-11-26T15:29:00Z'), {
+      ticket_id: P(120), project_id: INTERNAL_OPS, project_name: 'Massmarket AI', title: 'Publish the OW app', internal: true, assignee_email: 'nayan@example.com', waiting_on: 'rob',
+    })
+    const robs = (tk: FeedTicket): Feed => feed({ member: ROB, role: 'founder', tickets: { overdue: [tk] } })
+    expect(teamLate(all(robs(nayans), DEC_15))).toEqual([])
+    expect(all(robs(nayans), DEC_15)).toEqual([])
+    expect(all(robs({ ...nayans, waiting_on: ' Rob ' }), DEC_15)).toEqual([])
+    // whatever else parks it for Nayan parks it here too
+    for (const wait of [{ waiting_on: 'prospect' }, { waiting_on: 'client' }, { waiting_on: 'third_party', waiting_on_note: 'Apple: app review' }]) {
+      expect(teamLate(all(robs({ ...nayans, ...wait }), DEC_15))).toEqual([])
+    }
+    // the same ticket with the wait taken off is late with the team again
+    const late = teamLate(all(robs({ ...nayans, waiting_on: null }), DEC_15))
+    expect(teamLateCount(late)).toBe(1)
+    expect(late[0]?.clients[0]?.refs.map(r => r.id)).toEqual([P(120)])
+    // a bare third_party with no note is still ours: late
+    expect(teamLateCount(teamLate(all(robs({ ...nayans, waiting_on: 'third_party' }), DEC_15)))).toBe(1)
+    // his own ticket waiting on Rob keeps 0.7.138: listed and pinned for him
+    const his = one(robs({ ...nayans, assignee_email: ROB }), DEC_15)
+    expect(his).toMatchObject({ projectId: INTERNAL_OPS, tasks: 1 })
+    expect(pinsFor(his, DEC_15)).toBe(true)
   })
 
   test('P10 (10-26: "He sent us an email. I\'m not sure why this thread still says 23 hours left"): a message that needs no reply starts no clock', () => {
