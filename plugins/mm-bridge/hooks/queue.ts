@@ -19,7 +19,8 @@
 //     OK (R2) and a package he picks up himself are his.)
 //   - (0.5.28, internal asks) an internal ask of the viewer's: a teammate's Discord message that asks them for
 //     something, on the item of the client it is about (or of the internal-ops project), due 24 business hours after
-//     it was asked, internal or not (kind `ask` when nothing else lists the client)
+//     it was asked, internal or not (kind `ask` when nothing else lists the client); (0.7.138) none asked more than 21
+//     days ago (CUTOFF_WINDOW_MS), whatever its reply time
 //   - (0.7.3, internal queue) the viewer's own internal-ops tickets with no committed date, in rank order, on the
 //     internal-ops project's item, with no due time and no clock (kind `queue` when nothing else lists it)
 //   - (0.7.24, follow-ups that need a go) proposed follow-up steps on a follow-ups-only package (an ask we sent by hand)
@@ -171,7 +172,8 @@ export type FeedTicket = {
    * is the client's, set by a reply package's `waiting` outcome and cleared by the next one. Such a ticket is skipped
    * (`waitingOnClient`). Absent on a server that does not send it yet: read as before. (0.7.32) Since every undated
    * ticket lists undated and never pins, `owner_when_ready` (0.7.31) needs no reading of its own: it reads as any other value.
-   * (0.7.95) `third_party` too, when `waiting_on_note` says who (`parkedWait`).
+   * (0.7.95) `third_party` too, when `waiting_on_note` says who (`parkedWait`). (0.7.138) `prospect` as `client`, and `rob`
+   * for every viewer but the founder (`waitingOnProspect`, `waitingOnRob`).
    */
   waiting_on?: string | null
   /**
@@ -206,9 +208,32 @@ export const waitingOnClient = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
 export const waitingOnThirdParty = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>): boolean =>
   tk.waiting_on === 'third_party' && typeof tk.waiting_on_note === 'string' && tk.waiting_on_note.trim() !== ''
 
-/** (0.7.95) The client's move or a third party's: no row, no pin, no late count, for anyone. */
-export const parkedWait = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>): boolean =>
-  waitingOnClient(tk) || waitingOnThirdParty(tk)
+/**
+ * ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation, after reading Team now: "I thought we just made a rule so that
+ * the side panel follows the pinning rules. Why is there something showing 24 days late and 48 days late?" then "I agree with
+ * all your recommendations") A ticket waiting on a prospect (`waiting_on`, trimmed and lower-cased, `prospect`) is the client
+ * side's move, parked exactly as {@link waitingOnClient}. OW's Team now reads it the same way (pin-report-parts.ts
+ * `ticketCounts`, OW PR #1222), so a pin and its Team now row agree.
+ */
+export const waitingOnProspect = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
+  typeof tk.waiting_on === 'string' && tk.waiting_on.trim().toLowerCase() === 'prospect'
+
+/**
+ * ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation, as {@link waitingOnProspect}) A ticket waiting on Rob
+ * (`waiting_on`, trimmed and lower-cased, `rob`: OW stores `rob` and `Rob`) is his move. It never lists, pins or reads late
+ * for anyone else, whoever it is assigned to; for the founder (`feed.role === 'founder'`) it is not parked, so it lists and
+ * pins as any ticket of his does (`parkedWait`). OW's Team now: pin-report-parts.ts `ticketCounts`, OW PR #1222.
+ */
+export const waitingOnRob = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
+  typeof tk.waiting_on === 'string' && tk.waiting_on.trim().toLowerCase() === 'rob'
+
+/**
+ * (0.7.95) The client's move or a third party's: no row, no pin, no late count, for anyone. (0.7.138) A prospect's too, and
+ * Rob's for every viewer but the founder (`founder`: the viewer's feed says `role` `founder`). A bare `third_party` with no
+ * note is still ours, as before.
+ */
+export const parkedWait = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>, founder = false): boolean =>
+  waitingOnClient(tk) || waitingOnProspect(tk) || waitingOnThirdParty(tk) || (!founder && waitingOnRob(tk))
 
 /**
  * One of the caller's own Claude Code sessions that declared a client: the feed's `threads` field. The
@@ -1434,8 +1459,9 @@ export const withTeammate = (it: QueueItem): boolean =>
 /**
  * (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") The clients in none of the lists
  * only because of the cut: the feed still holds something of theirs that the lists would show if nothing were cut, and all
- * of it was due before the cut. Such a client is clear (its thread is named `✓ <client> · clear` and the bridge takes its
- * OWN pin off), but a pin the person put on its thread stays. Never used to list, count, pin or start anything.
+ * of it was due before the cut ((0.7.138) or is an ask asked more than 21 days ago). Such a client is clear (its thread is
+ * named `✓ <client> · clear` and the bridge takes its OWN pin off), but a pin the person put on its thread stays. Never used
+ * to list, count, pin or start anything.
  */
 export function pastCutClients(feed: Feed, now: number): Set<string> {
   const kept = new Set(build(feed, now).map(i => i.projectId))
@@ -3173,8 +3199,9 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
   for (const [list, k] of lists) {
     for (const tk of list ?? []) {
       // (0.7.25) the client's move, not ours: no row, no pin, no late count, for the viewer, the PM or the founder.
-      // (0.7.95) A third party's move, with its note, the same.
-      if (!tk || parkedWait(tk)) continue
+      // (0.7.95) A third party's move, with its note, the same. ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation)
+      // A prospect's move the same; Rob's move for every viewer but the founder, for whom it lists and pins as any of his do.
+      if (!tk || parkedWait(tk, founder)) continue
       // (R17) a ticket with no due time (internal work nobody dated) has no due source either: it lists, undated
       const undatedRow = tk.due_at === null
       if (tk.due_source !== 'commitment' && !(undatedRow && (tk.due_source === null || tk.due_source === undefined))) continue
@@ -3301,9 +3328,19 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     const asked = ms(a.asked_at)
     const due = Number.isFinite(ms(a.due_at)) ? ms(a.due_at as string) : Number.isFinite(asked) ? businessDeadline(asked, DAY) : NaN
     // ⛔ (0.7.62, Rob 2026-11-19: "I don't want to miss something from a teammate when they need something for a client,
-    // so they can keep working on time.") An open ask has no age: never cut by `listCutoff`, however far past its reply
-    // time. OW serves it until it is answered or closed (OW #785); only the 3-week ticket close lines up with the cut.
+    // so they can keep working on time.") An open ask is never cut by `listCutoff` for its reply time, however far past it.
+    // OW serves it until it is answered or closed (OW #785); only the 3-week ticket close lines up with the cut.
     if (!Number.isFinite(due)) continue
+    // ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation: "I agree with all your recommendations") But an ask asked
+    // more than 21 days ago (CUTOFF_WINDOW_MS) is not considered anywhere: no row, no clock, no pin, no count and no
+    // pin-report item, as anything past `listCutoff`. Rob's rule of 2026-12-14: "No ticket, open item, owed work or reply
+    // from a source older than 21 days unless the client raised it in the last 21 days, it is money we owe, or an open
+    // security exposure." An ask has none of those exceptions. Why: Rob's 11-10 ask to Nayan ("whats status on ow app
+    // publishing?", due 11-11) read "24d late" in Team now on 12-15. OW's Team now drops it the same way (pin-report-parts.ts
+    // `askCounts`, OW PR #1222). An ask asked inside 21 days keeps the 0.7.62 exemption above; one whose `asked_at` does not
+    // parse is read as before. `cut` is -Infinity only for `pastCutClients`: a client this alone cleared is one the cut
+    // cleared, so the person's own pin on its thread stays.
+    if (Number.isFinite(asked) && asked < Math.min(cut, now - CUTOFF_WINDOW_MS)) continue
     askIds.add(a.ask_id)
     if (typeof a.asker_email === 'string' && a.asker_email) askers.set(a.project_id, (askers.get(a.project_id) ?? new Set<string>()).add(a.asker_email.toLowerCase()))
     const it = item(a.project_id, a.project_name)

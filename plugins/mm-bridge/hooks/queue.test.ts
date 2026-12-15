@@ -2471,14 +2471,20 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
 
   // ⛔ (0.7.62, Rob 2026-11-19: "I don't want to miss something from a teammate when they need something for a client,
   // so they can keep working on time.") An open ask has no age: OW serves it until it is answered or closed (#785), and
-  // the bridge's 3-week cut (`listCutoff`) never drops it, as it drops a ticket the nightly job would have closed.
-  test('(0.7.62) an open ask 30 days past its reply time still lists, reads late and pins', async () => {
-    const later = DUE + 30 * 24 * 3_600_000
+  // the bridge's 3-week cut (`listCutoff`) never drops it for its reply time, as it drops a ticket the nightly job would have
+  // closed. ⛔ (0.7.138, Rob 2026-12-14's 21-day rule; his yes of 12-15) Until it was asked more than 21 days ago: then it is
+  // not considered anywhere (rules.test.ts P12b).
+  test('(0.7.62) an open ask 18 days past its reply time, asked 21 days ago, still lists, reads late and pins; (0.7.138) asked longer ago, nowhere', async () => {
+    const asked = Date.parse('2026-10-23T19:11:32Z')
+    const later = asked + CUTOFF_WINDOW_MS
     const [it] = buildQueue(robFeed({ asks: [ask()] }), later)
     if (!it) throw new Error('no item: the ask was cut')
     expect(it).toMatchObject({ projectId: CREG, kind: 'ask', dueAt: DUE, actBy: DUE })
     expect(openAsks(it).map(a => a.id)).toEqual([ASK])
     expect(pinsNow(it, later)).toBe(true)
+    // asked more than 21 days ago: no row, so no clock and no pin
+    expect(buildLists(robFeed({ asks: [ask()] }), later + 1)).toEqual({ queue: [], teammate: [], checking: [] })
+    expect(buildLists(robFeed({ asks: [ask()] }), DUE + 30 * 24 * 3_600_000)).toEqual({ queue: [], teammate: [], checking: [] })
     // an ask with no time at all is still dropped, as before
     expect(buildQueue(robFeed({ asks: [ask({ asked_at: 'not a time', due_at: null })] }), later)).toEqual([])
   })
