@@ -186,6 +186,25 @@ export const tierCap = (cap: number, tier: Tier | undefined): number => (tier ==
 /** (0.7.136) The number in force: the machine's cap, sized by the plan's tier. */
 export const wakeCap = (h: CapHeld): number => tierCap(h.cap, h.tier)
 
+// ⛔ (0.7.137, Rob 2026-12-15 ~11:30 AM ET, when 0.7.136's cap held his own Mac at 7 with 12 working: "For me, I've got the server,
+// so chips should load to the machine that shows up in my Claude app here, or load to the server but show up in my Claude here when
+// we're at a limit. I should still be seeing everything." ... "I don't need to be throttled" ... "clear the thing that's limiting me")
+// The founder's computer (the sync's feed says `founder`) has no cap: its memory size, its load and the plan's tier hold nothing there
+// (`founderCap`). One guard stays, Claude's and not his words: at macOS's critical memory level (kernel 4, where macOS starts closing
+// apps) the bridge wakes one thread at a time until it eases. His Mac has 48 GB, not the 128 he counted on, and the 12-04 crawl began
+// with one more thread at swap. Sending new threads to mm-hel1 while this computer is busy is the next step, not this one: a thread the
+// desktop app runs over SSH shows in its sidebar, but no mod runs inside it, so that thread would have no mm tool, no package card and
+// no pins of its own (code.claude.com/docs/en/plugins/mods/overview.md, "where mods run"). A teammate's computer keeps 0.7.136's cap.
+
+/** (0.7.137) No cap: the founder's computer, below macOS's critical memory level. */
+export const NO_CAP = Number.POSITIVE_INFINITY
+
+/** (0.7.137) The founder's number: no cap, except one at a time while memory is critical. */
+export const founderCap = (h: CapHeld): number => (memoryLevel(h) === 'critical' ? 1 : NO_CAP)
+
+/** (0.7.137) The number in force on this computer: the founder's (`founderCap`) or a teammate's (`wakeCap`). */
+export const capFor = (h: CapHeld, founder: boolean): number => (founder ? founderCap(h) : wakeCap(h))
+
 /**
  * (0.7.136) How many more threads the bridge may start or wake now: the cap less every thread working (`working`, the app's
  * mid-turn threads) and every one it has set going since that list was read (`coming`: a thread's id, or a mark for a start whose
@@ -240,10 +259,28 @@ export function capWhy(h: CapHeld): string {
   return parts.join(' · ')
 }
 
-/** (0.7.136) The /mm status line: the number in force, why, how many work now, and what happens over it. */
-export function capLine(h: CapHeld | null, working: number | null): string {
+/** (0.7.137) Why the founder's computer has the number it has: its memory, memory and load now. No step and no plan tier. */
+export function founderWhy(h: CapHeld): string {
+  const parts: string[] = ["the founder's computer"]
+  if (finite(h.total)) parts.push(`${Math.round(h.total / GIB)} GB of memory`)
+  const mem = memoryLevel(h)
+  if (mem !== null) parts.push(`memory ${LEVEL_WORDS[mem]}${mem === 'critical' ? ': 1 until it eases' : ''}`)
+  const p = perCore(h)
+  if (p !== null) parts.push(`load ${p.toFixed(1)} a core`)
+  if (!h.read) parts.push('the last reading did not work')
+  return parts.join(' · ')
+}
+
+/** (0.7.136) The /mm status line: the number in force, why, how many work now, and what happens over it. (0.7.137) `founder`: no cap. */
+export function capLine(h: CapHeld | null, working: number | null, founder = false): string {
   if (!h) return 'threads at once: not read yet on this computer'
-  const n = wakeCap(h)
   const now = working === null ? 'working now not counted yet' : `${working} working now`
+  if (founder) {
+    const n = founderCap(h)
+    return n === NO_CAP
+      ? `threads at once: no cap on this computer (${founderWhy(h)}) · ${now} · only macOS's critical memory level holds what the bridge starts or wakes`
+      : `threads at once: ${n} on this computer while memory is critical (${founderWhy(h)}) · ${now} · over it the bridge starts and wakes nothing; what waits goes in pin order, soonest due first, and none of it is dropped`
+  }
+  const n = wakeCap(h)
   return `threads at once: ${n} on this computer (${capWhy(h)}) · ${now} · over it the bridge starts and wakes nothing; what waits goes in pin order, soonest due first, and none of it is dropped`
 }

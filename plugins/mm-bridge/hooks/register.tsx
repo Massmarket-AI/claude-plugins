@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.136'
+export const VERSION = '0.7.137'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4364,7 +4364,7 @@ import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
 import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
-import { LOAD_EVERY_MS, capHeldOf, capLine, capSettle, capWhy, loadOfLinux, loadOfMac, wakeCap, wakeRoom } from './load'
+import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, founderWhy, loadOfLinux, loadOfMac, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
@@ -6654,8 +6654,16 @@ async function sentSince($: EngineInterface, now: number, since: number): Promis
   return out
 }
 
-/** (0.7.136) The room the bridge has now: the number in force, what works, what it set going, and how many more it may start or wake. */
-type Room = { held: CapHeld; cap: number; working: string[]; coming: string[]; sent: string[]; room: number }
+/**
+ * (0.7.136) The room the bridge has now: the number in force, what works, what it set going, and how many more it may start or wake.
+ * (0.7.137) `founder`: the founder's computer, which has no cap below macOS's critical memory level (`capFor`).
+ */
+type Room = { held: CapHeld; cap: number; working: string[]; coming: string[]; sent: string[]; room: number; founder: boolean }
+
+/** (0.7.137) Whether this is the founder's computer: the last sync's feed says so. No sync yet: a teammate's, the safe side. */
+async function isFounder($: EngineInterface): Promise<boolean> {
+  return (await storeGet<Last | null>($, 'mm.last', null))?.founder === true
+}
 
 /**
  * (0.7.136) The room now. `fresh`: the app's list is read now whatever the record's age (a kickoff, on the person's own turn).
@@ -6664,13 +6672,14 @@ type Room = { held: CapHeld; cap: number; working: string[]; coming: string[]; s
  */
 async function roomNow($: EngineInterface, now: number, o: { fresh?: boolean; claims?: Readonly<Record<string, UpdateClaim>>; except?: string } = {}): Promise<Room> {
   const held = await loadNow($, now)
-  const cap = wakeCap(held)
+  const founder = await isFounder($)
+  const cap = capFor(held, founder)
   const working = await workingNow($, now, o.fresh === true)
   const claims = o.claims ?? (await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {}))
   const sent = await sentSince($, now, working?.at ?? now - WORKING_FRESH_MS)
   const coming = [...claimMarks(claims, now, o.except), ...sent]
   const sids = working?.sids ?? []
-  return { held, cap, working: sids, coming, sent, room: wakeRoom(cap, sids, coming) }
+  return { held, cap, working: sids, coming, sent, room: wakeRoom(cap, sids, coming), founder }
 }
 
 /** (0.7.136) How many count against the cap now: the threads working and what the bridge set going, each once. */
@@ -6687,7 +6696,7 @@ async function machineHeldNote($: EngineInterface, from: number, client: string,
     fresh.at = from
     mine = true
   }).catch(() => {})
-  if (mine) await logAuto($, `held at this computer's cap: ${roomBusy(r)} working of ${r.cap} at once (${capWhy(r.held)}); ${client} (${pid}) is next, and every update waits in pin order, soonest due first, for room`)
+  if (mine) await logAuto($, `held at this computer's cap: ${roomBusy(r)} working of ${r.cap} at once (${r.founder ? founderWhy(r.held) : capWhy(r.held)}); ${client} (${pid}) is next, and every update waits in pin order, soonest due first, for room`)
 }
 
 /**
@@ -9989,7 +9998,7 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
     kicks.push({ client, args: { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(cwd ? { cwd } : {}) } })
     await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}`)
   }
-  const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: capWhy(room.held) } : undefined
+  const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: room.founder ? founderWhy(room.held) : capWhy(room.held) } : undefined
   if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
   return kickoffsAnswer(kicks, skipped, want.length - reached, held, full)
 }
@@ -12218,7 +12227,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
         const now = await $.clock.now()
         // (review of PR #193) a count older than the cap's own reading interval is not shown as now
         const w = workingOf(await $.store.get('mm.working'))
-        return capLine(await loadNow($, now), w && now - w.at >= 0 && now - w.at < LOAD_EVERY_MS ? w.sids.length : null)
+        return capLine(await loadNow($, now), w && now - w.at >= 0 && now - w.at < LOAD_EVERY_MS ? w.sids.length : null, await isFounder($))
       })(),
       // (0.7.87) and while it does: the cap, the memory it was set by, and each thread waiting with why
       ...(await rcStatusLines($)),

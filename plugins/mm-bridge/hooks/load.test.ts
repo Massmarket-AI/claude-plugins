@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import {
   CAP_AGREE, CAP_STEPS, CAP_UNREAD, LOAD_CRITICAL_PER_CORE, LOAD_EVERY_MS, LOAD_WARN_PER_CORE, baseCap, capAt, capHeldOf, capLine, capOf, capSettle, levelOf, loadLevel, loadOfLinux, loadOfMac, memoryLevel,
-  tierCap, wakeCap, wakeRoom,
+  NO_CAP, capFor, tierCap, wakeCap, wakeRoom,
 } from './load'
 import type { CapHeld, LoadRead } from './load'
 import { rcReserve } from './rc'
@@ -201,5 +201,22 @@ describe('0.7.136 /mm status says what the cap is and why', () => {
 
   test('not read yet', () => {
     expect(capLine(null, null)).toBe('threads at once: not read yet on this computer')
+  })
+})
+
+describe('0.7.137 the founder\'s number', () => {
+  const GIB = 2 ** 30
+  const held = (o: Partial<CapHeld>): CapHeld => ({ cap: 8, base: 8, level: 'normal', at: 0, read: true, total: 48 * GIB, ...o })
+  test('no cap at normal or a warning, by memory or by load, whatever the plan\'s tier', () => {
+    expect(capFor(held({}), true)).toBe(NO_CAP)
+    expect(capFor(held({ kernel: 2, tier: 'save' }), true)).toBe(NO_CAP)
+    expect(capFor(held({ load: 80, cores: 16 }), true)).toBe(NO_CAP)
+  })
+  test('one while memory is critical', () => {
+    expect(capFor(held({ kernel: 4 }), true)).toBe(1)
+  })
+  test('a teammate\'s is 0.7.136\'s', () => {
+    expect(capFor(held({ cap: 7, tier: 'conserve' }), false)).toBe(4)
+    expect(wakeRoom(capFor(held({}), true), ['a', 'b', 'c'], ['d'])).toBe(NO_CAP)
   })
 })
