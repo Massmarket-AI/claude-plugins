@@ -199,6 +199,13 @@ export type MmPerson = {
    * none, and on a Directory lead's row.
    */
   suggested?: { projectId: string; reason: string }
+  /**
+   * ⛔ (0.7.131, OW #1191) An email OW held because it reads like instructions to an AI (the `planted_instruction` warning). The
+   * row is the sender's address and the label alone: no subject, no name, no company, no excerpt, no guess, and nothing of it
+   * goes to Claude. Route to project and Start project come only after the person presses I read it (`MmPeople.read`), and
+   * then send `planted_read: true`. Absent on any other row.
+   */
+  planted?: true
 }
 
 /**
@@ -221,6 +228,8 @@ export type MmPeople = {
   query?: string
   busy?: Record<string, number>
   errors?: Record<string, string>
+  /** (0.7.131) The held rows (`planted`) the person said, in this thread, they opened and read themselves: since when, by alert id. */
+  read?: Record<string, number>
 }
 
 /** Which of the groups under the list the person has opened. ((0.7.12) No `older`: that group is gone.) */
