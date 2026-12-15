@@ -170,9 +170,10 @@ jobs:
           echo "::notice::$summary"
           exit "$status"
 
-      # mm-hooks' SessionStart steps, the release's extension carry, and mm-bridge's VERSION against its
-      # plugin.json (a bridge test cannot read plugin.json): node's own test runner, no
+      # mm-hooks' SessionStart steps, the release's extension carry, mm-bridge's VERSION against its
+      # plugin.json (a bridge test cannot read plugin.json), and a scan of mm-bridge's source for anything that
+      # would start a heavy run on a team member's computer: node's own test runner, no
       # install. Every Chrome folder, home, server and Claude Code CLI they use is fabricated in a temporary
       # directory.
       - name: mm-hooks tests
-        run: node --test plugins/mm-hooks/scripts/sync-extension.test.js plugins/mm-hooks/scripts/update-plugins.test.js scripts/carry-extension.test.mjs plugins/mm-hooks/scripts/revision-insights-notice.test.js plugins/mm-hooks/scripts/skill-check.test.js plugins/mm-hooks/scripts/worklog-hook-open-line.test.js plugins/mm-hooks/scripts/sync-codex.test.js plugins/mm-hooks/scripts/codex-heal.test.js plugins/mm-hooks/scripts/rob-ask-gate.test.js plugins/mm-hooks/scripts/sync-gates.test.js plugins/mm-hooks/scripts/hook-async.test.js scripts/bridge-version.test.mjs
+        run: node --test plugins/mm-hooks/scripts/sync-extension.test.js plugins/mm-hooks/scripts/update-plugins.test.js scripts/carry-extension.test.mjs plugins/mm-hooks/scripts/revision-insights-notice.test.js plugins/mm-hooks/scripts/skill-check.test.js plugins/mm-hooks/scripts/worklog-hook-open-line.test.js plugins/mm-hooks/scripts/sync-codex.test.js plugins/mm-hooks/scripts/codex-heal.test.js plugins/mm-hooks/scripts/rob-ask-gate.test.js plugins/mm-hooks/scripts/sync-gates.test.js plugins/mm-hooks/scripts/hook-async.test.js scripts/bridge-version.test.mjs scripts/bridge-heavy-runs.test.mjs

@@ -296,3 +296,29 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
   plan.off.sort((a, b) => (used.get(a) ?? '').localeCompare(used.get(b) ?? ''))
   return plan
 }
+
+/**
+ * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
+ * that thread.") On a teammate's computer, the threads Remote Control is for: each thread pinned for a client of theirs that needs
+ * them now (`needs`, the project ids of the sync's pin report: an ask, a reply package's go, a 📦 delivery, a 🚧 build stop, a 📐
+ * scope to review, any clock of theirs), and each thread that declared it waits on their answer (`waiting`, `mm waiting`). A pin
+ * with neither (a client thread with no clock, a lane the person pinned themselves) is not one. Once the client is answered it
+ * drops out of `needs`, and the pass switches off the Remote Control the bridge or the app's default put on. Rob's own computer keeps
+ * his 12-14 rule (every pin, within the cap) and never reads this.
+ */
+export function rcNeeded(pins: Readonly<Record<string, unknown>>, needs: ReadonlySet<string>, waiting: Iterable<string>): Set<string> {
+  const out = new Set<string>(waiting)
+  for (const [sid, p] of Object.entries(pins)) {
+    const pid = p && typeof p === 'object' ? (p as { projectId?: unknown }).projectId : undefined
+    if (typeof pid === 'string' && needs.has(pid)) out.add(sid)
+  }
+  return out
+}
+
+/**
+ * ⛔ (0.7.136) The threads as the plan reads them on a teammate's computer: a pinned thread that does not need the member (`rcNeeded`)
+ * is, for Remote Control alone, as one not pinned. ⛔ Its pin is never touched: nothing here or in `rcPlan` pins or unpins.
+ */
+export function rcForNeeded<T extends RcView>(threads: readonly T[], needed: ReadonlySet<string>): T[] {
+  return threads.map(t => (t.pinned && !needed.has(t.sid) ? { ...t, pinned: false } : t))
+}

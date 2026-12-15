@@ -2752,7 +2752,10 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
   const tenClients = () => feed({ drafts: [], tickets: {}, mail: Array.from({ length: 10 }, (_, i) => mailFor(pidOf(i), `Client ${i}`, 1 + i)) })
   const pidIn = (k: Kick) => /^\[mm-link ([0-9a-f-]{36})\]/.exec(k.arguments.prompt)?.[1] ?? ''
 
-  test('[10-28] ten clients, kickoffs asked again before the new threads link: the next batch hands out only the two not yet handed out, and names the eight as pending; nobody twice', async ($, on) => {
+  // ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+  // crash.") Until 0.7.134 the second ask handed out the last two at once, ten threads starting together. A 48 GB computer runs 8 at
+  // once: the eight still starting fill it, so the two wait for room, and go once threads have linked and finished their turn (capacity.test.ts)
+  test('[10-28, 0.7.136] ten clients on a 48 GB computer (8 at once), kickoffs asked again before the new threads link: the two left wait for room, the eight are named as pending; nobody twice', async ($, on) => {
     const w = world(on, { tools: 'start', feed: tenClients() })
     await mm($, '')
     const first = await tool($, 'kickoffs')
@@ -2761,20 +2764,25 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(first.split('\n').at(-1)).toBe('2 more need a thread: once these have started, call mm with "kickoffs" again.')
     // the model does as told, before any of the eight new threads has linked itself
     const second = await tool($, 'kickoffs')
-    const batch2 = kicksIn(second)
-    expect(batch2.length).toBe(2)
-    expect(batch2.map(pidIn).filter(pid => batch1.map(pidIn).includes(pid))).toEqual([])
+    expect(kicksIn(second)).toEqual([])
     expect(second).toContain(`Already handed out in the last 10 minutes and not linked yet: ${batch1.map(k => k.client).join(', ')}. Do not start them again`)
+    expect(second).toContain('2 clients wait for room on this computer: it runs 8 threads at once (48 GB of memory: 8 at once · memory normal · load 0.1 a core · plan normal), and 0 are working now and 8 are starting. Start no more now')
     expect(second).not.toContain('more need')
-    // and once more: nothing left to hand out, and all ten pending
+    // and once more: the same, nothing handed out
     const third = await tool($, 'kickoffs')
     expect(kicksIn(third)).toEqual([])
     expect(third).toContain('Already handed out in the last 10 minutes and not linked yet: ')
+    expect(third).toContain('2 clients wait for room on this computer')
     expect(third).not.toBe('No client needs a new thread now.')
-    // a single ask for one of them is held back too
-    const one = await tool($, 'kickoffs Client 0')
+    // a single ask for one of the eight is held back too; (0.7.136) and one for either of the two waits for room
+    const pending = batch1[0]?.client ?? ''
+    const one = await tool($, `kickoffs ${pending}`)
     expect(kicksIn(one)).toEqual([])
-    expect(one).toContain('not linked yet: Client 0. Do not start it again')
+    expect(one).toContain(`not linked yet: ${pending}. Do not start it again`)
+    const left = Array.from({ length: 10 }, (_, i) => `Client ${i}`).find(c => !batch1.some(k => k.client === c)) ?? ''
+    const waits = await tool($, `kickoffs ${left}`)
+    expect(kicksIn(waits)).toEqual([])
+    expect(waits).toContain('1 client waits for room on this computer')
     // the band's button stays until the threads exist (0.5.25): a press of it only asks kickoffs again, which holds them back
     const band = await bandOf($)
     expect((await buttons(band)).filter(b => b[0] === 'mm-start-missing')).toEqual([['mm-start-missing', 'Start missing threads (10)']])

@@ -1,0 +1,249 @@
+// (0.7.136) How many threads may work at once on this computer, and how many more the bridge may start or wake now.
+// Pure, with no `$`: register.tsx reads the computer, the app and the plan, asks this file, and does what it says.
+//
+// ⛔ Rob, 2026-12-15 ~9:40 AM ET: "One thing I just realized is some of the team members' machines can't run that many things at
+// one time. The resources available on the machine need to determine how much we're building at one time, and it should be
+// controlled as well as possible. Remote control should only be turned on when something is needed from that team member on that
+// thread. We need to be very careful about how many threads we're running in parallel so their machines don't crash. That's
+// something that is probably pretty important that I hadn't talked about. We need to keep their plan limits and, for Anthropic,
+// their resources on the machine in mind as we plan out the day for their resources."
+//
+// ⛔ THE NUMBERS ARE CLAUDE'S (2026-12-15), not Rob's words, logged in ops.decision_log. Why each:
+//   - The cap by installed memory (CAP_STEPS): under 16 GB 2, 16 GB 3, 32 GB 5, 48 GB or more 8. A thread mid-turn holds its
+//     engine (520 MiB idle, measured 2026-11-28, RC_PER_THREAD) plus its tools: node, python, a browser tab or a build, often
+//     1 to 2 GB more. macOS, the desktop app and a browser keep about 6 to 8 GB of a 16 GB machine. So 16 GB has room for 3
+//     working threads, 8 GB for 2 (one the person types in, one the bridge wakes), and 48 GB for 8, half the 16 threads the
+//     app itself keeps loaded there (`appLiveCap`). Each step is read a little under its size (15, 30 and 45 GiB), since Linux
+//     and Windows report a 16 GB machine as 15.5 or so.
+//   - Memory pressure takes one off (warning) or drops the cap to 1 (critical): on a Mac the kernel's own level
+//     (`kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical); elsewhere, available memory under the
+//     reserve Remote Control keeps (`rcReserve`, the larger of 2 GB or 15%) is a warning, and under half of it critical.
+//   - Load does the same: the 5-minute load average at 2 a core or more is a warning, 4 a core critical. Rob's Mac on
+//     2026-12-04, the day it slowed to a crawl, read 85 on 16 cores (5.3 a core); on 2026-12-15 it read 14 (0.9 a core).
+//   - The cap is read again every LOAD_EVERY_MS (3 minutes). A lower cap takes effect at once; a higher one only once
+//     CAP_AGREE readings in a row agree, so a moment of free memory never lets a burst of threads in.
+//   - The plan tier (health.ts `tierOf`, usage-tier.mjs's numbers) sizes it too: conserve halves it (rounded up), save makes it
+//     1. A thread the bridge wakes re-reads its whole context, so at save one automatic turn at a time is all a plan can spare.
+//   - What counts as working: every thread the app says is mid-turn (`isRunning`), the person's own included, since the
+//     machine carries them all; and what the bridge has set going since that list was read (an update claimed or sent, a
+//     kickoff handed out). The bridge never stops the person's own threads: the cap only holds back what it starts or wakes.
+//   - Over the cap nothing new starts; what waits goes in pin order, due first, and is never dropped: an update held back is
+//     not on record, so it is chosen again on the next tick.
+
+import type { Tier } from './health'
+import { rcReserve } from './rc'
+import type { MemRead } from './rc'
+
+const GIB = 2 ** 30
+
+/** How hard this computer is working, from memory and load. */
+export type LoadLevel = 'normal' | 'warning' | 'critical'
+
+/**
+ * One reading of this computer: its memory (`MemRead`), a Mac's own memory pressure level (`kernel`: 1 normal, 2 warning, 4
+ * critical), the 5-minute load average (`load`) and how many cores share it (`cores`). Each is left out when it could not be read.
+ */
+export type LoadRead = MemRead & { kernel?: number; load?: number; cores?: number }
+
+/** (0.7.136) The cap by installed memory, largest first: the first step the computer's total reaches is its cap. */
+export const CAP_STEPS: ReadonlyArray<{ from: number; cap: number; words: string }> = [
+  { from: 45 * GIB, cap: 8, words: '48 GB or more' },
+  { from: 30 * GIB, cap: 5, words: '32 GB' },
+  { from: 15 * GIB, cap: 3, words: '16 GB' },
+  { from: 0, cap: 2, words: 'under 16 GB' },
+]
+
+/** (0.7.136) The cap while no reading of the computer's total has worked yet: the smallest step's. */
+export const CAP_UNREAD = 2
+/** (0.7.136) How often the computer is read again. */
+export const LOAD_EVERY_MS = 3 * 60_000
+/** (0.7.136) Readings in a row that must agree before a higher cap takes effect (a lower one takes effect at once). */
+export const CAP_AGREE = 2
+/** (0.7.136) The 5-minute load average a core at which the computer counts as busy (a warning), and as overloaded (critical). */
+export const LOAD_WARN_PER_CORE = 2
+export const LOAD_CRITICAL_PER_CORE = 4
+
+/** (0.7.136) The cap by installed memory alone. */
+export function baseCap(total: number): number {
+  for (const s of CAP_STEPS) if (total >= s.from) return s.cap
+  return CAP_UNREAD
+}
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+/** (0.7.136) Memory's level: a Mac's kernel level where it was read, else available memory against the reserve. Null: neither read. */
+export function memoryLevel(r: LoadRead): LoadLevel | null {
+  if (r.kernel === 4) return 'critical'
+  if (r.kernel === 2) return 'warning'
+  if (r.kernel === 1) return 'normal'
+  if (!finite(r.available) || !finite(r.total) || !(r.total > 0) || r.available < 0) return null
+  const reserve = rcReserve(r.total)
+  if (r.available < reserve / 2) return 'critical'
+  if (r.available < reserve) return 'warning'
+  return 'normal'
+}
+
+/** (0.7.136) The 5-minute load average a core, or null when either was not read. */
+export const perCore = (r: LoadRead): number | null => (finite(r.load) && r.load >= 0 && finite(r.cores) && r.cores >= 1 ? r.load / r.cores : null)
+
+/** (0.7.136) Load's level, or null when it was not read. */
+export function loadLevel(r: LoadRead): LoadLevel | null {
+  const p = perCore(r)
+  if (p === null) return null
+  return p >= LOAD_CRITICAL_PER_CORE ? 'critical' : p >= LOAD_WARN_PER_CORE ? 'warning' : 'normal'
+}
+
+const RANK: Readonly<Record<LoadLevel, number>> = { normal: 0, warning: 1, critical: 2 }
+
+/** (0.7.136) The worse of memory's level and load's; normal when neither was read. */
+export function levelOf(r: LoadRead): LoadLevel {
+  const levels = [memoryLevel(r), loadLevel(r)].filter((l): l is LoadLevel => l !== null)
+  return levels.reduce<LoadLevel>((a, b) => (RANK[b] > RANK[a] ? b : a), 'normal')
+}
+
+/** (0.7.136) The cap a level leaves of the base: one fewer at a warning (never under 1), 1 at critical. */
+export const capAt = (base: number, level: LoadLevel): number => (level === 'critical' ? 1 : level === 'warning' ? Math.max(1, base - 1) : base)
+
+/** (0.7.136) The cap from one reading, or null when the computer's total memory could not be read. */
+export function capOf(r: LoadRead): { cap: number; base: number; level: LoadLevel } | null {
+  if (!finite(r.total) || !(r.total > 0)) return null
+  const base = baseCap(r.total)
+  const level = levelOf(r)
+  return { cap: capAt(base, level), base, level }
+}
+
+/**
+ * (0.7.136) What the bridge keeps (`mm.load`): the cap in force (`cap`), what the last reading said (`base`, `level`, and the
+ * reading itself), when it was read, and whether it worked (`read`). `cand` and `agree`: a higher cap waiting for CAP_AGREE readings
+ * in a row. `tier` and its figures: the plan's, read at the same time.
+ */
+export type CapHeld = {
+  cap: number
+  base: number
+  level: LoadLevel
+  at: number
+  read: boolean
+  total?: number
+  available?: number
+  kernel?: number
+  load?: number
+  cores?: number
+  cand?: number
+  agree?: number
+  tier?: Tier
+  five?: number
+  week?: number
+}
+
+/**
+ * (0.7.136) The cap in force after this reading, given what the last held. A lower cap (or the same) takes effect at once; a higher
+ * one only when CAP_AGREE readings in a row give it. A reading whose total could not be read keeps the cap held, CAP_UNREAD with none.
+ */
+export function capSettle(held: CapHeld | null, r: LoadRead, now: number): CapHeld {
+  const got = capOf(r)
+  const seen = {
+    ...(finite(r.total) ? { total: r.total } : {}),
+    ...(finite(r.available) ? { available: r.available } : {}),
+    ...(finite(r.kernel) ? { kernel: r.kernel } : {}),
+    ...(finite(r.load) ? { load: r.load } : {}),
+    ...(finite(r.cores) ? { cores: r.cores } : {}),
+  }
+  if (!got) return held ? { cap: held.cap, base: held.base, level: held.level, at: now, read: false, ...seen } : { cap: CAP_UNREAD, base: CAP_UNREAD, level: 'normal', at: now, read: false, ...seen }
+  if (!held || got.cap <= held.cap) return { ...got, at: now, read: true, ...seen }
+  const agree = held.cand === got.cap ? (held.agree ?? 1) + 1 : 1
+  if (agree >= CAP_AGREE) return { ...got, at: now, read: true, ...seen }
+  return { cap: held.cap, base: got.base, level: got.level, at: now, read: true, cand: got.cap, agree, ...seen }
+}
+
+/** (0.7.136) A held cap from the store, or null when it is not one. */
+export function capHeldOf(v: unknown): CapHeld | null {
+  const h = v as Partial<CapHeld> | null | undefined
+  if (!h || typeof h !== 'object' || !Number.isInteger(h.cap) || (h.cap as number) < 1 || !Number.isInteger(h.base) || typeof h.at !== 'number') return null
+  const level: LoadLevel = h.level === 'warning' || h.level === 'critical' ? h.level : 'normal'
+  const tier: Tier | undefined = h.tier === 'normal' || h.tier === 'conserve' || h.tier === 'save' ? h.tier : undefined
+  const pick = (k: 'total' | 'available' | 'kernel' | 'load' | 'cores' | 'five' | 'week') => (finite(h[k]) ? { [k]: h[k] as number } : {})
+  return {
+    cap: h.cap as number,
+    base: h.base as number,
+    level,
+    at: h.at,
+    read: h.read !== false,
+    ...pick('total'),
+    ...pick('available'),
+    ...pick('kernel'),
+    ...pick('load'),
+    ...pick('cores'),
+    ...(Number.isInteger(h.cand) ? { cand: h.cand as number, agree: finite(h.agree) ? h.agree : 1 } : {}),
+    ...(tier ? { tier } : {}),
+    ...pick('five'),
+    ...pick('week'),
+  }
+}
+
+/** (0.7.136) The cap the plan's tier leaves: all of it at normal, half (rounded up) at conserve, 1 at save. */
+export const tierCap = (cap: number, tier: Tier | undefined): number => (tier === 'save' ? 1 : tier === 'conserve' ? Math.max(1, Math.ceil(cap / 2)) : Math.max(1, cap))
+
+/** (0.7.136) The number in force: the machine's cap, sized by the plan's tier. */
+export const wakeCap = (h: CapHeld): number => tierCap(h.cap, h.tier)
+
+/**
+ * (0.7.136) How many more threads the bridge may start or wake now: the cap less every thread working (`working`, the app's
+ * mid-turn threads) and every one it has set going since that list was read (`coming`: a thread's id, or a mark for a start whose
+ * thread has no id yet). One thread counted in both counts once. Never below 0.
+ */
+export function wakeRoom(cap: number, working: Iterable<string>, coming: Iterable<string>): number {
+  const all = new Set<string>([...working, ...coming])
+  return Math.max(0, cap - all.size)
+}
+
+/** (0.7.136) A Mac's pressure level, 5-minute load and cores, from `sysctl kern.memorystatus_vm_pressure_level vm.loadavg hw.ncpu` (named lines). */
+export function loadOfMac(text: string): Pick<LoadRead, 'kernel' | 'load' | 'cores'> {
+  const out: Pick<LoadRead, 'kernel' | 'load' | 'cores'> = {}
+  const s = String(text)
+  const kernel = /^kern\.memorystatus_vm_pressure_level:\s*(\d+)\s*$/m.exec(s)
+  if (kernel) out.kernel = Number(kernel[1])
+  const load = /^vm\.loadavg:\s*\{\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\}\s*$/m.exec(s)
+  if (load && Number.isFinite(Number(load[2]))) out.load = Number(load[2])
+  const cores = /^hw\.ncpu:\s*(\d+)\s*$/m.exec(s)
+  if (cores && Number(cores[1]) >= 1) out.cores = Number(cores[1])
+  return out
+}
+
+/** (0.7.136) A Linux computer's 5-minute load and cores, from /proc/loadavg and /proc/cpuinfo. Either text may be ''. */
+export function loadOfLinux(loadavg: string, cpuinfo: string): Pick<LoadRead, 'load' | 'cores'> {
+  const out: Pick<LoadRead, 'load' | 'cores'> = {}
+  const m = /^\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(String(loadavg))
+  if (m && Number.isFinite(Number(m[2]))) out.load = Number(m[2])
+  const cores = (String(cpuinfo).match(/^processor\s*:/gm) ?? []).length
+  if (cores >= 1) out.cores = cores
+  return out
+}
+
+const LEVEL_WORDS: Readonly<Record<LoadLevel, string>> = { normal: 'normal', warning: 'under pressure', critical: 'critical' }
+
+/** (0.7.136) Why the cap is what it is, in words: the computer's memory and its step, memory and load now, and the plan's tier. */
+export function capWhy(h: CapHeld): string {
+  const parts: string[] = []
+  if (finite(h.total)) parts.push(`${Math.round(h.total / GIB)} GB of memory: ${h.base} at once`)
+  else parts.push(`memory size not read: ${h.cap} at once until it is`)
+  const mem = memoryLevel(h)
+  if (mem !== null) parts.push(`memory ${LEVEL_WORDS[mem]}${mem === 'critical' ? ': 1' : mem === 'warning' ? ': one fewer' : ''}`)
+  const p = perCore(h)
+  if (p !== null) {
+    const l = loadLevel(h) as LoadLevel
+    parts.push(`load ${p.toFixed(1)} a core${l === 'critical' ? ': 1' : l === 'warning' ? ': one fewer' : ''}`)
+  }
+  if (h.cand !== undefined) parts.push(`${h.cand} once the next reading agrees`)
+  if (h.tier && h.tier !== 'normal') parts.push(`plan ${h.tier}${finite(h.five) ? ` (5-hour ${Math.round(h.five)}%, weekly ${Math.round(h.week ?? 0)}%)` : ''}: ${h.tier === 'save' ? '1' : 'half'}`)
+  else if (h.tier === 'normal') parts.push('plan normal')
+  if (!h.read) parts.push('the last reading did not work, so the cap held is kept')
+  return parts.join(' · ')
+}
+
+/** (0.7.136) The /mm status line: the number in force, why, how many work now, and what happens over it. */
+export function capLine(h: CapHeld | null, working: number | null): string {
+  if (!h) return 'threads at once: not read yet on this computer'
+  const n = wakeCap(h)
+  const now = working === null ? 'working now not counted yet' : `${working} working now`
+  return `threads at once: ${n} on this computer (${capWhy(h)}) · ${now} · over it the bridge starts and wakes nothing; what waits goes in pin order, soonest due first, and none of it is dropped`
+}

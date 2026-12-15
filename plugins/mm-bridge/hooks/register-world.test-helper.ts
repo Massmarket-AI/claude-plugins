@@ -229,6 +229,13 @@ export type WorldOptions = {
    * on this computer). Left out, or undefined for a command: exit 128, `not a git repository`. Kept apart from `ran`.
    */
   git?: (argv: string[], cwd: string | undefined) => { exitCode: number; stdout?: string; stderr?: string } | 'throws' | undefined
+  /**
+   * (0.7.136) What this computer's memory and load read: by default a quiet 48 GB computer on 16 cores, so the cap on threads at once
+   * is 8 and the bridge works as before it; `unread` when none of it can be read (the cap is then 2). Its readers (/proc/meminfo,
+   * /proc/loadavg and /proc/cpuinfo, vm_stat and sysctl on a Mac, PowerShell's memory question on Windows) are kept apart from `reads`
+   * and `ran`, in `loadReads`.
+   */
+  machine?: 'unread'
 }
 
 /** (0.5.11, review of PR #15, F4) The parts of the time-tracking hook's text the bridge reads: 0.11.7's, and 0.11.4's. */
@@ -236,6 +243,22 @@ export type WorldOptions = {
 export type MediaFile = { text: string; base64?: string; mode: number; dir?: boolean }
 /** (0.7.122) Where the media's pretend disk answers: the cache and every package's page folder. */
 export const isMediaPath = (path: string): boolean => path.includes('/.claude/mm-bridge/media-cache') || path.includes('/.mm-package-media')
+
+/** (0.7.136) A quiet 48 GB computer on 16 cores, as its own files read on Linux. */
+const MACHINE_FILES: Record<string, string> = {
+  '/proc/meminfo': 'MemTotal:       50331648 kB\nMemFree:        20971520 kB\nMemAvailable:   33554432 kB\n',
+  '/proc/loadavg': '1.00 1.20 1.10 2/900 12345\n',
+  '/proc/cpuinfo': Array.from({ length: 16 }, (_, i) => `processor\t: ${i}\n`).join('\n'),
+}
+/** (0.7.136) The same computer, as its memory and load programs answer on a Mac and on Windows; undefined for any other program. */
+const machineRun = (argv: string[]): string | undefined => {
+  const line = argv.join(' ')
+  if (line === '/usr/bin/vm_stat') return 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              600000.\nPages active:                            900000.\nPages inactive:                          500000.\nPages speculative:                       100000.\nPages wired down:                        400000.\nPages purgeable:                          50000.\nPages occupied by compressor:            100000.\n'
+  if (line === '/usr/sbin/sysctl -n hw.memsize') return '51539607552\n'
+  if (line === '/usr/sbin/sysctl kern.memorystatus_vm_pressure_level vm.loadavg hw.ncpu') return 'kern.memorystatus_vm_pressure_level: 1\nvm.loadavg: { 1.00 1.20 1.10 }\nhw.ncpu: 16\n'
+  if (argv[0] === 'powershell' && line.includes('Win32_OperatingSystem')) return '50331648 33554432\n'
+  return undefined
+}
 
 /**
  * (0.7.122) The media helper as python would run it, on the pretend disk: `save` puts OW's bytes in the cache by their SHA-256,
@@ -528,6 +551,8 @@ export function world(on: On, opts: WorldOptions = {}) {
   // A pretend disk: the tracker token, and whatever record files a test puts under the app's data folder.
   const files = opts.files ?? {}
   const reads: string[] = []
+  /** (0.7.136) Every memory and load reading the bridge made: the file read, or the program started (its arguments, joined). */
+  const loadReads: string[] = []
   /** (0.7.78) Every path the bridge stat'ed. */
   const stats: string[] = []
   const hookReads: string[] = []
@@ -547,6 +572,13 @@ export function world(on: On, opts: WorldOptions = {}) {
     if (e.path.endsWith('/.claude/mm-hooks/worklog-hook.js')) {
       hookReads.push(e.path)
       return opts.hook === 'missing' ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: HOOK_TEXT[opts.hook ?? 'current'] }
+    }
+    // (0.7.136) the memory and load readers, kept apart
+    if (e.path in MACHINE_FILES) {
+      loadReads.push(e.path)
+      const file = files[e.path]
+      if (file) return { value: file.text }
+      return opts.machine === 'unread' ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: MACHINE_FILES[e.path] as string }
     }
     const path = asGiven(e.path)
     reads.push(path)
@@ -617,6 +649,13 @@ export function world(on: On, opts: WorldOptions = {}) {
       const said = await (opts.mediaPy ?? pythonHere)(argv.at(-1) as string, JSON.parse(stdin) as Record<string, unknown>, mediaDisk)
       if (said === 'missing') return { deny: `spawn ${argv[0]} ENOENT` }
       return { value: { exitCode: 0, stdout: `${JSON.stringify(said)}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // (0.7.136) the memory and load readers, kept apart from `ran`: a quiet 48 GB computer unless the test says it cannot be read
+    const said = machineRun(argv)
+    if (said !== undefined) {
+      loadReads.push(argv.join(' '))
+      if (opts.machine === 'unread') return { deny: `spawn ${argv[0]} ENOENT` }
+      return { value: { exitCode: 0, stdout: said, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // (0.7.33) `mm card`'s free second: short here, and long enough for a mounted pane to draw
     if (e.argv[0] === 'sleep') {
@@ -754,7 +793,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    mediaAsks, mediaDisk, mediaRuns,
+    mediaAsks, mediaDisk, mediaRuns, loadReads,
     clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),

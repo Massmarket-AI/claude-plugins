@@ -2087,7 +2087,9 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   const SETTING_OFF = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
   const DAY = 24 * 3_600_000
   const WAIT = 15 * 60_000
-  const quiet = (): Feed => ({ member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [] })
+  // ⛔ (0.7.136) Rob's computer: the founder's rule below (every pinned thread within the cap). A teammate's computer switches Remote
+  // Control on only for the threads that need them (capacity.test.ts).
+  const quiet = (): Feed => ({ member: ME, role: 'founder', tickets: {}, threads: [], drafts: [], mail: [] })
   type World = ReturnType<typeof fakeApp>
   const rcCalls = (w: World) => w.calls.filter(c => c.tool === 'set_remote_control').map(c => [String(c.args.session_id), c.args.enabled])
   /** The list the pass reads (list_sessions for 200): asked for only while the switch is on. */
@@ -2129,14 +2131,20 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   test('/mm rc, /mm rc on, /mm rc off say the switch and set it; /mm status says it after the auto-update line; Claude can set it through the tool', async () => {
     const w = fakeApp(quiet(), [{ sessionId: HUB }])
     const hub = w.session(HUB)
+    // ⛔ (0.7.136) a sync first: the feed says this is the founder's computer (before any sync it counts as a teammate's)
+    await startIn(hub)
+    await w.advance(4_000)
+    await settleAll()
     expect(await mm(hub, 'rc')).toBe(rcSays('off'))
-    expect(await mm(hub, 'status')).toContain('\nauto-update: on\nremote control follows the pin: off\nlast error: ')
+    // (0.7.136) the cap on threads at once comes between them
+    expect(await mm(hub, 'status')).toContain('\nauto-update: on\nthreads at once: ')
+    expect(await mm(hub, 'status')).toContain('\nremote control follows the pin: off\nlast error: ')
     expect(await mm(hub, 'rc on')).toBe(RC_ON)
     expect(w.stored('mm.rcpin')).toEqual({ on: true })
     expect(await mm(hub, 'rc')).toBe(rcSays('on'))
     // (0.7.87) and, while it is on, the cap: no pass has read this computer's memory yet. ⛔ (0.7.132) The app's setting is left out of
     // its file here, so the bridge says it links no thread
-    expect(await mm(hub, 'status')).toContain(`\nauto-update: on\nremote control follows the pin: on · memory not checked yet · 0 on the bridge's record\n${SETTING_OFF}\nlast error: `)
+    expect(await mm(hub, 'status')).toContain(`\nremote control follows the pin: on · memory not checked yet · 0 on the bridge's record\n${SETTING_OFF}\nlast error: `)
     expect(await mm(hub, 'rc off')).toBe(RC_OFF)
     expect(w.stored('mm.rcpin')).toEqual({ on: false })
     expect(await mm(hub, 'rc maybe')).toBe(rcSays('off'))
