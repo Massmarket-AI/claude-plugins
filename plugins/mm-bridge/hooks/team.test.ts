@@ -66,6 +66,23 @@ describe('0.7.34: a person as the daily photo has them (verbatim)', () => {
     const monday = Date.parse('2026-11-09T14:00:00Z')
     expect(itemTime({ dueAt: Date.parse('2026-11-06T22:00:00Z') }, monday)).toBe('16h late')
   })
+  test('(0.7.138) an internal row more than six days past reads its month and day: a weekday that far back reads as next week', () => {
+    // Nayan's Massmarket AI row, due Thu 2026-11-26 10:29 AM ET, read Tue 2026-12-15 noon: 19 days past
+    const dec15 = Date.parse('2026-12-15T17:00:00Z')
+    const nov26 = Date.parse('2026-11-26T15:29:00Z')
+    expect(itemTime({ dueAt: nov26, internal: true }, dec15)).toBe('due Nov 26')
+    // 2 days past: the weekday form, as before
+    expect(itemTime({ dueAt: Date.parse('2026-12-13T15:29:00Z'), internal: true }, dec15)).toBe('due Sun 10:29 AM')
+    // the edge: six days past exactly is the month and day; a moment less is still the weekday
+    const sixDays = 6 * 24 * HOUR
+    expect(itemTime({ dueAt: dec15 - sixDays, internal: true }, dec15)).toBe('due Dec 9')
+    expect(itemTime({ dueAt: dec15 - sixDays + 1, internal: true }, dec15)).toBe('due Wed 12:00 PM')
+    // a client row 19 days past still reads late, in business time: 13 weekdays from Thu Nov 26 to Tue Dec 15
+    expect(itemTime({ dueAt: nov26 }, dec15)).toBe('13d late')
+    // and every row not due yet, internal or not, keeps the weekday form
+    expect(itemTime({ dueAt: dec15 + 2 * HOUR, internal: true }, dec15)).toBe('due Tue 2:00 PM')
+    expect(itemTime({ dueAt: dec15 + 2 * HOUR }, dec15)).toBe('due Tue 2:00 PM')
+  })
   test('at most 10 rows, then +N more; the threads pinned with nothing due', () => {
     const lines = texts([person({ report: report(Array.from({ length: 12 }, () => item()), [{ project_id: null, client: 'Foo Co', by: 'bridge' }, { project_id: null, client: null, by: 'person' }]) })])
     expect(lines.filter(l => l.includes('Acme Legal')).length).toBe(10)
