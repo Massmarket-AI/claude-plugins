@@ -458,6 +458,30 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     expect(waitHere(w)).toBeUndefined()
   })
 
+  // (0.7.140, review of PR 198) the record of the missed run's pin goes when its note lands, as the unpin took it off until 0.7.139:
+  // once the person unpins, a later run of the same wait that misses pins it again
+  test('a thread linked to no project: a second run that misses after the first one\'s note pins it again once the person unpinned it', LONG, async ($, on) => {
+    const notes = { text: '' }
+    const w = world(on, { feed: committed(), ticketStatus: ticketWith(notes), self: { sessionId: SELF, title: 'Seat watch fix', pinned: false, isArchived: false, lastActivityAt: ago(0) } })
+    await tickOnce($, w)
+    await declare($, `${ET('09:10')}, ${ET('11:30')}`)
+    // the first run is missed 2 hours after its time (11:10, NOW + 10 minutes)
+    await minutesOn(w, 12)
+    expect(pinnedHere(w), 'step 1').toBe(true)
+    expect(waitHere(w)?.repinned).toBeDefined()
+    notes.text = note(NOW + 13 * MIN, 'Fix check: on plan.')
+    await minutesOn(w, 6)
+    expect(pinnedHere(w), 'step 2').toBe(true)
+    expect(waitHere(w)).toBeDefined()
+    expect(waitHere(w)?.repinned).toBeUndefined()
+    ;(w.threads.get(SELF) as { pinned: boolean }).pinned = false
+    await minutesOn(w, 60)
+    expect(pinnedHere(w), 'step 3').toBe(false)
+    // the second run (11:30) is missed at 13:30, NOW + 150 minutes
+    await minutesOn(w, 80)
+    expect(pinnedHere(w), 'step 4').toBe(true)
+  })
+
   test('a thread linked to no project: the person\'s unpin of the missed-run pin stands', LONG, async ($, on) => {
     const w = world(on, { feed: committed(), ticketStatus: () => ({ status: 404, body: {} }) })
     await tickOnce($, w)

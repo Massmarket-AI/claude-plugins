@@ -12,7 +12,7 @@
 
 import { describe, expect, test } from 'claude-code/testing'
 import { SOLE_UNPROVEN_MIN, withSoleKnown } from './threads'
-import { SHARED_REPAIR_FROM } from './register'
+import { SHARED_REPAIR_FROM, SHARED_REPAIR_TO } from './register'
 import type { Thread } from './register-world.test-helper'
 import { NOW, HOUR, DAYS, LONG, ago, ACME, BOLT, CEDAR, SELF, SELF_CLI, INTERNAL, thread, feed, world, mm, declared } from './register-world.test-helper'
 
@@ -155,17 +155,17 @@ describe('0.7.140: the threads a full read put on record as shared are taken off
   test('a record dated from the cut on goes; one before it stays; the repair runs once', LONG, async ($, on) => {
     const w = world(on, {
       feed: feed({ threads: [] }),
-      store: { 'mm.shared': { local_old: SHARED_REPAIR_FROM - DAYS, local_new: SHARED_REPAIR_FROM + HOUR, local_edge: SHARED_REPAIR_FROM } },
+      store: { 'mm.shared': { local_old: SHARED_REPAIR_FROM - DAYS, local_new: SHARED_REPAIR_FROM + HOUR, local_edge: SHARED_REPAIR_FROM, local_past: SHARED_REPAIR_TO } },
     })
     await mm($, '')
-    expect(w.stored['mm.shared']).toEqual({ local_old: SHARED_REPAIR_FROM - DAYS })
+    expect(w.stored['mm.shared']).toEqual({ local_old: SHARED_REPAIR_FROM - DAYS, local_past: SHARED_REPAIR_TO })
     expect(w.stored['mm.sharedRepair1']).toMatchObject({ dropped: 2 })
     expect(logOf(w)).toContain('shared threads: 2 taken off the record')
     // a thread put on record after the repair ran is left there
     ;(w.stored['mm.shared'] as Record<string, number>).local_later = SHARED_REPAIR_FROM + 2 * HOUR
     await w.clock.advance(6 * MIN)
     await mm($, '')
-    expect(w.stored['mm.shared']).toEqual({ local_old: SHARED_REPAIR_FROM - DAYS, local_later: SHARED_REPAIR_FROM + 2 * HOUR })
+    expect(w.stored['mm.shared']).toEqual({ local_old: SHARED_REPAIR_FROM - DAYS, local_past: SHARED_REPAIR_TO, local_later: SHARED_REPAIR_FROM + 2 * HOUR })
   })
 
   test('a thread whose rows really name two clients is put back by the same sync', async ($, on) => {

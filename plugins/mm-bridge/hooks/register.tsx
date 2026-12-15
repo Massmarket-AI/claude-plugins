@@ -1753,6 +1753,11 @@ async function readRecords($: EngineInterface, now: number, live: ReadonlyMap<st
  * read. Measured with `closeout_claude_sessions` on 12-15, half-hour steps.
  */
 export const SHARED_REPAIR_FROM = Date.parse('2026-12-15T12:00:00Z')
+/**
+ * (0.7.140) And the end of that window: 14 days on, the feed's own reach. A computer that installs this version later keeps every
+ * thread put on record after it, since the feed no longer lists the threads of the window to put them back.
+ */
+export const SHARED_REPAIR_TO = SHARED_REPAIR_FROM + 14 * 86_400_000
 /** (0.7.140) The store key that says `repairShared` has run on this computer: run once. */
 const SHARED_REPAIR_KEY = 'mm.sharedRepair1'
 
@@ -1769,7 +1774,7 @@ async function repairShared($: EngineInterface): Promise<void> {
     const dropped: string[] = []
     await patchStore<Record<string, number>>($, 'mm.shared', {}, fresh => {
       for (const [sid, at] of Object.entries(fresh)) {
-        if (typeof at === 'number' && at >= SHARED_REPAIR_FROM) {
+        if (typeof at === 'number' && at >= SHARED_REPAIR_FROM && at < SHARED_REPAIR_TO) {
           delete fresh[sid]
           dropped.push(sid)
         }
@@ -3694,7 +3699,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       continue
     }
     // ⛔ (0.7.140, Rob 2026-12-15: "I manage the non-client threads") a thread linked to no project is a non-client thread: the pin a
-    // missed or failed run put on it stays once the run's note lands (until 0.7.139 it came off). Only the person unpins it.
+    // missed or failed run put on it stays once the run's note lands (until 0.7.139 it came off). Only the person unpins it. The
+    // record of that pin goes, as the unpin took it off until 0.7.139, so a later run of the same wait that misses pins it again
+    // once the person has unpinned it.
+    if (w.repinned !== undefined) {
+      const { repinned: _was, ...rest } = w
+      runWaits[sid] = rest
+    }
     if (st.kind === 'done') delete runWaits[sid]
   }
 
