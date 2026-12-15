@@ -374,6 +374,31 @@ export function onlyClients(projectId: string, sid: string, feedThreads: readonl
 }
 
 /**
+ * ⛔ (0.7.140, measured on Rob's computer 2026-12-15) OW'S `sole` SAYS NOTHING WHEN ITS READ CAME BACK FULL. OW reads the caller's
+ * sessions in one call (`closeout_claude_sessions`, at most 1,000 rows of a session and a project), and a read that answers all
+ * 1,000 may have cut a session's older declarations, so OW sends `sole: false` on EVERY row (`closeout-threads.ts`, `readFull`).
+ * Rob's 14 days crossed 1,000 rows at about 22:15Z on 12-15, as the profile switch opened its threads, and from then on every
+ * link the bridge had made by itself to a thread the feed lists was undone at the next sync (B3 reads `sole: false` as "this
+ * thread worked for another project too"), and every marked thread the feed lists went on record as shared for good
+ * (`mm.shared`). Roman Stone's, General Energy's and Cyris's threads, linked at 22:19:18, were let go that way within minutes,
+ * each having declared its own client alone. So a feed whose `sole` cannot be proven is read as an OW before `sole` was:
+ * every row's `sole` is taken out, and B3 and the shared record go by the rows' projects and the markers, as they did then.
+ * Unproven: OW says so (`threads_full`), or (an OW that does not say) at least SOLE_UNPROVEN_MIN rows and not one says true
+ * (one person's sessions where none declared one project alone is the full read, not a fact). A feed with a row that says
+ * true is read as it is. Pure.
+ */
+export const SOLE_UNPROVEN_MIN = 10
+export function withSoleKnown(rows: readonly FeedThread[], full?: unknown): FeedThread[] {
+  const unproven = full === true || (rows.length >= SOLE_UNPROVEN_MIN && !rows.some(t => t.sole === true))
+  if (!unproven) return [...rows]
+  return rows.map(t => {
+    if (t.sole === undefined) return t
+    const { sole: _unproven, ...rest } = t
+    return rest
+  })
+}
+
+/**
  * What becomes of a link the bridge made by itself, by this sync's feed (0.5.23: `unlisted` no longer undoes it; the
  * sync sets its count of misses back to 0):
  *   stays     its thread's sessions declared this client alone (`onlyClients`), or (0.5.9) the feed lists
@@ -1785,7 +1810,7 @@ export function startFillSaid(words: string, all: boolean, how: 'filled' | 'draf
  * client thread the app shows as a child (`isChildThread`). The bridge cannot detach another thread (the app lets only the
  * thread that started it, or the thread itself, do it), so the thread detaches itself. Verbatim.
  */
-export const TOP_LEVEL_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this client's thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
+export const TOP_LEVEL_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this client's thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
 
 /**
  * (0.7.44) The prompt with TOP_LEVEL_STEP as its own paragraph right after its first (the text up to the first blank line,
@@ -1812,7 +1837,7 @@ export function withoutTopLevelStep(text: string): string {
  * client's own work (`topLevelPass`). No [mm-link] marker: it is never a kickoff or an update, and it writes no record of what
  * the thread has. Verbatim.
  */
-export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level. It can automatically do that every time.")`
+export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level. It can automatically do that every time.")`
 
 // ---------------------------------------------------------------- (0.7.108) a thread the person placed under a parent stays there
 
@@ -2227,14 +2252,16 @@ export const RUN_WAIT_NO_THREAD = 'Not recorded: the bridge could not tell which
 
 /**
  * (0.7.70) What it answers in a thread linked to no project here (an internal thread of the person's own): the bridge has no pin
- * of its own on it to take off, so the thread unpins itself; the bridge pins it again only for a missed run, or (0.7.84) a run
- * whose note says a fail word. (0.7.115) As Queued.
+ * of its own on it to take off; the bridge pins it again only for a missed run, or (0.7.84) a run whose note says a fail word.
+ * (0.7.115) As Queued. ⛔ (0.7.140, Rob 2026-12-15: "I manage the non-client threads") It no longer tells the thread to unpin
+ * itself (until 0.7.139: "unpin it yourself now"), and a run's pin stays once its note lands: a non-client thread's pin is the
+ * person's to take off. Said too in a thread linked to an internal project.
  */
 export function runWaitNotedUnlinked(w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string {
   const times = w.runs.map(r => dueText(r.at)).join(', ')
   const n = w.runs.length
   const carrying = w.tag ? ` in a note that carries "${w.tag}"` : ''
-  return `Recorded as Queued: this thread waits on ${n === 1 ? 'one armed run' : `${n} armed runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. It is linked to no project here, so unpin it yourself now (mcp__ccd_sidebar__set_pinned with pinned false). The bridge pins it again if a run's note says ${failWordsText(w)} or a run has not noted the ticket within 2 hours of its time, and takes a missed run's pin off once the note lands. "waiting clear" takes it back.`
+  return `Recorded as Queued: this thread waits on ${n === 1 ? 'one armed run' : `${n} armed runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. It is not a client's thread, so its pin stays as it is: a non-client thread is unpinned by the person alone (Rob, 2026-12-15: "I manage the non-client threads"). The bridge pins it if a run's note says ${failWordsText(w)} or a run has not noted the ticket within 2 hours of its time, and leaves that pin on. "waiting clear" takes it back.`
 }
 
 /**
@@ -2586,7 +2613,7 @@ export const CARD_NO_FOLDER = 'a card carries no folder (the app refuses a propo
  * the app lets only the thread itself detach it ("Refusing to detach session ...: detach_session only moves a session this session
  * started"). A client's card carries TOP_LEVEL_STEP instead, as every client thread the bridge opens does. Verbatim.
  */
-export const CARD_SELF_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). Only this thread can do that: the thread that put up its card cannot. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
+export const CARD_SELF_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Only this thread can do that: the thread that put up its card cannot. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
 
 /** (0.7.100) And a lane the routine pins: who pins it, and when. Verbatim. */
 export const CARD_PIN_NOTE = `The thread that put up this card pins this thread when the app tells it you started (its note "The user started your proposal"). Leave that pin as it is: your brief says when it comes off.`

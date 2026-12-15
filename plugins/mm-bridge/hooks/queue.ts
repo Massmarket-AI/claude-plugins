@@ -536,6 +536,12 @@ export type Feed = {
    */
   summary?: { internal_queue_total?: number | null; internal_queue_active_total?: number | null; internal_queue_older_total?: number | null }
   threads?: FeedThread[]
+  /**
+   * (0.7.140) OW's word that its read of the caller's sessions came back full (`closeout_claude_sessions` answered its limit of
+   * rows), so no session's `sole` can be proven and every one says false. An OW that does not send it yet: the bridge tells a full
+   * read by its rows alone (`withSoleKnown`).
+   */
+  threads_full?: boolean
   /** The feed's projects: what Route offers when the feed gives no `route_projects` (an OW before them). */
   projects?: FeedProject[]
   /** (New people) Exactly the projects OW's resolve route accepts for `route`, uncapped: what Route offers when present. */

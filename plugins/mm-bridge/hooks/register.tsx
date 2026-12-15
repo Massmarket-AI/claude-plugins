@@ -17,7 +17,7 @@ import {
 import type { Feed, FeedThread, KnownClient, QueueItem } from './queue'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
-  newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex,
+  newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex, withSoleKnown,
   HANDLER_QUERY, HANDLER_WAIT_MS, OPENERS, handlerOf, detailLine, openFailureFor, openRejection, openWhyWords, rowButtons, rowDetail, rowFor, rowGroups, sharedThreads, signatureOf, secondThreadSentence, startKickoff, threadLink, titleLooksLike, titleSuggestion,
   REFRESH_FAILED, asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, bandText, chipTitle, newPackageFor, ownPackage, readyPackage, seenNow, selfUpdateAt, selfUpdateText, updatePace, waitingText,
   FRESH_SAVING, draftsComing, freshParagraph, freshReading, prepDue, replacedBy,
@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.139'
+export const VERSION = '0.7.140'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -1386,7 +1386,9 @@ function feedProjects(feed: Feed): string[] {
 
 /** The feed's `threads` rows that are usable: a uuid project and a session id the worklog hook could have sent. */
 function feedThreadsOf(feed: Feed): FeedThread[] {
-  return (Array.isArray(feed.threads) ? feed.threads : []).filter(t => t && isUuid(t.project_id) && typeof t.session_id === 'string' && SESSION_ID.test(t.session_id))
+  const rows = (Array.isArray(feed.threads) ? feed.threads : []).filter(t => t && isUuid(t.project_id) && typeof t.session_id === 'string' && SESSION_ID.test(t.session_id))
+  // ⛔ (0.7.140) a full read's `sole` proves nothing: every row's is taken out (`withSoleKnown`)
+  return withSoleKnown(rows, feed.threads_full)
 }
 
 /** (0.5.17) A feed read that failed. `retryable`: OW answered 5xx, or the call got no answer at all. */
@@ -1741,6 +1743,48 @@ async function readRecords($: EngineInterface, now: number, live: ReadonlyMap<st
     Object.assign(pairs, found)
     // over a fresh copy: another session may have recorded itself since this pass began
     await patchStore<Pairs>($, 'mm.threads', {}, fresh => void Object.assign(fresh, found))
+  }
+}
+
+/**
+ * ⛔ (0.7.140) When OW's session read first came back full on Rob's computer: shortly after 22:00Z on 2026-12-15 (its 14 days
+ * held 996 rows at 22:00Z and 1,019 at 22:30Z). A thread put on record as shared (`mm.shared`) at or after SHARED_REPAIR_FROM,
+ * a few hours earlier to be safe (a read within a handful of rows of the limit since 17:30Z), may be there only because of that
+ * read. Measured with `closeout_claude_sessions` on 12-15, half-hour steps.
+ */
+export const SHARED_REPAIR_FROM = Date.parse('2026-12-15T12:00:00Z')
+/**
+ * (0.7.140) And the end of that window: 14 days on, the feed's own reach. A computer that installs this version later keeps every
+ * thread put on record after it, since the feed no longer lists the threads of the window to put them back.
+ */
+export const SHARED_REPAIR_TO = SHARED_REPAIR_FROM + 14 * 86_400_000
+/** (0.7.140) The store key that says `repairShared` has run on this computer: run once. */
+const SHARED_REPAIR_KEY = 'mm.sharedRepair1'
+
+/**
+ * (0.7.140) Takes off `mm.shared`, once, each thread put there at or after SHARED_REPAIR_FROM (`withSoleKnown` says why). A
+ * thread whose rows really name two projects, or that is marked for one client and declared for another, is put back by the
+ * same sync (`sharedNow`), from what the feed shows now. One that is no longer in the feed's 14 days is not: it was put there
+ * at most hours before this ran. ⛔ A record dated before the cut is never touched. A write that fails leaves the key unset, so
+ * the next sync tries again. Never throws.
+ */
+async function repairShared($: EngineInterface): Promise<void> {
+  try {
+    if (await $.store.get(SHARED_REPAIR_KEY)) return
+    const dropped: string[] = []
+    await patchStore<Record<string, number>>($, 'mm.shared', {}, fresh => {
+      for (const [sid, at] of Object.entries(fresh)) {
+        if (typeof at === 'number' && at >= SHARED_REPAIR_FROM && at < SHARED_REPAIR_TO) {
+          delete fresh[sid]
+          dropped.push(sid)
+        }
+      }
+      if (!dropped.length) return false
+    })
+    await $.store.set(SHARED_REPAIR_KEY, { at: await $.clock.now(), dropped: dropped.length })
+    if (dropped.length) await logAuto($, `shared threads: ${dropped.length} taken off the record of threads shared between clients (put there after OW's session read came back full on 12-15)`)
+  } catch {
+    // the next sync tries again
   }
 }
 
@@ -2225,8 +2269,18 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (R18) The internal projects, and whether a pin record is on one: the bridge never unpins such a thread. */
   const internal = internalProjects(feed)
   const internalPin = (pin: Pin | undefined): boolean => Boolean(pin && (pin.internal === true || internal.has(pin.projectId)))
-  /** (R18; fix round 1, L8) What an unpin becomes on an internal project's thread: only a pin the bridge put there comes off. */
-  const unpinFor = (it: QueueItem, unpin: 'ours' | 'any'): 'ours' | 'any' | false => (it.internal || internal.has(it.projectId) ? 'ours' : unpin)
+  /**
+   * ⛔ (0.7.140, Rob 2026-12-15: "If I had it pinned and was working on it, that means I felt like I needed to finish it before I
+   * unpinned it, and I manage the non-client threads.") A NON-CLIENT THREAD'S PIN IS NEVER TAKEN OFF BY THE BRIDGE, its own pin
+   * included: Massmarket's internal projects (the feed's `internal` ones and INTERNAL_PROJECTS) and the founder's own private
+   * projects. The bridge may still pin one (Rob: "Claude may still pin a non-client thread when Rob must act in it"); once it is
+   * pinned, only the person unpins it. Client threads are unchanged: the bridge pins and unpins them.
+   */
+  const privateNow = new Set(ownerPrivateProjects(feed).map(p => p.projectId))
+  const nonClientProject = (pid: string | undefined): boolean => pid !== undefined && (internal.has(pid) || INTERNAL_PROJECTS.has(pid) || privateNow.has(pid))
+  const nonClientPin = (pin: Pin | undefined): boolean => Boolean(pin && (internalPin(pin) || nonClientProject(pin.projectId)))
+  /** (R18; fix round 1, L8) What an unpin becomes on an internal project's thread. ⛔ (0.7.140) Nothing comes off: no unpin. */
+  const unpinFor = (it: QueueItem, unpin: 'ours' | 'any'): 'ours' | 'any' | false => (it.internal || nonClientProject(it.projectId) ? false : unpin)
   /** A pin record for a client: (R18) marked when the client is internal. */
   const pinOf = (it: QueueItem, byUs: boolean): Pin => ({ projectId: it.projectId, client: it.client, byUs, ...(it.internal || internal.has(it.projectId) ? { internal: true as const } : {}) })
   const unlinked = await storeGet<Record<string, number>>($, 'mm.unlinked', {})
@@ -2518,6 +2572,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // and declared for another by the feed's rows, are on record for good (`mm.shared`): the feed lists only the last 14
   // days, and the thread a client brings back from the archive is often older than that. ⛔ Never taken back or
   // brought back for one client by itself.
+  // ⛔ (0.7.140) once: the threads put on record as shared since OW's read first came back full (`withSoleKnown`) are taken off
+  // it, since a full read's `sole: false` made every marked thread the feed listed look shared. A thread really shared (its rows
+  // name two projects, or a marker another) is put back on record by this very pass, below.
+  await repairShared($)
   const sharedSeen = await storeGet<Record<string, number>>($, 'mm.shared', {})
   const sharedNow = sharedThreads(feedThreads, pairs)
   for (const [sid, pid] of Object.entries(marked)) {
@@ -3235,7 +3293,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     want.delete(sid)
     again.delete(sid)
     const prev = named.get(sid)
-    named.set(sid, { it, unpin: prev?.unpin === 'any' ? 'any' : prev?.unpin === false ? false : 'ours', title: `${prev?.title ?? threadTitle(it, now)} · ${runWaitSuffix(st, now)}` })
+    // ⛔ (0.7.140) a non-client thread that is Queued keeps its pin: named for its wait, never unpinned
+    const keep = it.internal === true || nonClientProject(pid) || nonClientPin(pins[sid])
+    named.set(sid, { it, unpin: keep || prev?.unpin === false ? false : prev?.unpin === 'any' ? 'any' : 'ours', title: `${prev?.title ?? threadTitle(it, now)} · ${runWaitSuffix(st, now)}` })
     runHeld.add(pid)
     runHeldWords.set(pid, runWaitSuffix(st, now))
   }
@@ -3499,7 +3559,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   for (const sid of undone) {
     if (want.has(sid) || named.has(sid)) continue
     const s = live.get(sid)
-    if (s && pins[sid]?.byUs && s.pinned) {
+    // ⛔ (0.7.140) a non-client thread's pin stays, whoever put it there
+    if (s && pins[sid]?.byUs && s.pinned && !nonClientPin(pins[sid])) {
       // (0.7.28) refused: its records stay, and the loop over the pin records below finishes it on a later sync
       if (!(await setPin(sid, false))) continue
       s.pinned = false
@@ -3637,10 +3698,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
         : `thread ${sid}: a scheduled run it waits on noted ticket ${w.ticket.slice(0, 8)} with ${st.word}; pinned again`)
       continue
     }
-    if (w.repinned !== undefined && s.pinned) {
-      if (!(await setPin(sid, false))) continue
-      s.pinned = false
-      writes++
+    // ⛔ (0.7.140, Rob 2026-12-15: "I manage the non-client threads") a thread linked to no project is a non-client thread: the pin a
+    // missed or failed run put on it stays once the run's note lands (until 0.7.139 it came off). Only the person unpins it. The
+    // record of that pin goes, as the unpin took it off until 0.7.139, so a later run of the same wait that misses pins it again
+    // once the person has unpinned it.
+    if (w.repinned !== undefined) {
       const { repinned: _was, ...rest } = w
       runWaits[sid] = rest
     }
@@ -3701,7 +3763,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // ⛔ (0.7.68) and so does the person's own pin that a declaration found on the thread (`Pin.waiting`, not ours): once the
       // declaration goes, "If the person already pinned it themselves, it stays theirs"
       const theirsForAnswer = pin.waiting === true && !pin.byUs
-      if ((pin.byUs || (clear && !inside && !pastCut.has(pin.projectId) && !carriedNow.has(sid) && !theirsForAnswer)) && s.pinned) {
+      // ⛔ (0.7.140) a non-client thread's pin stays, the bridge's own included (until 0.7.139 our pin came off an internal one)
+      if (!nonClientPin(pin) && (pin.byUs || (clear && !inside && !pastCut.has(pin.projectId) && !carriedNow.has(sid) && !theirsForAnswer)) && s.pinned) {
         // (0.7.28) refused: its record is kept, as for a sync with no writes left, and the next sync finishes it
         if (!(await setPin(sid, false))) continue
         s.pinned = false
@@ -3750,7 +3813,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (sid in cleared) continue
     const s = live.get(sid)
     // (an internal project with nothing waiting has no feed row to flag it: the known ids, and its pin record, say so)
-    if (!s || internal.has(pid) || INTERNAL_PROJECTS.has(pid) || internalPin(was.pins[sid])) continue
+    // (0.7.140) and never a non-client thread: an owner's private project's either
+    if (!s || internal.has(pid) || INTERNAL_PROJECTS.has(pid) || nonClientProject(pid) || nonClientPin(was.pins[sid])) continue
     // ⛔ (0.7.12) a thread pinned with no pin record of ours, whose client the cut alone cleared (`pastCut`): the pin is
     // the person's, and it stays. (Our own pin there came off in the loop above, from its record.)
     // (0.7.44) nor a thread a handover carried, on that pass
@@ -3897,7 +3961,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const freshAuto = await storeGet<Auto>($, 'mm.auto', {})
     const freshActed = await storeGet<Acted>($, 'mm.acted', {})
     for (const d of drops) {
-      if (freshAuto[d.pid]?.sid === d.sid && freshActed[d.pid]?.sid !== d.sid) continue
+      if (freshAuto[d.pid]?.sid === d.sid && freshActed[d.pid]?.sid !== d.sid) {
+        // (0.7.140) on record, so a link let go here can be traced (on 12-15 nothing said why three links went)
+        await logAuto($, `link undone (B3): ${d.pid} let go of ${d.sid}, its thread's sessions declared another project too (or a marker gives it to another client)`)
+        continue
+      }
       links[d.pid] = d.sid
       const before = was.auto[d.pid]
       if (before) auto[d.pid] = copyOf(before)
@@ -14308,7 +14376,9 @@ async function runWaitCommand($: EngineInterface, arg: string): Promise<string> 
   await dropDeclared($, me)
   // (the pin comes off at the sync this asks for, within the minute)
   await askSync($).catch(() => {})
-  return pid ? runWaitNoted(wait) : runWaitNotedUnlinked(wait)
+  // ⛔ (0.7.140) a thread of an internal project keeps its pin while it is Queued, as a thread linked to no project does
+  const nonClient = pid !== undefined && (INTERNAL_PROJECTS.has(pid) || it?.internal === true || (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]?.internal === true)
+  return pid && !nonClient ? runWaitNoted(wait) : runWaitNotedUnlinked(wait)
 }
 
 /** (0.7.70) A thread's scheduled wait, taken away (`waiting clear`, a question declared after it, an unlink): whether there was one. */
@@ -15098,17 +15168,44 @@ export const register: Register = on => {
   // on record for good (`noteUserPlaced`), so no bridge asks it to detach itself again. Law Office of Gilda McDowell's thread
   // was asked four times (11-11 to 12-04) and refused each time. ⛔ The tool's answer is handed back untouched and never
   // refused (the record is one store write after it came): anything going wrong here is swallowed.
+  // ⛔ (0.7.140, the 12-15 profile switch) THE APP'S DETACH TAKES NO PIN ("takes no pin", its own tool text): the thread it moves to
+  // top level comes out unpinned. At 22:19 the switch coordinator pinned each lane and carried client thread, each card's first
+  // step had the thread detach itself, and every one came out unpinned (Roman Stone's thread: pinned at 22:19:24, unpinned after
+  // its detach at 22:19:32). Rob, 2026-12-15: "If I had it pinned and was working on it, that means I felt like I needed to
+  // finish it before I unpinned it ... So, if you could repin them." So the thread a detach moves is asked for first, and when it
+  // was pinned and the detach worked it is pinned again at once, client thread or not, whoever pinned it. Every step text that
+  // detaches says the same (`TOP_LEVEL_STEP`, `CARD_SELF_STEP`, `DETACH_SELF_NOTE`); this covers a thread that skips it, and one a
+  // sync would otherwise find unpinned in between and read as the person's unpin. ⛔ The tool's answer is handed back untouched
+  // and never refused: a lookup or a pin that fails is swallowed. A subagent's detach is left alone (it moves nothing of the
+  // person's here). Only a detach the app answered without an error and that was not denied pins anything.
   on('tool.call', { tool: 'mcp__ccd_session_mgmt__detach_session' }, async ($, e, next) => {
+    let target = ''
+    let wasPinned = false
+    try {
+      if (!(e as { agentId?: unknown }).agentId) {
+        const asked = (e as { session_id?: unknown }).session_id
+        target = asked === undefined || asked === 'self' ? await selfId($) : String(asked)
+        if (THREAD_ID.test(target)) {
+          const found = await askApp($, target)
+          wasPinned = typeof found === 'object' && found.pinned === true
+        }
+      }
+    } catch {
+      // not known: nothing is pinned again
+    }
     const answer = await next(e)
     try {
-      const r = answer as { deny?: unknown; text?: unknown; result?: unknown }
+      const r = answer as { deny?: unknown; text?: unknown; result?: unknown; isError?: unknown }
       if (!r.deny && (userPlacedRefusal(r.text) || userPlacedRefusal(r.result))) {
         const asked = (e as { session_id?: unknown }).session_id
         const sid = asked === undefined || asked === 'self' ? await selfId($) : String(asked)
         await noteUserPlaced($, [sid], await $.clock.now())
+      } else if (wasPinned && !r.deny && r.isError !== true && THREAD_ID.test(target)) {
+        await mcpJson($, 'ccd_sidebar', 'set_pinned', { session_id: target, pinned: true })
+        await logAuto($, `top level: ${target} was pinned before its detach, and the detach took the pin: pinned again`)
       }
     } catch {
-      // the next refusal, or the transcripts' search, puts it on record
+      // the next refusal, or the transcripts' search, puts it on record; a pin the app refused stays as the detach left it
     }
     return answer
   })
