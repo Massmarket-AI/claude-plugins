@@ -5,7 +5,7 @@ import type { FakeThread } from './fake-app.test-helper'
 import type { Feed } from './queue'
 import { VERSION } from './register'
 
-// ⛔ (0.7.135, Rob 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one
+// ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one
 // time, and it should be controlled as well as possible. Remote control should only be turned on when something is needed from that
 // team member on that thread. We need to be very careful about how many threads we're running in parallel so their machines don't
 // crash.") The cap on threads at once, and Remote Control on a teammate's computer, in a pretend desktop app (fake-app.test-helper.ts):
@@ -30,7 +30,7 @@ const tick = async (w: W, minutes = 1) => {
 }
 const notices = (w: W) => w.written.filter(f => f.path.endsWith('bridge-notices.log')).flatMap(f => f.text.split('\n'))
 
-describe('0.7.135 the cap on threads at once: what the bridge wakes waits for room, in pin order, due first, and none is dropped', () => {
+describe('0.7.136 the cap on threads at once: what the bridge wakes waits for room, in pin order, due first, and none is dropped', () => {
   test('an 8 GB computer (2 at once) with two threads of the person\'s working: no update goes; once they finish, all three go, soonest due first, never more than 2 set going at once', LONG, async () => {
     // three clients, each with its own thread here; the soonest due is the one whose mail came first
     const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [mail(91, 'Client Nine One', 5), mail(92, 'Client Nine Two', 4), mail(93, 'Client Nine Three', 3)] }
@@ -89,7 +89,7 @@ describe('0.7.135 the cap on threads at once: what the bridge wakes waits for ro
   })
 })
 
-describe('0.7.135 Remote Control on a teammate\'s computer: only the threads that need them, off once answered; pins never come off for it', () => {
+describe('0.7.136 Remote Control on a teammate\'s computer: only the threads that need them, off once answered; pins never come off for it', () => {
   const HUB = 'local_hub'
   const rcCalls = (w: W) => w.calls.filter(c => c.tool === 'set_remote_control').map(c => [String(c.args.session_id), c.args.enabled])
   const rcOf = (w: W, sid: string) => (w.app.get(sid) as FakeThread).remoteControlActive
@@ -182,7 +182,7 @@ describe('0.7.135 Remote Control on a teammate\'s computer: only the threads tha
   })
 })
 
-describe('0.7.135 Start missing threads hands out no more new threads than the computer has room for', () => {
+describe('0.7.136 Start missing threads hands out no more new threads than the computer has room for', () => {
   test('a 16 GB computer (3 at once) with two threads working: one handed out, the rest wait, in order, and the answer says why', LONG, async () => {
     const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [mail(91, 'Client Nine One', 5), mail(92, 'Client Nine Two', 4), mail(93, 'Client Nine Three', 3)] }
     const w = fakeApp(feed, [{ sessionId: 'local_hub' }, { sessionId: 'local_busy1', isRunning: true }, { sessionId: 'local_busy2', isRunning: true }], [], { every: true, tools: 'start' })

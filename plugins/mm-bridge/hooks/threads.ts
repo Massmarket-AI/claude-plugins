@@ -2379,14 +2379,14 @@ export function kickoffsAnswer(
       `The switch routine's card is already up for ${carded.join(', ')}. Do not start or propose another thread for ${carded.length === 1 ? 'it' : 'them'}: the person presses that card.`,
     )
   }
-  // ⛔ (0.7.135, Rob 2026-12-15) the rest wait for room on this computer: how many threads it runs at once, why, and how many work now
+  // ⛔ (0.7.136, Rob 2026-12-15) the rest wait for room on this computer: how many threads it runs at once, why, and how many work now
   if (left > 0 && full) out.push(kickoffsWaitText(left, full, kicks.length + (full.starting ?? 0)))
   else if (left > 0) out.push(`${left} more need${left === 1 ? 's' : ''} a thread: once these have started, call mm with "kickoffs" again.`)
   return out.join('\n') || 'No client needs a new thread now.'
 }
 
 /**
- * ⛔ (0.7.135, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+ * ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
  * crash.") What `kickoffs` says of the clients it holds back for room on this computer: how many wait, the cap and why, how many
  * threads count against it now (`busy` mid-turn; `started` set going and not yet running: this batch, a kickoff handed out before
  * and not linked yet, an update just sent), and what to do. Claude's words.

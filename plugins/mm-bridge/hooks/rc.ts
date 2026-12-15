@@ -298,7 +298,7 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
 }
 
 /**
- * ⛔ (0.7.135, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
+ * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
  * that thread.") On a teammate's computer, the threads Remote Control is for: each thread pinned for a client of theirs that needs
  * them now (`needs`, the project ids of the sync's pin report: an ask, a reply package's go, a 📦 delivery, a 🚧 build stop, a 📐
  * scope to review, any clock of theirs), and each thread that declared it waits on their answer (`waiting`, `mm waiting`). A pin
@@ -316,7 +316,7 @@ export function rcNeeded(pins: Readonly<Record<string, unknown>>, needs: Readonl
 }
 
 /**
- * ⛔ (0.7.135) The threads as the plan reads them on a teammate's computer: a pinned thread that does not need the member (`rcNeeded`)
+ * ⛔ (0.7.136) The threads as the plan reads them on a teammate's computer: a pinned thread that does not need the member (`rcNeeded`)
  * is, for Remote Control alone, as one not pinned. ⛔ Its pin is never touched: nothing here or in `rcPlan` pins or unpins.
  */
 export function rcForNeeded<T extends RcView>(threads: readonly T[], needed: ReadonlySet<string>): T[] {

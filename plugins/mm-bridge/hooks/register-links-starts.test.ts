@@ -587,7 +587,7 @@ describe('the app\'s own thread records: a thread links itself without being ope
       expect(w.stored['mm.links']).toEqual({ [ACME]: 'local_a' })
       expect(w.threads.get('local_a')).toMatchObject({ title: ACME_TITLE, pinned: true })
       // (0.7.34) beside the tracker's folder consent, whether this thread may hold a no-thread client's card (`mayHoldCard`)
-      // (0.7.110) and the usage alerter's record the owner's plans strip looks for (absent here, so no strip). ⛔ (0.7.135) And the
+      // (0.7.110) and the usage alerter's record the owner's plans strip looks for (absent here, so no strip). ⛔ (0.7.136) And the
       // app's own settings file, for its "Connect new sessions to Remote Control" alone: a teammate's computer reads it each tick
       expect(w.reads.filter(p => !p.endsWith('consent.json') && !p.endsWith('.claude-usage-alerter/state.json') && !p.endsWith('claude_desktop_config.json'))).toEqual([path])
       // nothing else of the record is kept, logged or sent anywhere

@@ -171,7 +171,7 @@ export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: num
   if (more.app === true && !on) {
     return { key: 'rc', level: 'red', short: 'every new thread', says: 'The app starts every new thread with Remote Control ("Connect new sessions to Remote Control"), and it never unloads a thread that has it, so they fill this computer\'s memory and slow it down. Press Turn it off.' }
   }
-  // ⛔ (0.7.135, Rob 2026-12-15: "Remote control should only be turned on when something is needed from that team member on that
+  // ⛔ (0.7.136, Rob 2026-12-15: "Remote control should only be turned on when something is needed from that team member on that
   // thread.") A teammate's computer: Remote Control follows the threads that need them, not every pin
   if (on && more.team) {
     const n = more.now?.on
@@ -210,7 +210,7 @@ export type YouInput = {
   /** (0.7.104) The app's default for new threads, and the last pass's count beside the cap (`rcDot`). */
   rcApp?: boolean | null
   rcNow?: { on: number; cap: number } | null
-  /** (0.7.135) A teammate's computer: Remote Control follows only the threads that need them (`rcDot`). */
+  /** (0.7.136) A teammate's computer: Remote Control follows only the threads that need them (`rcDot`). */
   rcTeam?: boolean
 }
 

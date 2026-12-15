@@ -230,7 +230,7 @@ export type WorldOptions = {
    */
   git?: (argv: string[], cwd: string | undefined) => { exitCode: number; stdout?: string; stderr?: string } | 'throws' | undefined
   /**
-   * (0.7.135) What this computer's memory and load read: by default a quiet 48 GB computer on 16 cores, so the cap on threads at once
+   * (0.7.136) What this computer's memory and load read: by default a quiet 48 GB computer on 16 cores, so the cap on threads at once
    * is 8 and the bridge works as before it; `unread` when none of it can be read (the cap is then 2). Its readers (/proc/meminfo,
    * /proc/loadavg and /proc/cpuinfo, vm_stat and sysctl on a Mac, PowerShell's memory question on Windows) are kept apart from `reads`
    * and `ran`, in `loadReads`.
@@ -244,13 +244,13 @@ export type MediaFile = { text: string; base64?: string; mode: number; dir?: boo
 /** (0.7.122) Where the media's pretend disk answers: the cache and every package's page folder. */
 export const isMediaPath = (path: string): boolean => path.includes('/.claude/mm-bridge/media-cache') || path.includes('/.mm-package-media')
 
-/** (0.7.135) A quiet 48 GB computer on 16 cores, as its own files read on Linux. */
+/** (0.7.136) A quiet 48 GB computer on 16 cores, as its own files read on Linux. */
 const MACHINE_FILES: Record<string, string> = {
   '/proc/meminfo': 'MemTotal:       50331648 kB\nMemFree:        20971520 kB\nMemAvailable:   33554432 kB\n',
   '/proc/loadavg': '1.00 1.20 1.10 2/900 12345\n',
   '/proc/cpuinfo': Array.from({ length: 16 }, (_, i) => `processor\t: ${i}\n`).join('\n'),
 }
-/** (0.7.135) The same computer, as its memory and load programs answer on a Mac and on Windows; undefined for any other program. */
+/** (0.7.136) The same computer, as its memory and load programs answer on a Mac and on Windows; undefined for any other program. */
 const machineRun = (argv: string[]): string | undefined => {
   const line = argv.join(' ')
   if (line === '/usr/bin/vm_stat') return 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              600000.\nPages active:                            900000.\nPages inactive:                          500000.\nPages speculative:                       100000.\nPages wired down:                        400000.\nPages purgeable:                          50000.\nPages occupied by compressor:            100000.\n'
@@ -551,7 +551,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   // A pretend disk: the tracker token, and whatever record files a test puts under the app's data folder.
   const files = opts.files ?? {}
   const reads: string[] = []
-  /** (0.7.135) Every memory and load reading the bridge made: the file read, or the program started (its arguments, joined). */
+  /** (0.7.136) Every memory and load reading the bridge made: the file read, or the program started (its arguments, joined). */
   const loadReads: string[] = []
   /** (0.7.78) Every path the bridge stat'ed. */
   const stats: string[] = []
@@ -573,7 +573,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       hookReads.push(e.path)
       return opts.hook === 'missing' ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: HOOK_TEXT[opts.hook ?? 'current'] }
     }
-    // (0.7.135) the memory and load readers, kept apart
+    // (0.7.136) the memory and load readers, kept apart
     if (e.path in MACHINE_FILES) {
       loadReads.push(e.path)
       const file = files[e.path]
@@ -650,7 +650,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (said === 'missing') return { deny: `spawn ${argv[0]} ENOENT` }
       return { value: { exitCode: 0, stdout: `${JSON.stringify(said)}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // (0.7.135) the memory and load readers, kept apart from `ran`: a quiet 48 GB computer unless the test says it cannot be read
+    // (0.7.136) the memory and load readers, kept apart from `ran`: a quiet 48 GB computer unless the test says it cannot be read
     const said = machineRun(argv)
     if (said !== undefined) {
       loadReads.push(argv.join(' '))

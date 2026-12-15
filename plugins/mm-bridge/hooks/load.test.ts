@@ -7,7 +7,7 @@ import {
 import type { CapHeld, LoadRead } from './load'
 import { rcReserve } from './rc'
 
-// (0.7.135, Rob 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one
+// (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one
 // time, and it should be controlled as well as possible ... We need to be very careful about how many threads we're running in
 // parallel so their machines don't crash.") The numbers are Claude's, logged in ops.decision_log.
 
@@ -16,7 +16,7 @@ const NOW = Date.parse('2026-12-15T15:00:00Z')
 /** A computer with plenty free: no pressure, an idle load. */
 const calm = (gb: number): LoadRead => ({ total: gb * GIB, available: gb * GIB * 0.6, load: 1, cores: 8 })
 
-describe('0.7.135 the cap by installed memory', () => {
+describe('0.7.136 the cap by installed memory', () => {
   test('under 16 GB: 2 · 16 GB: 3 · 32 GB: 5 · 48 GB or more: 8', () => {
     expect(CAP_STEPS.map(s => [s.words, s.cap])).toEqual([['48 GB or more', 8], ['32 GB', 5], ['16 GB', 3], ['under 16 GB', 2]])
     expect(baseCap(8 * GIB)).toBe(2)
@@ -45,7 +45,7 @@ describe('0.7.135 the cap by installed memory', () => {
   })
 })
 
-describe('0.7.135 memory pressure and load take one off, or drop it to 1', () => {
+describe('0.7.136 memory pressure and load take one off, or drop it to 1', () => {
   test('a Mac: the kernel\'s own level (1 normal, 2 warning, 4 critical) decides memory, whatever the free pages say', () => {
     expect(memoryLevel({ kernel: 1, total: 16 * GIB, available: 0 })).toBe('normal')
     expect(memoryLevel({ kernel: 2, total: 16 * GIB, available: 12 * GIB })).toBe('warning')
@@ -92,7 +92,7 @@ describe('0.7.135 memory pressure and load take one off, or drop it to 1', () =>
   })
 })
 
-describe('0.7.135 read again every few minutes: lower at once, higher only once readings agree', () => {
+describe('0.7.136 read again every few minutes: lower at once, higher only once readings agree', () => {
   test('every 3 minutes; 2 readings in a row for a higher cap', () => {
     expect(LOAD_EVERY_MS).toBe(3 * 60_000)
     expect(CAP_AGREE).toBe(2)
@@ -140,7 +140,7 @@ describe('0.7.135 read again every few minutes: lower at once, higher only once 
   })
 })
 
-describe('0.7.135 the plan\'s tier sizes it too (usage-tier.mjs: normal, conserve, save)', () => {
+describe('0.7.136 the plan\'s tier sizes it too (usage-tier.mjs: normal, conserve, save)', () => {
   test('normal: all of it · conserve: half, rounded up · save: 1', () => {
     expect(tierCap(8, 'normal')).toBe(8)
     expect(tierCap(8, undefined)).toBe(8)
@@ -161,7 +161,7 @@ describe('0.7.135 the plan\'s tier sizes it too (usage-tier.mjs: normal, conserv
   })
 })
 
-describe('0.7.135 room: the cap less what works now and what the bridge set going since', () => {
+describe('0.7.136 room: the cap less what works now and what the bridge set going since', () => {
   test('a thread counted in both counts once; never below 0', () => {
     expect(wakeRoom(3, ['local_a'], [])).toBe(2)
     expect(wakeRoom(3, ['local_a'], ['local_a'])).toBe(2)
@@ -171,7 +171,7 @@ describe('0.7.135 room: the cap less what works now and what the bridge set goin
   })
 })
 
-describe('0.7.135 reading the computer', () => {
+describe('0.7.136 reading the computer', () => {
   test('a Mac: sysctl\'s named lines, the 5-minute load average, even when one name is unknown', () => {
     expect(loadOfMac('kern.memorystatus_vm_pressure_level: 1\nvm.loadavg: { 14.24 10.64 11.03 }\nhw.ncpu: 16\n')).toEqual({ kernel: 1, load: 10.64, cores: 16 })
     expect(loadOfMac('vm.loadavg: { 16.69 14.27 12.55 }\nhw.ncpu: 16\n')).toEqual({ load: 14.27, cores: 16 })
@@ -184,7 +184,7 @@ describe('0.7.135 reading the computer', () => {
   })
 })
 
-describe('0.7.135 /mm status says what the cap is and why', () => {
+describe('0.7.136 /mm status says what the cap is and why', () => {
   test('the number, the memory step, memory and load now, the plan, and how many work', () => {
     const h: CapHeld = { ...capSettle(null, { total: 16 * GIB, kernel: 1, load: 4, cores: 8 }, NOW), tier: 'normal' }
     expect(capLine(h, 2)).toBe(

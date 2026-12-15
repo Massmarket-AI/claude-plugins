@@ -2752,10 +2752,10 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
   const tenClients = () => feed({ drafts: [], tickets: {}, mail: Array.from({ length: 10 }, (_, i) => mailFor(pidOf(i), `Client ${i}`, 1 + i)) })
   const pidIn = (k: Kick) => /^\[mm-link ([0-9a-f-]{36})\]/.exec(k.arguments.prompt)?.[1] ?? ''
 
-  // ⛔ (0.7.135, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+  // ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
   // crash.") Until 0.7.134 the second ask handed out the last two at once, ten threads starting together. A 48 GB computer runs 8 at
   // once: the eight still starting fill it, so the two wait for room, and go once threads have linked and finished their turn (capacity.test.ts)
-  test('[10-28, 0.7.135] ten clients on a 48 GB computer (8 at once), kickoffs asked again before the new threads link: the two left wait for room, the eight are named as pending; nobody twice', async ($, on) => {
+  test('[10-28, 0.7.136] ten clients on a 48 GB computer (8 at once), kickoffs asked again before the new threads link: the two left wait for room, the eight are named as pending; nobody twice', async ($, on) => {
     const w = world(on, { tools: 'start', feed: tenClients() })
     await mm($, '')
     const first = await tool($, 'kickoffs')
@@ -2774,7 +2774,7 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(third).toContain('Already handed out in the last 10 minutes and not linked yet: ')
     expect(third).toContain('2 clients wait for room on this computer')
     expect(third).not.toBe('No client needs a new thread now.')
-    // a single ask for one of the eight is held back too; (0.7.135) and one for either of the two waits for room
+    // a single ask for one of the eight is held back too; (0.7.136) and one for either of the two waits for room
     const pending = batch1[0]?.client ?? ''
     const one = await tool($, `kickoffs ${pending}`)
     expect(kicksIn(one)).toEqual([])

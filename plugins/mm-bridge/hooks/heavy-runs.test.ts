@@ -1,4 +1,4 @@
-// ⛔ (0.7.135, Rob 2026-12-15 ~9:40 AM ET: "some of the team members' machines can't run that many things at one time") Heavy
+// ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "some of the team members' machines can't run that many things at one time") Heavy
 // runs never start on a team member's computer: build runs, plan runs and Lane-2 run on mm-hel1 (the build-on-approval design §4,
 // plan prep's §5) and reach the bridge only as OW's feed (`tickets.build_runs`). This drives the bridge on a teammate's computer
 // through an hour with a build run that needs them, a plan run whose scope is ready, clients with mail, a reply package, a Start
@@ -38,7 +38,7 @@ const runsFeed = (): Feed =>
 /** A program no team computer may be asked to start by the bridge, by its name or what it is given. */
 const HEAVY = /(^|\/)(claude|codex|node|bun|deno|ssh|systemd-run|launchctl)$|build-run|build_run_plan|lane2|pool-task|credit-task|gpt-task|run-lane|SINGLE-SESSION/
 
-describe('0.7.135 heavy runs never start on a team member\'s computer', () => {
+describe('0.7.136 heavy runs never start on a team member\'s computer', () => {
   test('an hour of a teammate\'s bridge with a build run, a plan run, mail, a package and Start missing threads: no heavy program, no thread started by itself, no run started', LONG, async ($, on) => {
     const w = world(on, {
       feed: runsFeed(),

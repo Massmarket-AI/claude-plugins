@@ -1,4 +1,4 @@
-// (0.7.135) How many threads may work at once on this computer, and how many more the bridge may start or wake now.
+// (0.7.136) How many threads may work at once on this computer, and how many more the bridge may start or wake now.
 // Pure, with no `$`: register.tsx reads the computer, the app and the plan, asks this file, and does what it says.
 //
 // ⛔ Rob, 2026-12-15 ~9:40 AM ET: "One thing I just realized is some of the team members' machines can't run that many things at
@@ -45,7 +45,7 @@ export type LoadLevel = 'normal' | 'warning' | 'critical'
  */
 export type LoadRead = MemRead & { kernel?: number; load?: number; cores?: number }
 
-/** (0.7.135) The cap by installed memory, largest first: the first step the computer's total reaches is its cap. */
+/** (0.7.136) The cap by installed memory, largest first: the first step the computer's total reaches is its cap. */
 export const CAP_STEPS: ReadonlyArray<{ from: number; cap: number; words: string }> = [
   { from: 45 * GIB, cap: 8, words: '48 GB or more' },
   { from: 30 * GIB, cap: 5, words: '32 GB' },
@@ -53,17 +53,17 @@ export const CAP_STEPS: ReadonlyArray<{ from: number; cap: number; words: string
   { from: 0, cap: 2, words: 'under 16 GB' },
 ]
 
-/** (0.7.135) The cap while no reading of the computer's total has worked yet: the smallest step's. */
+/** (0.7.136) The cap while no reading of the computer's total has worked yet: the smallest step's. */
 export const CAP_UNREAD = 2
-/** (0.7.135) How often the computer is read again. */
+/** (0.7.136) How often the computer is read again. */
 export const LOAD_EVERY_MS = 3 * 60_000
-/** (0.7.135) Readings in a row that must agree before a higher cap takes effect (a lower one takes effect at once). */
+/** (0.7.136) Readings in a row that must agree before a higher cap takes effect (a lower one takes effect at once). */
 export const CAP_AGREE = 2
-/** (0.7.135) The 5-minute load average a core at which the computer counts as busy (a warning), and as overloaded (critical). */
+/** (0.7.136) The 5-minute load average a core at which the computer counts as busy (a warning), and as overloaded (critical). */
 export const LOAD_WARN_PER_CORE = 2
 export const LOAD_CRITICAL_PER_CORE = 4
 
-/** (0.7.135) The cap by installed memory alone. */
+/** (0.7.136) The cap by installed memory alone. */
 export function baseCap(total: number): number {
   for (const s of CAP_STEPS) if (total >= s.from) return s.cap
   return CAP_UNREAD
@@ -71,7 +71,7 @@ export function baseCap(total: number): number {
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
-/** (0.7.135) Memory's level: a Mac's kernel level where it was read, else available memory against the reserve. Null: neither read. */
+/** (0.7.136) Memory's level: a Mac's kernel level where it was read, else available memory against the reserve. Null: neither read. */
 export function memoryLevel(r: LoadRead): LoadLevel | null {
   if (r.kernel === 4) return 'critical'
   if (r.kernel === 2) return 'warning'
@@ -83,10 +83,10 @@ export function memoryLevel(r: LoadRead): LoadLevel | null {
   return 'normal'
 }
 
-/** (0.7.135) The 5-minute load average a core, or null when either was not read. */
+/** (0.7.136) The 5-minute load average a core, or null when either was not read. */
 export const perCore = (r: LoadRead): number | null => (finite(r.load) && r.load >= 0 && finite(r.cores) && r.cores >= 1 ? r.load / r.cores : null)
 
-/** (0.7.135) Load's level, or null when it was not read. */
+/** (0.7.136) Load's level, or null when it was not read. */
 export function loadLevel(r: LoadRead): LoadLevel | null {
   const p = perCore(r)
   if (p === null) return null
@@ -95,16 +95,16 @@ export function loadLevel(r: LoadRead): LoadLevel | null {
 
 const RANK: Readonly<Record<LoadLevel, number>> = { normal: 0, warning: 1, critical: 2 }
 
-/** (0.7.135) The worse of memory's level and load's; normal when neither was read. */
+/** (0.7.136) The worse of memory's level and load's; normal when neither was read. */
 export function levelOf(r: LoadRead): LoadLevel {
   const levels = [memoryLevel(r), loadLevel(r)].filter((l): l is LoadLevel => l !== null)
   return levels.reduce<LoadLevel>((a, b) => (RANK[b] > RANK[a] ? b : a), 'normal')
 }
 
-/** (0.7.135) The cap a level leaves of the base: one fewer at a warning (never under 1), 1 at critical. */
+/** (0.7.136) The cap a level leaves of the base: one fewer at a warning (never under 1), 1 at critical. */
 export const capAt = (base: number, level: LoadLevel): number => (level === 'critical' ? 1 : level === 'warning' ? Math.max(1, base - 1) : base)
 
-/** (0.7.135) The cap from one reading, or null when the computer's total memory could not be read. */
+/** (0.7.136) The cap from one reading, or null when the computer's total memory could not be read. */
 export function capOf(r: LoadRead): { cap: number; base: number; level: LoadLevel } | null {
   if (!finite(r.total) || !(r.total > 0)) return null
   const base = baseCap(r.total)
@@ -113,7 +113,7 @@ export function capOf(r: LoadRead): { cap: number; base: number; level: LoadLeve
 }
 
 /**
- * (0.7.135) What the bridge keeps (`mm.load`): the cap in force (`cap`), what the last reading said (`base`, `level`, and the
+ * (0.7.136) What the bridge keeps (`mm.load`): the cap in force (`cap`), what the last reading said (`base`, `level`, and the
  * reading itself), when it was read, and whether it worked (`read`). `cand` and `agree`: a higher cap waiting for CAP_AGREE readings
  * in a row. `tier` and its figures: the plan's, read at the same time.
  */
@@ -136,7 +136,7 @@ export type CapHeld = {
 }
 
 /**
- * (0.7.135) The cap in force after this reading, given what the last held. A lower cap (or the same) takes effect at once; a higher
+ * (0.7.136) The cap in force after this reading, given what the last held. A lower cap (or the same) takes effect at once; a higher
  * one only when CAP_AGREE readings in a row give it. A reading whose total could not be read keeps the cap held, CAP_UNREAD with none.
  */
 export function capSettle(held: CapHeld | null, r: LoadRead, now: number): CapHeld {
@@ -155,7 +155,7 @@ export function capSettle(held: CapHeld | null, r: LoadRead, now: number): CapHe
   return { cap: held.cap, base: got.base, level: got.level, at: now, read: true, cand: got.cap, agree, ...seen }
 }
 
-/** (0.7.135) A held cap from the store, or null when it is not one. */
+/** (0.7.136) A held cap from the store, or null when it is not one. */
 export function capHeldOf(v: unknown): CapHeld | null {
   const h = v as Partial<CapHeld> | null | undefined
   if (!h || typeof h !== 'object' || !Number.isInteger(h.cap) || (h.cap as number) < 1 || !Number.isInteger(h.base) || typeof h.at !== 'number') return null
@@ -180,14 +180,14 @@ export function capHeldOf(v: unknown): CapHeld | null {
   }
 }
 
-/** (0.7.135) The cap the plan's tier leaves: all of it at normal, half (rounded up) at conserve, 1 at save. */
+/** (0.7.136) The cap the plan's tier leaves: all of it at normal, half (rounded up) at conserve, 1 at save. */
 export const tierCap = (cap: number, tier: Tier | undefined): number => (tier === 'save' ? 1 : tier === 'conserve' ? Math.max(1, Math.ceil(cap / 2)) : Math.max(1, cap))
 
-/** (0.7.135) The number in force: the machine's cap, sized by the plan's tier. */
+/** (0.7.136) The number in force: the machine's cap, sized by the plan's tier. */
 export const wakeCap = (h: CapHeld): number => tierCap(h.cap, h.tier)
 
 /**
- * (0.7.135) How many more threads the bridge may start or wake now: the cap less every thread working (`working`, the app's
+ * (0.7.136) How many more threads the bridge may start or wake now: the cap less every thread working (`working`, the app's
  * mid-turn threads) and every one it has set going since that list was read (`coming`: a thread's id, or a mark for a start whose
  * thread has no id yet). One thread counted in both counts once. Never below 0.
  */
@@ -196,7 +196,7 @@ export function wakeRoom(cap: number, working: Iterable<string>, coming: Iterabl
   return Math.max(0, cap - all.size)
 }
 
-/** (0.7.135) A Mac's pressure level, 5-minute load and cores, from `sysctl kern.memorystatus_vm_pressure_level vm.loadavg hw.ncpu` (named lines). */
+/** (0.7.136) A Mac's pressure level, 5-minute load and cores, from `sysctl kern.memorystatus_vm_pressure_level vm.loadavg hw.ncpu` (named lines). */
 export function loadOfMac(text: string): Pick<LoadRead, 'kernel' | 'load' | 'cores'> {
   const out: Pick<LoadRead, 'kernel' | 'load' | 'cores'> = {}
   const s = String(text)
@@ -209,7 +209,7 @@ export function loadOfMac(text: string): Pick<LoadRead, 'kernel' | 'load' | 'cor
   return out
 }
 
-/** (0.7.135) A Linux computer's 5-minute load and cores, from /proc/loadavg and /proc/cpuinfo. Either text may be ''. */
+/** (0.7.136) A Linux computer's 5-minute load and cores, from /proc/loadavg and /proc/cpuinfo. Either text may be ''. */
 export function loadOfLinux(loadavg: string, cpuinfo: string): Pick<LoadRead, 'load' | 'cores'> {
   const out: Pick<LoadRead, 'load' | 'cores'> = {}
   const m = /^\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)/.exec(String(loadavg))
@@ -221,7 +221,7 @@ export function loadOfLinux(loadavg: string, cpuinfo: string): Pick<LoadRead, 'l
 
 const LEVEL_WORDS: Readonly<Record<LoadLevel, string>> = { normal: 'normal', warning: 'under pressure', critical: 'critical' }
 
-/** (0.7.135) Why the cap is what it is, in words: the computer's memory and its step, memory and load now, and the plan's tier. */
+/** (0.7.136) Why the cap is what it is, in words: the computer's memory and its step, memory and load now, and the plan's tier. */
 export function capWhy(h: CapHeld): string {
   const parts: string[] = []
   if (finite(h.total)) parts.push(`${Math.round(h.total / GIB)} GB of memory: ${h.base} at once`)
@@ -240,7 +240,7 @@ export function capWhy(h: CapHeld): string {
   return parts.join(' · ')
 }
 
-/** (0.7.135) The /mm status line: the number in force, why, how many work now, and what happens over it. */
+/** (0.7.136) The /mm status line: the number in force, why, how many work now, and what happens over it. */
 export function capLine(h: CapHeld | null, working: number | null): string {
   if (!h) return 'threads at once: not read yet on this computer'
   const n = wakeCap(h)

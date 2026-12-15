@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.135'
+export const VERSION = '0.7.136'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -1162,7 +1162,7 @@ async function sessions($: EngineInterface): Promise<Listed | null> {
     const me = asThread(await mcpJsonWithin($, 'ccd_session_mgmt', 'get_session', { session_id: 'self' }))
     if (others.length === 0) {
       if (!me) return null
-      // (0.7.135) a list of one is still a full count of what is mid-turn: this thread alone
+      // (0.7.136) a list of one is still a full count of what is mid-turn: this thread alone
       await noteWorking($, [{ sid: me.sessionId, running: me.running === true }], await $.clock.now())
       return { threads: [me], complete: false }
     }
@@ -1171,7 +1171,7 @@ async function sessions($: EngineInterface): Promise<Listed | null> {
       const t = asThread(raw)
       if (t && !threads.some(x => x.sessionId === t.sessionId)) threads.push(t)
     }
-    // (0.7.135) what is mid-turn now, for the cap on threads at once (`roomNow`)
+    // (0.7.136) what is mid-turn now, for the cap on threads at once (`roomNow`)
     await noteWorking($, threads.map(t => ({ sid: t.sessionId, running: t.running === true })), await $.clock.now())
     return { threads, complete: true }
   }, null)
@@ -6218,11 +6218,11 @@ const RC_BOX_COULD_NOT_WHY = 'the app could not show its box'
  * bridge then switches no thread on (`rcFollowsPin`), since the app would put each switch-on to the person as its box.
  */
 const RC_SETTING_OFF_SAID = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
-/** ⛔ (0.7.135) What /mm status says on a teammate's computer where the pass does not run. */
+/** ⛔ (0.7.136) What /mm status says on a teammate's computer where the pass does not run. */
 const RC_TEAM_OFF_SAID = 'remote control: the bridge switches it on only for the threads that need you, and only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off on this computer, so the bridge links no thread, and Remote Control you switch on yourself stays yours.'
-/** ⛔ (0.7.135) And where the person typed /mm rc off with that setting on. */
+/** ⛔ (0.7.136) And where the person typed /mm rc off with that setting on. */
 const RC_TEAM_NO_ONS_SAID = 'you typed /mm rc off, so the bridge switches no thread on; it still switches Remote Control off on each thread that does not need you, since the app\'s setting starts every new thread with it'
-/** ⛔ (0.7.135) What /mm rc on says on a teammate's computer. */
+/** ⛔ (0.7.136) What /mm rc on says on a teammate's computer. */
 const RC_TEAM_ON_SAID = 'Remote Control follows the threads that need you on this computer: a thread pinned for a client who needs you now, or one waiting on your answer, gets it, as many as this computer\'s memory and the app allow (/mm status shows the number), and loses it once you have answered, if the bridge or the app\'s default turned it on. It needs the app\'s setting "Connect new sessions to Remote Control" on (Settings → Code).'
 /** (0.7.87) What /mm rc on says. */
 const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
@@ -6368,7 +6368,7 @@ async function rcPinOn($: EngineInterface): Promise<boolean> {
 }
 
 /**
- * ⛔ (0.7.135, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
+ * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
  * that thread.") How Remote Control works on this computer:
  *   - the founder's (the last sync's feed says `founder`): as before, his 12-14 rule. The pass runs only where he typed /mm rc on,
  *     every pinned thread within the cap, switch-ons only while the app's default reads true;
@@ -6391,7 +6391,7 @@ async function rcModeOf($: EngineInterface): Promise<RcMode> {
   return { runs: on || appDefault === true, team, ons: appDefault === true && pin?.on !== false, appDefault }
 }
 
-/** ⛔ (0.7.135) The threads that need the person on this computer (`rcNeeded`): pinned for a client on the last sync's pin report, or waiting on their answer. */
+/** ⛔ (0.7.136) The threads that need the person on this computer (`rcNeeded`): pinned for a client on the last sync's pin report, or waiting on their answer. */
 async function rcNeededNow($: EngineInterface): Promise<Set<string>> {
   const last = await storeGet<Last | null>($, 'mm.last', null)
   const needs = last && Array.isArray(last.items) ? needsYouSet(last.items, last.rowPins, last.at) : new Set<string>()
@@ -6531,7 +6531,7 @@ async function rcCapNow($: EngineInterface, now: number): Promise<number> {
   return n
 }
 
-// ---------------------------------------------------------------- (0.7.135) how many threads work at once on this computer
+// ---------------------------------------------------------------- (0.7.136) how many threads work at once on this computer
 //
 // ⛔ Rob, 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one time,
 // and it should be controlled as well as possible ... We need to be very careful about how many threads we're running in parallel
@@ -6543,14 +6543,14 @@ async function rcCapNow($: EngineInterface, now: number): Promise<number> {
 // the bridge starts no process but light ones: scripts/bridge-heavy-runs.test.mjs reads its source for that on every pull request,
 // and heavy-runs.test.ts runs an hour of it.
 
-/** (0.7.135) A Mac's memory pressure level, 5-minute load and cores, in one sysctl by name: a name the system lacks prints no line (exit 1), the rest still print. */
+/** (0.7.136) A Mac's memory pressure level, 5-minute load and cores, in one sysctl by name: a name the system lacks prints no line (exit 1), the rest still print. */
 const MAC_LOAD = ['/usr/sbin/sysctl', 'kern.memorystatus_vm_pressure_level', 'vm.loadavg', 'hw.ncpu']
-/** (0.7.135) The app's list of running threads (`mm.working`) is read again when it is older than this. */
+/** (0.7.136) The app's list of running threads (`mm.working`) is read again when it is older than this. */
 const WORKING_FRESH_MS = 90_000
-/** (0.7.135) And written again, the same, once it is this old: its time says which sends came after it (`comingNow`). */
+/** (0.7.136) And written again, the same, once it is this old: its time says which sends came after it (`comingNow`). */
 const WORKING_REWRITE_MS = 60_000
 
-/** (0.7.135) This computer as one reading: its memory (`readMemory`), and a Mac's pressure level, or a Mac's or Linux's load. Never throws. */
+/** (0.7.136) This computer as one reading: its memory (`readMemory`), and a Mac's pressure level, or a Mac's or Linux's load. Never throws. */
 async function readLoad($: EngineInterface): Promise<LoadRead> {
   const mem = await readMemory($)
   try {
@@ -6575,7 +6575,7 @@ async function readLoad($: EngineInterface): Promise<LoadRead> {
   return mem
 }
 
-/** (0.7.135) The plan's tier (health.ts `tierOf`, usage-tier.mjs's numbers), from the session's own figures: normal when there are none. */
+/** (0.7.136) The plan's tier (health.ts `tierOf`, usage-tier.mjs's numbers), from the session's own figures: normal when there are none. */
 async function planTier($: EngineInterface, now: number): Promise<Pick<CapHeld, 'tier' | 'five' | 'week'>> {
   try {
     const usage = await $.session.usage()
@@ -6587,7 +6587,7 @@ async function planTier($: EngineInterface, now: number): Promise<Pick<CapHeld, 
 }
 
 /**
- * (0.7.135) The cap as it stands (`mm.load`): read again once it is LOAD_EVERY_MS old, by whichever thread needs it first (the
+ * (0.7.136) The cap as it stands (`mm.load`): read again once it is LOAD_EVERY_MS old, by whichever thread needs it first (the
  * thread that polls does on each tick), a lower number at once and a higher one once two readings agree (`capSettle`). Never throws.
  */
 async function loadNow($: EngineInterface, now: number): Promise<CapHeld> {
@@ -6598,7 +6598,7 @@ async function loadNow($: EngineInterface, now: number): Promise<CapHeld> {
   return next
 }
 
-/** (0.7.135) The app's threads mid-turn, as a list of it last said (`mm.working`), and when. */
+/** (0.7.136) The app's threads mid-turn, as a list of it last said (`mm.working`), and when. */
 type Working = { at: number; sids: string[] }
 function workingOf(v: unknown): Working | null {
   const o = v as Partial<Working> | null | undefined
@@ -6606,7 +6606,7 @@ function workingOf(v: unknown): Working | null {
   return { at: o.at, sids: o.sids.filter((s): s is string => typeof s === 'string') }
 }
 
-/** (0.7.135) What a list of the app's threads says is mid-turn, on record for every thread here (written when it changed, or every WORKING_REWRITE_MS). */
+/** (0.7.136) What a list of the app's threads says is mid-turn, on record for every thread here (written when it changed, or every WORKING_REWRITE_MS). */
 async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: string; running: boolean }>, now: number): Promise<Working> {
   const next: Working = { at: now, sids: threads.filter(t => t.running).map(t => t.sid).sort() }
   try {
@@ -6618,7 +6618,7 @@ async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: str
   return next
 }
 
-/** (0.7.135) The threads mid-turn now: the record when it is fresh, else the app's list read now (null: no list to be had, unknown). */
+/** (0.7.136) The threads mid-turn now: the record when it is fresh, else the app's list read now (null: no list to be had, unknown). */
 async function workingNow($: EngineInterface, now: number, fresh = false): Promise<Working | null> {
   const had = workingOf(await $.store.get('mm.working'))
   if (!fresh && had && now - had.at >= 0 && now - had.at < WORKING_FRESH_MS) return had
@@ -6628,7 +6628,7 @@ async function workingNow($: EngineInterface, now: number, fresh = false): Promi
   return workingOf(await $.store.get('mm.working')) ?? had
 }
 
-/** (0.7.135) The updates claimed and not run out (`mm.updating`): each its thread, or a mark of its own for a claim from before 0.7.135. `except`: the caller's own claim. */
+/** (0.7.136) The updates claimed and not run out (`mm.updating`): each its thread, or a mark of its own for a claim from before 0.7.136. `except`: the caller's own claim. */
 function claimMarks(claims: Readonly<Record<string, UpdateClaim>>, now: number, except?: string): string[] {
   const out: string[] = []
   for (const [k, c] of Object.entries(claims)) {
@@ -6639,7 +6639,7 @@ function claimMarks(claims: Readonly<Record<string, UpdateClaim>>, now: number, 
 }
 
 /**
- * (0.7.135) What the bridge set going besides its claims: each update it sent by itself at or after the list of running threads was
+ * (0.7.136) What the bridge set going besides its claims: each update it sent by itself at or after the list of running threads was
  * read (`since`; one the list already shows counts once, by its thread), and each kickoff handed out whose new thread has not linked
  * yet (`pendingKickoffs`' rule), whenever it was handed: its thread may be starting, or running under an id nobody knows yet.
  */
@@ -6654,11 +6654,11 @@ async function sentSince($: EngineInterface, now: number, since: number): Promis
   return out
 }
 
-/** (0.7.135) The room the bridge has now: the number in force, what works, what it set going, and how many more it may start or wake. */
+/** (0.7.136) The room the bridge has now: the number in force, what works, what it set going, and how many more it may start or wake. */
 type Room = { held: CapHeld; cap: number; working: string[]; coming: string[]; sent: string[]; room: number }
 
 /**
- * (0.7.135) The room now. `fresh`: the app's list is read now whatever the record's age (a kickoff, on the person's own turn).
+ * (0.7.136) The room now. `fresh`: the app's list is read now whatever the record's age (a kickoff, on the person's own turn).
  * `claims`: the claims as the caller read them. A list that cannot be had counts nothing working: the cap still counts what the
  * bridge set going.
  */
@@ -6673,11 +6673,11 @@ async function roomNow($: EngineInterface, now: number, o: { fresh?: boolean; cl
   return { held, cap, working: sids, coming, sent, room: wakeRoom(cap, sids, coming) }
 }
 
-/** (0.7.135) How many count against the cap now: the threads working and what the bridge set going, each once. */
+/** (0.7.136) How many count against the cap now: the threads working and what the bridge set going, each once. */
 const roomBusy = (r: Room): number => new Set([...r.working, ...r.coming]).size
 
 /**
- * (0.7.135) The notice log's line for updates held at the cap, once per sync on record on this computer (`mm.loadHeld`): which
+ * (0.7.136) The notice log's line for updates held at the cap, once per sync on record on this computer (`mm.loadHeld`): which
  * client was next, and why nothing went.
  */
 async function machineHeldNote($: EngineInterface, from: number, client: string, pid: string, r: Room): Promise<void> {
@@ -6802,7 +6802,7 @@ async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
  */
 async function rcFollowsPin($: EngineInterface): Promise<void> {
   if (await $.store.get('mm.paused')) return
-  // ⛔ (0.7.135) the founder's computer where /mm rc is on (his settings file is not read otherwise); a teammate's where it is on,
+  // ⛔ (0.7.136) the founder's computer where /mm rc is on (his settings file is not read otherwise); a teammate's where it is on,
   // or wherever the app's default is (`rcModeOf`)
   if ((await storeGet<Last | null>($, 'mm.last', null))?.founder === true && !(await rcPinOn($))) return
   const mode = await rcModeOf($)
@@ -6822,7 +6822,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       if (t && !threads.some(x => x.sid === t.sid)) threads.push(t)
     }
     const now = await $.clock.now()
-    // (0.7.135) what is mid-turn, from the list this pass read anyway: for the cap on threads at once (`roomNow`)
+    // (0.7.136) what is mid-turn, from the list this pass read anyway: for the cap on threads at once (`roomNow`)
     await noteWorking($, threads, now)
     const shaped = (v: unknown) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
     const record = shaped(await $.store.get('mm.rc')) as RcRecord
@@ -6949,7 +6949,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
     // Control first. Internal and self-funnel projects are never a client's (the skill map's kind, and INTERNAL_PROJECTS).
     const lows = await rcLowThreads($)
     const lowered = lows.size ? ranked.map(t => (lows.has(t.sid) ? { ...t, low: true } : t)) : ranked
-    // ⛔ (0.7.135, Rob 2026-12-15) a teammate's computer: a pinned thread that does not need them is, for Remote Control alone, as one
+    // ⛔ (0.7.136, Rob 2026-12-15) a teammate's computer: a pinned thread that does not need them is, for Remote Control alone, as one
     // not pinned (`rcForNeeded`), so the plan switches off what the bridge or the app's default put on it. Its pin stays as it is
     const plan = rcPlan(mode.team ? rcForNeeded(lowered, await rcNeededNow($)) : lowered, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
     // what needs no call, in one write: off the record, the person's switch-offs, the threads seen on now and those found off
@@ -7060,7 +7060,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
     // ⛔ a switch-off that did not happen leaves its thread on: the least recently used switch-ons wait, so the cap holds.
     // ⛔ (0.7.132) A: no switch-on at all unless the app's default reads exactly true (false, left out or unreadable: none), since
     // the app would put each one to the person as its box; the switch-offs above ran all the same
-    // ⛔ (0.7.135) and on a teammate's computer, none after /mm rc off (`rcModeOf`)
+    // ⛔ (0.7.136) and on a teammate's computer, none after /mm rc off (`rcModeOf`)
     const ons = appDefault === true && mode.ons ? plan.on.slice(0, Math.max(0, plan.on.length - notOff)) : []
     for (const sid of ons) if (await ask(sid, true)) turnedOn++
     // (0.7.104) how many threads the pass can see with Remote Control on now, whoever switched it on, beside the cap and the
@@ -7107,7 +7107,7 @@ async function rcDefaultLines($: EngineInterface): Promise<string[]> {
 
 async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const mode = await rcModeOf($)
-  // ⛔ (0.7.135) a teammate's computer where the pass does not run: the app's default is off and /mm rc is not on
+  // ⛔ (0.7.136) a teammate's computer where the pass does not run: the app's default is off and /mm rc is not on
   if (!mode.runs && mode.team) return [RC_TEAM_OFF_SAID]
   if (!mode.runs) return ['remote control follows the pin: off', ...(await rcDefaultLines($))]
   const held = heldOf(await $.store.get('mm.rccap'))
@@ -7122,7 +7122,7 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
   // (0.7.104) the live count beside the number this computer allows
   const liveCount = `${counted ? counted.on : 'not counted yet'} on now, this computer allows ${held?.n ?? 0}`
-  // ⛔ (0.7.135) a teammate's computer: only the threads that need them
+  // ⛔ (0.7.136) a teammate's computer: only the threads that need them
   const head = mode.team ? 'remote control follows the threads that need you: on' : 'remote control follows the pin: on'
   const which = mode.team ? `thread${held?.n === 1 ? '' : 's'} that need you` : `pinned thread${held?.n === 1 ? '' : 's'}`
   const lines = [!held ? `${head} · memory not checked yet · ${own.length} on the bridge's record` : `${head} · ${liveCount} · the ${held.n} most recently used ${which} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
@@ -7529,7 +7529,7 @@ async function youPass($: EngineInterface): Promise<void> {
       pace,
       tier: tierOf(Array.isArray(usage?.rateLimits) ? usage.rateLimits : [], now),
       task: await declaredTask($),
-      // ⛔ (0.7.135) whether the pass runs here (`rcModeOf`): on a teammate's computer also wherever the app's default is on
+      // ⛔ (0.7.136) whether the pass runs here (`rcModeOf`): on a teammate's computer also wherever the app's default is on
       rc: rcMode.runs,
       // (0.7.104) the app's default for new threads, on every computer, and while Remote Control follows the pin the last pass's count
       rcApp: rcMode.appDefault,
@@ -7847,10 +7847,10 @@ async function tick($: EngineInterface): Promise<void> {
       void usagePass($).catch(() => {})
       // (0.7.53) Working manually in browser, for every thread here
       await browserPass($)
-      // (0.5.19, Rob 10-20) Remote Control follows the pin while /mm rc is on: off, it asks the app nothing. ⛔ (0.7.135) On a
+      // (0.5.19, Rob 10-20) Remote Control follows the pin while /mm rc is on: off, it asks the app nothing. ⛔ (0.7.136) On a
       // teammate's computer, only the threads that need them, wherever the app's default is on too (`rcModeOf`)
       await rcFollowsPin($).catch(err => noteFailure($, 'remote control', err))
-      // ⛔ (0.7.135) the cap on threads at once: this computer read again every few minutes, whatever is due (`loadNow`)
+      // ⛔ (0.7.136) the cap on threads at once: this computer read again every few minutes, whatever is due (`loadNow`)
       await loadNow($, now).catch(err => noteFailure($, 'threads at once', err))
       // R15: the thread list's view, once on this machine
       await setViewOnce($).catch(() => {})
@@ -8459,7 +8459,7 @@ async function logAuto($: EngineInterface, line: string): Promise<void> {
 type AutoUpdate = { at: number; pid: string; client: string; sig: string; sid: string; by: string; ok: boolean | null; reason: string; from?: number; exempt?: string[] }
 
 /**
- * (0.5.11) A session's claim on an update it is about to send (`mm.updating`): whose, until when, and (F1) from which sync. (0.7.135)
+ * (0.5.11) A session's claim on an update it is about to send (`mm.updating`): whose, until when, and (F1) from which sync. (0.7.136)
  * `sid`, the thread it goes into: the cap on threads at once counts it as working from the claim on (`claimMarks`).
  */
 type UpdateClaim = { owner?: string; until?: number; from?: number; sid?: string }
@@ -8724,7 +8724,7 @@ async function ownWork($: EngineInterface, it: QueueItem, sid: string, signature
  * (0.5.23) an old one too, updated, not replaced; (0.7.6) its row says Update however old it is, and so does that of a
  * thread the sync brought back from the archive: `autoUpdateTarget`), once it is time (`autoUpdateDue`, from what this
  * bridge has seen, `mm.firstSeen`), and never one a teammate has, whose package someone else holds, or that is still
- * open after our reply (`autoUpdatable`). From what is stored, with no feed call; (0.7.135) the one app call is the list of
+ * open after our reply (`autoUpdatable`). From what is stored, with no feed call; (0.7.136) the one app call is the list of
  * threads mid-turn, read again for the cap on threads at once when the last one on record is over 90 seconds old (`roomNow`).
  * ⛔ Never into the thread choosing (the app's send refuses it, and here the message would be a prompt the person
  * did not write): the thread that synced leaves its own client to the other running threads, which choose from the
@@ -8738,7 +8738,7 @@ async function ownWork($: EngineInterface, it: QueueItem, sid: string, signature
  * client per hour, `capNotice`) and the pass goes on to the next client: until 0.7.99 it stopped at the first capped client,
  * and every client after it was skipped with no line. An arrival goes past those two caps, once (`capExemptKeys`: a reply
  * package the thread was never given, or a new pin for the person), and such clients are asked first, soonest due first.
- * ⛔ (0.7.135, Rob 2026-12-15) Before every one of those, this computer's cap on threads at once (load.ts, `roomNow`): with no
+ * ⛔ (0.7.136, Rob 2026-12-15) Before every one of those, this computer's cap on threads at once (load.ts, `roomNow`): with no
  * room, nothing is claimed or recorded and the pass stops; it chooses from the same sync again on its next tick, in the same
  * order (arrivals, then clients pinned for the person, each soonest due first), so nothing waiting is dropped.
  */
@@ -8771,7 +8771,7 @@ async function autoUpdates($: EngineInterface): Promise<void> {
     used: await storeGet<Record<string, number>>($, 'mm.capExempt', {}),
     tries: await autoUpdatesOf($),
   }
-  // ⛔ (0.7.135, Rob 2026-12-15) and, under the cap on threads at once, in pin order: a client pinned for the person (`needsYouSet`)
+  // ⛔ (0.7.136, Rob 2026-12-15) and, under the cap on threads at once, in pin order: a client pinned for the person (`needsYouSet`)
   // before one that is not, each soonest due first
   const ranked = last.items
     .map(it => ({ it, exempt: isUuid(it.projectId) && links[it.projectId] ? capExemptKeys(it, links[it.projectId] as string, sent[it.projectId], exemptFrom) : [] }))
@@ -8816,7 +8816,7 @@ async function autoUpdates($: EngineInterface): Promise<void> {
     const r = await autoUpdateClaim($, it, sid, signature, me, now, last.at, prep, exempt, held => void (machine = held))
     // the rest of this sync's clients wait for the next sync
     if (r === 'sync') return
-    // ⛔ (0.7.135, Rob 2026-12-15) this computer works as many threads at once as it can hold: nothing more goes now. Nothing is on
+    // ⛔ (0.7.136, Rob 2026-12-15) this computer works as many threads at once as it can hold: nothing more goes now. Nothing is on
     // record for the client, so nothing is lost, and this thread chooses from the same sync again on its next tick (not the next
     // sync), from the top, in the same order: the first client to go once there is room is this one
     if (r === 'machine') {
@@ -8875,7 +8875,7 @@ async function autoUpdateClaim(
   const claims = await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {})
   const held = claims[key]
   if (held && held.owner !== me && Number(held.until) > now) return 'skip'
-  // ⛔ (0.7.135, Rob 2026-12-15) the cap on threads at once on this computer, before any other: over it nothing is claimed, and the
+  // ⛔ (0.7.136, Rob 2026-12-15) the cap on threads at once on this computer, before any other: over it nothing is claimed, and the
   // pass stops (every update waits, in its order, for the next tick); arrivals past the hour's and the day's caps wait here too
   const room = await roomNow($, now, { claims, except: key })
   if (room.room <= 0) {
@@ -8883,7 +8883,7 @@ async function autoUpdateClaim(
     return 'machine'
   }
   const cap = (c: Readonly<Record<string, UpdateClaim>>): 'capped' | 'sync' | 'machine' | null => {
-    // (0.7.135) asked again over the store's fresh claims, inside the write: threads choosing at once never claim past it
+    // (0.7.136) asked again over the store's fresh claims, inside the write: threads choosing at once never claim past it
     if (wakeRoom(room.cap, room.working, [...claimMarks(c, now, key), ...room.sent]) <= 0) return 'machine'
     const at = capOf(countedUpdates(tries, c, now, key), now, from, exempt.length > 0)
     return at === null ? null : at === 'sync' ? 'sync' : 'capped'
@@ -9363,7 +9363,7 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   const claims = await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {})
   /** An update claimed or going out for this client: it carries the step itself where the thread needs it. */
   const updating = (pid: string | undefined): boolean => Boolean(pid) && (sending.has(pid as string) || Object.entries(claims).some(([k, c]) => k.startsWith(`${pid}\n`) && Number(c?.until) > now))
-  // ⛔ (0.7.135, Rob 2026-12-15) each note starts a turn in its thread: no more than this computer has room for now (`roomNow`); the
+  // ⛔ (0.7.136, Rob 2026-12-15) each note starts a turn in its thread: no more than this computer has room for now (`roomNow`); the
   // rest are asked at a later sync (nothing is on record for them)
   const most = Math.min(TOP_LEVEL_PER_SYNC, (await roomNow($, now, { claims })).room)
   let sent = 0
@@ -9955,7 +9955,7 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
   const cwd = folder.dir
   const kicks: Kickoff[] = []
   const skipped: Array<{ client: string; why: string }> = []
-  // ⛔ (0.7.135, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+  // ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
   // crash") no more new threads than this computer has room for now (`roomNow`, the app's list read now: this is the person's own
   // turn), START_ALL_MAX at most. The rest wait, soonest due first, as they always did past START_ALL_MAX: nothing is claimed or
   // recorded for them, so the next "kickoffs" hands them out
@@ -12155,7 +12155,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   // (0.5.19, Rob 10-20) whether Remote Control follows the pin on this computer (off unless turned on)
   if (verb === 'rc') {
     if (arg !== 'on' && arg !== 'off') {
-      // ⛔ (0.7.135) a teammate's computer: what the pass does there, which the app's setting decides as much as /mm rc (`rcModeOf`)
+      // ⛔ (0.7.136) a teammate's computer: what the pass does there, which the app's setting decides as much as /mm rc (`rcModeOf`)
       const mode = await rcModeOf($)
       if (mode.team) {
         const state = !mode.runs ? 'off (the app\'s setting "Connect new sessions to Remote Control" is off)' : mode.ons ? 'on' : 'switching off only (you typed /mm rc off)'
@@ -12164,7 +12164,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       return `Remote Control follows the pin: ${(await rcPinOn($)) ? 'on' : 'off'} on this computer. Type /mm rc on or /mm rc off.`
     }
     await $.store.set('mm.rcpin', { on: arg === 'on' })
-    // ⛔ (0.7.135) a teammate's computer: only the threads that need them; off leaves the switch-offs while the app's default is on
+    // ⛔ (0.7.136) a teammate's computer: only the threads that need them; off leaves the switch-offs while the app's default is on
     if ((await rcModeOf($)).team) {
       return arg === 'on'
         ? RC_TEAM_ON_SAID
@@ -12213,7 +12213,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       `paused: ${Boolean(await $.store.get('mm.paused'))}`,
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
-      // ⛔ (0.7.135, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
+      // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
       await (async () => {
         const now = await $.clock.now()
         // (review of PR #193) a count older than the cap's own reading interval is not shown as now

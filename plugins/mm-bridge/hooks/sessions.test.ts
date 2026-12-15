@@ -2087,7 +2087,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   const SETTING_OFF = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
   const DAY = 24 * 3_600_000
   const WAIT = 15 * 60_000
-  // ⛔ (0.7.135) Rob's computer: the founder's rule below (every pinned thread within the cap). A teammate's computer switches Remote
+  // ⛔ (0.7.136) Rob's computer: the founder's rule below (every pinned thread within the cap). A teammate's computer switches Remote
   // Control on only for the threads that need them (capacity.test.ts).
   const quiet = (): Feed => ({ member: ME, role: 'founder', tickets: {}, threads: [], drafts: [], mail: [] })
   type World = ReturnType<typeof fakeApp>
@@ -2131,12 +2131,12 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   test('/mm rc, /mm rc on, /mm rc off say the switch and set it; /mm status says it after the auto-update line; Claude can set it through the tool', async () => {
     const w = fakeApp(quiet(), [{ sessionId: HUB }])
     const hub = w.session(HUB)
-    // ⛔ (0.7.135) a sync first: the feed says this is the founder's computer (before any sync it counts as a teammate's)
+    // ⛔ (0.7.136) a sync first: the feed says this is the founder's computer (before any sync it counts as a teammate's)
     await startIn(hub)
     await w.advance(4_000)
     await settleAll()
     expect(await mm(hub, 'rc')).toBe(rcSays('off'))
-    // (0.7.135) the cap on threads at once comes between them
+    // (0.7.136) the cap on threads at once comes between them
     expect(await mm(hub, 'status')).toContain('\nauto-update: on\nthreads at once: ')
     expect(await mm(hub, 'status')).toContain('\nremote control follows the pin: off\nlast error: ')
     expect(await mm(hub, 'rc on')).toBe(RC_ON)
