@@ -231,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.6";
+const HOOK_VERSION = "0.16.7";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -10174,14 +10174,64 @@ function skillFolderShas(dir) {
 }
 
 /**
+ * ⛔ FILES THE REGISTRY NEVER SERVES (0.16.7). The control tower's
+ * scripts/registry-files-exclude.txt (commit 1d1bc8fc8, 2026-12-14) names files
+ * and folders of a skill the registry never serves, one `<skill>/<path>` a line,
+ * a folder ending in "/", `#` starting a comment anywhere on a line. The
+ * registry's content sha leaves them out (parseNameList, filesExcludedFor and
+ * collectHelperFiles' notServed in scripts/lib/skill-registry-sync.mjs). A
+ * control-tower machine hashes the repo folder, which still holds them, so
+ * until 0.16.7 its sha never equalled the row's and OW raised "Your copy of
+ * <skill> is not the version in OW's skill registry" for hl-api-v2-authoritative
+ * and client-reply-prep on every such machine, Rob's included (machine 08ff60,
+ * 2026-12-15).
+ *
+ * So when `dir` is `<checkout>/skills/<key>` and `<checkout>` holds that list,
+ * the walk leaves out this skill's entries, as the registry does. A team copy
+ * never sits in such a checkout, so its hash is unchanged. No list, or one that
+ * cannot be read: nothing is left out. Returns the skill's entries relative to
+ * its folder, or null. Never throws.
+ */
+const REGISTRY_FILES_EXCLUDE_MAX_BYTES = 256 * 1024;
+
+function registryNotServedFor(dir) {
+  try {
+    const skillsDir = path.dirname(dir);
+    if (path.basename(skillsDir) !== "skills") return null;
+    const list = path.join(path.dirname(skillsDir), "scripts", "registry-files-exclude.txt");
+    let text;
+    try {
+      const st = fs.statSync(list);
+      if (!st.isFile() || st.size > REGISTRY_FILES_EXCLUDE_MAX_BYTES) return null;
+      text = fs.readFileSync(list, "utf8");
+    } catch {
+      return null;
+    }
+    const prefix = `${path.basename(dir)}/`;
+    const out = new Set();
+    const lines = String(text).split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const entry = lines[i].replace(/#.*$/, "").trim();
+      if (entry.startsWith(prefix) && entry.length > prefix.length) out.add(entry.slice(prefix.length));
+    }
+    return out.size ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * skillFolderShas, with the files it hashed: `{sha, md_sha, files}`, where
  * `files` is exactly the `{path: text}` map the folder sha is computed over, so
  * OW's computeContentSha of an upload equals the sha here (0.15.0, SKILL
  * PROPOSALS). `files` is null when the folder has no sha (a SKILL.md over the
  * registry's per-file limit). Null when there is no readable SKILL.md. Never throws.
+ * In a control-tower checkout the files the registry never serves are left out,
+ * taking nothing of the budget (registryNotServedFor, 0.16.7).
  */
 function skillFolderRead(dir) {
   try {
+    const notServed = registryNotServedFor(dir);
     const mdBuf = fs.readFileSync(path.join(dir, "SKILL.md"));
     const md = mdBuf.toString("utf8");
     const mdBytes = Buffer.byteLength(md, "utf8");
@@ -10204,6 +10254,8 @@ function skillFolderRead(dir) {
         const st = fs.lstatSync(abs);
         if (st.isSymbolicLink()) continue;
         if (e.name.startsWith(".")) continue;
+        // Where the registry checks it: after the hidden test, before the walk.
+        if (notServed && notServed.has(st.isDirectory() ? `${relPath}/` : relPath)) continue;
         if (st.isDirectory()) {
           walk(abs, relPath, depth + 1);
           continue;
