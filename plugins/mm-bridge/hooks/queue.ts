@@ -223,6 +223,7 @@ export const waitingOnProspect = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =
  * (`waiting_on`, trimmed and lower-cased, `rob`: OW stores `rob` and `Rob`) is his move. It never lists, pins or reads late
  * for anyone else, whoever it is assigned to; for the founder (`feed.role === 'founder'`) it is not parked, so it lists and
  * pins as any ticket of his does (`parkedWait`). OW's Team now: pin-report-parts.ts `ticketCounts`, OW PR #1222.
+ * ⛔ (0.7.139) A teammate's ticket waiting on Rob is parked on the founder's feed too: never in his Team · late.
  */
 export const waitingOnRob = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
   typeof tk.waiting_on === 'string' && tk.waiting_on.trim().toLowerCase() === 'rob'
@@ -3201,6 +3202,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // (0.7.25) the client's move, not ours: no row, no pin, no late count, for the viewer, the PM or the founder.
       // (0.7.95) A third party's move, with its note, the same. ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation)
       // A prospect's move the same; Rob's move for every viewer but the founder, for whom it lists and pins as any of his do.
+      // (0.7.139) His own only: a teammate's is parked below, before Team · late.
       if (!tk || parkedWait(tk, founder)) continue
       // (R17) a ticket with no due time (internal work nobody dated) has no due source either: it lists, undated
       const undatedRow = tk.due_at === null
@@ -3217,6 +3219,10 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
         // ticket that is late reaches him: past its ETA, or past when the ETA was needed with none given. On his feed OW
         // lists every teammate's internal ticket (an ETA ask, or a commitment item on an internal project). It counts
         // nothing of his and goes in no kickoff: the client's row and pane say whose it is.
+        // ⛔ (0.7.139) Waiting on Rob is not late anywhere, his Team · late list included (Rob's brief, 2026-12-15). A
+        // teammate's ticket is judged by the teammate's own `parkedWait(tk, false)`, never the founder's flag, so whatever it
+        // parks for them (`rob`, `prospect`, `client`, `third_party` with a note) is off Team · late and its counts too.
+        if (parkedWait(tk, false)) continue
         const due = etaAsk ? neededBy : ms(tk.due_at)
         const internalRow = etaAsk || INTERNAL_TICKET_PROJECTS.has(tk.project_id) || tk.internal === true
         if (!founder || assignee === '' || !internalRow || !isUuid(tk.ticket_id) || !(due < now) || !inWindow(due)) continue
