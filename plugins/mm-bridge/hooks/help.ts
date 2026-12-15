@@ -16,6 +16,7 @@
 
 import { ANSWER_TOOL_TEXT, RUN_FAILS_MAX, RUN_FAIL_WORDS, RUN_WAIT_RUNS_MAX, RUN_WAIT_TOOL_TEXT } from './threads'
 import { ESTIMATE_HOURS } from './track'
+import { BUILD_RAISE_DEFAULT, buildHelpText } from './build-runs'
 
 /** (0.7.106) The mm tool's description: when to call each command and when not to. Formats and detail: `mm help <command>`. */
 export const MM_TOOL_TEXT = [
@@ -47,6 +48,7 @@ export const HELP_INDEX = [
   '- "propose <title> -- <why> -- <N>h [urgent]": new scope for this thread\'s client.',
   '- "waiting <send|money|only-you|risk> -- <question>", "waiting queued ...", "waiting clear": what this thread waits on.',
   '- "update <client>", "start <client>", "start all": the person\'s only.',
+  '- "build-raise [<time> [<time zone>]]": when a build run still open is raised again each business day; "help build": how build runs pin.',
   '- "help [<command>]": this list, or one command\'s detail.',
 ].join('\n')
 
@@ -69,11 +71,13 @@ const HELP_TOPICS: Record<string, string> = {
   propose: `"propose <title> -- <why> -- <N>h" records new scope for this thread's client, with your estimate in hours (optional) and " urgent" at the end when something broken is costing the client money right now: small or urgent work carries on and the client is told in the next reply, bigger work or work without an estimate waits for the client's yes, and it returns what to do and the command that counts the work to it. The title is the words the client would see on a quote, the why one line, the estimate from ${ESTIMATE_HOURS.min} to ${ESTIMATE_HOURS.max} hours. Call line, propose or bank when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns. It sends nothing to a client.`,
   waiting: `${ANSWER_TOOL_TEXT}\n\n${RUN_WAIT_TOOL_TEXT} At most ${RUN_WAIT_RUNS_MAX} runs, none earlier than 2 hours ago, and at most ${RUN_FAILS_MAX} fail words besides ${RUN_FAIL_WORDS.join(', ')}. A newer "waiting" replaces the one before, and "waiting clear" takes back either kind.`,
   update: 'Updating a thread is for the person only: they type /mm update <client>, or choose Update this thread in its right-click menu. Use it only when the person asks; it never sends anything to a client. "start <client>" and "start all" are the person\'s too: they put the person\'s words for it in the prompt box. On a turn the person typed to ask for it, call mm with "kickoffs <client>" (or "kickoffs" for every missing thread) and start each with start_session as it says.',
+  // (0.7.130) build runs: the three kinds of stop, the retry table and the morning raise
+  build: buildHelpText(BUILD_RAISE_DEFAULT),
   help: '"help" lists every command; "help <command>" gives one command\'s formats and detail.',
 }
 
 /** (0.7.106) Other words for a topic: the command a pair shares its words with. */
-const HELP_ALIASES: Record<string, string> = { unlink: 'link', resume: 'pause', bank: 'line', start: 'update' }
+const HELP_ALIASES: Record<string, string> = { unlink: 'link', resume: 'pause', bank: 'line', start: 'update', 'build-raise': 'build' }
 
 /** (0.7.106) `mm help [<command>]`: the list, or one command's detail. A word it does not know gets the list, saying so. */
 export function helpText(arg: string): string {

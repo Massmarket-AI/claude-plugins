@@ -39,6 +39,8 @@
 import type { MmPerson, MmProject } from '../types'
 
 import { businessDaysBetween, businessDeadline, businessMsBetween, isBusinessTime, subtractBusinessMs } from './business-time'
+import { BUILD_DOT, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildWhy, buildWords, clientVerdict, raisedFresh, runVerdict } from './build-runs'
+import type { BuildDot, BuildVerdict, FeedBuildRun } from './build-runs'
 
 export type FeedMail = {
   message_id_key: string
@@ -489,7 +491,13 @@ export type Feed = {
    * founder's feed alone sends it; (0.7.32) nothing here reads it as the founder's.
    * (0.7.56) `internal_queue_older`: the internal queue's tickets with no activity in 3 weeks, in OW's order, at most 500.
    */
-  tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[] }
+  tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[]; build_runs?: FeedBuildRun[] }
+  /**
+   * ⛔ (0.7.130, build runs) Not OW's: the bridge stamps it on the feed it read (`fetchFeed`), the latest 9 AM raise at or before
+   * the read (`raiseMoment`, the person's `/mm build-raise` setting). A build run still open past it is raised again. Absent
+   * (a test's feed, a feed stored by an older version): no raise.
+   */
+  build_raise_at?: number
   /**
    * (0.7.3, internal queue) The feed's counts: `internal_queue_total`, how many tickets the caller's internal queue holds in all.
    * (0.7.56) `internal_queue_active_total` and `internal_queue_older_total`: the two parts of it.
@@ -720,6 +728,16 @@ export type QueueItem = {
    * Absent on every other item, and on an item an older version stored: read `replyDueOf(it)`.
    */
   replyDue?: number
+  /**
+   * ⛔ (0.7.130, build runs; Rob 2026-12-14) What the viewer's automatic build runs on this client mean now, all of them in one
+   * (`clientVerdict`): blocked (an ask only a person can do), stopped (a passing failure past its retries), delivered (the
+   * delivery packet is the viewer's), which pin, or building, which never does. It names the thread (`titleFor`: 🚧, 📦, 🔨),
+   * gives the band its sentence with the whole stacked list (`pinReason`) and the pane its row. Absent with none, and on an item
+   * an older version stored.
+   */
+  buildRun?: BuildVerdict
+  /** (0.7.130) Listed only for a build run that is working (🔨): never pinned, no clock, no task. */
+  buildOnly?: true
 }
 
 /**
@@ -1569,7 +1587,7 @@ export function pinTitle(it: QueueItem, now: number, again = false): string {
  */
 const RANK = { late: 0, overbooked: 1, dueToday: 2, behind: 3, dueSoon: 4, onTrack: 5, hoursDone: 6 } as const
 
-export type StatusDot = '🔴' | '🟡' | '🟢'
+export type StatusDot = '🔴' | '🟡' | '🟢' | BuildDot
 
 /**
  * (0.7.27) A status that names a client: `kind` as the pin report says it (`hours_done` never pins, so it is never reported),
@@ -1577,7 +1595,8 @@ export type StatusDot = '🔴' | '🟡' | '🟢'
  * ('' for one whose sentence `pinReason` already has).
  */
 export type ClientStatus = {
-  kind: 'late' | 'overbooked' | 'behind' | 'on_track' | 'hours_done'
+  /** (0.7.130) `waiting`: a build run that needs the viewer, as the pin report already names a thread that waits on them. */
+  kind: 'late' | 'overbooked' | 'behind' | 'on_track' | 'hours_done' | 'waiting'
   dot: StatusDot
   rank: number
   words: string
@@ -1692,6 +1711,12 @@ function namedRank(it: QueueItem, now: number): number {
  * ⛔ `pinReason` reads this too, so the sentence and the name never disagree.
  */
 export function statusOf(it: QueueItem, now: number): ClientStatus | null {
+  // ⛔ (0.7.130, Rob 2026-12-14: "these should always be critical") a build run that needs the viewer names the client before
+  // anything else, in its own mark (🚧, 📦), with its timer (`titleFor`) and its sentence; one only working names a client listed
+  // for nothing else (🔨), never pinned
+  const b = it.buildRun
+  if (buildPins(b)) return { kind: 'waiting', dot: BUILD_DOT[b.kind], rank: -1, words: buildWords(b), at: b.since, why: buildWhy(b, it.client, now), internal: true }
+  if (b?.kind === 'building' && it.buildOnly === true) return { kind: 'on_track', dot: BUILD_DOT.building, rank: RANK.hoursDone + 1, words: buildWords(b), at: NaN, why: '' }
   const found: ClientStatus[] = []
   const p = paceOf(it)
   if (p) found.push(paceStatus(p, now))
@@ -1882,6 +1907,8 @@ export function pinReason(it: QueueItem, now: number): string {
   }
   if (it.kind === 'ok' && it.theirs) return `No pin needed: ${it.theirs} decides whether the reply to ${it.client} needs your OK.`
   if (it.kind === 'queue') return 'No pin needed: the internal queue has no due dates.'
+  // (0.7.130) a client listed only for a build run that is working
+  if (it.buildOnly === true && it.buildRun) return buildWhy(it.buildRun, it.client, now)
   const own = ownActBy(it)
   if (!Number.isFinite(own)) return 'No pin needed: nothing of yours here has a due date.'
   return `No pin needed: the next thing of yours is due ${clockText(shownDue(own), now)}, more than 24 business hours away.`
@@ -3189,6 +3216,33 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     }
   }
 
+  // ⛔ (0.7.130, build runs; Rob 2026-12-14: "As soon as there's something that can be provided by a team member or that needs
+  // to be asked of a client, it should be pinned, even while the thread continues to work.") The viewer's own automatic build
+  // runs (`tickets.build_runs`, theirs alone: `buildRunsOf`). A run that needs a person, has stopped past its retries, or has
+  // delivered its packet lists on its client's item as a task of the viewer's on our own clock (never red, never `late`), due
+  // since it began waiting, so it pins at once. Its newest ask, or the morning raise past it (`raisedFresh`), is something new:
+  // a new ask, or 9 AM with it still open, pins the thread again over the person's unpin. A run that is working only names the
+  // thread (🔨, below); a done one is nothing.
+  const buildVerdicts = new Map<string, { name: string; vs: BuildVerdict[] }>()
+  const raiseAt = typeof feed.build_raise_at === 'number' ? feed.build_raise_at : NaN
+  for (const run of buildRunsOf(t.build_runs, viewer)) {
+    if (!usable(run.projectId, run.projectName)) continue
+    const v = runVerdict(run, now)
+    if (v.kind === 'clear') continue
+    const had = buildVerdicts.get(run.projectId) ?? { name: run.projectName, vs: [] }
+    had.vs.push(v)
+    buildVerdicts.set(run.projectId, had)
+    if (!buildPins(v)) continue
+    const fresh = raisedFresh(v, raiseAt)
+    const it = item(run.projectId, run.projectName)
+    it.tasks += 1
+    it.taskIds = [...new Set([...(it.taskIds ?? []), run.ticketId])]
+    soonest(internalDue, it, v.since)
+    mine(it, fresh, true)
+    seen(it, 'task', fresh)
+    it.taskTitles.push(buildTaskTitle(v))
+  }
+
   // (0.5.28, internal asks; Rob, 2026-10-23: "it should route to whatever client bridge thread the question relates to,
   // if internal, ... there should be massmarket internal thread in bridge as well") Each of the viewer's open asks lists
   // on its project's item: a client's, or the internal-ops project's (INTERNAL_OPS). Its reply is due at its `due_at`
@@ -3441,6 +3495,23 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     }
   }
 
+  // (0.7.130) each client's runs in one verdict, on its item; a client with nothing but a working run is listed, undated, only to
+  // be named 🔨 (never pinned, no clock, no task)
+  for (const [pid, { name, vs }] of buildVerdicts) {
+    const v = clientVerdict(vs)
+    if (!v) continue
+    const had = byProject.get(pid)
+    if (had) {
+      had.buildRun = v
+      continue
+    }
+    if (buildPins(v)) continue
+    const it = item(pid, name)
+    undated(it)
+    it.buildRun = v
+    it.buildOnly = true
+  }
+
   // (0.7.18, Rob 2026-11-03: "The pinned is for when action is needed from you, not when something has a timer left for a
   // teammate to answer") Whose each part is, now that the pass knows: the client's messages are a teammate's to answer when
   // a teammate holds the drafts (or, for the founder, R1's stale package is theirs), and a package that waits for his OK is
@@ -3691,6 +3762,10 @@ export const THREAD_TITLE_MAX = 60
  * THREAD_TITLE_MAX drops its `N new` count; the clock and the client always stay.
  */
 export function titleFor(it: QueueItem, now: number): string {
+  // ⛔ (0.7.130, Rob 2026-12-14) a build run that needs the viewer: its own mark and its timer first, `🚧 1h waiting · Acme Legal ·
+  // build blocked · needs a login`; a client listed only for a working run: `🔨 Acme Legal · building`
+  const b = it.buildRun
+  if (buildPins(b) || (b?.kind === 'building' && it.buildOnly === true)) return buildTitle(b, it.client, now)
   // A client whose drafts a teammate holds, and that is not the viewer's to act on: who has it stands where
   // the clock would (`🟡 with J Smith · Acme Legal · reply`), and nothing about it reads as late.
   const theirs = withTeammate(it)
@@ -3728,6 +3803,10 @@ export function titleFor(it: QueueItem, now: number): string {
  * last), red when it pins now (R4).
  */
 export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pins?: boolean } = {}): string {
+  // (0.7.130) a build run that needs the viewer, or a client listed only for a working one: `🚧 Acme Legal · build blocked · needs a
+  // login · 1h waiting`
+  const b = it.buildRun
+  if (buildPins(b) || (b?.kind === 'building' && it.buildOnly === true)) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
   const theirs = withTeammate(it)
   // (0.7.60) the clock from the client's own due time once an internal one has passed (`leadDueOf`). ⛔ (0.7.82) a reply row's
   // clock is the reply's own (`shownDueOf`), and what is due before it follows with its own clock (`partClock`)
@@ -3857,13 +3936,15 @@ export const answerTitle = (client: string): string => `🟡 ${client} · waitin
  */
 export function clientInTitle(title: string): string {
   // (0.7.123) 🔵: a client whose only due work is booked calls (PREP_DOT)
-  const marked = /^[🔴🟡🟢🔵✓]\s/u.test(title.replace(/^\d{2}\s+/, ''))
-  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
+  // (0.7.130) 🚧 📦 🔨: a build run's (`buildTitle`)
+  const marked = /^[🔴🟡🟢🔵✓🚧📦🔨]\s/u.test(title.replace(/^\d{2}\s+/, ''))
+  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓🚧📦🔨]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
   const first = parts[0]?.trim() ?? ''
   // what leads the name: the clock ((0.7.12) once late, with when it was due: `3h late, due Mon 3 PM`), or (in a name
   // of the bridge's only) who holds the drafts, or (0.5.2) that the client has no thread
   // (0.7.123) and a booked call's: `21h until call`, `1h since call` (`callClock`)
-  const lead = /^(?:<1h|\d+[hd]) (?:late|left|until call|since call)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD')
+  // (0.7.130) and a build run's timer: `waiting`, `1h waiting`, `2d waiting` (`waitClock`)
+  const lead = /^(?:<1h|\d+[hd]) (?:late|left|until call|since call)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD') || (marked && parts.length > 2 && /^(?:\d+[hd] )?waiting$/.test(first))
   return lead ? (parts[1]?.trim() ?? '') : first
 }
 
@@ -3894,7 +3975,7 @@ const SHORT_TITLE_MAX = 40
 export function threadTitleShort(title: unknown): string {
   const raw = typeof title === 'string' ? title : ''
   // (our marks, read before the name is cleaned: cleaning takes them off)
-  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓]\s/u.test(raw)) {
+  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓🚧📦🔨]\s/u.test(raw)) {
     const client = cleanName(clientInTitle(raw))
     if (client) return client
   }
