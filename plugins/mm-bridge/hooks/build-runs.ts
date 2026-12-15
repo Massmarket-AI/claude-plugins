@@ -27,8 +27,21 @@
 //   NEVER PIN      anything the run handles itself (a send queued behind a busy seat): the run reports it as `running`.
 //   DELIVERED      the run finished: its delivery packet is the holder's to read, watch, fix and send. Pinned until it is sent.
 // Nothing here reads the store, the clock or the network: register.tsx and queue.ts call it.
+//
+// (0.7.133) PLAN RUNS (📐) come through the same feed. Rob, 2026-12-14: "It's either going to be that Reply package, or when we
+// have everything we need, it should automatically start running the Master Plan authorship and pin when it's time for scope
+// approval. That should be planning, which could be a different emoji. The scope always needs to be looked at." Plan prep's design
+// (control tower handoffs/payment-starts-plan-prep-2026-12-15.md, §5, §6, §8; Rob 2026-12-15: "Approve all ten") puts a plan run's
+// object, `details.plan_run`, in the shape of `details.build_run` plus `run_kind: 'plan'`, on the feed's `tickets.build_runs`:
+//   SCOPE READY  the scope waits for its reviewer: pinned at once, `📐 2h waiting · Acme · scope ready to review`, due 4 business
+//                hours after it was ready (§13 item 9), raised again at 9 AM on a business day while it waits.
+//   PLANNING     the run is working (Step A, or Step B after Proceed): `📐 Acme · planning`, never pinned.
+//   STOPPED      a stop, or an ask only a person can do: 🚧, the build runs' rules and retry table, worded `plan stopped`.
+// ⛔ Whose thread (§13 item 2): the client's owner on record; with none, the lead PM (H9); Rob only on clients he holds. OW lists
+// the run to that reviewer as its ticket's assignee; the bridge checks again that the founder is pinned only on his own clients
+// (`buildRunsOf`).
 
-import { BUSINESS_TZ, businessMsBetween, isBusinessTime, wallTime } from './business-time'
+import { BUSINESS_TZ, businessDeadline, businessMsBetween, isBusinessTime, wallTime } from './business-time'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -149,10 +162,24 @@ export type FeedBuildRun = {
   assignee_email?: string | null
   /** `details.build_run` as the run wrote it: read defensively (`buildRunsOf`). */
   build_run?: unknown
+  /** (0.7.133) `plan` for a plan run (plan prep), `build` or absent for a build run. Any other kind is dropped. */
+  run_kind?: string | null
+  /** (0.7.133) A plan run's `details.plan_run`: the shape of `build_run`, plus `run_kind: 'plan'` and `scope_ready_at`. */
+  plan_run?: unknown
+  /** (0.7.133) The client's owner on record (lower case), `null` with none: the founder is pinned for a plan run only on his own clients. */
+  project_owner_email?: string | null
 }
 
 export const BUILD_STATES = ['running', 'retrying', 'needs_person', 'gave_up', 'resumed', 'delivered', 'done'] as const
 export type BuildState = (typeof BUILD_STATES)[number]
+/**
+ * (0.7.133) A plan run's own states (design §5 and the hand-off to build-on-approval): `planning` (Step A) → `scope_ready` (the
+ * reviewer's) → `proceed` (Step B, writing the plan) → `plan_sent`, or `stopped` / `blocked`. A plan run may also use any build
+ * state, since its object is a build run's shape.
+ */
+export const PLAN_STATES = ['planning', 'scope_ready', 'proceed', 'plan_sent', 'stopped', 'blocked'] as const
+export type PlanState = (typeof PLAN_STATES)[number]
+export type RunKind = 'build' | 'plan'
 
 export type BuildAsk = { key: string; kind: BuildAskKind | 'other'; what: string; foundAt: number; doneAt?: number }
 export type BuildRetry = { cls: BuildRetryClass | 'other'; attempt: number; nextAt: number; firstAt: number; failed: string; tried: string[] }
@@ -162,8 +189,12 @@ export type BuildRun = {
   projectId: string
   projectName: string
   runId: string
-  state: BuildState
+  /** (0.7.133) A build run, or a plan run (plan prep). Absent: a build run (a record an older version made). */
+  kind?: RunKind
+  state: BuildState | PlanState
   updatedAt: number
+  /** (0.7.133) A plan run at `scope_ready`: when the scope became ready (`scope_ready_at`, else `updated_at`). */
+  scopeAt?: number
   asks: BuildAsk[]
   retry?: BuildRetry
   delivery?: BuildDelivery
@@ -186,6 +217,26 @@ const textsOf = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.map
 const isKind = (v: unknown): v is BuildAskKind => typeof v === 'string' && (BUILD_ASK_KINDS as readonly string[]).includes(v)
 const isClass = (v: unknown): v is BuildRetryClass => typeof v === 'string' && (BUILD_RETRY_CLASSES as readonly string[]).includes(v)
 const isState = (v: unknown): v is BuildState => typeof v === 'string' && (BUILD_STATES as readonly string[]).includes(v)
+const isPlanState = (v: unknown): v is BuildState | PlanState => isState(v) || (typeof v === 'string' && (PLAN_STATES as readonly string[]).includes(v))
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+
+/**
+ * (0.7.133) Which run a feed row carries, and its object: a plan run when the row says `run_kind: 'plan'`, or its object does, or
+ * it carries `plan_run` alone; else a build run. Null for a row whose kinds disagree, or that names a kind this version does not know.
+ */
+function runOfRow(row: FeedBuildRun): { kind: RunKind; obj: Record<string, unknown> } | null {
+  const said = row.run_kind
+  if (said !== undefined && said !== null && said !== 'build' && said !== 'plan') return null
+  const plan = isObject(row.plan_run) ? row.plan_run : null
+  const build = isObject(row.build_run) ? row.build_run : null
+  const obj = said === 'plan' ? (plan ?? build) : said === 'build' ? build : (build ?? plan)
+  if (!obj) return null
+  const own = obj.run_kind
+  if (own !== undefined && own !== null && own !== 'build' && own !== 'plan') return null
+  const kind: RunKind = said === 'plan' || own === 'plan' || (!said && !build && plan !== null) ? 'plan' : 'build'
+  if ((said === 'build' && own === 'plan') || (said === 'plan' && own === 'build')) return null
+  return { kind, obj }
+}
 
 /**
  * The viewer's own runs in the feed, each checked again (a row an older OW sent, or a store edited by hand, is read as data).
@@ -193,8 +244,11 @@ const isState = (v: unknown): v is BuildState => typeof v === 'string' && (BUILD
  * build. Rob is pinned for a run only when the run assigned it to him (his flag cases). A row with no lower-case uuid for its
  * ticket or project, no name, no known state or no time it was last written is dropped. An ask with the same key as an
  * earlier one replaces it.
+ * ⛔ (0.7.133, plan prep §13 item 2: "Rob only on clients he holds") A plan run reaches the founder only on a client whose owner on
+ * record is the founder himself (`project_owner_email`): a plan run assigned to him on anybody else's client, or on a client with
+ * no owner (the lead PM's), is dropped on his feed. `founder`: the viewer is the founder (the feed's `role`).
  */
-export function buildRunsOf(rows: unknown, member: string): BuildRun[] {
+export function buildRunsOf(rows: unknown, member: string, opts: { founder?: boolean } = {}): BuildRun[] {
   const me = member.trim().toLowerCase()
   if (!Array.isArray(rows) || me === '') return []
   const out: BuildRun[] = []
@@ -202,11 +256,12 @@ export function buildRunsOf(rows: unknown, member: string): BuildRun[] {
     if (!row || typeof row !== 'object') continue
     if (!isUuid(row.ticket_id) || !isUuid(row.project_id) || textOf(row.project_name, 120) === '') continue
     if (typeof row.assignee_email !== 'string' || row.assignee_email.trim().toLowerCase() !== me) continue
-    const b = row.build_run
-    if (!b || typeof b !== 'object' || Array.isArray(b)) continue
-    const r = b as Record<string, unknown>
+    const which = runOfRow(row)
+    if (!which) continue
+    const { kind, obj: r } = which
+    if (kind === 'plan' && opts.founder === true && planReviewerOf(row.project_owner_email, '') !== me) continue
     const updatedAt = msOf(r.updated_at)
-    if (!isState(r.state) || !Number.isFinite(updatedAt)) continue
+    if (!(kind === 'plan' ? isPlanState(r.state) : isState(r.state)) || !Number.isFinite(updatedAt)) continue
     const asks = new Map<string, BuildAsk>()
     for (const a of Array.isArray(r.asks) ? r.asks : []) {
       if (!a || typeof a !== 'object') continue
@@ -224,9 +279,14 @@ export function buildRunsOf(rows: unknown, member: string): BuildRun[] {
       projectId: row.project_id,
       projectName: textOf(row.project_name, 120),
       runId: textOf(r.run_id, 80) || row.ticket_id,
-      state: r.state,
+      ...(kind === 'plan' ? { kind } : {}),
+      state: r.state as BuildState | PlanState,
       updatedAt,
       asks: [...asks.values()].slice(-BUILD_ASKS_MAX),
+    }
+    if (kind === 'plan' && r.state === 'scope_ready') {
+      const ready = msOf(r.scope_ready_at)
+      run.scopeAt = Number.isFinite(ready) && ready <= updatedAt + 5 * MIN ? ready : updatedAt
     }
     const t = r.retry
     if (t && typeof t === 'object' && !Array.isArray(t)) {
@@ -252,41 +312,77 @@ export function buildRunsOf(rows: unknown, member: string): BuildRun[] {
 // ---------------------------------------------------------------- the rules
 
 /**
+ * ⛔ (0.7.133, plan prep §6 and §13 item 2, Rob 2026-12-15: "Approve all ten") Who reviews a plan run's scope, and so whose thread
+ * it pins: the client's owner on record; with none, the lead PM (H9). Rob only on clients he holds: he is the reviewer only as the
+ * owner on record. OW assigns the "Make the plan" ticket by this rule and lists the run on that person's feed; the bridge reads it
+ * again to keep the founder's feed to his own clients. Lower case; '' when neither is known.
+ */
+export function planReviewerOf(ownerEmail: unknown, leadPmEmail: unknown): string {
+  const clean = (v: unknown): string => {
+    const t = typeof v === 'string' ? v.trim().toLowerCase() : ''
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t) ? t : ''
+  }
+  return clean(ownerEmail) || clean(leadPmEmail)
+}
+
+/** (0.7.133) How long the reviewer has, from the moment the scope is ready: 4 business hours (plan prep §13 item 9). */
+export const PLAN_SCOPE_DUE_HOURS = 4
+export const PLAN_SCOPE_DUE_MS = PLAN_SCOPE_DUE_HOURS * HOUR
+
+/**
  * What a run means for the viewer now:
- *   blocked    open asks (pinned at once, whatever the state): when the first was found (`since`) and the newest (`fresh`)
- *   stopped    a passing failure past its budget, or a run gone quiet (pinned): why, what failed, what was tried
- *   delivered  the delivery packet waits for the holder (pinned)
- *   building   working, or retrying within budget (never pinned)
- *   clear      done: nothing at all
+ *   blocked      open asks (pinned at once, whatever the state): when the first was found (`since`) and the newest (`fresh`)
+ *   stopped      a passing failure past its budget, or a run gone quiet (pinned): why, what failed, what was tried
+ *   scope_ready  (0.7.133) a plan run's scope waits for its reviewer (pinned 📐): since when, and when it is due
+ *   delivered    the delivery packet waits for the holder (pinned)
+ *   building     working, or retrying within budget (never pinned)
+ *   planning     (0.7.133) a plan run working (never pinned 📐): `writing` once the reviewer's Proceed is in
+ *   clear        done: nothing at all
+ * (0.7.133) `plan` on blocked and stopped: a plan run's, worded `plan blocked` / `plan stopped`.
  */
 export type BuildVerdict =
-  | { kind: 'blocked'; since: number; fresh: number; asks: BuildAsk[] }
-  | { kind: 'stopped'; since: number; fresh: number; why: 'gave_up' | 'over_budget' | 'window' | 'missed' | 'no_detail'; label: string; attempt: number; failed: string; tried: string[] }
+  | { kind: 'blocked'; since: number; fresh: number; asks: BuildAsk[]; plan?: true }
+  | { kind: 'stopped'; since: number; fresh: number; why: 'gave_up' | 'over_budget' | 'window' | 'missed' | 'no_detail'; label: string; attempt: number; failed: string; tried: string[]; plan?: true }
+  | { kind: 'scope_ready'; since: number; fresh: number; due: number }
   | { kind: 'delivered'; since: number; fresh: number; delivery?: BuildDelivery }
   | { kind: 'building'; retry?: { label: string; attempt: number; retries: number; nextAt: number } }
+  | { kind: 'planning'; writing?: true; retry?: { label: string; attempt: number; retries: number; nextAt: number } }
   | { kind: 'clear' }
 
 export type BuildPin = Extract<BuildVerdict, { since: number }>
-export const buildPins = (v: BuildVerdict | null | undefined): v is BuildPin => v?.kind === 'blocked' || v?.kind === 'stopped' || v?.kind === 'delivered'
+export const buildPins = (v: BuildVerdict | null | undefined): v is BuildPin => v?.kind === 'blocked' || v?.kind === 'stopped' || v?.kind === 'delivered' || v?.kind === 'scope_ready'
+/** (0.7.133) A run that is working: building (🔨) or planning (📐). Never pinned. */
+export type BuildWorking = Extract<BuildVerdict, { kind: 'building' | 'planning' }>
+export const buildWorking = (v: BuildVerdict | null | undefined): v is BuildWorking => v?.kind === 'building' || v?.kind === 'planning'
 
 /** A class's budget, or BUILD_RETRY_OTHER. */
 export const retryRule = (cls: BuildRetryClass | 'other'): BuildRetryRule => (cls === 'other' ? BUILD_RETRY_OTHER : BUILD_RETRY[cls])
 
 export function runVerdict(run: BuildRun, now: number): BuildVerdict {
-  if (run.state === 'done') return { kind: 'clear' }
+  // (0.7.133) a plan run's: worded as a plan's, with its own 📐 states
+  const plan = run.kind === 'plan'
+  const mark = plan ? { plan: true as const } : {}
+  if (run.state === 'done' || (plan && run.state === 'plan_sent')) return { kind: 'clear' }
   // ⛔ an open ask pins at once, whatever the run is doing meanwhile (Rob: "even while the thread continues to work")
   const open = run.asks.filter(a => a.doneAt === undefined)
-  if (open.length) return { kind: 'blocked', since: Math.min(...open.map(a => a.foundAt)), fresh: Math.max(...open.map(a => a.foundAt)), asks: open }
+  if (open.length) return { kind: 'blocked', since: Math.min(...open.map(a => a.foundAt)), fresh: Math.max(...open.map(a => a.foundAt)), asks: open, ...mark }
   // a run that says it needs a person and names nothing: still a person's to look at
-  if (run.state === 'needs_person' && run.asks.length === 0) {
-    return { kind: 'blocked', since: run.updatedAt, fresh: run.updatedAt, asks: [{ key: 'unnamed', kind: 'other', what: 'The build run says it needs a person but named nothing: open its ticket.', foundAt: run.updatedAt }] }
+  if ((run.state === 'needs_person' || (plan && run.state === 'blocked')) && run.asks.length === 0) {
+    return { kind: 'blocked', since: run.updatedAt, fresh: run.updatedAt, asks: [{ key: 'unnamed', kind: 'other', what: `The ${plan ? 'plan' : 'build'} run says it needs a person but named nothing: open its ticket.`, foundAt: run.updatedAt }], ...mark }
   }
-  if (run.state === 'delivered') return { kind: 'delivered', since: run.updatedAt, fresh: run.updatedAt, ...(run.delivery ? { delivery: run.delivery } : {}) }
+  // ⛔ (0.7.133) the scope waits for its reviewer: pinned at once, due 4 business hours after it was ready
+  if (plan && run.state === 'scope_ready') {
+    const since = run.scopeAt ?? run.updatedAt
+    return { kind: 'scope_ready', since, fresh: since, due: businessDeadline(since, PLAN_SCOPE_DUE_MS) }
+  }
+  if (!plan && run.state === 'delivered') return { kind: 'delivered', since: run.updatedAt, fresh: run.updatedAt, ...(run.delivery ? { delivery: run.delivery } : {}) }
   const t = run.retry
   const stopped = (why: Extract<BuildVerdict, { kind: 'stopped' }>['why'], at: number): BuildVerdict => ({
-    kind: 'stopped', since: at, fresh: at, why, label: t ? retryRule(t.cls).label : 'error', attempt: t?.attempt ?? 0, failed: t?.failed ?? 'the run did not say what failed', tried: t?.tried ?? [],
+    kind: 'stopped', since: at, fresh: at, why, label: t ? retryRule(t.cls).label : 'error', attempt: t?.attempt ?? 0, failed: t?.failed ?? 'the run did not say what failed', tried: t?.tried ?? [], ...mark,
   })
-  if (run.state === 'gave_up') return stopped('gave_up', run.updatedAt)
+  const working = (retry?: { label: string; attempt: number; retries: number; nextAt: number }): BuildVerdict =>
+    plan ? { kind: 'planning', ...(run.state === 'proceed' ? { writing: true as const } : {}), ...(retry ? { retry } : {}) } : { kind: 'building', ...(retry ? { retry } : {}) }
+  if (run.state === 'gave_up' || (plan && run.state === 'stopped')) return stopped('gave_up', run.updatedAt)
   if (run.state === 'retrying') {
     if (!t) return stopped('no_detail', run.updatedAt)
     const rule = retryRule(t.cls)
@@ -294,29 +390,31 @@ export function runVerdict(run: BuildRun, now: number): BuildVerdict {
     const end = t.firstAt + rule.windowMin * MIN
     if (now > end) return stopped('window', end)
     if (Number.isFinite(t.nextAt) && now > t.nextAt + BUILD_MISSED_GRACE_MS) return stopped('missed', t.nextAt + BUILD_MISSED_GRACE_MS)
-    return { kind: 'building', retry: { label: rule.label, attempt: t.attempt, retries: rule.retries, nextAt: t.nextAt } }
+    return working({ label: rule.label, attempt: t.attempt, retries: rule.retries, nextAt: t.nextAt })
   }
-  return { kind: 'building' }
+  return working()
 }
 
 /**
  * One verdict for a client from all its runs: blocked (every open ask of every blocked run, oldest first) before stopped before
- * delivered before building. `since` is the earliest of the kind that wins, `fresh` the latest. Null: none of them.
+ * (0.7.133) a scope ready to review before delivered before building before planning. `since` is the earliest of the kind that
+ * wins, `fresh` the latest. Null: none of them. (0.7.133) A merged blocked verdict is a plan's only when every run in it is one.
  */
 export function clientVerdict(vs: readonly BuildVerdict[]): BuildVerdict | null {
   const blocked = vs.filter((v): v is Extract<BuildVerdict, { kind: 'blocked' }> => v.kind === 'blocked')
   if (blocked.length) {
     const asks = blocked.flatMap(v => v.asks).sort((a, b) => a.foundAt - b.foundAt).slice(0, BUILD_ASKS_MAX)
-    return { kind: 'blocked', since: Math.min(...blocked.map(v => v.since)), fresh: Math.max(...blocked.map(v => v.fresh)), asks }
+    const plan = blocked.every(v => v.plan === true) ? { plan: true as const } : {}
+    return { kind: 'blocked', since: Math.min(...blocked.map(v => v.since)), fresh: Math.max(...blocked.map(v => v.fresh)), asks, ...plan }
   }
-  for (const kind of ['stopped', 'delivered'] as const) {
+  for (const kind of ['stopped', 'scope_ready', 'delivered'] as const) {
     const of = vs.filter(v => v.kind === kind) as BuildPin[]
     if (of.length) {
       const first = of.reduce((a, b) => (b.since < a.since ? b : a))
       return { ...first, fresh: Math.max(...of.map(v => v.fresh)) }
     }
   }
-  return vs.find(v => v.kind === 'building') ?? null
+  return vs.find(v => v.kind === 'building') ?? vs.find(v => v.kind === 'planning') ?? null
 }
 
 // ---------------------------------------------------------------- 9 AM: still open, raised again
@@ -389,8 +487,10 @@ export function raisedFresh(v: BuildPin, raiseAt: number): number {
 /**
  * ⛔ The marks (Rob: "its own color", never red, which is late, nor the call clock's blue). 🚧 blocked or stopped: a barrier,
  * the build cannot pass until a person acts. 📦 the delivery packet is ready. 🔨 building, never pinned. Claude's choice.
+ * ⛔ (0.7.133, plan prep §13 item 1, approved: "The planning emoji is 📐") 📐 a plan run: pinned while its scope waits for review,
+ * never while it plans. A plan run that stops shares 🚧.
  */
-export const BUILD_DOT = { blocked: '🚧', stopped: '🚧', delivered: '📦', building: '🔨' } as const
+export const BUILD_DOT = { blocked: '🚧', stopped: '🚧', delivered: '📦', building: '🔨', scope_ready: '📐', planning: '📐' } as const
 export type BuildDot = (typeof BUILD_DOT)[keyof typeof BUILD_DOT]
 
 /**
@@ -403,32 +503,45 @@ export function waitClock(since: number, now: number): string {
   return span < HOUR ? 'waiting' : span < DAY ? `${Math.min(23, Math.floor(span / HOUR))}h waiting` : `${Math.floor(span / DAY)}d waiting`
 }
 
-/** What the name says after the client: `build blocked · needs a login`, `build blocked · 3 asks`, `delivery ready`, `building`. */
+/**
+ * What the name says after the client: `build blocked · needs a login`, `build blocked · 3 asks`, `delivery ready`, `building`;
+ * (0.7.133) a plan run's `scope ready to review`, `planning`, `planning · writing the plan`, `plan blocked · needs a login`,
+ * `plan stopped · run went quiet`.
+ */
 export function buildWords(v: BuildVerdict): string {
   switch (v.kind) {
     case 'blocked':
-      return `build blocked · ${v.asks.length === 1 ? BUILD_ASK_WORDS[(v.asks[0] as BuildAsk).kind] : `${v.asks.length} asks`}`
-    case 'stopped':
-      return v.why === 'missed' || v.why === 'no_detail' ? 'build blocked · run went quiet' : v.why === 'window' ? `build blocked · ${v.label}, still failing` : `build blocked · ${v.label}, ${v.attempt + 1} tries`
+      return `${v.plan ? 'plan' : 'build'} blocked · ${v.asks.length === 1 ? BUILD_ASK_WORDS[(v.asks[0] as BuildAsk).kind] : `${v.asks.length} asks`}`
+    case 'stopped': {
+      const lead = v.plan ? 'plan stopped' : 'build blocked'
+      return v.why === 'missed' || v.why === 'no_detail' ? `${lead} · run went quiet` : v.why === 'window' ? `${lead} · ${v.label}, still failing` : `${lead} · ${v.label}, ${v.attempt + 1} tries`
+    }
+    case 'scope_ready':
+      return 'scope ready to review'
     case 'delivered':
       return 'delivery ready'
     case 'building':
       return v.retry ? `building · retrying ${v.retry.label}` : 'building'
+    case 'planning':
+      return v.retry ? `planning · retrying ${v.retry.label}` : v.writing ? 'planning · writing the plan' : 'planning'
     default:
       return ''
   }
 }
 
-/** The thread's name: `🚧 1h waiting · Acme Legal · build blocked · needs a login`, or (never pinned) `🔨 Acme Legal · building`. */
+/**
+ * The thread's name: `🚧 1h waiting · Acme Legal · build blocked · needs a login`, or (never pinned) `🔨 Acme Legal · building`.
+ * (0.7.133) `📐 2h waiting · Acme Legal · scope ready to review`, or (never pinned) `📐 Acme Legal · planning`.
+ */
 export function buildTitle(v: BuildVerdict, client: string, now: number): string {
   if (buildPins(v)) return `${BUILD_DOT[v.kind]} ${waitClock(v.since, now)} · ${client} · ${buildWords(v)}`
-  return v.kind === 'building' ? `${BUILD_DOT.building} ${client} · ${buildWords(v)}` : ''
+  return buildWorking(v) ? `${BUILD_DOT[v.kind]} ${client} · ${buildWords(v)}` : ''
 }
 
-/** A pane row: `🚧 Acme Legal · build blocked · needs a login · 1h waiting`. */
+/** A pane row: `🚧 Acme Legal · build blocked · needs a login · 1h waiting`; (0.7.133) `📐 Acme Legal · scope ready to review · 2h waiting`. */
 export function buildRow(v: BuildVerdict, client: string, now: number): string {
   if (buildPins(v)) return `${BUILD_DOT[v.kind]} ${client} · ${buildWords(v)} · ${waitClock(v.since, now)}`
-  return v.kind === 'building' ? `${BUILD_DOT.building} ${client} · ${buildWords(v)}` : ''
+  return buildWorking(v) ? `${BUILD_DOT[v.kind]} ${client} · ${buildWords(v)}` : ''
 }
 
 /** How long, in words, for a sentence: `under an hour`, `3 hours`, `2 business days`. */
@@ -445,20 +558,37 @@ const spanWords = (since: number, now: number): string => {
 const numbered = (items: readonly string[]): string => items.map((t, i) => `(${i + 1}) ${t}`).join(' ')
 
 /**
- * The band's sentence in the client's thread: why it is pinned, the whole stacked list, and what takes the pin off. One line
- * (the band draws one), its items numbered.
+ * (0.7.133) A moment in New York time, as a sentence says it: `3:00 PM` today, else `Wed 3:00 PM`. queue.ts passes its own
+ * `clockText` instead, so the band reads as the rest of the bridge.
  */
-export function buildWhy(v: BuildVerdict, client: string, now: number): string {
+export function etWhen(t: number, now: number): string {
+  if (!Number.isFinite(t)) return 'soon'
+  const day = (ms: number) => new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms))
+  const time = new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, hour: 'numeric', minute: '2-digit' }).format(new Date(t))
+  return day(t) === day(now) ? time : `${new Intl.DateTimeFormat('en-US', { timeZone: BUSINESS_TZ, weekday: 'short' }).format(new Date(t))} ${time}`
+}
+
+/**
+ * The band's sentence in the client's thread: why it is pinned, the whole stacked list, and what takes the pin off. One line
+ * (the band draws one), its items numbered. `when`: how a time reads (queue.ts passes `clockText`).
+ */
+export function buildWhy(v: BuildVerdict, client: string, now: number, when: (t: number) => string = t => etWhen(t, now)): string {
   const again = 'Still open at the start of the next workday, it is raised again.'
+  const runOf = (plan?: true) => `the ${plan ? 'plan' : 'build'} run for ${client}`
   switch (v.kind) {
     case 'blocked': {
       const n = v.asks.length
-      return `Pinned for you: the build run for ${client} has waited ${spanWords(v.since, now)} on ${n === 1 ? 'one thing' : `${n} things`} only a person can do, and keeps working on the rest meanwhile. ${numbered(v.asks.map(a => a.what))} It unpins once the run sees ${n === 1 ? 'it' : 'them'} done. ${again}`
+      return `Pinned for you: ${runOf(v.plan)} has waited ${spanWords(v.since, now)} on ${n === 1 ? 'one thing' : `${n} things`} only a person can do, and keeps working on the rest meanwhile. ${numbered(v.asks.map(a => a.what))} It unpins once the run sees ${n === 1 ? 'it' : 'them'} done. ${again}`
     }
     case 'stopped': {
       const reason = v.why === 'missed' ? 'it went quiet past its next attempt' : v.why === 'no_detail' ? 'it said it was retrying but not what failed' : v.why === 'window' ? `the ${v.label} kept failing past its retry window` : `the ${v.label} kept failing after ${v.attempt + 1} tries`
       const tried = v.tried.length ? ` Tried: ${numbered(v.tried)}` : ''
-      return `Pinned for you: the build run for ${client} stopped ${spanWords(v.since, now)} ago: ${reason}. What failed: ${v.failed}.${tried} It needs a person to look, and unpins once the run is working again. ${again}`
+      return `Pinned for you: ${runOf(v.plan)} stopped ${spanWords(v.since, now)} ago: ${reason}. What failed: ${v.failed}.${tried} It needs a person to look, and unpins once the run is working again. ${again}`
+    }
+    // ⛔ (0.7.133, plan prep §6 and §8: "The scope always needs to be looked at.") the whole scope is in the card; Proceed writes the plan
+    case 'scope_ready': {
+      const due = v.due > now ? `It is due ${when(v.due)}, ${PLAN_SCOPE_DUE_HOURS} business hours after it was ready, so the plan still makes its date.` : `It was due ${when(v.due)}, ${PLAN_SCOPE_DUE_HOURS} business hours after it was ready.`
+      return `Pinned for you: the scope for ${client} is ready to review and has waited ${spanWords(v.since, now)}. Read all of it in its card, then press Proceed to write the plan, or say what to change in the card's Changes box (type Reprocess there to run Stage 4 again first). ${due} It unpins once you answer. ${again}`
     }
     case 'delivered': {
       const d = v.delivery
@@ -470,26 +600,45 @@ export function buildWhy(v: BuildVerdict, client: string, now: number): string {
       return v.retry
         ? `Not pinned: the build run for ${client} is retrying a ${v.retry.label} (retry ${Math.max(1, v.retry.attempt)} of ${v.retry.retries}). It pins this thread only if the retries run out or it needs you.`
         : `Not pinned: the build run for ${client} is working. It pins this thread only when it needs you.`
+    case 'planning':
+      return v.retry
+        ? `Not pinned: the plan run for ${client} is retrying a ${v.retry.label} (retry ${Math.max(1, v.retry.attempt)} of ${v.retry.retries}). It pins this thread only if the retries run out or it needs you.`
+        : v.writing
+          ? `Not pinned: the plan run for ${client} is writing the plan after the scope review. It pins this thread only if it needs you.`
+          : `Not pinned: the plan run for ${client} is preparing the scope. It pins this thread when the scope is ready to review, or if it needs you.`
     default:
       return ''
   }
 }
 
-/** The line the pane lists for a pinning run, among the client's tasks: `Build blocked: <the first ask> (and 2 more)`. */
+/**
+ * The line the pane lists for a pinning run, among the client's tasks: `Build blocked: <the first ask> (and 2 more)`; (0.7.133)
+ * `Review the scope: Proceed, or say what to change`, `Plan blocked: ...`, `Plan stopped: ...`.
+ */
 export function buildTaskTitle(v: BuildPin): string {
-  if (v.kind === 'blocked') return `Build blocked: ${(v.asks[0] as BuildAsk).what}${v.asks.length > 1 ? ` (and ${v.asks.length - 1} more)` : ''}`
-  if (v.kind === 'stopped') return `Build blocked: ${v.failed}`
+  if (v.kind === 'blocked') return `${v.plan ? 'Plan' : 'Build'} blocked: ${(v.asks[0] as BuildAsk).what}${v.asks.length > 1 ? ` (and ${v.asks.length - 1} more)` : ''}`
+  if (v.kind === 'stopped') return `${v.plan ? 'Plan stopped' : 'Build blocked'}: ${v.failed}`
+  if (v.kind === 'scope_ready') return 'Review the scope: Proceed, or say what to change'
   return 'Build delivered: read, check and send the delivery packet'
 }
 
 /**
  * ⛔ The line the thread shows once its build pin comes off (Rob's brief: "Unpin the moment the person's step is done ... and say
  * so in the thread"): what was done, or that the packet went, and when. A system row the person sees and the model never reads.
+ * (0.7.133) `plan`: the pin was a plan run's. `after`: what the client's runs mean now, when the pass still lists the client: a
+ * scope review answered with Proceed reads so, and one sent back for changes says the scope is being rendered again.
  */
-export function buildUnpinLine(client: string, was: BuildPin['kind'], done: readonly string[], at: number, timeText: string): string {
+export function buildUnpinLine(client: string, was: BuildPin['kind'], done: readonly string[], at: number, timeText: string, opts: { plan?: boolean; after?: BuildVerdict | null } = {}): string {
+  const run = opts.plan || was === 'scope_ready' ? 'plan' : 'build'
   if (was === 'delivered') return `Unpinned: the delivery packet for ${client} went out (${timeText}).`
-  if (was === 'blocked' && done.length) return `Unpinned: the build run for ${client} has what it needed (${done.join('; ')}) and is working again (${timeText}).`
-  return `Unpinned: the build run for ${client} no longer needs you (${timeText}).`
+  if (was === 'scope_ready') {
+    const after = opts.after
+    if (after?.kind === 'planning' && after.writing) return `Unpinned: the scope for ${client} is reviewed, and the plan run is writing the plan (${timeText}).`
+    if (after?.kind === 'planning') return `Unpinned: the plan run for ${client} is rendering the scope again (${timeText}). It pins this thread again when the new scope is ready.`
+    return `Unpinned: the scope for ${client} no longer waits on you (${timeText}).`
+  }
+  if (was === 'blocked' && done.length) return `Unpinned: the ${run} run for ${client} has what it needed (${done.join('; ')}) and is working again (${timeText}).`
+  return `Unpinned: the ${run} run for ${client} no longer needs you (${timeText}).`
 }
 
 /** The words `mm help build` gives: the three kinds of stop and the table, for a thread or a person asking. */
@@ -505,5 +654,21 @@ export function buildHelpText(raise: RaiseSetting): string {
     '- never pinned: anything the run handles itself (🔨 building).',
     '- 📦 pinned when the delivery packet is ready, until it is sent.',
     `Still open at ${raiseText(raise)} on a business day, it is raised again. "build-raise <time> [zone]" changes that time on this computer.`,
+  ].join('\n')
+}
+
+/**
+ * (0.7.133) The words `mm help plan` gives: how a plan run (plan prep) pins, whose thread it is, when its scope review is due, and
+ * what the card's Proceed, Changes and Reprocess do (design §6, §8).
+ */
+export function planHelpText(raise: RaiseSetting): string {
+  return [
+    'Plan runs (plan prep on mm-hel1, started by a payment or an approval) come through the same feed as build runs:',
+    `- 📐 "<client> · planning" while the run prepares the scope or writes the plan: never pinned.`,
+    `- 📐 pinned at once when the scope is ready, "📐 2h waiting · <client> · scope ready to review", with a timer that grows. It is due ${PLAN_SCOPE_DUE_HOURS} business hours (Monday to Friday, Eastern) after it was ready.`,
+    '- 🚧 "plan blocked" or "plan stopped" when the run needs a person or stops, by the build runs\' rules and retry table ("help build").',
+    '- Whose thread: the client\'s owner on record; with none, the lead PM (H9). Rob only on clients he holds.',
+    '- The scope card\'s go is "Proceed": one press signs and sends "Proceed with plan <12>" into the thread, which records the scope review and writes the plan. Changes go in the card\'s Changes box (the run changes the scope through a source document, renders it again and pins again); "Reprocess" there runs Stage 4 for the client first.',
+    `Still open at ${raiseText(raise)} on a business day, it is raised again ("build-raise" sets that time for build and plan runs alike).`,
   ].join('\n')
 }

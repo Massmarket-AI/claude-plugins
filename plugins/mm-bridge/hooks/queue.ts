@@ -39,7 +39,7 @@
 import type { MmPerson, MmProject } from '../types'
 
 import { businessDaysBetween, businessDeadline, businessMsBetween, isBusinessTime, subtractBusinessMs } from './business-time'
-import { BUILD_DOT, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildWhy, buildWords, clientVerdict, raisedFresh, runVerdict } from './build-runs'
+import { BUILD_DOT, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildWhy, buildWords, buildWorking, clientVerdict, raisedFresh, runVerdict } from './build-runs'
 import type { BuildDot, BuildVerdict, FeedBuildRun } from './build-runs'
 
 export type FeedMail = {
@@ -1715,8 +1715,9 @@ export function statusOf(it: QueueItem, now: number): ClientStatus | null {
   // anything else, in its own mark (🚧, 📦), with its timer (`titleFor`) and its sentence; one only working names a client listed
   // for nothing else (🔨), never pinned
   const b = it.buildRun
-  if (buildPins(b)) return { kind: 'waiting', dot: BUILD_DOT[b.kind], rank: -1, words: buildWords(b), at: b.since, why: buildWhy(b, it.client, now), internal: true }
-  if (b?.kind === 'building' && it.buildOnly === true) return { kind: 'on_track', dot: BUILD_DOT.building, rank: RANK.hoursDone + 1, words: buildWords(b), at: NaN, why: '' }
+  // (0.7.133) a plan run's scope ready to review (📐) pins the same way; one planning names a client listed for nothing else (📐)
+  if (buildPins(b)) return { kind: 'waiting', dot: BUILD_DOT[b.kind], rank: -1, words: buildWords(b), at: b.since, why: buildWhy(b, it.client, now, t => clockText(t, now)), internal: true }
+  if (buildWorking(b) && it.buildOnly === true) return { kind: 'on_track', dot: BUILD_DOT[b.kind], rank: RANK.hoursDone + 1, words: buildWords(b), at: NaN, why: '' }
   const found: ClientStatus[] = []
   const p = paceOf(it)
   if (p) found.push(paceStatus(p, now))
@@ -1908,7 +1909,7 @@ export function pinReason(it: QueueItem, now: number): string {
   if (it.kind === 'ok' && it.theirs) return `No pin needed: ${it.theirs} decides whether the reply to ${it.client} needs your OK.`
   if (it.kind === 'queue') return 'No pin needed: the internal queue has no due dates.'
   // (0.7.130) a client listed only for a build run that is working
-  if (it.buildOnly === true && it.buildRun) return buildWhy(it.buildRun, it.client, now)
+  if (it.buildOnly === true && it.buildRun) return buildWhy(it.buildRun, it.client, now, t => clockText(t, now))
   const own = ownActBy(it)
   if (!Number.isFinite(own)) return 'No pin needed: nothing of yours here has a due date.'
   return `No pin needed: the next thing of yours is due ${clockText(shownDue(own), now)}, more than 24 business hours away.`
@@ -3235,7 +3236,9 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
   // thread (🔨, below); a done one is nothing.
   const buildVerdicts = new Map<string, { name: string; vs: BuildVerdict[] }>()
   const raiseAt = typeof feed.build_raise_at === 'number' ? feed.build_raise_at : NaN
-  for (const run of buildRunsOf(t.build_runs, viewer)) {
+  // ⛔ (0.7.133, plan prep) plan runs come through the same list: a scope ready to review pins at once (📐), due 4 business hours
+  // after it was ready (its internal clock); one planning only names the thread. The founder only on his own clients (`buildRunsOf`).
+  for (const run of buildRunsOf(t.build_runs, viewer, { founder })) {
     if (!usable(run.projectId, run.projectName)) continue
     const v = runVerdict(run, now)
     if (v.kind === 'clear') continue
@@ -3247,7 +3250,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     const it = item(run.projectId, run.projectName)
     it.tasks += 1
     it.taskIds = [...new Set([...(it.taskIds ?? []), run.ticketId])]
-    soonest(internalDue, it, v.since)
+    soonest(internalDue, it, v.kind === 'scope_ready' ? v.due : v.since)
     mine(it, fresh, true)
     seen(it, 'task', fresh)
     it.taskTitles.push(buildTaskTitle(v))
@@ -3775,7 +3778,7 @@ export function titleFor(it: QueueItem, now: number): string {
   // ⛔ (0.7.130, Rob 2026-12-14) a build run that needs the viewer: its own mark and its timer first, `🚧 1h waiting · Acme Legal ·
   // build blocked · needs a login`; a client listed only for a working run: `🔨 Acme Legal · building`
   const b = it.buildRun
-  if (buildPins(b) || (b?.kind === 'building' && it.buildOnly === true)) return buildTitle(b, it.client, now)
+  if (buildPins(b) || (buildWorking(b) && it.buildOnly === true)) return buildTitle(b, it.client, now)
   // A client whose drafts a teammate holds, and that is not the viewer's to act on: who has it stands where
   // the clock would (`🟡 with J Smith · Acme Legal · reply`), and nothing about it reads as late.
   const theirs = withTeammate(it)
@@ -3816,7 +3819,7 @@ export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pin
   // (0.7.130) a build run that needs the viewer, or a client listed only for a working one: `🚧 Acme Legal · build blocked · needs a
   // login · 1h waiting`
   const b = it.buildRun
-  if (buildPins(b) || (b?.kind === 'building' && it.buildOnly === true)) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
+  if (buildPins(b) || (buildWorking(b) && it.buildOnly === true)) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
   const theirs = withTeammate(it)
   // (0.7.60) the clock from the client's own due time once an internal one has passed (`leadDueOf`). ⛔ (0.7.82) a reply row's
   // clock is the reply's own (`shownDueOf`), and what is due before it follows with its own clock (`partClock`)
@@ -3947,8 +3950,9 @@ export const answerTitle = (client: string): string => `🟡 ${client} · waitin
 export function clientInTitle(title: string): string {
   // (0.7.123) 🔵: a client whose only due work is booked calls (PREP_DOT)
   // (0.7.130) 🚧 📦 🔨: a build run's (`buildTitle`)
-  const marked = /^[🔴🟡🟢🔵✓🚧📦🔨]\s/u.test(title.replace(/^\d{2}\s+/, ''))
-  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓🚧📦🔨]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
+  // (0.7.133) 📐: a plan run's
+  const marked = /^[🔴🟡🟢🔵✓🚧📦🔨📐]\s/u.test(title.replace(/^\d{2}\s+/, ''))
+  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓🚧📦🔨📐]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
   const first = parts[0]?.trim() ?? ''
   // what leads the name: the clock ((0.7.12) once late, with when it was due: `3h late, due Mon 3 PM`), or (in a name
   // of the bridge's only) who holds the drafts, or (0.5.2) that the client has no thread
@@ -3985,7 +3989,7 @@ const SHORT_TITLE_MAX = 40
 export function threadTitleShort(title: unknown): string {
   const raw = typeof title === 'string' ? title : ''
   // (our marks, read before the name is cleaned: cleaning takes them off)
-  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓🚧📦🔨]\s/u.test(raw)) {
+  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓🚧📦🔨📐]\s/u.test(raw)) {
     const client = cleanName(clientInTitle(raw))
     if (client) return client
   }
