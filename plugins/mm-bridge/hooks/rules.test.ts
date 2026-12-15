@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { fakeApp, mm, pid as appPid } from './fake-app.test-helper'
 import type { FakeThread } from './fake-app.test-helper'
 import {
-  NO_REPLY_WHAT, afterPackage, buildLists, checkNow, clientInTitle, clientMarkdown, clockAndDue, committedCount, draftsLine, etaAsksOf, fastState, goWithMail, holdBanner, keptPace, mayStart, needsYouNow, noDateGroup, noReplyNow, noteText, owesNoReply, paceOf, parkedWait, pastCutClients, pinReason, pinsFor, pinTitle, rowLine, shownDue, statusOf, teamLate, threadTitle, threadTitleShort, threadWhy, titleFor, titleNames, undatedCount, undatedOnly, waitingOnClient, withTeammate,
+  INTERNAL_OPS, NO_REPLY_WHAT, afterPackage, buildLists, checkNow, clientInTitle, clientMarkdown, clockAndDue, committedCount, draftsLine, etaAsksOf, fastState, goWithMail, holdBanner, keptPace, mayStart, needsYouNow, noDateGroup, noReplyNow, noteText, owesNoReply, paceOf, parkedWait, pastCutClients, pinReason, pinsFor, pinTitle, rowLine, shownDue, statusOf, teamLate, threadTitle, threadTitleShort, threadWhy, titleFor, titleNames, undatedCount, undatedOnly, waitingOnClient, waitingOnProspect, waitingOnRob, withTeammate,
 } from './queue'
 import type { Feed, FeedAsk, FeedDraft, FeedMail, FeedPace, FeedTicket, QueueItem } from './queue'
 import { asksForPrep, autoUpdatable, draftsComing, kickoffText, pinReport, rowExtra, signatureOf, waitingText } from './threads'
@@ -167,6 +167,43 @@ describe("Rob's pin and clock rules, one test each (0.7.25)", () => {
     expect(pins(feed({ tickets: { overdue: [{ ...third, waiting_on: null, waiting_on_note: null }] } }))).toBe(true)
   })
 
+  test('P9c (0.7.138, Rob 2026-12-15, his yes to our recommendation: "I agree with all your recommendations"): a ticket waiting on a prospect is parked as one waiting on the client; one waiting on Rob is parked for everyone but the founder, who has it listed and pinned as any ticket of his', () => {
+    // a prospect's move: parked for the viewer, the PM and the founder's Team · late, exactly as `client`
+    const prospect = ticket(1, NOW - 5 * H, { waiting_on: ' Prospect ' })
+    expect(waitingOnProspect(prospect)).toBe(true)
+    expect(waitingOnClient(prospect)).toBe(false)
+    expect(parkedWait(prospect)).toBe(true)
+    expect(parkedWait(prospect, true)).toBe(true)
+    expect(all(feed({ tickets: { overdue: [prospect] } }))).toEqual([])
+    const theirs = { ...prospect, assignee_email: ASIF }
+    expect(all(feed({ member: 'h9@example.com', role: 'pm', tickets: { overdue: [theirs] } }))).toEqual([])
+    expect(teamLate(all(feed({ member: ROB, role: 'founder', tickets: { overdue: [{ ...theirs, internal: true }] } })))).toEqual([])
+    expect(all(feed({ member: ROB, role: 'founder', tickets: { overdue: [{ ...prospect, assignee_email: ROB }] } }))).toEqual([])
+    // the wait taken off: late again
+    expect(pins(feed({ tickets: { overdue: [{ ...prospect, waiting_on: null }] } }))).toBe(true)
+
+    // Rob's move (OW stores `rob` and `Rob`): never listed, pinned or late for a teammate or the PM
+    const robs = ticket(1, NOW - 5 * H, { waiting_on: 'Rob' })
+    expect(waitingOnRob(robs)).toBe(true)
+    expect(waitingOnRob({ waiting_on: ' rob ' })).toBe(true)
+    expect(parkedWait(robs)).toBe(true)
+    expect(parkedWait(robs, false)).toBe(true)
+    expect(parkedWait(robs, true)).toBe(false)
+    expect(all(feed({ tickets: { overdue: [robs] } }))).toEqual([])
+    expect(pins(feed({ tickets: { overdue: [{ ...robs, waiting_on: 'rob' }] } }))).toBe(false)
+    expect(all(feed({ member: 'h9@example.com', role: 'pm', tickets: { overdue: [{ ...robs, assignee_email: ASIF }] } }))).toEqual([])
+    // for the founder it is his move: his ticket lists, reads late and pins as any of his does
+    const his = { ...robs, assignee_email: ROB }
+    const it = one(feed({ member: ROB, role: 'founder', tickets: { overdue: [his] } }))
+    expect(it).toMatchObject({ projectId: P(1), tasks: 1 })
+    expect(pinsFor(it, NOW)).toBe(true)
+    const unwaited = one(feed({ member: ROB, role: 'founder', tickets: { overdue: [{ ...his, waiting_on: null }] } }))
+    expect(titleFor(it, NOW)).toBe(titleFor(unwaited, NOW))
+    expect(titleFor(it, NOW)).toContain('late')
+    // the wait taken off: a teammate's ticket is theirs to do again
+    expect(pins(feed({ tickets: { overdue: [{ ...robs, waiting_on: null }] } }))).toBe(true)
+  })
+
   test('P10 (10-26: "He sent us an email. I\'m not sure why this thread still says 23 hours left"): a message that needs no reply starts no clock', () => {
     for (const status of ['no_reply_needed', 'answered', 'unknown']) expect(all(feed({ mail: [mail(1, NOW - H, { reply_status: status })] }))).toEqual([])
     expect(pins(feed({ mail: [mail(1, NOW - H)] }))).toBe(true)
@@ -184,6 +221,43 @@ describe("Rob's pin and clock rules, one test each (0.7.25)", () => {
     const inside = one(feed({ tickets: { overdue: [ticket(1, Date.parse('2026-10-15T15:00:00-04:00'))] } }))
     expect(pinsFor(inside, NOW)).toBe(true)
     expect(titleFor(inside, NOW)).toBe(`🔴 14d late, due Oct 15 · ${ACME} · task`)
+  })
+
+  test('P12b (0.7.138, Rob 2026-12-14: "No ticket, open item, owed work or reply from a source older than 21 days unless the client raised it in the last 21 days, it is money we owe, or an open security exposure"; 12-15, his yes to our recommendation): an internal ask asked more than 21 days ago counts nowhere', () => {
+    // Rob's 11-10 ask to Nayan, due 11-11, which read "24d late" in Team now on 12-15
+    const NAYAN = 'nayan@example.com'
+    const ASKED = Date.parse('2026-11-10T16:00:00Z')
+    const robsAsk = (over: Partial<FeedAsk> = {}): FeedAsk => ({
+      ask_id: P(310), project_id: INTERNAL_OPS, project_name: 'Massmarket AI', internal: true, asker_name: 'Rob', asker_email: ROB, asked_email: NAYAN,
+      asked_at: iso(ASKED), due_at: '2026-11-11T16:00:00Z', channel_name: 'mmai-it-support', snippet: 'whats status on ow app publishing?', has_draft: false, ...over,
+    })
+    const nayan = (over: Partial<FeedAsk> = {}): Feed => feed({ member: NAYAN, asks: [robsAsk(over)] })
+    const DEC_15 = Date.parse('2026-12-15T12:00:00-05:00')
+    // on 12-15: no row, no clock, no pin, no count, no pin-report item
+    expect(all(nayan(), DEC_15)).toEqual([])
+    expect(pins(nayan(), DEC_15)).toBe(false)
+    expect(buildLists(nayan(), DEC_15).queue.length).toBe(0)
+    const report = pinReport({
+      now: DEC_15, listed: all(nayan(), DEC_15), links: { [INTERNAL_OPS]: 'local_n1' }, thread: sid => (sid === 'local_n1' ? ({ sessionId: sid, title: 't', pinned: true } as never) : undefined),
+      hidden: () => false, stayedOff: new Set(), capped: new Set(), byUs: () => true, client: () => 'Massmarket AI',
+    })
+    expect(report.items).toEqual([])
+    // as anything past the cut: the client is one the cut alone cleared, so a pin the person put on its thread stays
+    expect([...pastCutClients(nayan(), DEC_15)]).toEqual([INTERNAL_OPS])
+    // asked exactly 21 days ago it still counts; a moment more and it does not
+    expect(one(nayan(), ASKED + 21 * 24 * H)).toMatchObject({ projectId: INTERNAL_OPS, kind: 'ask' })
+    expect(pins(nayan(), ASKED + 21 * 24 * H)).toBe(true)
+    expect(all(nayan(), ASKED + 21 * 24 * H + 1)).toEqual([])
+    // inside 21 days the 0.7.62 exemption stays: an ask whose reply was due before the cut (the floor, Oct 14) lists, late, and pins
+    const oct12 = Date.parse('2026-10-12T16:00:00Z')
+    const early = nayan({ asked_at: iso(oct12), due_at: '2026-10-13T16:00:00Z' })
+    const oct30 = Date.parse('2026-10-30T15:00:00Z')
+    expect(one(early, oct30)).toMatchObject({ projectId: INTERNAL_OPS, kind: 'ask', dueAt: Date.parse('2026-10-13T16:00:00Z') })
+    expect(pins(early, oct30)).toBe(true)
+    // an `asked_at` that does not parse is read as before: listed by its reply time, never cut by it
+    expect(one(nayan({ asked_at: 'not a time' }), DEC_15)).toMatchObject({ projectId: INTERNAL_OPS, kind: 'ask', dueAt: Date.parse('2026-11-11T16:00:00Z') })
+    // one asked of someone else is still theirs, not the viewer's
+    expect(all(feed({ asks: [robsAsk()] }), ASKED + H)).toEqual([])
   })
 
   test('P13 (10-12: "the weekends don\'t count as days towards the 24-hour response time"): clocks count business hours, and no due time shows on a weekend', () => {
