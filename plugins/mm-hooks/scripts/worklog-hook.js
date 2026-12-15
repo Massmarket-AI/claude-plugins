@@ -231,7 +231,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.5";
+const HOOK_VERSION = "0.16.6";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -745,6 +745,12 @@ function loadSessionStateFromFile(sessionId) {
       turn_origin: turnOriginKept(parsed.turn_origin),
       turn_origin_prompt_id: stateString(parsed.turn_origin_prompt_id),
       turn_chain_origin: turnOriginKept(parsed.turn_chain_origin),
+      // ⛔ Turn start ids (0.16.6) — the id of the message that started the
+      // turn's work (what a row sends as turn_origin_prompt_id), and the id of
+      // the message that started the chain. Kept beside the two origins above,
+      // by the same rule, for the same reason. See turnOriginAndStart.
+      turn_start_id: turnPromptIdOf(parsed.turn_start_id),
+      turn_chain_start_id: turnPromptIdOf(parsed.turn_chain_start_id),
       // ⛔ Undeclared-session reminder (0.11.11) — the tool calls counted while
       // the session had no client, and how many reminders it has had. The same
       // round-trip rule applies: a key missing here is erased by the next save,
@@ -773,6 +779,8 @@ function loadSessionStateFromFile(sessionId) {
       turn_origin: null,
       turn_origin_prompt_id: null,
       turn_chain_origin: null,
+      turn_start_id: null,
+      turn_chain_start_id: null,
       undeclared_tool_calls: 0,
       undeclared_reminders: 0,
     };
@@ -1181,6 +1189,16 @@ async function postWorklog({ contentMd, title, source, declarations, skillLoad }
           // left out of the body altogether; the server then stores NULL, which
           // every reader counts as the person's.
           turn_origin: TURN_ORIGIN || undefined,
+          // ⛔ TURN ORIGIN PROMPT ID (0.16.6) — the id of the message that started
+          // the work this row belongs to: the typed prompt's `promptId`, or the
+          // transcript `uuid` of a message the person typed into a running turn
+          // (Claude), the payload's `turn_id` (Codex). Claude Code's own random
+          // id and nothing else: no prompt text is sent for it. So OW can count
+          // the person's prompts per session, project and ticket (Rob,
+          // 2026-12-14). Left out when the hook does not know it exactly: an
+          // agent's row, a task report that takes its task's own origin, a turn
+          // whose opening has left the tail. See turnOriginAndStart.
+          turn_origin_prompt_id: TURN_ORIGIN_PROMPT_ID || undefined,
           // ⛔ SKILL LOADS (0.12.0) — on the row of a call that loaded a skill
           // only: its NAME, how ("skill" = the Skill tool, "read" = a Read of
           // its SKILL.md) and whether an agent loaded it. Left out of every
@@ -6752,7 +6770,7 @@ function sessionTitleFor(payload, state) {
 // agent's id (`agent_id` in the hook's input), in a small file of its own (TASK
 // ORIGINS); a task notification that OPENS a prompt is read as the origin of
 // the task it reports. One written inside a running turn changes nothing: the
-// turn is whoever opened it. See rowOriginFor and turnOriginFor.
+// turn is whoever opened it. See rowTurnFor and turnOriginFor.
 //
 // ⛔ THE BRIDGE'S MARKER. A prompt that begins `[mm-link <project id>]` is a
 // kickoff the mm-bridge plugin wrote (a chip's first prompt, or its Update), and
@@ -6987,6 +7005,28 @@ const TURN_TASK_TEMP_RE = /^\.tmp-\d+-[0-9a-f]{8}$/;
  * post; postWorklog is its only reader.
  */
 let TURN_ORIGIN = null;
+
+/**
+ * This run's turn origin prompt id for the worklog body (0.16.6): the id of the
+ * message that started the work this row belongs to, or null when the hook does
+ * not know it exactly. Set beside TURN_ORIGIN (setRowTurn); postWorklog is its
+ * only reader.
+ */
+let TURN_ORIGIN_PROMPT_ID = null;
+
+/**
+ * What a turn origin prompt id may be: Claude Code's `promptId` or a transcript
+ * entry's `uuid` (a lower-case uuid), or Codex's `turn_id`. A short token of
+ * letters, digits, dot, colon, dash and underscore that begins with a letter or
+ * a digit: no space, so no prompt text can ever pass for one. The column's
+ * CHECK on OW (migration 422) is this same pattern.
+ */
+const TURN_PROMPT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+
+/** A value as a turn origin prompt id, or null. */
+function turnPromptIdOf(value) {
+  return typeof value === "string" && TURN_PROMPT_ID_RE.test(value) ? value : null;
+}
 
 /** "person" or "auto" as given, or null for anything else. What is SENT. */
 function turnOriginValue(value) {
@@ -7478,6 +7518,10 @@ function turnEntryTaskId(row) {
  *                                   was kept
  *
  * `value` is "person", "auto" or null (a start that says nothing either way).
+ * Every answer that shows a start also carries `startId` (0.16.6): the id of
+ * the message that started that work, which is the start entry's `promptId`, or
+ * the transcript `uuid` of the newest message the person typed after it. Null
+ * when the entry carries none. Ids only: nothing of any text is kept or sent.
  * The start of a chain is the nearest EARLIER stamped entry, of any prompt, that
  * is not itself a continuation. `taskId` is the task a notification reports, or
  * null (the app resuming a turn reports none).
@@ -7536,6 +7580,8 @@ function readTurnOrigin(transcriptPath, promptId) {
     let turn = null;
     /** A message the person typed mid-turn, read since the last stamped entry (0.11.13). */
     let typed = false;
+    /** The transcript `uuid` of the NEWEST such message: the start of the person's work (0.16.6). */
+    let typedId = null;
     let from = got;
     // The nearest hit of each key before `from`; looked up again only once
     // `from` has moved back past it. -1 stays -1: there is none further back.
@@ -7563,6 +7609,9 @@ function readTurnOrigin(transcriptPath, promptId) {
       }
       if (!row || typeof row !== "object" || Array.isArray(row)) continue;
       if (turnEntryTypedMidTurn(row)) {
+        // Read from the end, so the first one met is the newest: the rows after
+        // it are its work. An older one only says "typed".
+        if (!typed) typedId = turnPromptIdOf(row.uuid);
         typed = true;
         continue;
       }
@@ -7572,14 +7621,16 @@ function readTurnOrigin(transcriptPath, promptId) {
       const rowPromptId = stateString(row.promptId);
       // A message typed since this entry was written belongs to this entry's prompt.
       const typedAfter = typed;
+      const typedAfterId = typedId;
       typed = false;
+      typedId = null;
       if (turn === null) {
         // Another prompt's opening entry is not this row's turn.
         if (promptId && rowPromptId && rowPromptId !== promptId) continue;
         // The person typed into this turn after it opened: the rest of it is theirs.
-        if (typedAfter) return { promptId: rowPromptId, continues: false, value: "person" };
+        if (typedAfter) return { promptId: rowPromptId, continues: false, value: "person", startId: typedAfterId };
         if (!turnEntryContinues(row)) {
-          return { promptId: rowPromptId, continues: false, value: classifyTurnEntry(row) };
+          return { promptId: rowPromptId, continues: false, value: classifyTurnEntry(row), startId: turnPromptIdOf(rowPromptId) };
         }
         // A background task reporting back, or the app resuming: it takes the
         // origin of its chain. Keep looking, further back, for where that began.
@@ -7596,6 +7647,7 @@ function readTurnOrigin(transcriptPath, promptId) {
           chainInTail: true,
           startPromptId: rowPromptId,
           value: "person",
+          startId: typedAfterId,
         };
       }
       if (turnEntryContinues(row)) continue;
@@ -7606,17 +7658,18 @@ function readTurnOrigin(transcriptPath, promptId) {
         chainInTail: true,
         startPromptId: rowPromptId,
         value: classifyTurnEntry(row),
+        startId: turnPromptIdOf(rowPromptId),
       };
     }
     // The turn continues a chain whose start is further back than the tail.
     if (turn !== null) {
       if (typed) {
-        return { promptId: turn.promptId, taskId: turn.taskId, continues: true, chainInTail: true, startPromptId: null, value: "person" };
+        return { promptId: turn.promptId, taskId: turn.taskId, continues: true, chainInTail: true, startPromptId: null, value: "person", startId: typedId };
       }
       return { promptId: turn.promptId, taskId: turn.taskId, continues: true, chainInTail: false };
     }
     // Typed into a turn whose opening entry has left the tail: the payload's own.
-    if (typed) return { promptId, continues: false, value: "person" };
+    if (typed) return { promptId, continues: false, value: "person", startId: typedId };
     return null;
   } catch {
     return null;
@@ -7677,24 +7730,53 @@ function readTurnOrigin(transcriptPath, promptId) {
  * Never throws: any failure is null.
  */
 function turnOriginFor(payload, state) {
+  return turnOriginAndStart(payload, state).origin;
+}
+
+/**
+ * turnOriginFor's answer, `origin`, and beside it `startId` (0.16.6): the id of
+ * the message that started the work the turn's origin came from — the typed
+ * prompt's `promptId`, or the `uuid` of a message the person typed into a
+ * running turn — or null when that is not known exactly. Kept in `state` by
+ * the origin's own rules: `turn_chain_start_id` beside `turn_chain_origin`,
+ * `turn_start_id` beside `turn_origin`.
+ *
+ *   the turn starts a chain                the id of its own start
+ *   it continues one                       the chain's start id: what the tail
+ *                                          shows, or what was kept with it
+ *   a report that opens the prompt and     null: the task was fixed by a row of
+ *   takes its TASK's kept origin           its own, whose start is not kept
+ *   a prompt nothing is known of           null, and the kept ids are cleared
+ *
+ * So every row of one person's prompt — its tool calls, its Stop line, the
+ * reports of the tasks it dispatched — sends the same id, and a count of the
+ * distinct ids on rows whose origin is "person" counts the person's prompts.
+ *
+ * Never throws: any failure is { origin: null, startId: null }.
+ */
+function turnOriginAndStart(payload, state) {
+  const none = { origin: null, startId: null };
   try {
     const transcriptPath = payload && payload.transcript_path;
-    if (typeof transcriptPath !== "string" || !transcriptPath) return null;
+    if (typeof transcriptPath !== "string" || !transcriptPath) return none;
     const promptId = stateString(payload.prompt_id);
     const found = readTurnOrigin(transcriptPath, promptId);
     if (found) {
       if (!found.continues || found.chainInTail) {
         state.turn_chain_origin = turnOriginValue(found.value) || "none";
+        state.turn_chain_start_id = turnPromptIdOf(found.startId);
       }
       const foundPromptId = found.promptId || promptId;
       if (!found.continues) {
         state.turn_origin = turnOriginKept(state.turn_chain_origin);
+        state.turn_start_id = turnPromptIdOf(state.turn_chain_start_id);
       } else if (found.chainInTail && foundPromptId && found.startPromptId === foundPromptId) {
         // ⛔ A REPORT WRITTEN INSIDE A RUNNING TURN DOES NOT OPEN IT (delta
         // review F1). The start the tail shows is this same prompt's own
         // opening entry: the turn is whoever opened it, and the task that
         // happened to report while it ran changes nothing.
         state.turn_origin = turnOriginKept(state.turn_chain_origin);
+        state.turn_start_id = turnPromptIdOf(state.turn_chain_start_id);
       } else if (
         !found.chainInTail &&
         foundPromptId &&
@@ -7712,21 +7794,26 @@ function turnOriginFor(payload, state) {
         // the tail shows, or what was kept when its start was read.
         const reported = taskOriginGet(taskOriginsDirFor(payload.session_id), found.taskId);
         state.turn_origin = reported || turnOriginKept(state.turn_chain_origin);
+        // A task's kept origin came from the row that started it; which
+        // message started THAT is not kept, so this turn names none (0.16.6).
+        state.turn_start_id = reported ? null : turnPromptIdOf(state.turn_chain_start_id);
       }
       state.turn_origin_prompt_id = foundPromptId;
-      return turnOriginKept(state.turn_origin);
+      return { origin: turnOriginKept(state.turn_origin), startId: turnPromptIdOf(state.turn_start_id) };
     }
-    if (!promptId) return null;
+    if (!promptId) return none;
     if (stateString(state.turn_origin_prompt_id) === promptId) {
-      return turnOriginKept(state.turn_origin);
+      return { origin: turnOriginKept(state.turn_origin), startId: turnPromptIdOf(state.turn_start_id) };
     }
     // A prompt nothing is kept for, whose opening entry the tail does not hold.
     state.turn_chain_origin = null;
+    state.turn_chain_start_id = null;
     state.turn_origin = null;
+    state.turn_start_id = null;
     state.turn_origin_prompt_id = promptId;
-    return null;
+    return none;
   } catch {
-    return null;
+    return none;
   }
 }
 
@@ -7779,25 +7866,61 @@ function turnOriginFor(payload, state) {
  * the session's state file, one small file and one word each (TASK ORIGINS),
  * are never sent, and name nothing outside this machine.
  *
- * Never throws: any failure is null.
+ * rowTurnFor (named rowOriginFor up to 0.16.5) answers `origin` as described
+ * above, and beside it `promptId`: the turn origin prompt id the row is sent
+ * with (0.16.6; see turnOriginAndStart).
+ *
+ * ⛔ AN AGENT'S ROW CARRIES NO PROMPT ID. Its origin is the one it started
+ * with, but the prompt id in its payload is the session's current one, and its
+ * first row can be read after a newer prompt arrived (handleSubagentStart says
+ * why). Only the main thread's rows say which message started their work, and
+ * every person's prompt has at least one: its Stop line.
+ *
+ * Never throws: any failure is { origin: null, promptId: null }.
  */
-function rowOriginFor(payload, state) {
+function rowTurnFor(payload, state) {
   try {
     const tasks = taskOriginsDirFor(payload && payload.session_id);
     const agent = taskIdOf(payload && payload.agent_id);
     let kept = agent ? taskOriginGet(tasks, agent) : null;
+    let promptId = null;
     if (!kept) {
-      kept = turnOriginFor(payload, state);
+      const turn = turnOriginAndStart(payload, state);
+      kept = turn.origin;
       if (agent && kept) taskOriginSet(tasks, agent, kept);
+      if (!agent) promptId = turn.startId;
     }
     const started = dispatchedTaskIds(payload);
     for (let i = 0; i < started.length; i++) {
       if (kept) taskOriginSet(tasks, started[i], kept);
       else if (taskOriginRead(tasks, started[i])) taskOriginSet(tasks, started[i], "none");
     }
-    return turnOriginValue(kept);
+    return { origin: turnOriginValue(kept), promptId };
   } catch {
-    return null;
+    return { origin: null, promptId: null };
+  }
+}
+
+/**
+ * Set this run's TURN_ORIGIN and TURN_ORIGIN_PROMPT_ID for its POSTs. Claude:
+ * rowTurnFor. ⛔ CODEX SESSIONS: the origin from the rollout's originator
+ * (ORIGIN), the prompt id from the payload's `turn_id` (0.16.6), and none on an
+ * agent's row (Codex's agent calls carry `agent_id` too). Never throws.
+ */
+function setRowTurn(payload, state) {
+  TURN_ORIGIN = null;
+  TURN_ORIGIN_PROMPT_ID = null;
+  try {
+    if (CODEX_RUN) {
+      TURN_ORIGIN = codexTurnOrigin(payload);
+      TURN_ORIGIN_PROMPT_ID = taskIdOf(payload && payload.agent_id) ? null : turnPromptIdOf(payload && payload.turn_id);
+      return;
+    }
+    const row = rowTurnFor(payload, state);
+    TURN_ORIGIN = row.origin;
+    TURN_ORIGIN_PROMPT_ID = row.promptId;
+  } catch {
+    /* no origin and no prompt id: the row goes out without them */
   }
 }
 
@@ -7835,12 +7958,16 @@ function handleSubagentStart(payload) {
   const turnBefore = state.turn_origin;
   const promptBefore = state.turn_origin_prompt_id;
   const chainBefore = state.turn_chain_origin;
+  const startBefore = state.turn_start_id;
+  const chainStartBefore = state.turn_chain_start_id;
   const kept = turnOriginFor(payload, state);
   if (kept) taskOriginSet(tasks, agent, kept);
   if (
     state.turn_origin !== turnBefore ||
     state.turn_origin_prompt_id !== promptBefore ||
-    state.turn_chain_origin !== chainBefore
+    state.turn_chain_origin !== chainBefore ||
+    state.turn_start_id !== startBefore ||
+    state.turn_chain_start_id !== chainStartBefore
   ) {
     saveSessionState(sessionId, state);
   }
@@ -7950,7 +8077,8 @@ async function handlePostToolUse(payload) {
   // agent whose origin is already kept); the save at the end of this run keeps
   // the answer for the rest of the turn, and for the agent.
   // ⛔ CODEX SESSIONS (0.14.0): from the rollout's originator (ORIGIN).
-  TURN_ORIGIN = CODEX_RUN ? codexTurnOrigin(payload) : rowOriginFor(payload, state);
+  // ⛔ And the id of the message that started that work (0.16.6): setRowTurn.
+  setRowTurn(payload, state);
 
   // ⛔ TASK ANNOUNCING (SPEC v2 §2.3). A declaration made by THIS call is taken
   // into the state before anything is posted, so this call's own row already
@@ -14838,12 +14966,17 @@ async function handleStop(payload) {
   const turnOriginBefore = state.turn_origin;
   const turnPromptBefore = state.turn_origin_prompt_id;
   const turnChainBefore = state.turn_chain_origin;
+  const turnStartBefore = state.turn_start_id;
+  const turnChainStartBefore = state.turn_chain_start_id;
   // ⛔ CODEX SESSIONS (0.14.0): from the rollout's originator (ORIGIN).
-  TURN_ORIGIN = CODEX_RUN ? codexTurnOrigin(payload) : rowOriginFor(payload, state);
+  // ⛔ The Stop line names the message that started its turn's work (0.16.6).
+  setRowTurn(payload, state);
   const turnOriginChanged =
     state.turn_origin !== turnOriginBefore ||
     state.turn_origin_prompt_id !== turnPromptBefore ||
-    state.turn_chain_origin !== turnChainBefore;
+    state.turn_chain_origin !== turnChainBefore ||
+    state.turn_start_id !== turnStartBefore ||
+    state.turn_chain_start_id !== turnChainStartBefore;
   // ⛔ Move a pre-upgrade session's state home the first time Stop falls back
   // to it. Stop changes nothing else, so it used never to save — and a session
   // that only stopped went back to the old file on every run. Saved BEFORE the
