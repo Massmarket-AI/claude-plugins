@@ -207,3 +207,67 @@ describe('0.7.136 Start missing threads hands out no more new threads than the c
     expect(third).not.toContain('wait for room')
   })
 })
+
+// ⛔ (0.7.137, Rob 2026-12-15 ~11:30 AM ET: "I don't need to be throttled" ... "clear the thing that's limiting me") The founder's
+// computer has no cap: only macOS's critical memory level holds what the bridge starts or wakes there. A teammate's keeps 0.7.136's.
+describe('0.7.137 the founder\'s computer has no cap on threads at once, except while memory is critical', () => {
+  test('a 48 GB founder\'s computer with twelve of his threads working: nothing is held for room, and status says no cap', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'founder', tickets: {}, threads: [], drafts: [], mail: [] }
+    const busy = Array.from({ length: 12 }, (_, i) => ({ sessionId: `local_busy${i + 1}`, isRunning: true, lastActivityAt: new Date(NOW).toISOString() }))
+    const w = fakeApp(feed, [{ sessionId: 'local_hub' }, ...busy], [], { every: true })
+    w.memory.meminfo = meminfoFor(48, 10)
+    const hub = w.session('local_hub')
+    await mm(hub, '')
+    await startIn(hub)
+    await w.advance(4_000)
+    await settleAll()
+    await tick(w, 2)
+    const status = await mm(hub, 'status')
+    expect(status).toContain("\nthreads at once: no cap on this computer (the founder's computer · 48 GB of memory · memory normal) · ")
+    expect(status).toContain("only macOS's critical memory level holds what the bridge starts or wakes")
+    expect(notices(w).filter(l => l.includes("held at this computer's cap"))).toEqual([])
+  })
+
+  test('the founder\'s computer under critical memory: one at a time until it eases, and status says why', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'founder', tickets: {}, threads: [], drafts: [], mail: [] }
+    const w = fakeApp(feed, [{ sessionId: 'local_hub' }], [], { every: true })
+    w.memory.meminfo = `MemTotal:       ${48 * 1024 * 1024} kB\nMemFree:        1000 kB\nMemAvailable:   ${3 * 1024 * 1024} kB\n`
+    const hub = w.session('local_hub')
+    await mm(hub, '')
+    await startIn(hub)
+    await w.advance(4_000)
+    await settleAll()
+    expect(await mm(hub, 'status')).toContain("\nthreads at once: 1 on this computer while memory is critical (the founder's computer · 48 GB of memory · memory critical: 1 until it eases) · ")
+  })
+
+  test('Start missing threads on the founder\'s computer with twelve threads working: every client is handed out', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'founder', tickets: {}, threads: [], drafts: [], mail: [mail(91, 'Client Nine One', 5), mail(92, 'Client Nine Two', 4), mail(93, 'Client Nine Three', 3)] }
+    const busy = Array.from({ length: 12 }, (_, i) => ({ sessionId: `local_busy${i + 1}`, isRunning: true }))
+    const w = fakeApp(feed, [{ sessionId: 'local_hub' }, ...busy], [], { every: true, tools: 'start' })
+    w.memory.meminfo = meminfoFor(48, 10)
+    const hub = w.session('local_hub')
+    await mm(hub, '')
+    await startIn(hub)
+    await w.advance(4_000)
+    await settleAll()
+    const said = await tool(hub, 'kickoffs')
+    const handed = JSON.parse(said.split('\n').find(l => l.startsWith('[')) ?? '[]') as Array<{ client: string }>
+    expect(handed.map(k => k.client)).toEqual(['Client Nine One', 'Client Nine Two', 'Client Nine Three'])
+    expect(said).not.toContain('wait for room')
+  })
+
+  test('a teammate\'s computer keeps the cap: a 16 GB builder\'s with two working still gets one', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [mail(91, 'Client Nine One', 5), mail(92, 'Client Nine Two', 4)] }
+    const w = fakeApp(feed, [{ sessionId: 'local_hub' }, { sessionId: 'local_busy1', isRunning: true }, { sessionId: 'local_busy2', isRunning: true }], [], { every: true, tools: 'start' })
+    w.memory.meminfo = meminfoFor(16, 10)
+    const hub = w.session('local_hub')
+    await mm(hub, '')
+    await startIn(hub)
+    await w.advance(4_000)
+    await settleAll()
+    const said = await tool(hub, 'kickoffs')
+    const handed = JSON.parse(said.split('\n').find(l => l.startsWith('[')) ?? '[]') as Array<{ client: string }>
+    expect(handed.map(k => k.client)).toEqual(['Client Nine One'])
+    expect(said).toContain('1 client waits for room on this computer')
+  })
+})
