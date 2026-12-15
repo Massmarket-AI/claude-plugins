@@ -179,6 +179,12 @@ export type FeedTicket = {
    * and for what, a teammate's note; null on any other ticket. Absent on a server that does not send it yet.
    */
   waiting_on_note?: string | null
+  /**
+   * ⛔ (0.7.135) OW's `details.booking_prep.intake.state` of a booked call's ticket (OW closeout.ts `intakeStateOf`), present
+   * only when the pre-call intake is under way: `packaged` (its email waits in a reply package) or `sent`. Absent on every
+   * other ticket, and on a server that does not send it yet: read as before (`intakeUnderWay`).
+   */
+  intake_state?: 'packaged' | 'sent' | null
 }
 
 /**
@@ -665,6 +671,12 @@ export type QueueItem = {
   /** (0.7.4) The titles of the tasks nobody dated (R17 and `tickets.undated`): the pane lists them apart from `taskTitles`, the committed ones. */
   undatedTitles?: string[]
   /**
+   * ⛔ (0.7.135) Set when a booked call's committed task of the client (`BOOKING_PREFIX`) carries OW's `intake_state` `packaged`
+   * or `sent`: the prospect's pre-call intake is under way, and the thread reads `reply` where it would read `prep`
+   * (`taskWhat`). Absent otherwise, and on an item an older version stored.
+   */
+  intakeUnderWay?: true
+  /**
    * (0.7.70) The ids of the viewer's own tickets the item counts (`tasks`), lower case: what a scheduled wait's baseline
    * (`baselineOf`) remembers, so a ticket that opens or reopens for the viewer after the wait began ends it. Every read is
    * `it.taskIds ?? []`: an item an older version stored has none.
@@ -852,6 +864,16 @@ export const tasksBesidesUndated = (it: Pick<QueueItem, 'tasks' | 'undatedTasks'
  */
 export const BOOKING_PREFIX = 'Upcoming booking: '
 export const PREP_WHAT = 'prep'
+
+/**
+ * ⛔ (0.7.135) Rob, 2026-12-15: a prospect in the pre-call intake should read "Reply" after they book. A booked call's ticket
+ * whose intake OW reports `packaged` or `sent` (`FeedTicket.intake_state`) is an intake under way, and a client whose only due
+ * work is booked calls, any one of them so, reads `reply` where it would read `prep` (`taskWhat`). Only that word changes: the
+ * blue dot, the `until call` clock, `prepOnly`'s quiet pin and every other label stay as they are. A feed without the field
+ * reads `prep` as before.
+ */
+export const INTAKE_STATES: ReadonlySet<string> = new Set(['packaged', 'sent'])
+export const intakeUnderWay = (it: Pick<QueueItem, 'intakeUnderWay'>): boolean => it.intakeUnderWay === true
 
 /**
  * ⛔ (0.7.123) The dot of a client whose only due work is booked calls (`prepOnly`). Rob, 2026-12-10: "It should be a different
@@ -3222,7 +3244,11 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // the pane lists each task under what it is: a committed date, an ETA owed (`etaAsks`), an owner to give
       // (`assignAsks`), or no date at all
       if (undatedRow && !etaAsk) it.undatedTitles = [...(it.undatedTitles ?? []), tk.title]
-      else if (!etaAsk && !assignAsk) it.taskTitles.push(tk.title)
+      else if (!etaAsk && !assignAsk) {
+        it.taskTitles.push(tk.title)
+        // ⛔ (0.7.135) a booked call's task whose pre-call intake is under way (`intakeUnderWay`)
+        if (typeof tk.title === 'string' && tk.title.startsWith(BOOKING_PREFIX) && INTAKE_STATES.has(String(tk.intake_state))) it.intakeUnderWay = true
+      }
       seen(it, 'task', Number.isFinite(ms(tk.created_at)) ? ms(tk.created_at) : due)
     }
   }
@@ -3703,8 +3729,9 @@ function taskWhat(it: QueueItem): string {
   if (owners > 0 && owners === tasksBesidesUndated(it)) return 'assign an owner'
   const mates = matesOf(it)
   if (it.tasks === 0 && mates.length) return mates.some(m => m.eta) ? 'no ETA' : 'past ETA'
-  // (0.7.123) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep.")
-  if (bookingsOnly(it)) return PREP_WHAT
+  // (0.7.123) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep."); ⛔ (0.7.135) `reply` once one's intake is under way
+  // (Rob, 2026-12-15: "Reply" after they book)
+  if (bookingsOnly(it)) return intakeUnderWay(it) ? 'reply' : PREP_WHAT
   return 'task'
 }
 

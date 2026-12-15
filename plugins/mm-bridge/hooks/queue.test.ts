@@ -4587,3 +4587,62 @@ describe('0.7.123: a client whose only due work is booked calls reads prep, in b
     expect(callClock(Date.parse('2026-12-12T18:00:00Z'), FRI)).toBe('20h until call')
   })
 })
+
+// ⛔ (0.7.135) Rob, 2026-12-15: a prospect in the pre-call intake should read "Reply" after they book. OW's feed carries
+// `intake_state` on a booked call's ticket only when its intake is `packaged` or `sent`; such a booking-only client reads `reply`
+// where it read `prep`. Only the word changes: the blue dot, the `until call` clock and prepOnly's quiet pin are as they were.
+describe('0.7.135: a booking-only client whose pre-call intake is under way reads reply, still blue', () => {
+  const ME = 'builder-a@example.com'
+  const ALASKA = 'cc043a6a-b165-4465-9e2a-6a25aa5a0ab1'
+  const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET: 23 business hours before the call, so it pins
+  const CALL = '2026-12-11T21:00:00Z' // Fri Dec 11, 4 PM ET
+  const tk = (n: number, title: string, over: Partial<FeedTicket> = {}, due = CALL): FeedTicket => ({
+    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: ALASKA, project_name: 'Alaska Law & Mediation — Tayva Taylor',
+    title, due_at: due, due_source: 'commitment', assignee_email: ME, ...over,
+  })
+  const booking = (over: Partial<FeedTicket> = {}, n = 1) => tk(n, 'Upcoming booking: first meeting with Tayva Taylor', over)
+  const one = (tickets: FeedTicket[], now = THU): QueueItem => buildQueue(feed({ member: ME, tickets: { due_soon: tickets } }), now)[0] as QueueItem
+
+  const cases: Array<[string, Partial<FeedTicket>, string]> = [
+    ['packaged', { intake_state: 'packaged' }, 'reply'],
+    ['sent', { intake_state: 'sent' }, 'reply'],
+    ['no field', {}, 'prep'],
+  ]
+  for (const [name, over, word] of cases) {
+    test(`intake ${name}: the word is ${word}; the dot, the clock and the quiet pin are prep's`, () => {
+      const it = one([booking(over)])
+      const plain = one([booking()])
+      expect(prepOnly(it)).toBe(true)
+      expect(quietNews(it)).toBe(quietNews(plain))
+      expect(pinsNow(it, THU)).toBe(pinsNow(plain, THU))
+      expect(it.dueAt).toBe(plain.dueAt)
+      expect(titleFor(it, THU)).toBe(`🔵 23h until call · Alaska Law & Mediation · ${word}`)
+      expect(rowLine(it, THU)).toBe(`🔵 Alaska Law & Mediation · ${word} · 23h until call`)
+      expect(rowLine(it, THU, { fresh: true, pins: true })).toBe(`🔵 Alaska Law & Mediation · ${word} · 23h until call · no thread`)
+      expect(dueLine(it, THU)).toBe(`${word} due tomorrow 4 PM`)
+      // once the call has started, still blue and still the call's clock
+      expect(titleFor(it, Date.parse('2026-12-11T22:00:00Z'))).toBe(`🔵 1h since call · Alaska Law & Mediation · ${word}`)
+      // the bridge still knows the name as its own
+      expect(clientInTitle(titleFor(it, THU))).toBe('Alaska Law & Mediation')
+      expect(titleNames(titleFor(it, THU), 'Alaska Law & Mediation')).toBe(true)
+      // everything else the 0.7.123 prep says is unchanged
+      expect(pinReason(it, THU)).toBe(pinReason(plain, THU))
+      expect(kickoffText(it)).toBe(kickoffText(plain))
+      expect(waitingText(it)).toBe(waitingText(plain))
+    })
+  }
+
+  test('any one of two booked calls under way is enough; a null or another state reads prep', () => {
+    const second = tk(2, 'Upcoming booking: second meeting with Tayva Taylor (HighLevel directory)', {}, '2026-12-14T15:00:00Z')
+    expect(titleFor(one([booking(), { ...second, intake_state: 'sent' }]), THU)).toBe('🔵 23h until call · Alaska Law & Mediation · reply')
+    expect(titleFor(one([booking({ intake_state: null })]), THU)).toBe('🔵 23h until call · Alaska Law & Mediation · prep')
+    expect(titleFor(one([booking({ intake_state: 'draft_held' as never })]), THU)).toBe('🔵 23h until call · Alaska Law & Mediation · prep')
+  })
+
+  test('a booked call beside another task keeps task and the usual dot, intake or not; a non-booking ticket never sets it', () => {
+    expect(titleFor(one([booking({ intake_state: 'packaged' }), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+    const it = one([tk(3, 'Send the plan', { intake_state: 'sent' })])
+    expect(it.intakeUnderWay).toBeUndefined()
+    expect(titleFor(it, THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+  })
+})
