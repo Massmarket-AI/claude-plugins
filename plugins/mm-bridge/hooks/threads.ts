@@ -3423,7 +3423,8 @@ export const PIN_REPORT_BYTES_MAX = 60_000
 
 /** (0.7.27) A status's colour as the pin report says it. */
 // (0.7.130) a build run's marks: never red (Rob: red is taken); a working run (🔨) is never pinned
-const REPORT_TONE: Record<StatusDot, PinReportItem['tone']> = { '🔴': 'red', '🟡': 'yellow', '🟢': 'green', '🚧': 'yellow', '📦': 'yellow', '🔨': 'green' }
+// (0.7.133) 📐 a plan run: yellow while its scope waits for review (pinned); planning is never pinned
+const REPORT_TONE: Record<StatusDot, PinReportItem['tone']> = { '🔴': 'red', '🟡': 'yellow', '🟢': 'green', '🚧': 'yellow', '📦': 'yellow', '🔨': 'green', '📐': 'yellow' }
 
 /** (0.7.23) A text cut to `max` characters (by code point), as the report's contract caps its strings. */
 const capText = (text: string, max: number): string => [...text].slice(0, max).join('')

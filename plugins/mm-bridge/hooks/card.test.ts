@@ -5,7 +5,7 @@ import {
   CHECK_BUTTON, CHECK_DRAFT, CHECK_TYPE, FEEDBACK_LABEL, FEEDBACK_MAX, FEEDBACK_PLACEHOLDER, FEEDBACK_SAID, FEEDBACK_SUBMIT, FEEDBACK_TEXT, NOT_DRAWN, NO_CARD, NO_OWNER_CHECK, SAMPLE_GAP, SIGNED_NOTE, SIGN_FILL_MS, SIGN_VALID_MS, THREAD_CHECKING, THREAD_NOT_CHECKED, askedOf, busyOf, canChange, cardDrawable, cardVerdict, checkMissOf, checkedOf, copyCheck, currentOf, drawCard, feedbackOf, fnv1a, holdOf, holdText, isChecked, isFresh, marksOf, noteAsked, noteCurrent, notePending, noteVersion, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, readTree,
   drawHref, printedTags, refreshCard, sha256Hex, signOf, signatureLine, signatureSvg, standing, turnBegan, turnEnded, turnMark, type CardDraw,
 } from './card'
-import { PRESS_WAIT_MS, SIGN_BUTTON, SIGN_CAPTION, closesOnly, goWordsOf, sendGo, type SignLog } from './card'
+import { PRESS_WAIT_MS, PROCEED_CLOSING, SIGN_BUTTON, SIGN_CAPTION, closesOnly, feedbackTextOf, goKindOf, goWordsOf, proceedsPlan, sendGo, type SignLog } from './card'
 import { verify } from './ed25519'
 import { forgetPressKeys, postPress, pressKeyOf, pressMessage, type Press } from './press'
 import { PRESS_HOME, pressWorld } from './press-fake.test-helper'
@@ -3790,6 +3790,130 @@ describe('0.7.96 a package whose go only closes it: "Close with no reply", and t
     const t = thread()
     expect(await sendGo(t.$, LABEL)).toBe('sent')
     expect(t.gos).toEqual([`Send package ${LABEL}`])
+  })
+})
+
+// (0.7.133) Plan prep's scope review (control tower handoffs/payment-starts-plan-prep-2026-12-15.md §6 and §8; Rob 2026-12-15:
+// "Approve all ten"): "The card's go reads 'Proceed', never 'Send package'", and one press sends `Proceed with plan <12>`. Changes go
+// through the Changes box; Reprocess there runs Stage 4 for the client first.
+describe('0.7.133 a plan run\'s scope review: the go reads "Proceed", and a press sends "Proceed with plan <12>"', () => {
+  const PROCEED_LINE = `One go proceeds with this plan: it records your scope review and writes the plan. Package ${LABEL}.`
+  /** The fixture as the renderer would write a scope review: its last closing line, fingerprinted. */
+  const proceedRaw = (line = PROCEED_LINE) => {
+    const raw = JSON.parse(JSON.stringify(SMS_TREE))
+    const go = raw.nodes.at(-1)
+    go.k[0].r = [{ s: line }]
+    go.k[0].fp = fnv1a(line)
+    return raw
+  }
+  const proceedTree = (line = PROCEED_LINE) => readTree(proceedRaw(line)) as MmCardTree
+  const proceedPage = () => String(SMS_PAGE).replace(/One go sends 1 item\. Package `?[0-9a-f]{12}`?\./, PROCEED_LINE.replace(`Package ${LABEL}.`, `Package \`${LABEL}\`.`))
+  const ELS_IN = { Box: 'Box', Text: 'Text', Button: 'Button', Link: 'Link', Svg: 'Svg', Input: 'Input' } as never
+  const draw = (card: MmCard, marks: MmCardMarks = { signed: {} }, now = 0, over: Partial<CardDraw> = {}) =>
+    drawChecked({ card, marks, now, onSign: () => undefined, onAsk: () => undefined, onPage: () => undefined, ...over })
+  /** On the desktop, with the Changes field drawn above the box. */
+  const drawDesk = (card: MmCard, over: Partial<CardDraw> = {}) =>
+    drawCard(ELS_IN, { card, marks: { signed: {} }, checked: { [LABEL]: 0 }, busy: false, checkMiss: null, now: 1_000_000, onSign: () => undefined, onCheck: () => undefined, onAsk: () => undefined, onPage: () => undefined, onFeedback: () => undefined, surface: 'desktop', ...over })
+
+  test('the go words follow the last closing line alone: "Proceed with plan <12>"', () => {
+    expect(proceedsPlan(proceedTree())).toBe(true)
+    expect(goKindOf(proceedTree())).toBe('proceed')
+    expect(goWordsOf(proceedTree(), LABEL)).toBe(`Proceed with plan ${LABEL}`)
+    // whatever the renderer says the go does, between the opening words and the tag
+    expect(goWordsOf(proceedTree(`${PROCEED_CLOSING}: the scope is reviewed and the plan is written. Package ${LABEL}.`), LABEL)).toBe(`Proceed with plan ${LABEL}`)
+    // a package that sends, or only closes, keeps its words
+    expect(goWordsOf(tree(), LABEL)).toBe(`Send package ${LABEL}`)
+    expect(goKindOf(tree())).toBe('send')
+    expect(goWordsOf(proceedTree(`One go closes this package: no reply needed. Package ${LABEL}.`), LABEL)).toBe(`Close package ${LABEL}`)
+    // another tag's line, no tree, or the words in a banner are not this card's go
+    expect(proceedsPlan(proceedTree(`${PROCEED_CLOSING}: it writes the plan. Package ${'0'.repeat(12)}.`))).toBe(false)
+    expect(proceedsPlan(null)).toBe(false)
+    const banner = JSON.parse(JSON.stringify(SMS_TREE))
+    banner.nodes.at(-1).k.splice(1, 0, { c: 'rp-banner rp-warn', r: [{ s: PROCEED_LINE }] })
+    expect(proceedsPlan(readTree(banner) as MmCardTree)).toBe(false)
+    // only the LAST closing line counts: a proceed line above a sending one is not this card's go
+    const two = proceedRaw()
+    two.nodes.at(-1).k.splice(1, 0, { c: 'rp-closing', r: [{ s: `One go sends 1 item. Package ${LABEL}.` }] })
+    expect(proceedsPlan(readTree(two) as MmCardTree)).toBe(false)
+  })
+
+  test('drawn: the box reads "Click to sign and proceed", never "Send package"; its caption says Proceed and names Reprocess', () => {
+    const drawn = draw(cardOf({ tree: proceedTree() }))
+    const all = texts(drawn).join('\n')
+    // on the desktop, with the Changes field above the box, the caption also names Reprocess
+    expect(texts(drawDesk(cardOf({ tree: proceedTree() }))).join('\n')).toContain('Changes go in the Changes box above or the chat box. Type Reprocess there to run Stage 4 again first.')
+    expect(texts(drawDesk(cardOf())).join('\n')).not.toContain('Reprocess')
+    expect(SIGN_BUTTON('proceed')).toBe('✍  Click to sign and proceed')
+    expect([...buttons(drawn).keys()]).toContain('✍  Click to sign and proceed')
+    expect([...buttons(drawn).keys()]).not.toContain('✍  Click to sign and send')
+    expect(all).toContain(PROCEED_LINE)
+    expect(all).toContain(`One press signs and proceeds: "Proceed with plan ${LABEL}" goes to your thread as your go, and it records your scope review and writes the plan.`)
+    expect(all).not.toContain('Send package')
+    expect(all).not.toContain('signs and sends')
+    expect(SIGN_CAPTION(LABEL, 'proceed')).toBe(`One press signs and proceeds: "Proceed with plan ${LABEL}" goes to your thread as your go, and it records your scope review and writes the plan.`)
+    // the older calls read as before
+    expect(SIGN_BUTTON(true)).toBe('✍  Click to sign and close with no reply')
+    expect(SIGN_BUTTON()).toBe('✍  Click to sign and send')
+  })
+
+  test('a press records the signature, then sends exactly "Proceed with plan <12>" as the person\'s own message; the sealed line says so', async () => {
+    const t = thread()
+    t.now.render = JSON.stringify(proceedRaw())
+    t.now.page = { markdown: proceedPage(), sha: SHA }
+    t.state.set('card', cardOf({ tree: proceedTree() }))
+    t.state.set('cardMarks', { signed: {} })
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.submits).toEqual([{ text: `Proceed with plan ${LABEL}`, asUser: true }])
+    expect(t.gos).toEqual([`Proceed with plan ${LABEL}`])
+    expect(t.order).toEqual(['record', 'note', 'go'])
+    const m = t.state.get('cardMarks') as MmCardMarks
+    expect(m.signed[LABEL]?.filled).toBe('sent')
+    const all = texts(draw(t.state.get('card') as MmCard, m, 1_000_000 + 10_000)).join(' ')
+    expect(all).toContain(`Sealed: your Proceed for Package ${LABEL} is in the thread, and it is recording your scope review and writing the plan now.`)
+    expect(all).not.toContain('sending the package')
+  })
+
+  test('a go that cannot enter the thread falls back to the prompt box with the Proceed words', async () => {
+    const t = thread()
+    t.now.submit = 'drop'
+    t.now.render = JSON.stringify(proceedRaw())
+    t.now.page = { markdown: proceedPage(), sha: SHA }
+    t.state.set('card', cardOf({ tree: proceedTree() }))
+    t.state.set('cardMarks', { signed: {} })
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.fills).toEqual([`Proceed with plan ${LABEL}`])
+    const m = t.state.get('cardMarks') as MmCardMarks
+    expect(texts(draw(t.state.get('card') as MmCard, m, 1_000_000 + 10_000)).join(' ')).toContain(`Sealed, but the go did not reach your thread, so "Proceed with plan ${LABEL}" is in your prompt box. Press Enter to send it.`)
+  })
+
+  test('Changes on a scope review: a change goes as the scope\'s, "Reprocess" asks for Stage 4 first, and "Proceed" typed there is never the go', async () => {
+    const signer = 'Rob Eason'
+    expect(feedbackTextOf(proceedTree(), LABEL, signer, 'Move the FAQ refresh to a quick fix')).toBe(`Scope changes for plan ${LABEL} from ${signer}: Move the FAQ refresh to a quick fix`)
+    expect(feedbackTextOf(proceedTree(), LABEL, signer, 'Reprocess: the 12-10 call is missing')).toBe(`Reprocess plan ${LABEL} from ${signer}: Reprocess: the 12-10 call is missing`)
+    expect(feedbackTextOf(proceedTree(), LABEL, signer, 'reprocess')).toBe(`Reprocess plan ${LABEL} from ${signer}: reprocess`)
+    // any other card keeps the words it always sent
+    expect(feedbackTextOf(tree(), LABEL, signer, 'Reprocess')).toBe(FEEDBACK_TEXT(LABEL, signer, 'Reprocess'))
+    const sent: string[] = []
+    const t = thread()
+    t.state.set('card', cardOf({ tree: proceedTree() }))
+    ;(t.$ as unknown as { prompt: Record<string, unknown> }).prompt.submit = async (input: { text: string }) => {
+      sent.push(input.text)
+      return { text: input.text }
+    }
+    const drawnOn = { packageId: SMS_TREE.package_id as string, label: LABEL }
+    for (const go of ['Proceed', 'proceed.', `Proceed with plan ${LABEL}`, 'Proceed with the plan']) {
+      await pressFeedback(t.$, drawnOn, go)
+      expect(await feedbackOf(t.$), go).toEqual({ label: LABEL, said: 'go' })
+    }
+    expect(sent).toEqual([])
+    const said = texts(drawDesk(cardOf({ tree: proceedTree() }), { feedback: { label: LABEL, said: 'go' } })).join('\n')
+    expect(said).toContain(FEEDBACK_SAID.goProceed)
+    expect(FEEDBACK_SAID.goProceed).toBe('That reads like a go. Use the box below to sign and proceed.')
+    await pressFeedback(t.$, drawnOn, 'Proceed, but drop the webinar funnel first')
+    const who = signOf(proceedTree())?.signer ?? proceedTree().signer
+    expect(sent).toEqual([`Scope changes for plan ${LABEL} from ${who}: Proceed, but drop the webinar funnel first`])
   })
 })
 

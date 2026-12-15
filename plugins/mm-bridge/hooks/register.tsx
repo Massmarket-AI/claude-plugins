@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.132'
+export const VERSION = '0.7.133'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -921,12 +921,12 @@ const errorText = (err: unknown) => short(err instanceof Error ? err.message : S
 /** The member's address as the feed gave it, kept to what an address is made of. */
 const memberText = (member: unknown) => (typeof member === 'string' ? member : '').replace(/[^A-Za-z0-9._%+@-]/g, '').slice(0, 120)
 /** A thread name the bridge wrote itself: never anybody's original title. */
-const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨)\s/u.test(title)
+const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐)\s/u.test(title)
 /**
  * (0.7.20) A name of the bridge's when it is read as evidence of whose a thread is (`ownHere`): its marks, or an older
  * bridge's with a two-digit rank in front, as `clientInTitle` and `threadTitleShort` read them.
  */
-const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨)\s/u
+const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐)\s/u
 
 async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = (await $.mcp.call(server, tool, args)) as Mcp
@@ -4347,7 +4347,7 @@ import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, ca
 import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf, postPress, registerPressKey, type PressDeps } from './press'
 import { prepareViewer, readInboundMedia, showable, viewerSentence, type InboundMedia } from './media'
 import { holderName } from './queue'
-import { buildPins, buildUnpinLine, raiseArgs, raiseMoment, raiseSettingOf, raiseText } from './build-runs'
+import { buildPins, buildUnpinLine, buildWorking, raiseArgs, raiseMoment, raiseSettingOf, raiseText } from './build-runs'
 import type { BuildPin } from './build-runs'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
@@ -5220,8 +5220,8 @@ async function settledAfter($: EngineInterface, asked: MmCardAsked): Promise<boo
     if (!Array.isArray(messages)) return false
     const at = messages.findIndex(m => m?.role === 'assistant' && (m.toolUses ?? []).some(u => u?.tool_use_id === asked.toolUseId))
     if (at < 0) return false
-    // (0.7.96) or `Close package <12>`, the go of a package that only closes
-    const gos = [`Send package ${asked.label}`, `Close package ${asked.label}`]
+    // (0.7.96) or `Close package <12>`, the go of a package that only closes; (0.7.133) or `Proceed with plan <12>`, a scope review's
+    const gos = [`Send package ${asked.label}`, `Close package ${asked.label}`, `Proceed with plan ${asked.label}`]
     const notes = [DRAW_FAILED(asked.label), CARD_NOT_SHOWN(asked.label)]
     return messages.slice(at + 1).some(m => {
       const text = String(m?.text ?? '').trim()
@@ -5578,8 +5578,11 @@ function notInTime(args: unknown): string {
   return /^\s*card(?:\s|$)/.test(String(args ?? '')) ? cardNotReady('the card could not be checked') : NOT_IN_TIME
 }
 
-/** (0.7.33) The words the signature box puts in the prompt box, as the person sends them. (0.7.96) `Close package <12>` for a package whose go only closes it. */
-const SIGNED_GO = /^(?:Send|Close) package [0-9a-f]{12}$/
+/**
+ * (0.7.33) The words the signature box puts in the prompt box, as the person sends them. (0.7.96) `Close package <12>` for a package whose
+ * go only closes it. (0.7.133) `Proceed with plan <12>` for a plan run's scope review.
+ */
+const SIGNED_GO = /^(?:(?:Send|Close) package|Proceed with plan) [0-9a-f]{12}$/
 /** (0.7.33) How many seconds `mm card` waits for the pane to draw a card it just set: a pane that is shown draws at once. */
 const CARD_DRAW_WAIT_S = 3
 /**
@@ -14487,7 +14490,7 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
 /** (0.7.130) Where `/mm build-raise` keeps this computer's setting (`raiseSettingOf`: BUILD_RAISE_DEFAULT when none). */
 const BUILD_RAISE_KEY = 'mm.buildraise'
 /** (0.7.130) What a build run pinned on each client at the last pass that carried the runs: its kind, the client, its asks, since when. */
-type BuildPinRecord = { kind: BuildPin['kind']; client: string; asks: string[]; at: number }
+type BuildPinRecord = { kind: BuildPin['kind']; client: string; asks: string[]; at: number; plan?: true }
 /** (0.7.130) A line waiting to be told in a client's thread: what it says and when the pin came off. */
 type BuildTold = { text: string; at: number }
 /** (0.7.130) How long a line waits for its thread to run: past it, it is dropped (the thread shows its new name anyway). */
@@ -14506,16 +14509,20 @@ async function noteBuildPins($: EngineInterface, listed: ReadonlyMap<string, Que
     const v = it.buildRun
     if (!buildPins(v)) continue
     const had = was[pid]
-    next[pid] = { kind: v.kind, client: cleanName(it.client), asks: v.kind === 'blocked' ? v.asks.map(a => a.what).slice(0, 3) : [], at: had && Number.isFinite(had.at) ? had.at : now }
+    // (0.7.133) a plan run's pin is recorded as one, so its unpin line names the plan run
+    const plan = (v.kind === 'blocked' || v.kind === 'stopped') && v.plan === true
+    next[pid] = { kind: v.kind, client: cleanName(it.client), asks: v.kind === 'blocked' ? v.asks.map(a => a.what).slice(0, 3) : [], at: had && Number.isFinite(had.at) ? had.at : now, ...(plan ? { plan: true as const } : {}) }
   }
   const told: Array<[string, BuildTold]> = []
   for (const [pid, w] of Object.entries(was)) {
     if (next[pid] || !w || typeof w !== 'object' || !isUuid(pid)) continue
-    const kind = w.kind === 'delivered' || w.kind === 'stopped' ? w.kind : 'blocked'
+    const kind = w.kind === 'delivered' || w.kind === 'stopped' || w.kind === 'scope_ready' ? w.kind : 'blocked'
     // what was done is named only when the run is seen working again; reassigned, closed or gone, it just no longer needs them
-    const working = listed.get(pid)?.buildRun?.kind === 'building'
+    // (0.7.133) a plan run working again is planning (📐); a scope review's line says what became of it (`buildUnpinLine`'s `after`)
+    const after = listed.get(pid)?.buildRun ?? null
+    const working = buildWorking(after)
     const asks = working && Array.isArray(w.asks) ? w.asks.filter(a => typeof a === 'string') : []
-    told.push([pid, { text: buildUnpinLine(cleanName(w.client) || 'this client', kind, asks, now, clockText(now, now)), at: now }])
+    told.push([pid, { text: buildUnpinLine(cleanName(w.client) || 'this client', kind, asks, now, clockText(now, now), { plan: w.plan === true, after }), at: now }])
   }
   if (JSON.stringify(was) !== JSON.stringify(next)) await $.store.set('mm.buildpins', next)
   if (!told.length) return
