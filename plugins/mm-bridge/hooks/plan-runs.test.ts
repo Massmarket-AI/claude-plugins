@@ -9,7 +9,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import {
   BUILD_DOT, BUILD_RAISE_DEFAULT, PLAN_SCOPE_DUE_HOURS, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildUnpinLine, buildWhy, buildWords,
-  buildWorking, clientVerdict, planHelpText, planReviewerOf, raiseMoment, raisedFresh, runVerdict,
+  buildWorking, clientVerdict, planHelpText, raiseMoment, raisedFresh, runVerdict,
 } from './build-runs'
 import type { BuildRun, BuildVerdict } from './build-runs'
 import { addBusinessMs, businessMsBetween } from './business-time'
@@ -34,8 +34,8 @@ const planRow = (plan_run: Record<string, unknown>, over: Record<string, unknown
   ticket_id: TICKET, project_id: ACME, project_name: 'Acme Roofing — Pat', title: 'Make the plan: Acme Roofing Phase 2', assignee_email: OWNER,
   project_owner_email: OWNER, run_kind: 'plan', plan_run: { v: 1, run_id: 'plan-run-1', run_kind: 'plan', updated_at: iso(NOW - 2 * HOUR), asks: [], ...plan_run }, ...over,
 })
-const planRun = (b: Record<string, unknown>, over: Record<string, unknown> = {}, viewer = OWNER, founder = false): BuildRun => {
-  const got = buildRunsOf([planRow(b, over)], viewer, { founder })
+const planRun = (b: Record<string, unknown>, over: Record<string, unknown> = {}, viewer = OWNER): BuildRun => {
+  const got = buildRunsOf([planRow(b, over)], viewer)
   expect(got.length).toBe(1)
   return got[0] as BuildRun
 }
@@ -125,42 +125,30 @@ describe('0.7.133: the 📐 pin and its words', () => {
   })
 })
 
-describe('0.7.133: whose thread (the client\'s owner, else the lead PM; Rob only on his own clients)', () => {
-  test('planReviewerOf: the owner on record; with none, the lead PM; addresses in lower case, anything else is none', () => {
-    expect(planReviewerOf('Owner-A@Example.com ', PM)).toBe(OWNER)
-    expect(planReviewerOf(null, PM)).toBe(PM)
-    expect(planReviewerOf('', PM)).toBe(PM)
-    expect(planReviewerOf('not an address', PM)).toBe(PM)
-    expect(planReviewerOf(undefined, undefined)).toBe('')
-    // the founder reviews only as the owner on record, never as the fallback
-    expect(planReviewerOf(FOUNDER, PM)).toBe(FOUNDER)
-    expect(planReviewerOf(null, PM)).not.toBe(FOUNDER)
-  })
-
-  test('the owner\'s feed pins the owner; a teammate\'s run never reaches another viewer', () => {
+// (0.7.134) Rob, 2026-12-15 8:53 AM ET: "Right now, I always make the plan. It's only after the plan is made and approved that I hand it
+// off". A plan run pins its "Make the plan" ticket's assignee, as a build run does: Rob until the hand-off, then the client's owner.
+describe('0.7.134: whose thread (the plan ticket\'s assignee: Rob until he hands the client off, then the owner)', () => {
+  test('the assignee\'s feed pins the assignee; nobody else\'s does', () => {
     expect(buildRunsOf([planRow(scopeReady())], OWNER).map(r => r.kind)).toEqual(['plan'])
     expect(buildRunsOf([planRow(scopeReady())], 'someone-else@example.com')).toEqual([])
   })
 
-  test('no owner on record: the lead PM\'s feed (the ticket is his) pins him', () => {
-    const row = planRow(scopeReady(), { assignee_email: PM, project_owner_email: null })
-    expect(buildRunsOf([row], PM, { founder: false }).length).toBe(1)
+  test('⛔ before the hand-off the plan is Rob\'s: a new client\'s scope pins the founder, whoever owns the client or if nobody does', () => {
+    for (const owner of [OWNER, null, undefined, FOUNDER]) {
+      const row = planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: owner })
+      expect(buildRunsOf([row], FOUNDER).length, String(owner)).toBe(1)
+      // and it never reaches the owner, whose ticket it is not yet
+      expect(buildRunsOf([row], OWNER), String(owner)).toEqual([])
+    }
+    const f = feedWith([planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: OWNER })], { member: FOUNDER, role: 'founder' })
+    expect(titleFor(acme(f) as never, NOW)).toBe('📐 2h waiting · Acme Roofing · scope ready to review')
+    expect(pinsNow(acme(f) as never, NOW)).toBe(true)
   })
 
-  test('⛔ the founder: pinned only on a client he holds; never for a teammate\'s client, nor one with no owner (the lead PM\'s)', () => {
-    // his own client: pinned
-    expect(buildRunsOf([planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: FOUNDER })], FOUNDER, { founder: true }).length).toBe(1)
-    // a teammate's client assigned to him (today's 1c rule for an unreleased client): dropped on his feed
-    expect(buildRunsOf([planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: OWNER })], FOUNDER, { founder: true })).toEqual([])
-    // no owner on record: the lead PM's, never his
-    expect(buildRunsOf([planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: null })], FOUNDER, { founder: true })).toEqual([])
-    expect(buildRunsOf([planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: undefined })], FOUNDER, { founder: true })).toEqual([])
-    // ⛔ a BUILD run assigned to him keeps 0.7.130's rule (his flag cases): the guard is the plan run's alone
-    const build = { ticket_id: BUILD_TICKET, project_id: ACME, project_name: 'Acme Roofing — Pat', assignee_email: FOUNDER, build_run: { run_id: 'b1', state: 'running', updated_at: iso(NOW - HOUR), asks: [] } }
-    expect(buildRunsOf([build], FOUNDER, { founder: true }).length).toBe(1)
-    // and in the queue: the founder's feed lists nothing for a teammate's scope
-    const f = feedWith([planRow(scopeReady(), { assignee_email: FOUNDER, project_owner_email: OWNER })], { member: FOUNDER, role: 'founder' })
-    expect(acme(f)).toBeUndefined()
+  test('after the hand-off the ticket is the owner\'s: the owner is pinned and the founder is not', () => {
+    const row = planRow(scopeReady(), { assignee_email: OWNER, project_owner_email: OWNER })
+    expect(buildRunsOf([row], OWNER).length).toBe(1)
+    expect(acme(feedWith([row], { member: FOUNDER, role: 'founder' }))).toBeUndefined()
   })
 
   test('how OW may send it: `plan_run`, or `build_run` with run_kind plan; a row whose kinds disagree, or an unknown kind, is dropped', () => {
@@ -274,7 +262,7 @@ describe('0.7.133: raised again at 9 AM on a business day while it waits', () =>
 describe('0.7.133: mm help plan', () => {
   test('the rules, the emoji, whose thread, the due time and the Proceed words', () => {
     const text = planHelpText(BUILD_RAISE_DEFAULT)
-    for (const said of ['📐', 'scope ready to review', '4 business hours (Monday to Friday, Eastern)', 'the lead PM (H9)', 'Rob only on clients he holds', 'Proceed with plan <12>', 'Reprocess', 'Stage 4', '9:00 AM America/New_York']) {
+    for (const said of ['📐', 'scope ready to review', '4 business hours (Monday to Friday, Eastern)', 'the "Make the plan" ticket\'s assignee', 'Rob makes every plan until he hands the client off', 'Proceed with plan <12>', 'Reprocess', 'Stage 4', '9:00 AM America/New_York']) {
       expect(text, said).toContain(said)
     }
     expect(helpText('plan')).toContain('Proceed with plan <12>')

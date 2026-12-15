@@ -37,9 +37,10 @@
 //                hours after it was ready (§13 item 9), raised again at 9 AM on a business day while it waits.
 //   PLANNING     the run is working (Step A, or Step B after Proceed): `📐 Acme · planning`, never pinned.
 //   STOPPED      a stop, or an ask only a person can do: 🚧, the build runs' rules and retry table, worded `plan stopped`.
-// ⛔ Whose thread (§13 item 2): the client's owner on record; with none, the lead PM (H9); Rob only on clients he holds. OW lists
-// the run to that reviewer as its ticket's assignee; the bridge checks again that the founder is pinned only on his own clients
-// (`buildRunsOf`).
+// ⛔ Whose thread (0.7.134): the "Make the plan" ticket's assignee, as for a build run. Rob, 2026-12-15 8:53 AM ET: "Right now, I
+// always make the plan. It's only after the plan is made and approved that I hand it off". So the scope is Rob's until he hands
+// the client off, then the client's owner's, and the ticket's assignee says which. This replaces the design's §13 item 2 (the
+// owner, else the lead PM, Rob only on his own clients), which 0.7.133 checked on the founder's feed.
 
 import { BUSINESS_TZ, businessDeadline, businessMsBetween, isBusinessTime, wallTime } from './business-time'
 
@@ -166,7 +167,7 @@ export type FeedBuildRun = {
   run_kind?: string | null
   /** (0.7.133) A plan run's `details.plan_run`: the shape of `build_run`, plus `run_kind: 'plan'` and `scope_ready_at`. */
   plan_run?: unknown
-  /** (0.7.133) The client's owner on record (lower case), `null` with none: the founder is pinned for a plan run only on his own clients. */
+  /** (0.7.133) The client's owner on record (lower case), `null` with none. (0.7.134) Not read: a plan run pins its ticket's assignee. */
   project_owner_email?: string | null
 }
 
@@ -244,11 +245,11 @@ function runOfRow(row: FeedBuildRun): { kind: RunKind; obj: Record<string, unkno
  * build. Rob is pinned for a run only when the run assigned it to him (his flag cases). A row with no lower-case uuid for its
  * ticket or project, no name, no known state or no time it was last written is dropped. An ask with the same key as an
  * earlier one replaces it.
- * ⛔ (0.7.133, plan prep §13 item 2: "Rob only on clients he holds") A plan run reaches the founder only on a client whose owner on
- * record is the founder himself (`project_owner_email`): a plan run assigned to him on anybody else's client, or on a client with
- * no owner (the lead PM's), is dropped on his feed. `founder`: the viewer is the founder (the feed's `role`).
+ * ⛔ (0.7.134) A plan run (0.7.133) by the same rule: its "Make the plan" ticket's assignee, the founder included. Rob makes every
+ * plan until he hands the client off (Rob, 2026-12-15: "Right now, I always make the plan. It's only after the plan is made and
+ * approved that I hand it off"), so 0.7.133's check that dropped a plan run on the founder's feed unless he owned the client is gone.
  */
-export function buildRunsOf(rows: unknown, member: string, opts: { founder?: boolean } = {}): BuildRun[] {
+export function buildRunsOf(rows: unknown, member: string): BuildRun[] {
   const me = member.trim().toLowerCase()
   if (!Array.isArray(rows) || me === '') return []
   const out: BuildRun[] = []
@@ -259,7 +260,6 @@ export function buildRunsOf(rows: unknown, member: string, opts: { founder?: boo
     const which = runOfRow(row)
     if (!which) continue
     const { kind, obj: r } = which
-    if (kind === 'plan' && opts.founder === true && planReviewerOf(row.project_owner_email, '') !== me) continue
     const updatedAt = msOf(r.updated_at)
     if (!(kind === 'plan' ? isPlanState(r.state) : isState(r.state)) || !Number.isFinite(updatedAt)) continue
     const asks = new Map<string, BuildAsk>()
@@ -310,20 +310,6 @@ export function buildRunsOf(rows: unknown, member: string, opts: { founder?: boo
 }
 
 // ---------------------------------------------------------------- the rules
-
-/**
- * ⛔ (0.7.133, plan prep §6 and §13 item 2, Rob 2026-12-15: "Approve all ten") Who reviews a plan run's scope, and so whose thread
- * it pins: the client's owner on record; with none, the lead PM (H9). Rob only on clients he holds: he is the reviewer only as the
- * owner on record. OW assigns the "Make the plan" ticket by this rule and lists the run on that person's feed; the bridge reads it
- * again to keep the founder's feed to his own clients. Lower case; '' when neither is known.
- */
-export function planReviewerOf(ownerEmail: unknown, leadPmEmail: unknown): string {
-  const clean = (v: unknown): string => {
-    const t = typeof v === 'string' ? v.trim().toLowerCase() : ''
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(t) ? t : ''
-  }
-  return clean(ownerEmail) || clean(leadPmEmail)
-}
 
 /** (0.7.133) How long the reviewer has, from the moment the scope is ready: 4 business hours (plan prep §13 item 9). */
 export const PLAN_SCOPE_DUE_HOURS = 4
@@ -667,7 +653,7 @@ export function planHelpText(raise: RaiseSetting): string {
     `- 📐 "<client> · planning" while the run prepares the scope or writes the plan: never pinned.`,
     `- 📐 pinned at once when the scope is ready, "📐 2h waiting · <client> · scope ready to review", with a timer that grows. It is due ${PLAN_SCOPE_DUE_HOURS} business hours (Monday to Friday, Eastern) after it was ready.`,
     '- 🚧 "plan blocked" or "plan stopped" when the run needs a person or stops, by the build runs\' rules and retry table ("help build").',
-    '- Whose thread: the client\'s owner on record; with none, the lead PM (H9). Rob only on clients he holds.',
+    '- Whose thread: the "Make the plan" ticket\'s assignee. Rob makes every plan until he hands the client off after the plan is approved; then it is the client\'s owner.',
     '- The scope card\'s go is "Proceed": one press signs and sends "Proceed with plan <12>" into the thread, which records the scope review and writes the plan. Changes go in the card\'s Changes box (the run changes the scope through a source document, renders it again and pins again); "Reprocess" there runs Stage 4 for the client first.',
     `Still open at ${raiseText(raise)} on a business day, it is raised again ("build-raise" sets that time for build and plan runs alike).`,
   ].join('\n')
