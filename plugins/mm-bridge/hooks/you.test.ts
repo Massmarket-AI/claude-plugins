@@ -122,6 +122,23 @@ describe('0.7.73: the "You" strip at the top of the side pane', () => {
     await ui.unmount()
   })
 
+  // ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
+  // especially in the server, without a manual approval.") with /mm rc on the default on is the setup intended: the app asks no box, and
+  // the bridge caps what it turns on. The red dot and its press are only for a computer where /mm rc is off (the test above)
+  test('(0.7.132) Remote Control following the pin with the app\'s default on is healthy: no red dot and nothing to press', LONG, async ($, on) => {
+    const APP = '/home/someone/.config/Claude/claude_desktop_config.json'
+    const w = youWorld(on, { files: { [APP]: { text: JSON.stringify({ preferences: { ccRemoteControlDefaultEnabled: true } }), mtimeMs: NOW } } })
+    usage(on, {})
+    await mm($, '')
+    const ui = await pane($)
+    await w.clock.advance(1_000)
+    const dot = Object.fromEntries(await strip(ui))['mm-you:rc']
+    expect(dot).toBe('🟢 Remote Control on')
+    expect((await buttons(ui)).map(([k]) => k)).not.toContain('mm-rc-fix')
+    expect(w.prompts).toEqual([])
+    await ui.unmount()
+  })
+
   test('(0.7.104) with the app\'s default off there is no red dot and nothing to press', LONG, async ($, on) => {
     const APP = '/home/someone/.config/Claude/claude_desktop_config.json'
     const w = world(on, { feed: clear(), files: { [APP]: { text: JSON.stringify({ preferences: { ccRemoteControlDefaultEnabled: false } }), mtimeMs: NOW } } })

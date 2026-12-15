@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_ADOPT_IDLE_MS, RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
+  RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
 import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
 
@@ -241,10 +241,11 @@ describe('0.7.91 switch-offs run least recently used first', () => {
 describe('0.7.104 (Rob 2026-12-04: "rule is Broken") the app\'s own Remote Control, and a record that only grew', () => {
   const DAY = 24 * 3_600_000
   const t = (sid: string, minutesAgo: number, o: Partial<RcView> = {}): RcView => ({ sid, pinned: false, on: true, running: false, activity: new Date(NOW - minutesAgo * 60_000).toISOString(), ...o })
-  test('while the app starts threads with it: on, not on record, not running and idle half an hour or more is the app\'s', () => {
-    expect(RC_ADOPT_IDLE_MS).toBe(30 * 60_000)
+  // ⛔ (0.7.132, Rob 2026-12-14: "The pinning rules basically control what shows up in remote control, but with a limit to keep the
+  // machine from running too slow.") no idle wait: one used just now, or with no time, is the app's as soon as it is not running a turn
+  test('while the app starts threads with it: on, not on record and not running a turn is the app\'s, however recently it was used', () => {
     const threads = [t('idle', 31), t('just-used', 5), t('running', 120, { running: true }), t('off', 120, { on: false }), t('mine', 120), t('pinned', 90, { pinned: true }), t('no-time', 0, { activity: '' })]
-    expect(rcAdopt(threads, { mine: { at: 1 } }, NOW)).toEqual(['idle', 'pinned'])
+    expect(rcAdopt(threads, { mine: { at: 1 } })).toEqual(['idle', 'just-used', 'pinned', 'no-time'])
   })
   test('an entry comes off once the app answers its thread archived, or a week after the bridge last heard of it, never while the pass sees it', () => {
     expect(RC_STALE_MS).toBe(7 * DAY)
