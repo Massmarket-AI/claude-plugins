@@ -265,7 +265,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.129'
+export const VERSION = '0.7.130'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -917,12 +917,12 @@ const errorText = (err: unknown) => short(err instanceof Error ? err.message : S
 /** The member's address as the feed gave it, kept to what an address is made of. */
 const memberText = (member: unknown) => (typeof member === 'string' ? member : '').replace(/[^A-Za-z0-9._%+@-]/g, '').slice(0, 120)
 /** A thread name the bridge wrote itself: never anybody's original title. */
-const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓)\s/u.test(title)
+const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨)\s/u.test(title)
 /**
  * (0.7.20) A name of the bridge's when it is read as evidence of whose a thread is (`ownHere`): its marks, or an older
  * bridge's with a two-digit rank in front, as `clientInTitle` and `threadTitleShort` read them.
  */
-const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓)\s/u
+const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨)\s/u
 
 async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = (await $.mcp.call(server, tool, args)) as Mcp
@@ -1401,6 +1401,10 @@ async function fetchFeed($: EngineInterface): Promise<Feed> {
   // ⛔ A 200 that is not a feed (neither `tickets` nor `mail` in it) is a failed call, not "nobody needs
   // you": read as an empty feed it would take every pin off and rename every thread "clear".
   if (!feed || typeof feed !== 'object' || !('tickets' in feed || 'mail' in feed)) throw failed()
+  // ⛔ (0.7.130, build runs) the latest morning raise at or before this read, on this computer's setting (`/mm build-raise`): a
+  // build run still open past it is raised again (`raisedFresh`)
+  const raised = raiseMoment(now, raiseSettingOf(await $.store.get(BUILD_RAISE_KEY)))
+  if (Number.isFinite(raised)) feed.build_raise_at = raised
   await keepPace($, feed, now)
   // (0.7.55) whose token it was read with, for the sync record made from it (`storeLast`)
   feedHolder.set(feed, sigHash(held))
@@ -2872,6 +2876,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (0.7.16) Each client on a list, by project: the item its pin record is made from. */
   const listedNow = new Map<string, QueueItem>()
   for (const it of [...items, ...quiet, ...checking]) if (!listedNow.has(it.projectId)) listedNow.set(it.projectId, it)
+  // ⛔ (0.7.130, build runs; the brief: "Unpin the moment the person's step is done (the login lands and the run resumes), and say
+  // so in the thread") a client a build run pinned at the last pass and no longer does: its thread is told so once, in a line
+  // the person sees (`tellBuildUnpinned`), as the usual rules take the pin off. Only from a feed that carried the runs
+  // (`tickets.build_runs`): from one that did not, nothing is known of them, and nothing is said.
+  if (Array.isArray(feed.tickets?.build_runs)) await noteBuildPins($, listedNow, now).catch(err => noteFailure($, 'build runs: the unpin record', err))
   /** (0.7.16) The name the feed gives a client on no list, for its pin record when the record has none of its own. */
   const feedNames = new Map(feedClients(feed).map(c => [c.projectId, c.client] as const))
   /** (0.7.16) A pin record for a client's linked thread: from its item when it is on a list, else by the name on record or in the feed; none with no name. */
@@ -4334,6 +4343,8 @@ import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, ca
 import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf, postPress, registerPressKey, type PressDeps } from './press'
 import { prepareViewer, readInboundMedia, showable, viewerSentence, type InboundMedia } from './media'
 import { holderName } from './queue'
+import { buildPins, buildUnpinLine, raiseArgs, raiseMoment, raiseSettingOf, raiseText } from './build-runs'
+import type { BuildPin } from './build-runs'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
@@ -6093,7 +6104,10 @@ async function whyHere($: EngineInterface, last: Last, pid: string, sid: string,
     const alarm = st.kind === 'missed' || st.kind === 'failed'
     if (alarm || listed) return `${runWaitWhy(run, st)}${!alarm && person ? ' You pinned it yourself, so it stays until you unpin it.' : ''}`
   }
-  return threadWhy(listed, client, now, { person: pin ? pin.byUs !== true : false, again: pin?.again === true, ...(answer ? { answer } : {}) })
+  // (0.7.130) a client listed only for a working build run (🔨) is named, never pinned, so its record is not ours whether or not the
+  // person pinned it: its line says only what the run is doing
+  const person = pin ? pin.byUs !== true && listed?.buildOnly !== true : false
+  return threadWhy(listed, client, now, { person, again: pin?.again === true, ...(answer ? { answer } : {}) })
 }
 
 /** Works the band's line out again and redraws it when it changed. */
@@ -7432,6 +7446,8 @@ async function tick($: EngineInterface): Promise<void> {
     // store holds are drawn again from it
     await catchUp($)
     await recordSelf($)
+    // (0.7.130) a build run's pin on this thread came off since: the person is told here, once
+    await tellBuildUnpinned($).catch(() => {})
     if (await $.store.get('mm.paused')) {
       await refreshBand($) // paused: the band goes with the pins
       return
@@ -11715,6 +11731,16 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       : 'Remote Control no longer follows the pin on this computer. Threads keep the Remote Control they have now.'
   }
   // (0.7.71) whether a new pin raises one notification and a quiet sound on this computer, and a reply package landing the sound (on unless turned off)
+  // ⛔ (0.7.130, build runs) when a build run still open is raised again each business day, on this computer (Rob's brief: 9 AM,
+  // the time zone not confirmed yet, so Eastern until it is, kept a setting)
+  if (verb === 'build-raise') {
+    const was = raiseSettingOf(await $.store.get(BUILD_RAISE_KEY))
+    if (!arg) return `A build run still open is raised again at ${raiseText(was)} on each business day. Type /mm build-raise <time> [time zone] to change it, for example /mm build-raise 9:00 America/Chicago.`
+    const set = raiseArgs(arg, was)
+    if (typeof set === 'string') return set
+    await $.store.set(BUILD_RAISE_KEY, set)
+    return `Build runs still open are raised again at ${raiseText(set)} on each business day, on this computer.`
+  }
   if (verb === 'alerts') {
     if (arg !== 'on' && arg !== 'off') return `Alerts are ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'} on this computer. Type /mm alerts on or /mm alerts off.`
     await $.store.set(ALERTS_SWITCH, { on: arg === 'on' })
@@ -14307,6 +14333,71 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   // (0.7.121) dated only by a real switch on record (a profile before this one): with none, `since` is only when the sync first ran here
   const switchedAt = typeof profile?.from === 'string' && profile.from !== '' ? since : 0
   return list.length ? awayPromptLine(list, now, ranBefore, switchedAt) : undefined
+}
+
+// ---------------------------------------------------------------- (0.7.130) build runs: the unpin, said in the thread
+
+/** (0.7.130) Where `/mm build-raise` keeps this computer's setting (`raiseSettingOf`: BUILD_RAISE_DEFAULT when none). */
+const BUILD_RAISE_KEY = 'mm.buildraise'
+/** (0.7.130) What a build run pinned on each client at the last pass that carried the runs: its kind, the client, its asks, since when. */
+type BuildPinRecord = { kind: BuildPin['kind']; client: string; asks: string[]; at: number }
+/** (0.7.130) A line waiting to be told in a client's thread: what it says and when the pin came off. */
+type BuildTold = { text: string; at: number }
+/** (0.7.130) How long a line waits for its thread to run: past it, it is dropped (the thread shows its new name anyway). */
+const BUILD_TOLD_KEEP_MS = 7 * 24 * 60 * 60_000
+
+/**
+ * (0.7.130) This pass's build pins against the last pass's (`mm.buildpins`): a client pinned by a build run then and not now
+ * gets its line (`buildUnpinLine`: what was done, or that the packet went) put on record for its thread (`mm.buildtold`). A
+ * client still pinned for another of its runs' reasons (blocked, then delivered) gets none.
+ */
+async function noteBuildPins($: EngineInterface, listed: ReadonlyMap<string, QueueItem>, now: number): Promise<void> {
+  const raw = await storeGet<Record<string, BuildPinRecord>>($, 'mm.buildpins', {})
+  const was = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const next: Record<string, BuildPinRecord> = {}
+  for (const [pid, it] of listed) {
+    const v = it.buildRun
+    if (!buildPins(v)) continue
+    const had = was[pid]
+    next[pid] = { kind: v.kind, client: cleanName(it.client), asks: v.kind === 'blocked' ? v.asks.map(a => a.what).slice(0, 3) : [], at: had && Number.isFinite(had.at) ? had.at : now }
+  }
+  const told: Array<[string, BuildTold]> = []
+  for (const [pid, w] of Object.entries(was)) {
+    if (next[pid] || !w || typeof w !== 'object' || !isUuid(pid)) continue
+    const kind = w.kind === 'delivered' || w.kind === 'stopped' ? w.kind : 'blocked'
+    told.push([pid, { text: buildUnpinLine(cleanName(w.client) || 'this client', kind, Array.isArray(w.asks) ? w.asks.filter(a => typeof a === 'string') : [], now, clockText(now, now)), at: now }])
+  }
+  if (JSON.stringify(was) !== JSON.stringify(next)) await $.store.set('mm.buildpins', next)
+  if (!told.length) return
+  await patchStore<Record<string, BuildTold>>($, 'mm.buildtold', {}, fresh => {
+    for (const [pid, t] of told) fresh[pid] = t
+    for (const [pid, t] of Object.entries(fresh)) if (!t || !(now - Number(t.at) <= BUILD_TOLD_KEEP_MS)) delete fresh[pid]
+  })
+}
+
+/**
+ * ⛔ (0.7.130) In a client's linked thread, the line its build pin's coming off left for it (`noteBuildPins`), once: a `system`
+ * row of `session.append`, which the person sees and the model never reads (as `tellWaiting`), so it starts no turn. Told, it
+ * goes from the record. The send gate reads user and assistant rows alone, so this line is never a go.
+ */
+async function tellBuildUnpinned($: EngineInterface): Promise<void> {
+  const pending = await storeGet<Record<string, BuildTold>>($, 'mm.buildtold', {})
+  if (!pending || typeof pending !== 'object' || !Object.keys(pending).length) return
+  const me = await knownSelf($)
+  if (!me) return
+  const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
+  const t = pid ? pending[pid] : undefined
+  if (!pid || !t || typeof t.text !== 'string' || !t.text) return
+  try {
+    const r = (await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: t.text }] } })) as { deny?: unknown } | undefined
+    if (r && typeof r === 'object' && r.deny !== undefined) return
+  } catch {
+    return
+  }
+  await patchStore<Record<string, BuildTold>>($, 'mm.buildtold', {}, fresh => {
+    if (fresh[pid]?.at !== t.at) return false
+    delete fresh[pid]
+  })
 }
 
 /** (0.7.129) The replacement `replacedNote` last told each running thread of, by its instance: `<client> <newer thread>`. */
