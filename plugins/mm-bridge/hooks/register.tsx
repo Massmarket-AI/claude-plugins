@@ -8344,8 +8344,11 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
   const sig = sigHash(n.signature)
   try {
     const had = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
-    // one try for this item: still starting, no card yet; refused, failed, or not linked in KICKOFF_PENDING_MS, the card
-    if (had && had.sig === sig) return had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS ? 'starting' : 'card'
+    // a thread the bridge started for this client less than KICKOFF_PENDING_MS ago, for this item or an older one: still starting,
+    // so no second thread and no card yet (a new message meanwhile changes the item, never the thread that is opening)
+    if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return 'starting'
+    // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card
+    if (had && had.sig === sig) return 'card'
     if (!(await startMissingOn($))) return 'card'
     if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
     const room = await roomNow($, now)

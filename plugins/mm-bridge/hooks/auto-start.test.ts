@@ -12,7 +12,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { MM_TOOL_TEXT, helpText } from './help'
 import { AUTO_START_PAUSE_MS } from './register'
 import { TOP_LEVEL_STEP, autoStartPrompt, autoStartStep } from './threads'
-import { CEDAR, CEDAR_KICKOFF, LONG, NOW, SELF, cedarAlone, mm, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
+import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, SELF, cedarAlone, feed, mm, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
 
 const opened = (args: Record<string, unknown>) => `Background (from the session that started this one):\n${String(args.background)}\n\nTask:\n${String(args.prompt)}`
 const autoWorld = (on: Parameters<typeof world>[0], more: Parameters<typeof world>[1] = {}) =>
@@ -55,6 +55,19 @@ describe('0.7.141: the bridge starts a missing client thread itself; whenever it
     expect(handed(w).map(k => k.prompt)).toEqual([autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental')])
     // ten more minutes: no second start, and no card while it is starting
     await minutes(w, 5)
+    expect(starts(w).length).toBe(1)
+    expect(proposals(w)).toEqual([])
+  })
+
+  test('⛔ a new item for the client while its thread is opening: no second thread, and no card', LONG, async ($, on) => {
+    const w = autoWorld(on)
+    await tickOnce($, w)
+    await minutes(w, 3)
+    expect(starts(w).length).toBe(1)
+    // the item changes (another task due today): its signature is new
+    w.setFeed(feed({ drafts: [], mail: [], tickets: { due_today: [{ ticket_id: 'cedar-t2', project_id: CEDAR, project_name: 'Cedar Dental', title: 'Second task', due_at: new Date(NOW + 3 * 3_600_000).toISOString(), due_source: 'commitment', assignee_email: ME }] } }))
+    await mm($, '')
+    await minutes(w, 4)
     expect(starts(w).length).toBe(1)
     expect(proposals(w)).toEqual([])
   })
