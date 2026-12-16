@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.142'
+export const VERSION = '0.7.143'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -2189,6 +2189,8 @@ async function knownActivity($: EngineInterface, feed: Feed, now: number): Promi
  */
 async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { deep?: boolean } = {}): Promise<Pass> {
   const now = await $.clock.now()
+  // (0.7.143, chip routing) the server's room as the feed carries it, for `routeNow`; none sent, none kept
+  await $.store.set(SERVER_ROOM_KEY, serverRoomOf(feed.server_room)).catch(() => {})
   // Lists, a client in exactly one. Only `items` pins and is counted. Clients whose reply drafts a teammate holds are
   // listed under the list, closed. ⛔ (0.7.12, Rob 2026-10-30: "We shouldn't be considering anything that's older than
   // the cutoff date") A client whose only items were due before the cut (`listCutoff`) is in none of them: as a client
@@ -4432,7 +4434,7 @@ import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
 import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
-import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, founderWhy, loadOfLinux, loadOfMac, wakeRoom } from './load'
+import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
@@ -8361,6 +8363,8 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
     const links = await storeGet<Record<string, string>>($, 'mm.links', {})
     if ((await pendingKickoffs($, links, now)).has(pid)) return 'card'
     const prompt = autoStartPrompt(n.prompt, client)
+    // (0.7.143) always on this computer: a thread routed to the server opens there on the person's one Enter ("Start <client>'s
+    // thread on mm-hel1", `startFor`), since a refused start there would hold this computer's own starts for AUTO_START_PAUSE_MS
     const record = (r: AutoStart): Promise<void> =>
       patchStore<Record<string, AutoStart>>($, AUTO_STARTS_KEY, {}, fresh => {
         for (const [k, v] of Object.entries(fresh)) if (!v || typeof v !== 'object' || !(now - Number((v as AutoStart).at) < AUTO_START_KEEP_MS)) delete fresh[k]
@@ -10051,7 +10055,11 @@ async function startFor($: EngineInterface, it: QueueItem, pass: Pass, typed: bo
   // ⛔ (0.7.55) on a shared login: a kickoff only into the current member's work folder, a card only from a thread in it
   const refused = await sharedStartRefusal($, !start)
   if (refused) return refused
-  if (start) return fillStart($, startWords(cleanName(it.client)), false)
+  // (0.7.143) routed to the server: its words say so, and kickoffs opens it there
+  if (start) {
+    const route = await routeNow($, it, await $.clock.now())
+    return fillStart($, route.where === 'server' && route.host ? `${startWords(cleanName(it.client))} on ${route.host.label}` : startWords(cleanName(it.client)), false)
+  }
   return startThread($, it, pass, typed)
 }
 
@@ -10101,8 +10109,13 @@ async function fillStart($: EngineInterface, words: string, all: boolean): Promi
  * missing a thread after it. A client the sync linked so is named in the answer as already having its thread here, never
  * handed out. A named client whose link is a thread open here is handed out as before (a long thread being replaced).
  */
-async function kickoffs($: EngineInterface, arg: string): Promise<string> {
+async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
   if (!(await sessionTools($)).start) return 'This thread has no start_session (the desktop app\'s Code tab has it), so no thread can be started from here.'
+  // (0.7.143) "<client> on mm-hel1": the person asked for the server (the Start button's words when the route is there); it still
+  // opens there only when the server has room (`routeFor`)
+  const onServer = /\s+on\s+mm-hel1\b.*$/i
+  const askedServer = onServer.test(argIn)
+  const arg = argIn.replace(onServer, '').trim()
   const me = await selfId($)
   const now = await $.clock.now()
   let last = await syncedList($, 'kickoffs')
@@ -10212,9 +10225,12 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
     // prompt's second paragraph, in the record too, so the thread that opens with this prompt is known by it (`handedFor`)
     prompt = withTopLevelStep(prompt)
     const title = it ? startTitle(it) : chipTitle(`${client}: from the other profile`)
+    // ⛔ (0.7.143) where it opens: this computer, or the server by the routing rule (`routeNow`; asked for, it still needs room there)
+    const route = await routeNow($, askedServer ? { ...(it ?? ({} as QueueItem)), buildOnly: true } : it, now, room ?? undefined)
+    const there = route.where === 'server' && route.host ? { target: 'ssh', host: route.host.name } : {}
     await handOut($, { projectId: w.pid, signature, prompt, threadId: me ?? '', at: now }).catch(err => noteFailure($, 'kickoffs: the record', err))
-    kicks.push({ client, args: { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(cwd ? { cwd } : {}) } })
-    await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}`)
+    kicks.push({ client, args: { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(cwd ? { cwd } : {}), ...there } })
+    await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}${route.where === 'server' ? `, on ${route.host?.name} (${route.why})` : askedServer ? `, here: ${route.why}` : ''}`)
   }
   const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: room.founder ? founderWhy(room.held) : capWhy(room.held) } : undefined
   if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
@@ -12345,6 +12361,58 @@ async function openDrafts($: EngineInterface): Promise<void> {
  * from another session, a schedule, a channel or a plugin) they are refused here, first, before anything
  * is fetched, called, stored or stamped.
  */
+// ---------------------------------------------------------------- (0.7.143) chip routing by load
+
+// ⛔ (0.7.143; Rob, 2026-12-15: "build the chip routing") `routeFor` (load.ts) has the rule. A thread routed to the server is started
+// there (start_session target "ssh", host the saved connection's name) by `kickoffs` on the person's typed turn, whose Start button
+// fills "Start <client>'s thread on mm-hel1" for one Enter. The bridge's own start (`autoStart`) stays on this computer. A card cannot name a host
+// (the app opens a card only on the person's computer), so a client whose start does not happen there gets its card here, as before.
+// The thread opened there is linked here at once (`linkStartedThere`).
+
+/** (0.7.143) The server's room from the last sync (`reconcile`). */
+const SERVER_ROOM_KEY = 'mm.serverRoom'
+
+/** (0.7.143) The SSH connection to mm-hel1 saved in the person's app (`sshConfigs` in ~/.claude/settings.json): its name, or null. */
+async function serverHost($: EngineInterface): Promise<{ name: string; label: string } | null> {
+  const h = await home($)
+  if (!h) return null
+  try {
+    const s = JSON.parse(await $.fs.read(`${h}/.claude/settings.json`)) as { sshConfigs?: unknown }
+    if (!Array.isArray(s.sshConfigs)) return null
+    for (const c of s.sshConfigs as Array<{ id?: unknown; name?: unknown; sshHost?: unknown } | null>) {
+      if (!c || typeof c.name !== 'string' || !c.name.trim()) continue
+      const words = [c.id, c.name, c.sshHost].filter((x): x is string => typeof x === 'string').join(' ')
+      if (/\bmm-hel1\b/i.test(words)) return { name: c.name, label: 'mm-hel1' }
+    }
+  } catch {
+    // no settings file, or one that is not JSON: no server
+  }
+  return null
+}
+
+/** (0.7.143) Whether a client's work is long-running: a build run on it. */
+const longWork = (it: QueueItem | undefined): boolean => Boolean(it && (it.buildRun !== undefined || it.buildOnly === true))
+
+/** (0.7.143) Where this client's new thread opens now (`routeFor`), with the server's connection when it is there. Never the server from a satellite. */
+async function routeNow($: EngineInterface, it: QueueItem | undefined, now: number, room?: Room): Promise<{ where: 'here' | 'server'; why: string; host?: { name: string; label: string } }> {
+  try {
+    if (await satelliteHere($)) return { where: 'here', why: 'this thread runs on the server' }
+    const host = await serverHost($)
+    const r = room ?? (await roomNow($, now))
+    const route = routeFor({ long: longWork(it), short: computerShort(r.held, r.room), server: serverRoomOfStored(await $.store.get(SERVER_ROOM_KEY)), now, host: host?.name ?? null })
+    return route.where === 'server' && host ? { ...route, host } : { where: 'here', why: route.why }
+  } catch {
+    return { where: 'here', why: 'the route could not be read' }
+  }
+}
+
+/** (0.7.143) The stored reading back (`serverRoomOf` writes ms in `at`). */
+function serverRoomOfStored(v: unknown): ReturnType<typeof serverRoomOf> {
+  if (!v || typeof v !== 'object') return null
+  const r = v as { at?: unknown; free?: unknown; load?: unknown; mine?: unknown }
+  return serverRoomOf({ at: r.at, free_bytes: r.free, load5: r.load, ...(r.mine !== undefined ? { mine_bytes: r.mine } : {}) })
+}
+
 // ---------------------------------------------------------------- (0.7.142) satellite mode: a thread on a server
 
 // ⛔ (0.7.142; Rob, 2026-12-15: "start satellite mode") A thread the desktop app runs over SSH (on mm-hel1) runs this bridge there,
