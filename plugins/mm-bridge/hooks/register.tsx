@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.141'
+export const VERSION = '0.7.142'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -2741,7 +2741,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
      */
     const heldHere = new Set<string>()
     const tried = await storeGet<Record<string, Revived>>($, 'mm.revived', {})
-    const paused = Boolean(await $.store.get('mm.paused'))
+    const paused = Boolean(await pausedHere($))
     let revivals = 0
     // (0.7.11) the clients on the list with no link, as before; and every listed client whose link is another profile's thread
     for (const it of [...items, ...quiet, ...checking]) {
@@ -6094,7 +6094,7 @@ function isFresh(last: Last, projectId: string): boolean {
 async function bandLine($: EngineInterface): Promise<MmBand> {
   const nothing: MmBand = { text: '' }
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return nothing
-  if (await $.store.get('mm.paused')) return nothing
+  if (await pausedHere($)) return nothing
   const last = await storeGet<Last | null>($, 'mm.last', null)
   if (!last || !Array.isArray(last.items)) return nothing
   try {
@@ -6878,7 +6878,7 @@ async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
  * client's thread with no clock ranks last): nothing here calls set_pinned or changes a pin.
  */
 async function rcFollowsPin($: EngineInterface): Promise<void> {
-  if (await $.store.get('mm.paused')) return
+  if (await pausedHere($)) return
   // ⛔ (0.7.136) the founder's computer where /mm rc is on (his settings file is not read otherwise); a teammate's where it is on,
   // or wherever the app's default is (`rcModeOf`)
   if ((await storeGet<Last | null>($, 'mm.last', null))?.founder === true && !(await rcPinOn($))) return
@@ -7304,7 +7304,7 @@ async function switchPrepPressed($: EngineInterface): Promise<void> {
 }
 
 async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[], last: Last | null, me: string, seen: Seen, now: number): Promise<void> {
-  if (last?.founder !== true || !me || !THREAD_ID.test(me) || (await $.store.get('mm.paused'))) return
+  if (last?.founder !== true || !me || !THREAD_ID.test(me) || (await pausedHere($))) return
   const weekly = weeklyOf(windows, now)
   const acct = await accountKey($)
   if (!weekly || !acct) return
@@ -7872,7 +7872,7 @@ async function tick($: EngineInterface): Promise<void> {
     await recordSelf($)
     // (0.7.130) a build run's pin on this thread came off since: the person is told here, once
     await tellBuildUnpinned($).catch(() => {})
-    if (await $.store.get('mm.paused')) {
+    if (await pausedHere($)) {
       await refreshBand($) // paused: the band goes with the pins
       return
     }
@@ -8014,7 +8014,7 @@ async function claimUsed($: EngineInterface): Promise<void> {
 async function syncAsked($: EngineInterface): Promise<void> {
   try {
     if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-    if (await $.store.get('mm.paused')) return
+    if (await pausedHere($)) return
     // ⛔ (0.7.19) a session behind a later bridge that has run here syncs nothing: the request stays in the store, and the
     // lease's holder syncs at its next tick (`asked > last.at`), as for a terminal session
     if (behindBy(await instanceId($))) return
@@ -8903,7 +8903,7 @@ async function selfLiner(
 ): Promise<(it: QueueItem, rec: Recommendation | undefined) => string> {
   const none = (): string => ''
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return none
-  if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return none
+  if (!(await autoStartOn($)) || (await pausedHere($))) return none
   if (!(await hookCountsAuto($, now)).ok) return none
   const links = pass.links ?? (await storeGet<Record<string, string>>($, 'mm.links', {}))
   const sent = pass.sent ?? (await storeGet<Record<string, Sent>>($, 'mm.sent', {}))
@@ -8971,7 +8971,7 @@ async function ownWork($: EngineInterface, it: QueueItem, sid: string, signature
  */
 async function autoUpdates($: EngineInterface): Promise<void> {
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-  if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return
+  if (!(await autoStartOn($)) || (await pausedHere($))) return
   const me = await knownSelf($)
   if (!me) return
   const now = await $.clock.now()
@@ -9191,7 +9191,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
   const claimOf = async (): Promise<string | undefined> => (await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {}))[key]?.owner
   try {
     if ((await claimOf()) !== me) return
-    if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return
+    if (!(await autoStartOn($)) || (await pausedHere($))) return
     if (sid === (await knownSelf($))) return
     const now = await $.clock.now()
     // checked again, now that the claim has held
@@ -9520,7 +9520,7 @@ async function placedByPerson($: EngineInterface, sid: string): Promise<boolean>
 async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   if (!pass.listed || pass.stored) return
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-  if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return
+  if (!(await autoStartOn($)) || (await pausedHere($))) return
   const me = await knownSelf($)
   if (!me) return
   const now = await $.clock.now()
@@ -9698,7 +9698,7 @@ const archiveListedAt = new Map<string, number>()
 async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
   if (!pass.listed || pass.stored) return
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-  if (await $.store.get('mm.paused')) return
+  if (await pausedHere($)) return
   const me = await knownSelf($)
   const self = me ? pass.live.get(me) : undefined
   if (!me || !self || self.permissionMode !== 'bypassPermissions') return
@@ -10696,7 +10696,7 @@ function noThreadHolder(projectId: string, w: ChipWorld, now: number): string {
  */
 async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
   const me = await knownSelf($)
-  if (!me || (await $.store.get('mm.paused'))) return
+  if (!me || (await pausedHere($))) return
   const now = await $.clock.now()
   const needs = await storedNeeds($, now)
   await withdrawChips($, needs)
@@ -11008,7 +11008,7 @@ async function chipsPass($: EngineInterface): Promise<void> {
     // (0.5.4) a band and a list drawn from an older sync than the store holds: drawn again from it
     await catchUp($)
     const me = await knownSelf($)
-    if (!me || (await $.store.get('mm.paused'))) return
+    if (!me || (await pausedHere($))) return
     const now = await $.clock.now()
     const chips = await chipsOf($, now)
     // ⛔ (0.7.101, the speed pass, 2026-12-03) Every `$.store.get` reads and parses the whole store file (1.8 MB on Rob's Mac), and
@@ -12285,7 +12285,7 @@ type MenuRow = { key: string; label: string; sub: string; press: () => Promise<v
 async function menuRows($: EngineInterface, selection: string | undefined): Promise<MenuRow[]> {
   const sess = await sessOf($)
   if (sess.interactive === false || sess.unattended === true) return []
-  if (await $.store.get('mm.paused')) return []
+  if (await pausedHere($)) return []
   const me = await knownSelf($)
   if (!me || Object.hasOwn(await storeGet<Record<string, number>>($, 'mm.scheduled', {}), me)) return []
   const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
@@ -12345,11 +12345,97 @@ async function openDrafts($: EngineInterface): Promise<void> {
  * from another session, a schedule, a channel or a plugin) they are refused here, first, before anything
  * is fetched, called, stored or stamped.
  */
+// ---------------------------------------------------------------- (0.7.142) satellite mode: a thread on a server
+
+// ⛔ (0.7.142; Rob, 2026-12-15: "start satellite mode") A thread the desktop app runs over SSH (on mm-hel1) runs this bridge there,
+// with a store of its own: measured 12-15 in test thread local_f897347a, `mm status` there said "linked threads: 0, poller: this
+// thread" while the Mac's said 74 and another thread, and a second poller with no links, acting on the person's sidebar through the
+// app, could fight the Mac's pins, names and updates. So on a computer that is not the person's own, the bridge is a SATELLITE: it
+// never takes the poller lease, never syncs, pins, renames, updates, mints a card or a chip, starts a thread or switches Remote Control
+// (`pausedHere` is true there, whatever /mm pause says), and its commands that need the person's record say where they are kept
+// (`SATELLITE_TEXT`). The bridge on the person's computer stays the one owner: it sees the server's threads in the app's list, and
+// links one it starts there itself (`linkStartedThere`). Known by the app's own words in the thread's environment: CLAUDE_SSH_CHILD
+// (a session the app's SSH helper runs) or CLAUDE_CODE_OFF_PERSONS_MACHINE (both set on mm-hel1's SSH threads, 2026-12-15).
+
+/** (0.7.142) Whether this bridge runs on a computer other than the person's own (a thread over SSH): a satellite. */
+async function satelliteHere($: EngineInterface): Promise<boolean> {
+  try {
+    const on = (v: string | undefined): boolean => typeof v === 'string' && v !== '' && v !== '0' && v.toLowerCase() !== 'false'
+    return on(await $.env.get('CLAUDE_SSH_CHILD')) || on(await $.env.get('CLAUDE_CODE_OFF_PERSONS_MACHINE'))
+  } catch {
+    return false
+  }
+}
+
+/** (0.7.142) Whether the bridge acts on nothing here: paused (/mm pause), or a satellite (`satelliteHere`). */
+async function pausedHere($: EngineInterface): Promise<boolean> {
+  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused'))
+}
+
+/** (0.7.142) What a satellite answers to every command but help and status. */
+export const SATELLITE_TEXT =
+  'This thread runs on a server, not on your computer, so the bridge here is a satellite: it pins, names, links, updates and starts nothing, and keeps no record of yours. The bridge on your computer keeps this thread\'s link and pin, and links a thread it started here by itself. Run this command in a thread on your computer.'
+
+/** (0.7.142) The /mm status line of a satellite; none on the person's own computer. */
+async function satelliteLines($: EngineInterface): Promise<string[]> {
+  return (await satelliteHere($)) ? ['satellite: yes, this thread runs off your computer (over SSH): the bridge here acts on nothing, and the one on your computer keeps the record'] : []
+}
+
+/**
+ * ⛔ (0.7.142) A thread this computer's thread started on a server (start_session with `target: "ssh"`): its prompt's [mm-link] marker
+ * never reaches a hook of this computer's bridge, since it runs there. So it is linked here at once, by the starting thread's own
+ * call, as `linkFromMarker` would link it from its prompt: marked for the client for good (B3), and the client's link when no thread
+ * holds the client, or the one holding it is the bridge's own link (`mm.auto`) or the thread a kickoff replaced (`handedFor`). A
+ * thread the person linked keeps its client. Never throws; the tool's answer is never touched.
+ */
+async function linkStartedThere($: EngineInterface, sid: string, prompt: string): Promise<void> {
+  const projectId = MARKER.exec(prompt)?.[1]
+  if (!projectId || !THREAD_ID.test(sid)) return
+  const now = await $.clock.now()
+  await patchStore<Record<string, string>>($, 'mm.marked', {}, marked => {
+    if (marked[sid] === projectId) return false
+    delete marked[sid]
+    marked[sid] = projectId
+    capped(marked)
+  })
+  await patchStore<Record<string, number>>($, 'mm.markedAt', {}, times => {
+    if (typeof times[sid] === 'number') return false
+    times[sid] = now
+    capped(times)
+  })
+  const autoHolder = (await storeGet<Auto>($, 'mm.auto', {}))[projectId]?.sid
+  const had = (await handedFor($, projectId, prompt, now))?.had
+  let linked = false
+  await patchStore<Record<string, string>>($, 'mm.links', {}, links => {
+    const owner = ownerOf(sid, links)
+    if (owner !== undefined && owner !== projectId) return false
+    const holder = links[projectId]
+    if (holder === sid) return false
+    if (holder !== undefined && holder !== autoHolder && holder !== had) return false
+    links[projectId] = sid
+    linked = true
+  })
+  if (!linked) {
+    await logAuto($, `server thread ${sid}: started for ${projectId}; not linked (another thread the person linked holds the client)`)
+    return
+  }
+  if (autoHolder) {
+    await patchStore<Auto>($, 'mm.auto', {}, auto => {
+      if (auto[projectId]?.sid !== autoHolder) return false
+      delete auto[projectId]
+    }).catch(() => {})
+  }
+  await logAuto($, `server thread ${sid}: started on a server for ${projectId}, linked here from its prompt's marker`)
+  await askSync($).catch(() => {})
+}
+
 async function runCommand($: EngineInterface, args: string, by: By, press = false, ownCall = false): Promise<string> {
   const [verb = 'queue', ...rest] = args.trim().split(/\s+/).filter(Boolean)
   const arg = rest.join(' ')
   // (0.7.106) reads nothing: every command, or one command's formats and detail (what the tool's description no longer carries)
   if (verb === 'help') return helpText(arg)
+  // ⛔ (0.7.142) a satellite keeps no record of the person's: every command but help and status says where it is kept
+  if (verb !== 'status' && (await satelliteHere($))) return SATELLITE_TEXT
   // (0.5.25) starts nothing: what starts each thread, for the model on the person's own words (`kickoffs`)
   if (verb === 'kickoffs') return kickoffs($, arg)
   // (0.7.100) starts nothing: the switch routine's starts as cards, all at once (the path as typed: it may hold spaces)
@@ -12456,7 +12542,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      `paused: ${Boolean(await $.store.get('mm.paused'))}`,
+      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
@@ -12486,7 +12572,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
     // The pane it opens is the one /mm opens, so the list under the client's part is brought up to date too.
     // In a terminal session, or with the feed not answering, the client's part is still shown. (Not while
     // the bridge is paused: /mm view then shows what the last sync stored, as it always has.)
-    if (await $.store.get('mm.paused')) return refreshSelf($, true)
+    if (await pausedHere($)) return refreshSelf($, true)
     // S2: when the last sync stored this thread's client, its part opens at once from that, and the list is
     // brought up to date after; the part is drawn again (and the note for Claude added) only if that changed it.
     let said = ''
@@ -13748,7 +13834,7 @@ async function declareTask($: EngineInterface, label: string): Promise<void> {
  */
 async function maybePrimary($: EngineInterface, me: string, pid: string, how: 'skill' | 'press'): Promise<'primary' | 'second' | 'none'> {
   if (!THREAD_ID.test(me) || !isUuid(pid) || INTERNAL_PROJECTS.has(pid)) return 'none'
-  if (await $.store.get('mm.paused')) return 'none'
+  if (await pausedHere($)) return 'none'
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   if (links[pid] === me) return 'primary'
   if (links[pid] !== undefined || ownerOf(me, links) !== undefined) return 'second'
@@ -14770,7 +14856,7 @@ async function handoffNote($: EngineInterface, text: string, origin: string | un
   if (task || prompt !== text || BRIDGE_MARKS.test(text) || /^SINGLE-SESSION\b/.test(text.trimStart())) return undefined
   const s = await sessOf($)
   if (s.unattended || s.single) return undefined
-  if (await $.store.get('mm.paused')) return undefined
+  if (await pausedHere($)) return undefined
   const me = await knownSelf($)
   if (!me) return undefined
   const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
@@ -15347,6 +15433,24 @@ export const register: Register = on => {
   // sync would otherwise find unpinned in between and read as the person's unpin. ⛔ The tool's answer is handed back untouched
   // and never refused: a lookup or a pin that fails is swallowed. A subagent's detach is left alone (it moves nothing of the
   // person's here). Only a detach the app answered without an error and that was not denied pins anything.
+  // ⛔ (0.7.142, satellite mode) a thread this thread starts on a server: linked here at once (`linkStartedThere`), since its prompt's
+  // marker is read by no hook of this computer. Only a start the app answered with a session id, from this computer (never a
+  // satellite's), and never a subagent's. The tool's answer is handed back untouched; anything going wrong is swallowed.
+  on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e, next) => {
+    const answer = await next(e)
+    try {
+      const a = e as { agentId?: unknown; target?: unknown; host?: unknown; prompt?: unknown; initiation?: unknown }
+      if (a.agentId || a.target !== 'ssh' || typeof a.prompt !== 'string' || a.initiation !== 'user_asked') return answer
+      const r = answer as { deny?: unknown; isError?: unknown }
+      if (r.deny || r.isError === true || (await satelliteHere($))) return answer
+      const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(JSON.stringify(answer))?.[1]
+      if (sid) await linkStartedThere($, sid, a.prompt)
+    } catch {
+      // the next sync sees the thread in the app's list; the person can link it with /mm link
+    }
+    return answer
+  })
+
   on('tool.call', { tool: 'mcp__ccd_session_mgmt__detach_session' }, async ($, e, next) => {
     let target = ''
     let wasPinned = false
