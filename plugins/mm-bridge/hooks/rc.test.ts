@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_AGREE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcNumber, rcPlan, rcReserve, rcSettle,
+  RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
 import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
 
@@ -28,6 +28,32 @@ describe('0.7.91 how many threads this computer can hold with Remote Control', (
     expect(rcNumber({ total, available: reserve - 1 })?.n).toBe(1)
   })
 
+  test('(0.7.111, Rob 2026-12-06: "Yes, add it") never more than 5 in 8 of the threads the app keeps loaded: 10 on 48 GB, 4 on 16 GB, 13 on 64 GB', () => {
+    expect(RC_APP_SHARE).toBe(5 / 8)
+    // the app's own count, max(6, total / 3 GB): 16 on a 48 GB Mac (measured, `[CliGovernor] at cap=16`)
+    expect(appLiveCap(48 * GIB)).toBe(16)
+    expect(appLiveCap(16 * GIB)).toBe(6)
+    expect(appLiveCap(8 * GIB)).toBe(6)
+    expect(appLiveCap(64 * GIB)).toBe(21)
+    expect(rcCeiling(48 * GIB)).toBe(10)
+    expect(rcCeiling(16 * GIB)).toBe(4)
+    expect(rcCeiling(8 * GIB)).toBe(4)
+    expect(rcCeiling(64 * GIB)).toBe(13)
+    expect(rcCeiling(128 * GIB)).toBe(26)
+    // Rob's Mac as hw.memsize reads it (11-28)
+    expect(rcCeiling(51539607552)).toBe(10)
+    // right after a restart on Rob's Mac memory alone allowed 26 (12-06): the ceiling holds it at 10
+    const total = 48 * GIB
+    const reserve = rcReserve(total)
+    const roomy = reserve + 26 * RC_PER_THREAD + RC_PER_THREAD / 4
+    expect(rcMemoryN(roomy, reserve)).toBe(26)
+    expect(rcNumber({ total, available: roomy })).toEqual({ n: 10, available: roomy, reserve, total })
+    // below the ceiling, memory decides as before
+    expect(rcNumber({ total, available: reserve + 7 * RC_PER_THREAD })?.n).toBe(7)
+    // a 16 GB computer with all its memory free still keeps at most 4
+    expect(rcNumber({ total: 16 * GIB, available: 16 * GIB })?.n).toBe(4)
+  })
+
   test('no reading, or a nonsense one, is no number', () => {
     expect(rcNumber({})).toBeNull()
     expect(rcNumber({ total: 16 * GIB })).toBeNull()
@@ -37,8 +63,8 @@ describe('0.7.91 how many threads this computer can hold with Remote Control', (
     expect(rcNumber({ available: Number.NaN, total: 16 * GIB })).toBeNull()
   })
 
-  /** A reading that gives exactly `k` threads on a 16 GB computer. */
-  const total = 16 * GIB
+  /** A reading that gives exactly `k` threads on a 48 GB computer (0.7.111: its ceiling, 10, is above every `k` here). */
+  const total = 48 * GIB
   const reading = (k: number) => ({ total, available: rcReserve(total) + k * RC_PER_THREAD + RC_PER_THREAD / 4 })
 
   test('the first reading is taken at once; a different N only when 2 passes in a row agree; any other reading starts the count again', () => {
@@ -209,5 +235,88 @@ describe('0.7.91 switch-offs run least recently used first', () => {
     const plan = rcPlan([view('a', 1), view('b', 2), view('c', 3), view('d', 4)], record, 1, NOW, { refused: new Set<string>(), by: 'p' })
     expect(plan.top).toEqual(['a'])
     expect(plan.off).toEqual(['d', 'c', 'b'])
+  })
+})
+
+describe('0.7.104 (Rob 2026-12-04: "rule is Broken") the app\'s own Remote Control, and a record that only grew', () => {
+  const DAY = 24 * 3_600_000
+  const t = (sid: string, minutesAgo: number, o: Partial<RcView> = {}): RcView => ({ sid, pinned: false, on: true, running: false, activity: new Date(NOW - minutesAgo * 60_000).toISOString(), ...o })
+  // ⛔ (0.7.132, Rob 2026-12-14: "The pinning rules basically control what shows up in remote control, but with a limit to keep the
+  // machine from running too slow.") no idle wait: one used just now, or with no time, is the app's as soon as it is not running a turn
+  test('while the app starts threads with it: on, not on record and not running a turn is the app\'s, however recently it was used', () => {
+    const threads = [t('idle', 31), t('just-used', 5), t('running', 120, { running: true }), t('off', 120, { on: false }), t('mine', 120), t('pinned', 90, { pinned: true }), t('no-time', 0, { activity: '' })]
+    expect(rcAdopt(threads, { mine: { at: 1 } })).toEqual(['idle', 'just-used', 'pinned', 'no-time'])
+  })
+  test('an entry comes off once the app answers its thread archived, or a week after the bridge last heard of it, never while the pass sees it', () => {
+    expect(RC_STALE_MS).toBe(7 * DAY)
+    const record: RcRecord = {
+      seen: { at: NOW - 30 * DAY },
+      old: { at: NOW - 30 * DAY },
+      'seen-lately': { at: NOW - 30 * DAY, seen: NOW - 2 * DAY },
+      'found-off-lately': { at: NOW - 30 * DAY, dropped: NOW - DAY },
+      archived: { at: NOW - DAY },
+      fresh: { at: NOW - DAY },
+    }
+    const damaged = { ...record, broken: 'not an entry' } as unknown as RcRecord
+    expect(rcStale(damaged, new Set(['seen']), new Set(['archived']), NOW).sort()).toEqual(['archived', 'broken', 'old'])
+    expect(rcLastSign({ at: 1, seen: 5, dropped: 3 })).toBe(5)
+    expect(rcLastSign(null)).toBe(0)
+  })
+  test('an entry the app turned on is the bridge\'s in the plan: unpinned it is switched off, pinned it takes a place like the bridge\'s own', () => {
+    const plan = rcPlan([t('loose', 60), t('p1', 10, { pinned: true }), t('p2', 20, { pinned: true })], { loose: { at: 1, app: true }, p1: { at: 1, app: true }, p2: { at: 1, app: true } }, 1, NOW, { refused: new Set<string>(), by: 'p' })
+    expect(plan.held).toBe(0)
+    expect(plan.top).toEqual(['p1'])
+    expect(plan.off.sort()).toEqual(['loose', 'p2'])
+  })
+})
+
+// ⛔ (0.7.119, 12-03 switch fix 8) Rob, 12-03 8:30 PM ET, asked why the Claude build kit thread looked archived on his phone. With 17
+// pins the bridge kept Remote Control on the 11 most recently used, and switched the kit lane (local_3a344b67) off at 18:48:41 and
+// on and off again every few minutes until 21:21 (app main.log). A pinned lane now outranks a client's thread with no clock (`low`);
+// a thread whose Remote Control the person turned on himself is never switched off by the limit.
+describe('0.7.119 a 17-pin tray keeps the Claude build kit lane on Remote Control', () => {
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString()
+  const pin = (sid: string, minutesAgo: number, more: Partial<RcView> = {}): RcView => ({ sid, pinned: true, on: false, activity: at(minutesAgo), running: false, ...more })
+  const P: RcPass = { refused: new Set<string>(), by: 'this process' }
+  const CAP = rcCeiling(48 * GIB)
+  const LOW = ['mainsail', 'gaq', 'exemplar', 'retirement-cfo', 'pfa', 'remver', 'prl']
+  /** A 17-pin tray: 6 lanes, the kit lane used least recently of them, 3 client threads with a clock, and 7 client threads the bridge pinned with no clock (as the 12-03 tray's "task · no due date" pins), used minutes ago. */
+  const tray = (kitMinutesAgo: number): RcView[] => [
+    ...['handover', 'security', 'hl-native', 'auto-booking', 'ow-1039', 'routine'].map((s, i) => pin(s, 5 + i * 3)),
+    pin('kit', kitMinutesAgo),
+    ...['lt', 'cor-golf', 'india-brook'].map((s, i) => pin(s, 1 + i)),
+    ...LOW.map((s, i) => pin(s, 1 + i, { low: true })),
+  ]
+
+  test('the 48 GB ceiling is 10; the kit lane, used 45 minutes ago, is in the top over the seven client threads with no clock used minutes ago', () => {
+    expect(CAP).toBe(10)
+    expect(tray(45)).toHaveLength(17)
+    const plan = rcPlan(tray(45), {}, CAP, NOW, P)
+    expect(plan.top).toContain('kit')
+    expect(plan.top.filter(s => LOW.includes(s))).toEqual([])
+    expect(plan.top).toHaveLength(10)
+  })
+
+  test('two passes: the kit lane, switched on in the first and on in the second, is seen on and never switched off; nothing flaps', () => {
+    const first = rcPlan(tray(45), {}, CAP, NOW, P)
+    expect(first.on).toContain('kit')
+    const record: RcRecord = Object.fromEntries(first.on.map(s => [s, { at: NOW }]))
+    // a minute on: what the first pass switched on is on; a client thread with no clock was used just now
+    const second = rcPlan(tray(46).map(t => (first.on.includes(t.sid) ? { ...t, on: true } : t.sid === 'gaq' ? { ...t, activity: at(0) } : t)), record, CAP, NOW + 60_000, P)
+    expect(second.off).toEqual([])
+    expect(second.on).toEqual([])
+    expect(second.seen).toContain('kit')
+  })
+
+  test('without the rule (every thread ranked by use alone) the kit lane would lose its place: what the bridge did on 12-03', () => {
+    const plan = rcPlan(tray(45).map(t => ({ ...t, low: false })), {}, CAP, NOW, P)
+    expect(plan.top).not.toContain('kit')
+  })
+
+  test('a thread whose Remote Control the person turned on himself keeps it past the cap, ranked low or not', () => {
+    const plan = rcPlan([...tray(45), pin('robs-own', 300, { on: true, low: true })], {}, CAP, NOW, P)
+    expect(plan.off).not.toContain('robs-own')
+    expect(plan.held).toBe(1)
+    expect(plan.top).toHaveLength(9)
   })
 })

@@ -9,7 +9,7 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { Feed, FeedQueueTicket, FeedTicket } from './queue'
-import { buildLists, cleanTitle, clockText } from './queue'
+import { buildLists, cleanTitle, clockText, dateText } from './queue'
 import { NEXT_LABEL, NEXT_PAGE, NEXT_SHA, NEXT_TREE, SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
 import { CARD_PAIRS } from './card-pairs.test-helper'
 import { VERSION } from './register'
@@ -216,15 +216,15 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
       ...(over.transcriptBytes ? { files: { [transcriptOf('/home/someone/Clients')]: { text: '', mtimeMs: NOW - HOUR, size: over.transcriptBytes } } } : {}),
     })
 
-  test('(0.7.78) a thread that has sat 30 hours at 320K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
-    const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 320_000 })
+  test('(0.7.78; 0.7.109 450K) a thread that has sat 30 hours at 450K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
+    const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 450_000 })
     await tickOnce($, w)
     await seenTen(w)
     expect(sends(w).map(c => c.args.session_id)).toEqual(['local_a'])
-    const reading = { tokens: 320_000, idleMs: 30 * HOUR, isCold: true, life: '1h' as const, saving: freshSaving(320_000, true) }
+    const reading = { tokens: 450_000, idleMs: 30 * HOUR, isCold: true, life: '1h' as const, saving: freshSaving(450_000, true) }
     expect(String(sends(w)[0]?.args.message)).toBe(`${ACME_UPDATE}\n\n${freshParagraph('Acme Roofing Pat', reading)}`)
-    expect(String(sends(w)[0]?.args.message)).toContain('This thread re-reads 320K tokens on every step and has sat 30 hours since it last worked')
-    expect(String(sends(w)[0]?.args.message)).toContain('call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt, background and cwd it gives, but with initiation "own_initiative"')
+    expect(String(sends(w)[0]?.args.message)).toContain('This thread re-reads 450K tokens on every step and has sat 30 hours since it last worked')
+    expect(String(sends(w)[0]?.args.message)).toContain('call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative"')
     // no transcript was read
     expect(w.reads.filter(r => r.endsWith('.jsonl'))).toEqual([])
     // ⛔ nothing started, minted or proposed by the bridge
@@ -232,12 +232,12 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   })
 
   // the update goes once the bridge has seen the item 10 minutes (`seenTen`): the thread has sat 21 minutes by then
-  test('(0.7.78) a 320K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
-    const w = costWorld(on, { at: NOW - 10 * 60_000, life: '5m', tokens: 320_000 }, { hoursAgo: 1 / 6 })
+  test('(0.7.78; 0.7.109 450K) a 450K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
+    const w = costWorld(on, { at: NOW - 10 * 60_000, life: '5m', tokens: 450_000 }, { hoursAgo: 1 / 6 })
     await tickOnce($, w)
     await seenTen(w)
     expect(sends(w).map(c => c.args.session_id)).toEqual(['local_a'])
-    expect(String(sends(w)[0]?.args.message)).toMatch(/\n\nThis thread re-reads 320K tokens on every step and has sat 2\d minutes since it last worked, longer than its cache keeps \(five minutes\), so a fresh thread would save about 53% of what comes next\. Unless this thread/)
+    expect(String(sends(w)[0]?.args.message)).toMatch(/\n\nThis thread re-reads 450K tokens on every step and has sat 2\d minutes since it last worked, longer than its cache keeps \(five minutes\), so a fresh thread \(about 215K once it has loaded the client's project skill and client-reply-prep\) would save about 52% of what comes next\. Unless this thread/)
   })
 
   test('(0.7.78) each main-loop turn notes the thread\'s own cost in `mm.cost`: when, the cache life its writes named, the context its last call re-read; a sub-agent\'s turn notes nothing', async ($, on) => {
@@ -279,9 +279,14 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
 
   for (const [name, cost, hoursAgo] of [
     ['a thread that has sat 30 hours at 240K tokens (a fresh one would save under 40%)', { at: NOW - 30 * HOUR, life: '1h', tokens: 240_000 }, 30],
+    // (0.7.109) WSi Healthcare Personnel, 2026-12-05: started at 134K, loaded its project skill and client-reply-prep,
+    // closed one package and sat 22 hours at 258K. A fresh thread doing its job carries about 215K: it saves 17%, not 42%.
+    ['(0.7.109) a quiet client thread that has sat 22 hours at 258K tokens (a fresh one for its job carries 215K: 17%)', { at: NOW - 22 * HOUR, life: '1h', tokens: 258_000 }, 22],
+    ['(0.7.109) a thread that has sat 30 hours at 350K tokens (just under the 359K a cold thread needs)', { at: NOW - 30 * HOUR, life: '1h', tokens: 350_000 }, 30],
+    ['(0.7.109) a 320K thread last worked 10 minutes before on a five-minute cache (lapsed, but a fresh one saves 33%)', { at: NOW - 10 * 60_000, life: '5m', tokens: 320_000 }, 1 / 6],
     ['a thread with no note of its cost yet (no turn since 0.7.78)', undefined, 30],
     ['a large thread worked on 10 minutes ago (its warm cache is the point)', { at: NOW - 10 * 60_000, life: '1h', tokens: 320_000 }, 30],
-    ['a 480K thread worked on 10 minutes ago (warm on an hour\'s cache: the card waits for 488K)', { at: NOW - 10 * 60_000, life: '1h', tokens: 480_000 }, 30],
+    ['a 480K thread worked on 10 minutes ago (warm on an hour\'s cache: the card waits for 699K, past compaction)', { at: NOW - 10 * 60_000, life: '1h', tokens: 480_000 }, 30],
     ['a thread whose note is 30 hours old but which the app saw working 6 minutes ago (the newer word keeps it warm)', { at: NOW - 30 * HOUR, life: '1h', tokens: 320_000 }, 0.1],
   ] as const) {
     test(`(0.7.78) ${name}: the update by itself carries no such paragraph`, async ($, on) => {
@@ -2747,7 +2752,10 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
   const tenClients = () => feed({ drafts: [], tickets: {}, mail: Array.from({ length: 10 }, (_, i) => mailFor(pidOf(i), `Client ${i}`, 1 + i)) })
   const pidIn = (k: Kick) => /^\[mm-link ([0-9a-f-]{36})\]/.exec(k.arguments.prompt)?.[1] ?? ''
 
-  test('[10-28] ten clients, kickoffs asked again before the new threads link: the next batch hands out only the two not yet handed out, and names the eight as pending; nobody twice', async ($, on) => {
+  // ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+  // crash.") Until 0.7.134 the second ask handed out the last two at once, ten threads starting together. A 48 GB computer runs 8 at
+  // once: the eight still starting fill it, so the two wait for room, and go once threads have linked and finished their turn (capacity.test.ts)
+  test('[10-28, 0.7.136] ten clients on a 48 GB computer (8 at once), kickoffs asked again before the new threads link: the two left wait for room, the eight are named as pending; nobody twice', async ($, on) => {
     const w = world(on, { tools: 'start', feed: tenClients() })
     await mm($, '')
     const first = await tool($, 'kickoffs')
@@ -2756,20 +2764,25 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(first.split('\n').at(-1)).toBe('2 more need a thread: once these have started, call mm with "kickoffs" again.')
     // the model does as told, before any of the eight new threads has linked itself
     const second = await tool($, 'kickoffs')
-    const batch2 = kicksIn(second)
-    expect(batch2.length).toBe(2)
-    expect(batch2.map(pidIn).filter(pid => batch1.map(pidIn).includes(pid))).toEqual([])
+    expect(kicksIn(second)).toEqual([])
     expect(second).toContain(`Already handed out in the last 10 minutes and not linked yet: ${batch1.map(k => k.client).join(', ')}. Do not start them again`)
+    expect(second).toContain('2 clients wait for room on this computer: it runs 8 threads at once (48 GB of memory: 8 at once · memory normal · load 0.1 a core · plan normal), and 0 are working now and 8 are starting. Start no more now')
     expect(second).not.toContain('more need')
-    // and once more: nothing left to hand out, and all ten pending
+    // and once more: the same, nothing handed out
     const third = await tool($, 'kickoffs')
     expect(kicksIn(third)).toEqual([])
     expect(third).toContain('Already handed out in the last 10 minutes and not linked yet: ')
+    expect(third).toContain('2 clients wait for room on this computer')
     expect(third).not.toBe('No client needs a new thread now.')
-    // a single ask for one of them is held back too
-    const one = await tool($, 'kickoffs Client 0')
+    // a single ask for one of the eight is held back too; (0.7.136) and one for either of the two waits for room
+    const pending = batch1[0]?.client ?? ''
+    const one = await tool($, `kickoffs ${pending}`)
     expect(kicksIn(one)).toEqual([])
-    expect(one).toContain('not linked yet: Client 0. Do not start it again')
+    expect(one).toContain(`not linked yet: ${pending}. Do not start it again`)
+    const left = Array.from({ length: 10 }, (_, i) => `Client ${i}`).find(c => !batch1.some(k => k.client === c)) ?? ''
+    const waits = await tool($, `kickoffs ${left}`)
+    expect(kicksIn(waits)).toEqual([])
+    expect(waits).toContain('1 client waits for room on this computer')
     // the band's button stays until the threads exist (0.5.25): a press of it only asks kickoffs again, which holds them back
     const band = await bandOf($)
     expect((await buttons(band)).filter(b => b[0] === 'mm-start-missing')).toEqual([['mm-start-missing', 'Start missing threads (10)']])
@@ -3078,6 +3091,58 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     // ⛔ the bridge itself starts, fills and sends nothing
     expect(starts(w)).toEqual([])
     expect(w.fills).toEqual([])
+    expect(sends(w)).toEqual([])
+  })
+
+  // ⛔ (0.7.119, 12-03 switch fix 5) the 12-03 switch: the late away line named seven clients, six of whom already had the routine's
+  // card up, and told the routine to start nothing. A client whose switch card is up since the switch is left out of the line and of
+  // kickoffs; once the routine has run, the line asks for a card for each client the cards miss, and still starts none directly.
+  const cardUp = (client: string, at = NOW) => ({ 'mm.cardsUp': { k1: { taskId: 'task_00000001', title: 'Acme Roofing: reply to the client', at, by: 'local_routine', pin: false, client } } })
+  test('(0.7.119) a client whose switch card is up since the switch: kickoffs holds it back and names the card; with no card it is handed out', async ($, on) => {
+    const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - HOUR } } })
+    await tickOnce($, w)
+    // the routine's card for Acme, put up after the sync saw the switch into B
+    const since = (w.stored['mm.profile'] as { since: number }).since
+    w.stored['mm.cardsUp'] = cardUp(ACME, since + 1_000)['mm.cardsUp']
+    const said = await tool($, 'kickoffs')
+    expect(kicksIn(said)).toEqual([])
+    expect(said).toContain("The switch routine's card is already up for Acme Roofing. Do not start or propose another thread for it: the person presses that card.")
+    const one = await tool($, 'kickoffs Acme')
+    expect(kicksIn(one)).toEqual([])
+    expect(one).toContain("The switch routine's card is already up for Acme Roofing.")
+    expect(starts(w)).toEqual([])
+  })
+
+  test('(0.7.119) a card put up before the switch into this profile does not hold a client back: that card is in the other profile', async ($, on) => {
+    const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - HOUR } } })
+    await tickOnce($, w)
+    const since = (w.stored['mm.profile'] as { since: number }).since
+    w.stored['mm.cardsUp'] = cardUp(ACME, since - 2 * HOUR)['mm.cardsUp']
+    expect((await kickoffsOf($)).map(k => k.client)).toEqual(['Acme Roofing'])
+  })
+
+  test('(0.7.119) after the routine ran: a newly away client with its card up adds no line; one with no card gets a line that asks for its card, never "start nothing"', async ($, on) => {
+    const BOLT_ID = BOLT
+    const w = inB(on, { store: { 'mm.profile': { dir: PROFILE_A, since: NOW - DAYS } } })
+    await tickOnce($, w)
+    await $.prompt.submit({ text: 'morning', wait: false, origin: { kind: 'composer' } })
+    expect(routineOf(w.prompts[0]?.text)).toContain('"Automatic switch routine"')
+    // the routine put up Acme's card; then the sync finds Acme away again under a new key (its thread in A moved): no line for it
+    await w.clock.advance(60_000)
+    w.stored['mm.cardsUp'] = cardUp(ACME, (w.stored['mm.profile'] as { since: number }).since + 30_000)['mm.cardsUp']
+    const last = w.stored['mm.last'] as { away?: Array<Record<string, unknown>> }
+    const acme = (last.away ?? [])[0] as Record<string, unknown>
+    w.stored['mm.links'] = { ...(w.stored['mm.links'] as object), [BOLT_ID]: 'local_a2' }
+    w.stored['mm.last'] = { ...last, away: [acme, { ...acme, projectId: BOLT_ID, client: 'Bolt Staffing', sid: 'local_a2', due: undefined, what: undefined }] }
+    await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
+    const line = w.prompts.at(-1)?.text.split('\n\n').slice(1).join('\n\n') ?? ''
+    expect(line).toContain('1 client that needs you has its thread in the other one: Bolt Staffing.')
+    // (0.7.121) a real switch on record: the line says when it was
+    expect(line.startsWith(`[mm-bridge] You switched Claude profiles on ${dateText((w.stored['mm.profile'] as { since: number }).since)} ET. 1 client`)).toBe(true)
+    expect(line).not.toContain('Acme')
+    expect(line).not.toContain('Do not start any thread on this turn')
+    expect(line).toContain("The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with \"kickoffs <client>\" for each")
+    expect(starts(w)).toEqual([])
     expect(sends(w)).toEqual([])
   })
 
@@ -4138,9 +4203,11 @@ describe('0.7.23 (B): the pin report: what should be pinned, whether it is, and 
   const pidOf = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-0000000d0722`
   const nameOf = (n: number) => `Willow Client ${String(n).padStart(2, '0')}`
   const OK = { status: 200, body: { ok: true } }
+  /** (0.7.124) The id of the founder's `n`th task, as the report names it. */
+  const tidOf = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-0000000e0722`
   /** The founder's own task on a client, due in `h` hours. */
   const taskOn = (n: number, pid: string, name: string, h: number) => ({
-    ticket_id: `${String(n).padStart(8, '0')}-0000-4000-8000-0000000e0722`, project_id: pid, project_name: name, title: 'Send the intake form',
+    ticket_id: tidOf(n), project_id: pid, project_name: name, title: 'Send the intake form',
     due_at: new Date(NOW + h * HOUR).toISOString(), due_source: 'commitment', assignee_email: FOUNDER,
   })
   /**
@@ -4187,8 +4254,8 @@ describe('0.7.23 (B): the pin report: what should be pinned, whether it is, and 
     expect(Object.keys(body).sort()).toEqual(['at', 'extra', 'items'])
     expect(body.at).toBe(new Date(NOW).toISOString())
     const by = (pid: string) => body.items.find(i => i.project_id === pid)
-    // pinned: a green light, no reason
-    expect(by(pidOf(1))).toEqual({ project_id: pidOf(1), client: nameOf(1), kind: 'task', tone: 'yellow', due_at: new Date(NOW + HOUR).toISOString(), pinned: true, why_not: null, clock: 'client' })
+    // pinned: a green light, no reason; (0.7.124) the ticket it counts
+    expect(by(pidOf(1))).toEqual({ project_id: pidOf(1), client: nameOf(1), kind: 'task', tone: 'yellow', due_at: new Date(NOW + HOUR).toISOString(), pinned: true, why_not: null, clock: 'client', ticket_ids: [tidOf(1)] })
     // no thread of its own; red: its reply is past due
     expect(by(BOLT)).toMatchObject({ client: 'Bolt Staffing', kind: 'reply', tone: 'red', pinned: false, why_not: 'no_thread' })
     // its thread past the app's list, and the lookup could not say
@@ -4205,12 +4272,12 @@ describe('0.7.23 (B): the pin report: what should be pinned, whether it is, and 
     expect(body.extra).toEqual([{ project_id: ACME, client: 'Acme Roofing', by: 'person' }])
     // the whole of it, as OW gets it: Bolt's late reply, Dune's task, then the Willow tasks by when they are due
     const due = (h: number) => new Date(NOW + h * HOUR).toISOString()
-    const willow = (n: number, pinned: boolean) => ({ project_id: pidOf(n), client: nameOf(n), kind: 'task', tone: 'yellow', due_at: due(1 + (n - 1) * 0.25), pinned, why_not: pinned ? null : 'write_cap', clock: 'client' })
+    const willow = (n: number, pinned: boolean) => ({ project_id: pidOf(n), client: nameOf(n), kind: 'task', tone: 'yellow', due_at: due(1 + (n - 1) * 0.25), pinned, why_not: pinned ? null : 'write_cap', clock: 'client', ticket_ids: [tidOf(n)] })
     expect(body).toEqual({
       at: '2026-10-12T15:00:00.000Z',
       items: [
         { project_id: BOLT, client: 'Bolt Staffing', kind: 'reply', tone: 'red', due_at: '2026-10-12T13:00:00.000Z', pinned: false, why_not: 'no_thread', clock: 'client' },
-        { project_id: DUNE, client: 'Dune Labs', kind: 'task', tone: 'yellow', due_at: due(0.75), pinned: false, why_not: 'unseen', clock: 'client' },
+        { project_id: DUNE, client: 'Dune Labs', kind: 'task', tone: 'yellow', due_at: due(0.75), pinned: false, why_not: 'unseen', clock: 'client', ticket_ids: [tidOf(20)] },
         ...Array.from({ length: 13 }, (_, i) => willow(i + 1, i < 12)),
       ],
       extra: [{ project_id: ACME, client: 'Acme Roofing', by: 'person' }],
@@ -4237,7 +4304,7 @@ describe('0.7.23 (B): the pin report: what should be pinned, whether it is, and 
       byUs: sid => sid === 'local_a',
       client: () => 'Acme Roofing',
     })
-    expect(r.items).toEqual([{ project_id: CEDAR, client: 'Cedar Dental', kind: 'task', tone: 'red', due_at: new Date(NOW - HOUR).toISOString(), pinned: true, why_not: null, clock: 'client' }])
+    expect(r.items).toEqual([{ project_id: CEDAR, client: 'Cedar Dental', kind: 'task', tone: 'red', due_at: new Date(NOW - HOUR).toISOString(), pinned: true, why_not: null, clock: 'client', ticket_ids: [tidOf(1)] }])
     expect(r.extra).toEqual([{ project_id: ACME, client: 'Acme Roofing', by: 'bridge' }])
   })
 

@@ -7,7 +7,7 @@
 
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
-import { ACME, BOLT, CEDAR, LONG, NOW, PAIRS, feed, thread, world } from './register-world.test-helper'
+import { ACME, BOLT, CEDAR, HOUR, LONG, ME, NOW, PAIRS, feed, thread, world } from './register-world.test-helper'
 
 const log = (s: string) => (globalThis as unknown as { console?: { log: (s: string) => void } }).console?.log(s)
 
@@ -50,5 +50,46 @@ describe('0.7.101: an update by itself that carries only tasks waits for a warm 
     if (cedar) cedar.lastActivityAt = new Date(NOW + 12 * 60_000 - 30 * 60_000).toISOString()
     for (let i = 0; i < 6; i++) await w.clock.advance(60_000)
     expect(sent(w)).toEqual(['local_bolt', 'local_cedar'])
+  })
+})
+
+// ⛔ (0.7.123) Rob, 2026-12-10: "It's important that the thread is updated when it's pinned and everything, so that the call prep is done
+// ahead of time." A client whose only due work is a booked call: its update goes into its thread when it pins, cold or not.
+describe('0.7.123: a booked call pins its thread blue and updates it with the call prep, cold or not', () => {
+  const booking = (dueH: number) => ({
+    ticket_id: '0000000b-bbbb-4bbb-8bbb-00000000000b', project_id: BOLT, project_name: 'Bolt Staffing (Sam)', title: 'Upcoming booking: first meeting with Sam (LinkedIn)',
+    due_at: new Date(NOW + dueH * HOUR).toISOString(), due_source: 'commitment', assignee_email: ME,
+  })
+  const updates = (w: { acted: () => Array<{ tool: string; args: Record<string, unknown> }> }) =>
+    w.acted().filter(c => c.tool === 'send_message').map(c => [String(c.args.session_id), String(c.args.message)])
+
+  test('due in 20 hours: pinned, named until call, and its thread idle five hours gets the call prep update once', LONG, async ($, on) => {
+    const w = world(on, {
+      feed: feed({ drafts: [], mail: [], tickets: { due_soon: [booking(20)] } }),
+      threads: [thread('local_bolt', 'Bolt Staffing', 5)],
+      store: { 'mm.threads': PAIRS, 'mm.links': { [BOLT]: 'local_bolt' } },
+    })
+    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
+    for (let i = 0; i < 12; i++) await w.clock.advance(60_000)
+    expect(w.threads.get('local_bolt')?.pinned).toBe(true)
+    expect(String(w.threads.get('local_bolt')?.title)).toMatch(/^🔵 2\dh until call · Bolt Staffing · prep$/u)
+    const sent = updates(w)
+    expect(sent.map(([sid]) => sid)).toEqual(['local_bolt'])
+    expect(sent[0]?.[1]).toContain(`[mm-link ${BOLT}] New since this thread last worked on this client: 1 booked call to prep.\nBolt Staffing (Sam) (OW project ${BOLT}) has a booked call to prep (first meeting with Sam (LinkedIn)), the first at Tue, Oct 13 7 AM ET.`)
+    expect(sent[0]?.[1]).toContain('follow meeting-prep for a pinned booking ticket')
+    for (let i = 0; i < 6; i++) await w.clock.advance(60_000)
+    expect(updates(w)).toHaveLength(1)
+  })
+
+  test('a call three business days away: no pin and no update yet', LONG, async ($, on) => {
+    const w = world(on, {
+      feed: feed({ drafts: [], mail: [], tickets: { due_soon: [booking(72)] } }),
+      threads: [thread('local_bolt', 'Bolt Staffing', 5)],
+      store: { 'mm.threads': PAIRS, 'mm.links': { [BOLT]: 'local_bolt' } },
+    })
+    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
+    for (let i = 0; i < 12; i++) await w.clock.advance(60_000)
+    expect(w.threads.get('local_bolt')?.pinned).toBe(false)
+    expect(updates(w)).toEqual([])
   })
 })

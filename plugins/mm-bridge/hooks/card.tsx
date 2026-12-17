@@ -73,6 +73,11 @@
  *   exactly `One go closes this package: no reply needed. Package <12>.` (`closesOnly`): its box reads `Click to sign and close with no
  *   reply`, its caption and its sealed line say it closes with no reply, and a press sends `Close package <12>` (`goWordsOf`). Every other
  *   package keeps `Send package <12>`. The send gate takes the close words only for such a package (send-gate.js CLOSE GO).
+ * - ⛔ (0.7.133, plan prep §6 and §8; Rob 2026-12-15: "Approve all ten") A plan run's scope review: a package whose last closing line
+ *   begins `One go proceeds with this plan` and ends `Package <12>.` (`proceedsPlan`). Its go reads "Proceed", never "Send package":
+ *   the box reads `Click to sign and proceed`, and a press sends exactly `Proceed with plan <12>` (`goWordsOf`), which records the
+ *   scope review and writes the plan. Its Changes box sends `Scope changes for plan <12> from <signer>: <words>`, and words that begin
+ *   "Reprocess" send `Reprocess plan <12> from <signer>: <words>`, so the thread runs Stage 4 for the client first (`feedbackTextOf`).
  */
 import type { BoxProps, ButtonProps, ElementConstructor, EngineInterface, InputProps, LinkProps, Register, RenderNode, SvgProps, TextProps } from 'claude-code'
 
@@ -371,10 +376,44 @@ export function closesOnly(tree: MmCardTree | null): boolean {
   return last.replace(/\s+/g, ' ').trim() === `One go closes this package: no reply needed. Package ${tree.label}.`
 }
 
-/** (0.7.96) The go a press sends for this card: `Close package <12>` when its go only closes it (`closesOnly`), else `Send package <12>`. */
-export const goWordsOf = (tree: MmCardTree | null, label: string): string => `${closesOnly(tree) ? 'Close' : 'Send'} package ${label}`
+/** (0.7.133) How a plan run's scope review ends its closing line: `One go proceeds with this plan: <what it does>. Package <12>.` */
+export const PROCEED_CLOSING = 'One go proceeds with this plan'
+
+/**
+ * ⛔ (0.7.133, plan prep §8: "Proceed. One press on the card's box. The bridge sends `Proceed with plan <12>`") Whether this card is a
+ * plan run's scope review: its LAST closing line (`rp-closing`, the one the go is about) begins `One go proceeds with this plan` and
+ * ends `Package <12>.` for its own tag (client-reply-prep render_pickup.py `closing_lines`, the scope row of plans.md §4). Read from
+ * the renderer's closing line alone, never from client words.
+ */
+export function proceedsPlan(tree: MmCardTree | null): boolean {
+  if (!tree || !LABEL.test(tree.label)) return false
+  let last = ''
+  for (const n of walk(tree.nodes)) if (/\brp-closing\b/.test(n.c ?? '')) last = (n.r ?? []).map(r => r.s).join('')
+  const line = last.replace(/\s+/g, ' ').trim()
+  return line.startsWith(`${PROCEED_CLOSING}:`) && line.endsWith(` Package ${tree.label}.`)
+}
+
+/** (0.7.133) What a press on this card does: sends the package, closes it with no reply (`closesOnly`), or proceeds with a plan (`proceedsPlan`). */
+export type GoKind = 'send' | 'close' | 'proceed'
+export const goKindOf = (tree: MmCardTree | null): GoKind => (proceedsPlan(tree) ? 'proceed' : closesOnly(tree) ? 'close' : 'send')
+
+/**
+ * (0.7.96) The go a press sends for this card: `Close package <12>` when its go only closes it (`closesOnly`), else `Send package <12>`.
+ * (0.7.133) `Proceed with plan <12>` for a plan run's scope review (`proceedsPlan`).
+ */
+export const goWordsOf = (tree: MmCardTree | null, label: string): string => {
+  const kind = goKindOf(tree)
+  return kind === 'proceed' ? `Proceed with plan ${label}` : `${kind === 'close' ? 'Close' : 'Send'} package ${label}`
+}
 
 // ---------------------------------------------------------------- the package as it stands
+
+/** (0.7.120) The packages whose last hash read from OW begins with this tag (each once): where a printed page's go points. */
+export function packagesOfLabel(label: string): string[] {
+  const out: string[] = []
+  for (const map of [currents, lastHashes]) for (const [id, sha] of map) if (sha.startsWith(label) && !out.includes(id)) out.push(id)
+  return out
+}
 
 /** What the pickup read said of the package's hash: OW's `package_sha256`. An answer with no usable hash clears the old one. */
 export function noteCurrent(packageId: string, sha: unknown): void {
@@ -886,6 +925,62 @@ export type SignLog = {
   readPage: (packageId: string) => Promise<PageRead>
   /** (0.7.40) Whether this thread draws the card now (`cardDrawable` over the pane's client part): a press where it does not signs nothing. */
   held: () => Promise<boolean>
+  /**
+   * (0.7.120, H4) Signs and posts this press to OW (register.tsx `cardPress`, press.ts `postPress`): the press id OW answered, or null.
+   * ⛔ Never a step before the go: it runs beside the envelope, and the go waits for it at most PRESS_WAIT_MS (`pressBeside`).
+   */
+  press?: (p: { packageId: string; packageSha: string; pageSha: string }) => Promise<string | null>
+}
+
+/**
+ * (0.7.120) The longest the go waits for a press from the moment it is posted: under the envelope's SIGN_FILL_MS, so a press,
+ * answered or not, never adds a moment to the go (press.ts PRESS_TIMEOUT_MS is its POST's own limit).
+ */
+export const PRESS_WAIT_MS = 3_000
+
+/**
+ * (0.7.120, H4) The press of this signature, posted beside the envelope: what the go waits for, settled within PRESS_WAIT_MS
+ * whatever OW does (a route not live yet, a 500, no answer). A press id OW answers in time is added to the record the press
+ * wrote (`addPressId`); one that comes later is not, since the gate may be reading the file by then. Never rejects.
+ */
+function pressBeside($: EngineInterface, log: SignLog, p: { packageId: string; packageSha: string; pageSha: string }, line: string): Promise<void> {
+  const press = log.press
+  if (!press) return Promise.resolve()
+  let late = false
+  const work = (async () => {
+    try {
+      const id = await press(p)
+      if (id && !late) await addPressId($, log, line, id)
+    } catch (err) {
+      await log.note(`card press for package ${p.packageId} not sent: ${err instanceof Error ? err.message.slice(0, 160) : 'no reason given'}`).catch(() => {})
+    }
+  })()
+  const bound = new Promise<void>(resolve => {
+    void $.clock.after(PRESS_WAIT_MS, () => {
+      late = true
+      resolve()
+    })
+  })
+  return Promise.race([work, bound])
+}
+
+/**
+ * (0.7.120) The press id OW gave this press, on the record line it stands for (`press_id`, last): the line is found by its exact
+ * text and nothing else in the file changes. The send gate reads a record by its own fields, so one more does not change its
+ * reading. Left as it was when the line is gone or the file cannot be read again.
+ */
+async function addPressId($: EngineInterface, log: SignLog, line: string, pressId: string): Promise<void> {
+  try {
+    const path = `${log.home}/.claude/mm-hooks/card-signed.jsonl`
+    const lines = (await recordsOf($, path)).split('\n')
+    const at = lines.lastIndexOf(line)
+    if (at === -1 || !line.endsWith('}')) return
+    lines[at] = `${line.slice(0, -1)},"press_id":${JSON.stringify(pressId)}}`
+    await $.fs.write(path, lines.join('\n'))
+    await $.process.run(['chmod', '600', path], { timeoutMs: 5_000 }).catch(() => undefined)
+  } catch (err) {
+    await log.note(`card press id for a signature not recorded: ${err instanceof Error ? err.message.slice(0, 160) : 'no reason given'}`).catch(() => {})
+  }
 }
 
 /** What the file holds now, '' when it is not there yet. ⛔ Anything else throws, so that it is never written over: a read error, a file too large, a link. */
@@ -920,10 +1015,11 @@ export async function signatureLine(r: { sessionId: string; packageId: string; s
  * (0.7.33) The signature, for the send gate (global-config/hooks/send-gate.js reads this exact shape): one line appended to
  * ~/.claude/mm-hooks/card-signed.jsonl, the newest SIGNED_KEEP kept, mode 0600. `session_id` is `$.session.id()`, the
  * transcript's id: what a PreToolUse hook gets as `session_id`, never the app's `local_` id. `page_sha256` is the hash of the
- * page read for this press, which the gate recomputes at the go. ⛔ False when it could not be written, and the file is left
- * as it was: no record means nothing is signed, and the box says to try again.
+ * page read for this press, which the gate recomputes at the go. ⛔ Null when it could not be written, and the file is left
+ * as it was: no record means nothing is signed, and the box says to try again. (0.7.120) Else the line it wrote, which the
+ * press's id is added to (`addPressId`).
  */
-async function recordSignature($: EngineInterface, card: MmCard, signer: string, markdown: string, log: SignLog): Promise<boolean> {
+async function recordSignature($: EngineInterface, card: MmCard, signer: string, markdown: string, log: SignLog): Promise<string | null> {
   try {
     const sha = card.tree?.package_sha256
     if (!sha || !SHA.test(sha)) throw new Error('the card has no package hash')
@@ -935,10 +1031,10 @@ async function recordSignature($: EngineInterface, card: MmCard, signer: string,
     // `$.fs.write` takes no mode. The gate takes a record only from a file of this user's, mode 0600, so a chmod that fails leaves
     // a record it refuses. On Windows it can check neither and refuses every signed go: no box is offered there (NO_OWNER_CHECK).
     await $.process.run(['chmod', '600', path], { timeoutMs: 5_000 }).catch(() => undefined)
-    return true
+    return line
   } catch (err) {
     await log.note(`card signature for package ${card.packageId} not recorded: ${err instanceof Error ? err.message.slice(0, 160) : 'no reason given'}`).catch(() => {})
-    return false
+    return null
   }
 }
 
@@ -1041,13 +1137,19 @@ async function signOnce($: EngineInterface, label: string, log: SignLog): Promis
   // (0.7.40) and still drawn here once the page is read again, or nothing goes on record
   if (!(await log.held())) return stop('retry')
   // (0.7.33) on record before the words can reach the prompt box
-  if (!(await recordSignature($, fresh, signer, read.markdown, log))) return stop('retry')
+  const line = await recordSignature($, fresh, signer, read.markdown, log)
+  if (!line) return stop('retry')
   // (0.7.36) then the note, right after it: the send gate matches it to the record's page, session and time. Record, note, words, always
   if (!(await appendSigned($, fresh, label, pageSha.slice(0, 12), log))) return stop('retry')
+  // (0.7.120, H4) then the signed press, posted while the envelope flies: the go below waits for it, never past PRESS_WAIT_MS
+  // (under SIGN_FILL_MS), so a press OW refuses, cannot take yet or never answers changes nothing about the go
+  const posted = pressBeside($, log, { packageId, packageSha: fresh.tree?.package_sha256 ?? '', pageSha }, line)
   const signed: MmCardSigned = { label, signer, at, pageSha }
   const m = await marksOf($)
   await end({ signed: { ...m.signed, [label]: signed } })
   await $.clock.after(SIGN_FILL_MS, async () => {
+    // the press has been answered or has run out of time by now: it is posted before the go, and never holds it up
+    await posted
     const { value: now } = await $.state.get(CARD)
     const latest = await marksOf($)
     // the package or its page changed, or the pane moved to another package, while the envelope flew: nothing is sent
@@ -1139,12 +1241,23 @@ export async function feedbackOf($: EngineInterface): Promise<MmCardFeedback | n
 export const FEEDBACK_MAX = 4_000
 /** (0.7.40) The prompt the Changes field sends into the thread. */
 export const FEEDBACK_TEXT = (label: string, signer: string, words: string): string => `Feedback on Package ${label} from ${signer}: ${words}`
+/**
+ * (0.7.133, plan prep §8) What the Changes box sends on this card: on a scope review (`proceedsPlan`), `Scope changes for plan <12> from
+ * <signer>: <words>` (the run changes the scope through a source document, renders it and pins again), or, for words that begin
+ * "Reprocess", `Reprocess plan <12> from <signer>: <words>` (Stage 4 runs again for the client first); on any other card FEEDBACK_TEXT.
+ */
+export function feedbackTextOf(tree: MmCardTree | null, label: string, signer: string, words: string): string {
+  if (!proceedsPlan(tree)) return FEEDBACK_TEXT(label, signer, words)
+  return /^reprocess\b/i.test(words) ? `Reprocess plan ${label} from ${signer}: ${words}` : `Scope changes for plan ${label} from ${signer}: ${words}`
+}
 /** (0.7.40) What the card says under the field after a submit, by what became of it. */
 export const FEEDBACK_SAID = {
   sent: 'Sent to your thread. It is revising the package and will show the new card here.',
   go: 'That reads like a go. Use the box below to sign and send.',
   /** (0.7.96) The same, on a card whose go only closes the package (`closesOnly`). */
   goClose: 'That reads like a go. Use the box below to sign and close with no reply.',
+  /** (0.7.133) The same, on a plan run's scope review (`proceedsPlan`). */
+  goProceed: 'That reads like a go. Use the box below to sign and proceed.',
   filled: 'That did not reach your thread, so it is in your prompt box. Press Enter to send it.',
   draft: 'Your prompt box holds a draft. Type the change in the chat box instead.',
   none: 'That did not reach your thread. Type the change in the chat box instead.',
@@ -1155,7 +1268,7 @@ export const FEEDBACK_LABEL = 'Changes'
 export const FEEDBACK_PLACEHOLDER = 'What should change? Your thread revises the package and shows it here again.'
 export const FEEDBACK_SUBMIT = 'Send to thread'
 /** (0.7.40) Words that read like the go: the field never sends them, and says to use the box. */
-const READS_LIKE_GO = /^(?:send|close)\s+package/i
+const READS_LIKE_GO = /^(?:(?:send|close)\s+package|proceed(?:\s+with\s+(?:the\s+)?plan)?\b\s*[.!]?\s*(?:[0-9a-f]{12}\s*[.!]?)?$)/i
 
 /**
  * (0.7.40) Enter in the Changes field: the person's words, trimmed and cut to FEEDBACK_MAX characters, go into this thread as their own
@@ -1188,7 +1301,7 @@ export async function pressFeedback($: EngineInterface, drawn: { packageId: stri
     return
   }
   const signer = signOf(card.tree)?.signer ?? card.tree.signer ?? 'Approver'
-  const text = FEEDBACK_TEXT(tag, signer, words)
+  const text = feedbackTextOf(card.tree, tag, signer, words)
   const busy = await busyOf($)
   let went = false
   try {
@@ -1210,7 +1323,7 @@ export async function pressFeedback($: EngineInterface, drawn: { packageId: stri
 async function disarm($: EngineInterface, tag: string): Promise<void> {
   try {
     const box = await $.prompt.read()
-    if (box?.text === `Send package ${tag}` || box?.text === `Close package ${tag}`) await $.prompt.fill({ text: '', mode: 'replace' })
+    if (box?.text === `Send package ${tag}` || box?.text === `Close package ${tag}` || box?.text === `Proceed with plan ${tag}`) await $.prompt.fill({ text: '', mode: 'replace' })
   } catch {
     // a box that cannot be read or filled is left as it is
   }
@@ -1639,12 +1752,21 @@ export function holdText(hold: string, card: MmCard, label: string): string {
 
 /** What the box says when a press recorded nothing. */
 /** (0.7.41) What the box says under its button: one press is the whole go. */
-export const SIGN_CAPTION = (label: string, close = false): string =>
-  close
-    ? `One press signs and closes: "Close package ${label}" goes to your thread as your go, and it closes the package with no reply.`
-    : `One press signs and sends: "Send package ${label}" goes to your thread as your go, and it sends the package.`
-/** (0.7.96) The box's button: what one press does to this package. */
-export const SIGN_BUTTON = (close = false): string => (close ? '✍  Click to sign and close with no reply' : '✍  Click to sign and send')
+/** (0.7.133) `close` as before: true for a package whose go only closes it; or the card's GoKind (`goKindOf`). */
+const kindOf = (close: boolean | GoKind): GoKind => (close === true ? 'close' : close === false ? 'send' : close)
+export const SIGN_CAPTION = (label: string, close: boolean | GoKind = false): string => {
+  const kind = kindOf(close)
+  return kind === 'proceed'
+    ? `One press signs and proceeds: "Proceed with plan ${label}" goes to your thread as your go, and it records your scope review and writes the plan.`
+    : kind === 'close'
+      ? `One press signs and closes: "Close package ${label}" goes to your thread as your go, and it closes the package with no reply.`
+      : `One press signs and sends: "Send package ${label}" goes to your thread as your go, and it sends the package.`
+}
+/** (0.7.96) The box's button: what one press does to this package. (0.7.133) "Proceed" on a plan run's scope review. */
+export const SIGN_BUTTON = (close: boolean | GoKind = false): string => {
+  const kind = kindOf(close)
+  return kind === 'proceed' ? '✍  Click to sign and proceed' : kind === 'close' ? '✍  Click to sign and close with no reply' : '✍  Click to sign and send'
+}
 
 const NOTICE = {
   changed: 'The package changed, so nothing was signed. Read it again, then sign.',
@@ -1710,9 +1832,11 @@ export function drawCard(els: Els, d: CardDraw): Node {
   // thread at work: a submit waits until the thread is idle), with the line it last left for this tag alone. Drawn once, just above the
   // sign box, or at the card's end when the renderer drew none. Enter sends the words into the thread, never the go. ⛔ Nothing at all
   // while a signature for this tag stands (a go is armed) or once the package is closed, sent or approved (`canChange`).
-  // (0.7.96) a card whose go only closes the package says so wherever it asks for the go
-  const close = closesOnly(tree)
-  const fb = tree.label && d.feedback?.label === tree.label ? ((close && d.feedback.said === 'go' ? FEEDBACK_SAID.goClose : FEEDBACK_SAID[d.feedback.said]) ?? '') : ''
+  // (0.7.96) a card whose go only closes the package says so wherever it asks for the go; (0.7.133) and a scope review's, that it proceeds
+  const go = goKindOf(tree)
+  const close = go === 'close'
+  const goSaid = go === 'proceed' ? FEEDBACK_SAID.goProceed : close ? FEEDBACK_SAID.goClose : FEEDBACK_SAID.go
+  const fb = tree.label && d.feedback?.label === tree.label ? ((d.feedback.said === 'go' ? goSaid : FEEDBACK_SAID[d.feedback.said]) ?? '') : ''
   const onFeedback = d.onFeedback
   // (0.7.40) the field itself on the desktop alone (`surface`), and never while a press is being checked (`isChecking`)
   const open = card.own && tree.label && canChange(tree) && !standing(marks, tree.label, card, d.now) && !isChecking(marks, tree.label, d.now)
@@ -1746,9 +1870,11 @@ export function drawCard(els: Els, d: CardDraw): Node {
       const words = goWordsOf(tree, s.label)
       const said =
         signed.filled === 'sent'
-          ? close
-            ? `Sealed: your go for Package ${s.label} is in the thread, and it is closing the package with no reply now.`
-            : `Sealed and sent: your go for Package ${s.label} is in the thread, and it is sending the package now.`
+          ? go === 'proceed'
+            ? `Sealed: your Proceed for Package ${s.label} is in the thread, and it is recording your scope review and writing the plan now.`
+            : close
+              ? `Sealed: your go for Package ${s.label} is in the thread, and it is closing the package with no reply now.`
+              : `Sealed and sent: your go for Package ${s.label} is in the thread, and it is sending the package now.`
           : signed.filled === 'filled'
             ? `Sealed, but the go did not reach your thread, so "${words}" is in your prompt box. Press Enter to send it.`
             : signed.filled === 'draft'
@@ -1787,9 +1913,9 @@ export function drawCard(els: Els, d: CardDraw): Node {
     return (
       <Box key={`mm-card-sign:${s.label}`} flexDirection="column" borderStyle="round" borderColor="suggestion" paddingX={1}>
         {notice ? <Text color="warning">{notice}</Text> : null}
-        {Button ? <Button key={`mm-card-sign-btn:${s.label}`} label={SIGN_BUTTON(close)} variant="primary" onPress={() => d.onSign(s.label)} /> : <Text>{`Type in the thread: ${goWordsOf(tree, s.label)}`}</Text>}
+        {Button ? <Button key={`mm-card-sign-btn:${s.label}`} label={SIGN_BUTTON(go)} variant="primary" onPress={() => d.onSign(s.label)} /> : <Text>{`Type in the thread: ${goWordsOf(tree, s.label)}`}</Text>}
         <Text size="caption" dimColor>{`${s.signer} · your signature is the go for exactly this package, ${s.label}`}</Text>
-        <Text size="caption" dimColor>{fieldDrawn ? `${SIGN_CAPTION(s.label, close)} Changes go in the Changes box above or the chat box.` : `${SIGN_CAPTION(s.label, close)} Changes go in the chat box.`}</Text>
+        <Text size="caption" dimColor>{fieldDrawn ? `${SIGN_CAPTION(s.label, go)} Changes go in the Changes box above or the chat box.${go === 'proceed' ? ' Type Reprocess there to run Stage 4 again first.' : ''}` : `${SIGN_CAPTION(s.label, go)} Changes go in the chat box.`}</Text>
       </Box>
     )
   }

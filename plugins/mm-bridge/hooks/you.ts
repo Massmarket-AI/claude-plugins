@@ -23,7 +23,9 @@
 
 import type { QueueItem } from './queue'
 import {
+  BOOKING_PREFIX,
   assignAsksOf,
+  bookingsOnly,
   clientDueOf,
   clockAndDue,
   clockLead,
@@ -115,6 +117,8 @@ export function youAsk(it: QueueItem, now: number, stillOpen?: readonly string[]
   const dated = committedCount(it)
   const title = Array.isArray(it.taskTitles) ? it.taskTitles.find(t => typeof t === 'string' && t.trim()) : undefined
   if (dated > 0 && title) {
+    // (0.7.123) a booked call (booking_prep.py's `Upcoming booking: ...`): `prep for your first meeting with Tayva Taylor`
+    if (bookingsOnly(it)) return { ask: `prep for your ${cleanText(title.slice(BOOKING_PREFIX.length), 80)}${more(dated - 1)}`, from: 'task' }
     const notStarted = typeof it.startBy === 'number' && Number.isFinite(it.startBy) && it.startBy <= now
     return { ask: `${notStarted ? 'start' : 'deliver'} ${quoted(title)}${more(dated - 1)}`, from: 'task' }
   }
@@ -425,7 +429,7 @@ export const COMING_UP_MAX = 6
 
 /**
  * (0.7.81) The one line under Needs you for the person's clients that do not pin yet: due later than the next 24 business hours,
- * held off by a scheduled run (`held`: project id → ` waits on a run 4:15 PM`, as its thread's name says it), or with nothing
+ * held off by a scheduled run (`held`: project id → ` queued, reports 4:15 PM`, as its thread's name says it), or with nothing
  * dated (a message with no reply due), last. Soonest first. '' when there are none. Clients with undated tickets alone stay in
  * `No due date`, and the internal queue in `Your build queue`. Claude's words, approved with the rule.
  */

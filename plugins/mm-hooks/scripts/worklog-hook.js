@@ -102,6 +102,21 @@
  * plugin-sync.json), as states and counts only, so OW can see which machines
  * have GPT tracked and gated. See GPT (CODEX) IN THE SETUP REPORT.
  *
+ * What is turned on (0.16.8, 2026-12-16): the setup report also carries the
+ * NAMES of the plugins, MCP servers and Claude desktop app extensions turned on
+ * on this machine, and two desktop app preferences as booleans (`inventory`),
+ * so OW can name the plugins nobody at work uses and a HighLevel MCP server a
+ * team machine must not have. Names only: never a URL, command, header, env
+ * value, path or file content. See WHAT IS TURNED ON.
+ *
+ * The compaction window (0.16.9, 2026-12-17): before a setup report, the hook
+ * applies the installer's compaction rule to <home>/.claude/settings.json
+ * itself (CLAUDE_CODE_AUTO_COMPACT_WINDOW "500000", "200000" or not set
+ * becomes "300000"; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "60" goes), because a hook
+ * that updates itself never runs the installer's settings step, and the report
+ * says what it changed (`hook_changes`). See THE COMPACTION WINDOW IN
+ * settings.json.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -231,7 +246,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.2";
+const HOOK_VERSION = "0.16.9";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -745,6 +760,12 @@ function loadSessionStateFromFile(sessionId) {
       turn_origin: turnOriginKept(parsed.turn_origin),
       turn_origin_prompt_id: stateString(parsed.turn_origin_prompt_id),
       turn_chain_origin: turnOriginKept(parsed.turn_chain_origin),
+      // ⛔ Turn start ids (0.16.6) — the id of the message that started the
+      // turn's work (what a row sends as turn_origin_prompt_id), and the id of
+      // the message that started the chain. Kept beside the two origins above,
+      // by the same rule, for the same reason. See turnOriginAndStart.
+      turn_start_id: turnPromptIdOf(parsed.turn_start_id),
+      turn_chain_start_id: turnPromptIdOf(parsed.turn_chain_start_id),
       // ⛔ Undeclared-session reminder (0.11.11) — the tool calls counted while
       // the session had no client, and how many reminders it has had. The same
       // round-trip rule applies: a key missing here is erased by the next save,
@@ -773,6 +794,8 @@ function loadSessionStateFromFile(sessionId) {
       turn_origin: null,
       turn_origin_prompt_id: null,
       turn_chain_origin: null,
+      turn_start_id: null,
+      turn_chain_start_id: null,
       undeclared_tool_calls: 0,
       undeclared_reminders: 0,
     };
@@ -810,9 +833,11 @@ function keepNewerDeclarations(file, state) {
   try {
     disk = JSON.parse(fs.readFileSync(file, "utf8"));
   } catch {
-    return;
+    return null;
   }
   adoptNewerDeclarations(disk, state);
+  // The same read serves mergeGrowingState (0.16.3).
+  return disk;
 }
 
 /**
@@ -833,19 +858,96 @@ function adoptNewerDeclarations(source, state) {
   });
 }
 
+/**
+ * ⛔ A SAVE NEVER ERASES WHAT ANOTHER RUN ADDED (0.16.3, 2026-12-05). Since
+ * 0.16.3 the installer registers PostToolUse with "async": true, so Claude Code
+ * no longer waits for it: the run for one call can still be going when the next
+ * call's run loads the state, as the runs of parallel calls always could. Each
+ * run saves the whole object it loaded, so the later save dropped what the
+ * earlier one had added: a chip ack (the next card tool acked it again), a
+ * completed todo (posted again), a counted call.
+ *
+ * So the save reads the file on disk again and merges it in (keepNewerDeclarations
+ * still decides the declarations): seenTodos and ackedChips are the union,
+ * servedChips the union by fingerprint with this run's entry kept, and the four
+ * counters the larger. Each of these only ever grows, so the merge never brings
+ * back anything a run took out. The title and the turn origin keep the old rule:
+ * the last save wins.
+ */
+function mergeGrowingState(disk, state) {
+  if (!disk || typeof disk !== "object") return;
+  const union = (own, other) => {
+    const out = Array.isArray(own) ? own.slice() : [];
+    if (!Array.isArray(other)) return out;
+    const seen = new Set(out);
+    other.forEach((v) => {
+      if (!seen.has(v)) {
+        seen.add(v);
+        out.push(v);
+      }
+    });
+    return out;
+  };
+  state.seenTodos = union(state.seenTodos, disk.seenTodos);
+  state.ackedChips = union(state.ackedChips, disk.ackedChips);
+  if (Array.isArray(disk.servedChips)) {
+    const served = Array.isArray(state.servedChips) ? state.servedChips.slice() : [];
+    const fps = new Set(served.filter((e) => e && e.fp).map((e) => e.fp));
+    disk.servedChips.forEach((e) => {
+      if (e && e.fp && !fps.has(e.fp)) {
+        fps.add(e.fp);
+        served.push(e);
+      }
+    });
+    state.servedChips = served;
+  }
+  const larger = (own, other) => {
+    const a = Number.isFinite(own) && own > 0 ? own : 0;
+    const b = Number.isFinite(other) && other > 0 ? other : 0;
+    return Math.max(a, b);
+  };
+  state.toolCallCount = larger(state.toolCallCount, disk.toolCallCount);
+  state.chipAckFailures = larger(state.chipAckFailures, disk.chipAckFailures);
+  state.undeclared_tool_calls = larger(state.undeclared_tool_calls, disk.undeclared_tool_calls);
+  state.undeclared_reminders = larger(state.undeclared_reminders, disk.undeclared_reminders);
+}
+
 function saveSessionState(sessionId, state) {
   const file = stateFilePath(sessionId);
   if (!file) return;
   // Read once, before the state file is written: the newer of each declaration
   // in the two survives the save, and the record keeps the transcript it names.
   const record = readDeclarationRecord(sessionId);
+  let temp = null;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    keepNewerDeclarations(file, state);
+    const disk = keepNewerDeclarations(file, state);
     adoptNewerDeclarations(record, state);
-    fs.writeFileSync(file, JSON.stringify(state), "utf8");
+    mergeGrowingState(disk, state);
+    // ⛔ Written whole, to a temporary name and renamed into place (0.16.3), as
+    // the declarations record is: a run that loads the state while another saves
+    // reads the old file or the new one, never half of either. Half a file read
+    // as empty state, and that run's save then wrote empty lists over the chips
+    // SessionStart served. A rename that is refused falls back to the old write.
+    const body = JSON.stringify(state);
+    temp = path.join(path.dirname(file), `.tmp-${process.pid}-${require("crypto").randomBytes(4).toString("hex")}`);
+    try {
+      fs.writeFileSync(temp, body, "utf8");
+      fs.renameSync(temp, file);
+      temp = null;
+    } catch {
+      fs.writeFileSync(file, body, "utf8");
+    }
   } catch {
     /* best-effort */
+  } finally {
+    if (temp) {
+      try {
+        fs.unlinkSync(temp);
+      } catch {
+        /* never written */
+      }
+    }
   }
   writeDeclarationRecord(sessionId, state, record);
 }
@@ -1102,6 +1204,16 @@ async function postWorklog({ contentMd, title, source, declarations, skillLoad }
           // left out of the body altogether; the server then stores NULL, which
           // every reader counts as the person's.
           turn_origin: TURN_ORIGIN || undefined,
+          // ⛔ TURN ORIGIN PROMPT ID (0.16.6) — the id of the message that started
+          // the work this row belongs to: the typed prompt's `promptId`, or the
+          // transcript `uuid` of a message the person typed into a running turn
+          // (Claude), the payload's `turn_id` (Codex). Claude Code's own random
+          // id and nothing else: no prompt text is sent for it. So OW can count
+          // the person's prompts per session, project and ticket (Rob,
+          // 2026-12-14). Left out when the hook does not know it exactly: an
+          // agent's row, a task report that takes its task's own origin, a turn
+          // whose opening has left the tail. See turnOriginAndStart.
+          turn_origin_prompt_id: TURN_ORIGIN_PROMPT_ID || undefined,
           // ⛔ SKILL LOADS (0.12.0) — on the row of a call that loaded a skill
           // only: its NAME, how ("skill" = the Skill tool, "read" = a Read of
           // its SKILL.md) and whether an agent loaded it. Left out of every
@@ -4556,6 +4668,15 @@ function chipCurlWithProfile(lines, profileId) {
   return out;
 }
 
+function chipTitleOneLine(value) {
+  const flat = (typeof value === "string" ? value : "")
+    .replace(/[`#*[\]<>\r\n\u0085\u2028\u2029]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (flat.length <= 200) return flat;
+  return `${flat.slice(0, 199).trimEnd()}…`;
+}
+
 /**
  * Render the verified feed into the instruction block the in-session agent
  * reads. The agent — not this hook — mints the cards, one per candidate: with
@@ -4712,7 +4833,7 @@ function renderChipContext(payload) {
 
   candidates.forEach((c, i) => {
     lines.push(`### Chip ${i + 1} of ${candidates.length}`);
-    lines.push(`- **chip title:** ${c.chip_title}`);
+    lines.push(`- **chip title:** ${chipTitleOneLine(c.chip_title)}`);
     lines.push(`- **fingerprint:** \`${c.fingerprint}\` (the task's id — mint exactly the chips listed here, one per fingerprint. The feed decides what to serve again; when a fingerprint comes back in a later feed, mint it unless THIS session already minted it.)`);
     lines.push(`- **why now:** ${c.mint_reason === "urgent_bypass" ? "URGENT — bypasses the one-at-a-time drip" : "head of your ranked queue"}`);
     if (c.warm_thread_title) {
@@ -6664,7 +6785,7 @@ function sessionTitleFor(payload, state) {
 // agent's id (`agent_id` in the hook's input), in a small file of its own (TASK
 // ORIGINS); a task notification that OPENS a prompt is read as the origin of
 // the task it reports. One written inside a running turn changes nothing: the
-// turn is whoever opened it. See rowOriginFor and turnOriginFor.
+// turn is whoever opened it. See rowTurnFor and turnOriginFor.
 //
 // ⛔ THE BRIDGE'S MARKER. A prompt that begins `[mm-link <project id>]` is a
 // kickoff the mm-bridge plugin wrote (a chip's first prompt, or its Update), and
@@ -6899,6 +7020,28 @@ const TURN_TASK_TEMP_RE = /^\.tmp-\d+-[0-9a-f]{8}$/;
  * post; postWorklog is its only reader.
  */
 let TURN_ORIGIN = null;
+
+/**
+ * This run's turn origin prompt id for the worklog body (0.16.6): the id of the
+ * message that started the work this row belongs to, or null when the hook does
+ * not know it exactly. Set beside TURN_ORIGIN (setRowTurn); postWorklog is its
+ * only reader.
+ */
+let TURN_ORIGIN_PROMPT_ID = null;
+
+/**
+ * What a turn origin prompt id may be: Claude Code's `promptId` or a transcript
+ * entry's `uuid` (a lower-case uuid), or Codex's `turn_id`. A short token of
+ * letters, digits, dot, colon, dash and underscore that begins with a letter or
+ * a digit: no space, so no prompt text can ever pass for one. The column's
+ * CHECK on OW (migration 422) is this same pattern.
+ */
+const TURN_PROMPT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
+
+/** A value as a turn origin prompt id, or null. */
+function turnPromptIdOf(value) {
+  return typeof value === "string" && TURN_PROMPT_ID_RE.test(value) ? value : null;
+}
 
 /** "person" or "auto" as given, or null for anything else. What is SENT. */
 function turnOriginValue(value) {
@@ -7390,6 +7533,10 @@ function turnEntryTaskId(row) {
  *                                   was kept
  *
  * `value` is "person", "auto" or null (a start that says nothing either way).
+ * Every answer that shows a start also carries `startId` (0.16.6): the id of
+ * the message that started that work, which is the start entry's `promptId`, or
+ * the transcript `uuid` of the newest message the person typed after it. Null
+ * when the entry carries none. Ids only: nothing of any text is kept or sent.
  * The start of a chain is the nearest EARLIER stamped entry, of any prompt, that
  * is not itself a continuation. `taskId` is the task a notification reports, or
  * null (the app resuming a turn reports none).
@@ -7448,6 +7595,8 @@ function readTurnOrigin(transcriptPath, promptId) {
     let turn = null;
     /** A message the person typed mid-turn, read since the last stamped entry (0.11.13). */
     let typed = false;
+    /** The transcript `uuid` of the NEWEST such message: the start of the person's work (0.16.6). */
+    let typedId = null;
     let from = got;
     // The nearest hit of each key before `from`; looked up again only once
     // `from` has moved back past it. -1 stays -1: there is none further back.
@@ -7475,6 +7624,9 @@ function readTurnOrigin(transcriptPath, promptId) {
       }
       if (!row || typeof row !== "object" || Array.isArray(row)) continue;
       if (turnEntryTypedMidTurn(row)) {
+        // Read from the end, so the first one met is the newest: the rows after
+        // it are its work. An older one only says "typed".
+        if (!typed) typedId = turnPromptIdOf(row.uuid);
         typed = true;
         continue;
       }
@@ -7484,14 +7636,16 @@ function readTurnOrigin(transcriptPath, promptId) {
       const rowPromptId = stateString(row.promptId);
       // A message typed since this entry was written belongs to this entry's prompt.
       const typedAfter = typed;
+      const typedAfterId = typedId;
       typed = false;
+      typedId = null;
       if (turn === null) {
         // Another prompt's opening entry is not this row's turn.
         if (promptId && rowPromptId && rowPromptId !== promptId) continue;
         // The person typed into this turn after it opened: the rest of it is theirs.
-        if (typedAfter) return { promptId: rowPromptId, continues: false, value: "person" };
+        if (typedAfter) return { promptId: rowPromptId, continues: false, value: "person", startId: typedAfterId };
         if (!turnEntryContinues(row)) {
-          return { promptId: rowPromptId, continues: false, value: classifyTurnEntry(row) };
+          return { promptId: rowPromptId, continues: false, value: classifyTurnEntry(row), startId: turnPromptIdOf(rowPromptId) };
         }
         // A background task reporting back, or the app resuming: it takes the
         // origin of its chain. Keep looking, further back, for where that began.
@@ -7508,6 +7662,7 @@ function readTurnOrigin(transcriptPath, promptId) {
           chainInTail: true,
           startPromptId: rowPromptId,
           value: "person",
+          startId: typedAfterId,
         };
       }
       if (turnEntryContinues(row)) continue;
@@ -7518,17 +7673,18 @@ function readTurnOrigin(transcriptPath, promptId) {
         chainInTail: true,
         startPromptId: rowPromptId,
         value: classifyTurnEntry(row),
+        startId: turnPromptIdOf(rowPromptId),
       };
     }
     // The turn continues a chain whose start is further back than the tail.
     if (turn !== null) {
       if (typed) {
-        return { promptId: turn.promptId, taskId: turn.taskId, continues: true, chainInTail: true, startPromptId: null, value: "person" };
+        return { promptId: turn.promptId, taskId: turn.taskId, continues: true, chainInTail: true, startPromptId: null, value: "person", startId: typedId };
       }
       return { promptId: turn.promptId, taskId: turn.taskId, continues: true, chainInTail: false };
     }
     // Typed into a turn whose opening entry has left the tail: the payload's own.
-    if (typed) return { promptId, continues: false, value: "person" };
+    if (typed) return { promptId, continues: false, value: "person", startId: typedId };
     return null;
   } catch {
     return null;
@@ -7589,24 +7745,53 @@ function readTurnOrigin(transcriptPath, promptId) {
  * Never throws: any failure is null.
  */
 function turnOriginFor(payload, state) {
+  return turnOriginAndStart(payload, state).origin;
+}
+
+/**
+ * turnOriginFor's answer, `origin`, and beside it `startId` (0.16.6): the id of
+ * the message that started the work the turn's origin came from — the typed
+ * prompt's `promptId`, or the `uuid` of a message the person typed into a
+ * running turn — or null when that is not known exactly. Kept in `state` by
+ * the origin's own rules: `turn_chain_start_id` beside `turn_chain_origin`,
+ * `turn_start_id` beside `turn_origin`.
+ *
+ *   the turn starts a chain                the id of its own start
+ *   it continues one                       the chain's start id: what the tail
+ *                                          shows, or what was kept with it
+ *   a report that opens the prompt and     null: the task was fixed by a row of
+ *   takes its TASK's kept origin           its own, whose start is not kept
+ *   a prompt nothing is known of           null, and the kept ids are cleared
+ *
+ * So every row of one person's prompt — its tool calls, its Stop line, the
+ * reports of the tasks it dispatched — sends the same id, and a count of the
+ * distinct ids on rows whose origin is "person" counts the person's prompts.
+ *
+ * Never throws: any failure is { origin: null, startId: null }.
+ */
+function turnOriginAndStart(payload, state) {
+  const none = { origin: null, startId: null };
   try {
     const transcriptPath = payload && payload.transcript_path;
-    if (typeof transcriptPath !== "string" || !transcriptPath) return null;
+    if (typeof transcriptPath !== "string" || !transcriptPath) return none;
     const promptId = stateString(payload.prompt_id);
     const found = readTurnOrigin(transcriptPath, promptId);
     if (found) {
       if (!found.continues || found.chainInTail) {
         state.turn_chain_origin = turnOriginValue(found.value) || "none";
+        state.turn_chain_start_id = turnPromptIdOf(found.startId);
       }
       const foundPromptId = found.promptId || promptId;
       if (!found.continues) {
         state.turn_origin = turnOriginKept(state.turn_chain_origin);
+        state.turn_start_id = turnPromptIdOf(state.turn_chain_start_id);
       } else if (found.chainInTail && foundPromptId && found.startPromptId === foundPromptId) {
         // ⛔ A REPORT WRITTEN INSIDE A RUNNING TURN DOES NOT OPEN IT (delta
         // review F1). The start the tail shows is this same prompt's own
         // opening entry: the turn is whoever opened it, and the task that
         // happened to report while it ran changes nothing.
         state.turn_origin = turnOriginKept(state.turn_chain_origin);
+        state.turn_start_id = turnPromptIdOf(state.turn_chain_start_id);
       } else if (
         !found.chainInTail &&
         foundPromptId &&
@@ -7624,21 +7809,26 @@ function turnOriginFor(payload, state) {
         // the tail shows, or what was kept when its start was read.
         const reported = taskOriginGet(taskOriginsDirFor(payload.session_id), found.taskId);
         state.turn_origin = reported || turnOriginKept(state.turn_chain_origin);
+        // A task's kept origin came from the row that started it; which
+        // message started THAT is not kept, so this turn names none (0.16.6).
+        state.turn_start_id = reported ? null : turnPromptIdOf(state.turn_chain_start_id);
       }
       state.turn_origin_prompt_id = foundPromptId;
-      return turnOriginKept(state.turn_origin);
+      return { origin: turnOriginKept(state.turn_origin), startId: turnPromptIdOf(state.turn_start_id) };
     }
-    if (!promptId) return null;
+    if (!promptId) return none;
     if (stateString(state.turn_origin_prompt_id) === promptId) {
-      return turnOriginKept(state.turn_origin);
+      return { origin: turnOriginKept(state.turn_origin), startId: turnPromptIdOf(state.turn_start_id) };
     }
     // A prompt nothing is kept for, whose opening entry the tail does not hold.
     state.turn_chain_origin = null;
+    state.turn_chain_start_id = null;
     state.turn_origin = null;
+    state.turn_start_id = null;
     state.turn_origin_prompt_id = promptId;
-    return null;
+    return none;
   } catch {
-    return null;
+    return none;
   }
 }
 
@@ -7691,25 +7881,61 @@ function turnOriginFor(payload, state) {
  * the session's state file, one small file and one word each (TASK ORIGINS),
  * are never sent, and name nothing outside this machine.
  *
- * Never throws: any failure is null.
+ * rowTurnFor (named rowOriginFor up to 0.16.5) answers `origin` as described
+ * above, and beside it `promptId`: the turn origin prompt id the row is sent
+ * with (0.16.6; see turnOriginAndStart).
+ *
+ * ⛔ AN AGENT'S ROW CARRIES NO PROMPT ID. Its origin is the one it started
+ * with, but the prompt id in its payload is the session's current one, and its
+ * first row can be read after a newer prompt arrived (handleSubagentStart says
+ * why). Only the main thread's rows say which message started their work, and
+ * every person's prompt has at least one: its Stop line.
+ *
+ * Never throws: any failure is { origin: null, promptId: null }.
  */
-function rowOriginFor(payload, state) {
+function rowTurnFor(payload, state) {
   try {
     const tasks = taskOriginsDirFor(payload && payload.session_id);
     const agent = taskIdOf(payload && payload.agent_id);
     let kept = agent ? taskOriginGet(tasks, agent) : null;
+    let promptId = null;
     if (!kept) {
-      kept = turnOriginFor(payload, state);
+      const turn = turnOriginAndStart(payload, state);
+      kept = turn.origin;
       if (agent && kept) taskOriginSet(tasks, agent, kept);
+      if (!agent) promptId = turn.startId;
     }
     const started = dispatchedTaskIds(payload);
     for (let i = 0; i < started.length; i++) {
       if (kept) taskOriginSet(tasks, started[i], kept);
       else if (taskOriginRead(tasks, started[i])) taskOriginSet(tasks, started[i], "none");
     }
-    return turnOriginValue(kept);
+    return { origin: turnOriginValue(kept), promptId };
   } catch {
-    return null;
+    return { origin: null, promptId: null };
+  }
+}
+
+/**
+ * Set this run's TURN_ORIGIN and TURN_ORIGIN_PROMPT_ID for its POSTs. Claude:
+ * rowTurnFor. ⛔ CODEX SESSIONS: the origin from the rollout's originator
+ * (ORIGIN), the prompt id from the payload's `turn_id` (0.16.6), and none on an
+ * agent's row (Codex's agent calls carry `agent_id` too). Never throws.
+ */
+function setRowTurn(payload, state) {
+  TURN_ORIGIN = null;
+  TURN_ORIGIN_PROMPT_ID = null;
+  try {
+    if (CODEX_RUN) {
+      TURN_ORIGIN = codexTurnOrigin(payload);
+      TURN_ORIGIN_PROMPT_ID = taskIdOf(payload && payload.agent_id) ? null : turnPromptIdOf(payload && payload.turn_id);
+      return;
+    }
+    const row = rowTurnFor(payload, state);
+    TURN_ORIGIN = row.origin;
+    TURN_ORIGIN_PROMPT_ID = row.promptId;
+  } catch {
+    /* no origin and no prompt id: the row goes out without them */
   }
 }
 
@@ -7747,12 +7973,16 @@ function handleSubagentStart(payload) {
   const turnBefore = state.turn_origin;
   const promptBefore = state.turn_origin_prompt_id;
   const chainBefore = state.turn_chain_origin;
+  const startBefore = state.turn_start_id;
+  const chainStartBefore = state.turn_chain_start_id;
   const kept = turnOriginFor(payload, state);
   if (kept) taskOriginSet(tasks, agent, kept);
   if (
     state.turn_origin !== turnBefore ||
     state.turn_origin_prompt_id !== promptBefore ||
-    state.turn_chain_origin !== chainBefore
+    state.turn_chain_origin !== chainBefore ||
+    state.turn_start_id !== startBefore ||
+    state.turn_chain_start_id !== chainStartBefore
   ) {
     saveSessionState(sessionId, state);
   }
@@ -7862,7 +8092,8 @@ async function handlePostToolUse(payload) {
   // agent whose origin is already kept); the save at the end of this run keeps
   // the answer for the rest of the turn, and for the agent.
   // ⛔ CODEX SESSIONS (0.14.0): from the rollout's originator (ORIGIN).
-  TURN_ORIGIN = CODEX_RUN ? codexTurnOrigin(payload) : rowOriginFor(payload, state);
+  // ⛔ And the id of the message that started that work (0.16.6): setRowTurn.
+  setRowTurn(payload, state);
 
   // ⛔ TASK ANNOUNCING (SPEC v2 §2.3). A declaration made by THIS call is taken
   // into the state before anything is posted, so this call's own row already
@@ -7881,6 +8112,11 @@ async function handlePostToolUse(payload) {
   if (skillLoad) {
     skillLoad.inAgent = inAgent;
     markSkillLoaded(sessionId, skillLoad);
+  }
+  // ⛔ WORK-USED SKILL FOLDERS (0.16.5): a Read of a SKILL.md says where that
+  // skill's folder is. Kept in state/skill-paths.json, on this computer only.
+  if (toolName === "Read" && skillLoad && skillLoad.via === "read") {
+    noteSkillLoadDir(skillLoad.name, toolInput.file_path, Date.now());
   }
   codexReads.forEach((read) => {
     if (!skillLoad || read.name !== skillLoad.name) markSkillLoaded(sessionId, { name: read.name, via: "read", inAgent });
@@ -7949,7 +8185,10 @@ async function handlePostToolUse(payload) {
 // Short utility threads (access resets, setup checks, cross-client reviews)
 // still never did: 614 team minutes in two business days went to nobody. So a
 // session that keeps working with no client declared is told again, mid-session,
-// in the additionalContext of the tool call that crosses the line.
+// in the additionalContext of the tool call that crosses the line. Since 0.16.3
+// the PostToolUse run is a background ("async") hook, and Claude Code hands its
+// additionalContext to the model with the next request instead of with that
+// call's result: the reminder comes one step later, and nothing else changes.
 //
 // ⛔ WHAT IS COUNTED. A PostToolUse of the MAIN session (no `agent_id`: an
 // agent's own calls are not counted) in a turn that is not "auto" ("person" and
@@ -9827,6 +10066,10 @@ async function syncRegistrySkills(budgetMs) {
 //   by a detached child of this hook (event MMSkillRepair on its stdin, so it
 //   passes the same consent gate as every event) that runs the Stop-time
 //   top-up without its hourly slot; this session start is not held.
+//   ⛔ The compaction window (0.16.9): before the report is built, the
+//   installer's compaction rule is applied to <home>/.claude/settings.json
+//   (fixCompactWindowSetting, THE COMPACTION WINDOW IN settings.json), and the
+//   report's `hook_changes` says what it changed.
 //   Nothing else is changed on the machine.
 //
 // ── THE REQUIRED-SKILL CHECK (PreToolUse) ──────────────────────────────────
@@ -9950,14 +10193,64 @@ function skillFolderShas(dir) {
 }
 
 /**
+ * ⛔ FILES THE REGISTRY NEVER SERVES (0.16.7). The control tower's
+ * scripts/registry-files-exclude.txt (commit 1d1bc8fc8, 2026-12-14) names files
+ * and folders of a skill the registry never serves, one `<skill>/<path>` a line,
+ * a folder ending in "/", `#` starting a comment anywhere on a line. The
+ * registry's content sha leaves them out (parseNameList, filesExcludedFor and
+ * collectHelperFiles' notServed in scripts/lib/skill-registry-sync.mjs). A
+ * control-tower machine hashes the repo folder, which still holds them, so
+ * until 0.16.7 its sha never equalled the row's and OW raised "Your copy of
+ * <skill> is not the version in OW's skill registry" for hl-api-v2-authoritative
+ * and client-reply-prep on every such machine, Rob's included (machine 08ff60,
+ * 2026-12-15).
+ *
+ * So when `dir` is `<checkout>/skills/<key>` and `<checkout>` holds that list,
+ * the walk leaves out this skill's entries, as the registry does. A team copy
+ * never sits in such a checkout, so its hash is unchanged. No list, or one that
+ * cannot be read: nothing is left out. Returns the skill's entries relative to
+ * its folder, or null. Never throws.
+ */
+const REGISTRY_FILES_EXCLUDE_MAX_BYTES = 256 * 1024;
+
+function registryNotServedFor(dir) {
+  try {
+    const skillsDir = path.dirname(dir);
+    if (path.basename(skillsDir) !== "skills") return null;
+    const list = path.join(path.dirname(skillsDir), "scripts", "registry-files-exclude.txt");
+    let text;
+    try {
+      const st = fs.statSync(list);
+      if (!st.isFile() || st.size > REGISTRY_FILES_EXCLUDE_MAX_BYTES) return null;
+      text = fs.readFileSync(list, "utf8");
+    } catch {
+      return null;
+    }
+    const prefix = `${path.basename(dir)}/`;
+    const out = new Set();
+    const lines = String(text).split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const entry = lines[i].replace(/#.*$/, "").trim();
+      if (entry.startsWith(prefix) && entry.length > prefix.length) out.add(entry.slice(prefix.length));
+    }
+    return out.size ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * skillFolderShas, with the files it hashed: `{sha, md_sha, files}`, where
  * `files` is exactly the `{path: text}` map the folder sha is computed over, so
  * OW's computeContentSha of an upload equals the sha here (0.15.0, SKILL
  * PROPOSALS). `files` is null when the folder has no sha (a SKILL.md over the
  * registry's per-file limit). Null when there is no readable SKILL.md. Never throws.
+ * In a control-tower checkout the files the registry never serves are left out,
+ * taking nothing of the budget (registryNotServedFor, 0.16.7).
  */
 function skillFolderRead(dir) {
   try {
+    const notServed = registryNotServedFor(dir);
     const mdBuf = fs.readFileSync(path.join(dir, "SKILL.md"));
     const md = mdBuf.toString("utf8");
     const mdBytes = Buffer.byteLength(md, "utf8");
@@ -9980,6 +10273,8 @@ function skillFolderRead(dir) {
         const st = fs.lstatSync(abs);
         if (st.isSymbolicLink()) continue;
         if (e.name.startsWith(".")) continue;
+        // Where the registry checks it: after the hidden test, before the walk.
+        if (notServed && notServed.has(st.isDirectory() ? `${relPath}/` : relPath)) continue;
         if (st.isDirectory()) {
           walk(abs, relPath, depth + 1);
           continue;
@@ -10015,16 +10310,20 @@ function skillFolderRead(dir) {
 
 /**
  * Every skill folder under `~/.claude/skills`: `{key: [sha, md_sha, kind]}`, with
- * ours also carrying the sha its marker names; where they come from; and the
- * copies of a local edit the sync kept.
+ * ours also carrying the sha its marker names; where they come from; the
+ * copies of a local edit the sync kept; and, for each skill OW lists as used at
+ * work, where B2.5 finds it (`work_found`, 0.16.5: a name and one word).
  */
 function localSkillShas(deadlineAt) {
-  const out = { source: null, shas: {}, count: 0, linked: 0, marked: 0, truncated: false, kept_edits: [] };
+  const out = { source: null, shas: {}, count: 0, linked: 0, marked: 0, truncated: false, kept_edits: [], work_found: {} };
   const claude = homeClaudeDir();
   if (!claude) return out;
   // First: the walk below can spend the whole deadline.
   out.kept_edits = keptSkillEditsForReport(deadlineAt);
   const root = path.join(claude, "skills");
+  // WORK-USED SKILL FOLDERS (0.16.5): where B2.5 finds each listed skill, by
+  // name and one word. Never a path.
+  out.work_found = workSkillsFoundForReport(root, deadlineAt);
   // Where this machine's skills come from, by the sync's own test: a control-
   // tower machine is never registry-synced, so OW offers it no repair.
   out.source = skillsComeFromControlTower(root) ? "control_tower" : "registry";
@@ -10104,6 +10403,325 @@ function compactWindowValue(env) {
   return /^\d{1,9}$/.test(s) ? s : "other";
 }
 
+// ── THE COMPACTION WINDOW IN settings.json (0.16.9, 2026-12-17) ────────────
+// Rob decided every teammate's Claude Code compacts a long thread at 300000
+// tokens (token fix 3, OW 14849fe8, 2026-12-16). OW PR #1243 made the
+// installer's settings step write it (hook-setup-source.ts, "AND
+// env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "300000" IN THE SAME FILE"), but that
+// step runs only on an install, --upgrade, --repair or --plugins, and a hook
+// that updates itself (the mm-hooks plugin's sync-hook.js) never runs it: on
+// 2026-12-17 no team machine had changed. So this hook applies the same rule
+// itself, once per setup report (at most hourly, sendSetupReport), before the
+// report is built. The installer's own code cannot be imported here (this
+// file is downloaded and run alone), so the rule is ported from it, value for
+// value:
+//   · CLAUDE_CODE_AUTO_COMPACT_WINDOW: exactly the string "500000" (what the
+//     installer wrote 2026-10-15 to 2026-12-16) or "200000" (it thrashes)
+//     becomes "300000", in place; missing, null or "" becomes "300000"; any
+//     other value is the person's own and is left as it is.
+//   · CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is removed only when it is exactly "60".
+// Where, and when not:
+//   · <home>/.claude/settings.json only, the installer's USER_SETTINGS_FILE.
+//     The installer does not read CLAUDE_CONFIG_DIR, so neither does this: a
+//     profile's own folder is never written. Never a project-scope file.
+//   · Only when that file already holds an entry of ours for SessionStart,
+//     PostToolUse or Stop that is live by the installer's rule (its script is
+//     on this computer, or is built from a variable that cannot be judged
+//     here). A --folder install promises the user-level file is left alone,
+//     and the installer's settings step skips such a machine
+//     (pluginsStepFor); a machine with no entry of ours there is one.
+//   · A file that does not parse as strict JSON (after a leading BOM) is
+//     never written (the installer's --repair rewrites those, with a backup);
+//     a file that is not an object, or whose "env" is not an object, is
+//     refused; "env" is created when missing; every other key is kept.
+//   · Rob's machine is not special: the installer has no case for it either.
+// The write: the parsed object in the file's own indentation (the installer's
+// detectIndent), line endings and final newline, the same JSON.stringify the
+// installer's saveSettings uses, so a file in Claude Code's own layout keeps
+// every other byte. Through a link to the file it points at; to a temp file
+// beside it with the same mode, renamed into place; never when the file
+// changed while it was read (the app saving at the same moment). Never
+// throws: a failure changes nothing and says nothing. What it changed is
+// kept in state/compact-settings.json and goes in every setup report
+// (`hook_changes`, in these words) until one is accepted from a session
+// that reads 300000. It takes effect in the person's next new session: a
+// running session keeps the environment it started with, so its hourly
+// reports still say the old window, and the line tells OW that nothing is
+// the member's to do. The line is dropped once the file no longer says
+// 300000 (the person's own value) or a week after the change.
+// ───────────────────────────────────────────────────────────────────────────
+
+const COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const COMPACT_WINDOW = "300000";
+const OLD_COMPACT_WINDOW_THRASHES = "200000";
+const OLD_COMPACT_WINDOW_OURS = "500000";
+const OLD_COMPACT_PCT_ENV = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE";
+const OLD_COMPACT_PCT_OURS = "60";
+/** What the next setup report says when this hook set the window. */
+const COMPACT_WINDOW_SET_LINE = "context compaction: set to 300000 by the hook";
+/** ...and when it removed the old percentage override. */
+const COMPACT_PCT_REMOVED_LINE = "context compaction: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 60 removed by the hook";
+/** A settings.json larger than this is not read. */
+const COMPACT_SETTINGS_MAX_BYTES = 2 * 1024 * 1024;
+/** How long a change is reported while no session that reads it has reported. */
+const COMPACT_CHANGE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** The hook events the installer registers (HOOK_EVENTS in hook-setup-source.ts). */
+const COMPACT_OUR_EVENTS = ["SessionStart", "PostToolUse", "Stop"];
+/** The installer's test for one of its commands (OUR_COMMAND_RE in hook-setup-source.ts). */
+const COMPACT_OUR_COMMAND_RE = /^(?:"(?:[^"]*[\\/])?node(?:\.exe)?"|'(?:[^']*[\\/])?node(?:\.exe)?'|(?:[^\s"']*[\\/])?node(?:\.exe)?)\s+(?:"((?:[^"]*[\\/])?worklog-hook\.js)"|'((?:[^']*[\\/])?worklog-hook\.js)'|((?:[^\s"']*[\\/])?worklog-hook\.js))\s*$/i;
+/** Set once the step has run in this process: at most once per run. */
+let COMPACT_SETTINGS_RAN = false;
+/** The lines this run's step changed, for a report built when no state file could be written. */
+let COMPACT_CHANGES_THIS_RUN = [];
+
+function compactIsObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The installer's envSetting: env[key], or null when not set (no env, not an object, no key, null or ""). */
+function compactEnvSetting(settings, key) {
+  const env = settings && settings.env;
+  if (!compactIsObject(env)) return null;
+  const v = env[key];
+  if (v === undefined || v === null || v === "") return null;
+  return v;
+}
+
+/**
+ * The compaction part of the installer's applyPluginSettings, on a parsed
+ * settings object whose "env" is missing or an object, in place. Returns the
+ * report lines for what changed ([] when nothing did). Pure but for `settings`.
+ */
+function applyCompactSettings(settings) {
+  const lines = [];
+  if (compactIsObject(settings.env) && settings.env[OLD_COMPACT_PCT_ENV] === OLD_COMPACT_PCT_OURS) {
+    delete settings.env[OLD_COMPACT_PCT_ENV];
+    lines.push(COMPACT_PCT_REMOVED_LINE);
+  }
+  let windowSet = false;
+  if (
+    compactIsObject(settings.env) &&
+    (settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_THRASHES ||
+      settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_OURS)
+  ) {
+    settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
+    windowSet = true;
+  }
+  if (compactEnvSetting(settings, COMPACT_WINDOW_ENV) === null) {
+    if (!settings.env) settings.env = {};
+    settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
+    windowSet = true;
+  }
+  if (windowSet) lines.unshift(COMPACT_WINDOW_SET_LINE);
+  return lines;
+}
+
+/**
+ * Is a script path of ours live, by the installer's rule (resolveScriptPath at
+ * user level, then `live`)? A path in the other operating system's shape is
+ * dead; ~, $HOME and %USERPROFILE% are expanded; one still built from another
+ * variable ($CLAUDE_PROJECT_DIR among them) cannot be judged here and counts as
+ * live; otherwise the file must exist.
+ */
+function compactScriptLive(word, home) {
+  const raw = String(word == null ? "" : word);
+  const otherOs =
+    process.platform === "win32" ? /^\/(Users|home)\//.test(raw) : raw.indexOf("\\") !== -1 || /^[A-Za-z]:[\\/]/.test(raw);
+  if (otherOs) return false;
+  const p = raw
+    .replace(/^~(?=[\\/]|$)/, () => home)
+    .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, () => home)
+    .replace(/%USERPROFILE%/gi, () => home);
+  if (/\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/.test(p)) return true;
+  try {
+    return fs.existsSync(path.resolve(home, p));
+  } catch {
+    return false;
+  }
+}
+
+/** Does a parsed user-level settings object hold a live entry of ours for one of the installer's events? */
+function userSettingsRunHook(settings, home) {
+  const hooks = settings && settings.hooks;
+  if (!compactIsObject(hooks)) return false;
+  for (const event of COMPACT_OUR_EVENTS) {
+    const list = hooks[event];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      for (const h of entry.hooks) {
+        if (!h || typeof h.command !== "string") continue;
+        const m = COMPACT_OUR_COMMAND_RE.exec(h.command.trim());
+        if (m && compactScriptLive(m[1] || m[2] || m[3], home)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The installer's detectIndent: a tab, four spaces, or two spaces. */
+function compactIndentOf(raw) {
+  const m = /\n([ \t]+)\S/.exec(String(raw == null ? "" : raw));
+  if (!m) return "  ";
+  if (m[1].charAt(0) === "\t") return "\t";
+  if (m[1] === "    ") return "    ";
+  return "  ";
+}
+
+/** `state/compact-settings.json`: what the step changed, until a report carrying it is accepted. */
+function compactSettingsStateFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, "compact-settings.json") : null;
+}
+
+/**
+ * Apply the compaction rule to <home>/.claude/settings.json (see the block
+ * comment). At most once per run. Returns the report lines for what changed,
+ * [] when nothing did or anything stopped it. Never throws.
+ */
+function fixCompactWindowSetting(nowMs) {
+  if (COMPACT_SETTINGS_RAN) return [];
+  COMPACT_SETTINGS_RAN = true;
+  let tmp = null;
+  try {
+    const claude = homeClaudeDir();
+    if (!claude) return [];
+    const home = path.dirname(claude);
+    const file = path.join(claude, "settings.json");
+    // Through a link, to the file it points at: the link itself stays.
+    let real;
+    try {
+      real = fs.realpathSync(file);
+    } catch {
+      return [];
+    }
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > COMPACT_SETTINGS_MAX_BYTES) return [];
+    // A file the person made read-only is not written (the installer's write would fail on it too).
+    fs.accessSync(real, fs.constants.W_OK);
+    const raw = fs.readFileSync(real, "utf8");
+    const bom = raw.charCodeAt(0) === 0xfeff ? "\uFEFF" : "";
+    let settings;
+    try {
+      settings = JSON.parse(bom ? raw.slice(1) : raw);
+    } catch {
+      return []; // does not parse: never written
+    }
+    if (!compactIsObject(settings)) return [];
+    if (settings.env !== undefined && !compactIsObject(settings.env)) return []; // refused, like the installer
+    if (!userSettingsRunHook(settings, home)) return []; // a folder-scoped machine: the user-level file is not ours
+    const lines = applyCompactSettings(settings);
+    if (!lines.length) return [];
+    const eol = raw.indexOf("\r\n") !== -1 ? "\r\n" : "\n";
+    let body = JSON.stringify(settings, null, compactIndentOf(raw));
+    if (/\r?\n$/.test(raw)) body += "\n";
+    if (eol === "\r\n") body = body.replace(/\n/g, "\r\n");
+    tmp = path.join(
+      path.dirname(real),
+      `.settings.json.mm-hook-${process.pid}-${require("crypto").randomBytes(6).toString("hex")}.tmp`,
+    );
+    fs.writeFileSync(tmp, bom + body, { encoding: "utf8", flag: "wx", mode: st.mode & 0o777 });
+    try {
+      fs.chmodSync(tmp, st.mode & 0o777);
+    } catch {
+      /* the mode the file was created with stands */
+    }
+    // The app saving at the same moment wins: the next report tries again.
+    if (fs.readFileSync(real, "utf8") !== raw) {
+      fs.unlinkSync(tmp);
+      tmp = null;
+      return [];
+    }
+    fs.renameSync(tmp, real);
+    tmp = null;
+    COMPACT_CHANGES_THIS_RUN = lines.slice();
+    const stateFile = compactSettingsStateFile();
+    if (stateFile) {
+      try {
+        const prev = readJsonObject(stateFile);
+        const pending = prev && !prev.reported_at && Array.isArray(prev.lines) ? prev.lines : [];
+        const all = Array.from(new Set([...pending, ...lines]));
+        fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+        writeFileAtomic(
+          stateFile,
+          `${JSON.stringify({ v: 1, changed_at: new Date(nowMs).toISOString(), lines: all })}\n`,
+          path.dirname(stateFile),
+        );
+      } catch {
+        /* this run's report still says it (COMPACT_CHANGES_THIS_RUN) */
+      }
+    }
+    return lines;
+  } catch (err) {
+    debugLog(`compaction setting not changed: ${err && err.code}`);
+    if (tmp) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* never written */
+      }
+    }
+    return [];
+  }
+}
+
+/** CLAUDE_CODE_AUTO_COMPACT_WINDOW in <home>/.claude/settings.json now, or null. Never throws. */
+function compactFileWindow() {
+  try {
+    const claude = homeClaudeDir();
+    if (!claude) return null;
+    const raw = fs.readFileSync(path.join(claude, "settings.json"), "utf8");
+    return compactEnvSetting(JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw), COMPACT_WINDOW_ENV);
+  } catch {
+    return null;
+  }
+}
+
+/** The lines the report's `hook_changes` carries: kept and not yet settled, and this run's. Never throws. */
+function pendingHookChanges() {
+  const allowed = [COMPACT_WINDOW_SET_LINE, COMPACT_PCT_REMOVED_LINE];
+  const out = new Set();
+  try {
+    const file = compactSettingsStateFile();
+    const prev = file ? readJsonObject(file) : null;
+    const at = prev ? Date.parse(prev.changed_at) : NaN;
+    if (prev && !prev.reported_at && Array.isArray(prev.lines) && Number.isFinite(at) && Date.now() - at < COMPACT_CHANGE_KEEP_MS) {
+      prev.lines.forEach((l) => out.add(l));
+    }
+  } catch {
+    /* none kept */
+  }
+  COMPACT_CHANGES_THIS_RUN.forEach((l) => out.add(l));
+  // The person has since put their own value there: the difference is theirs again.
+  if (out.has(COMPACT_WINDOW_SET_LINE) && compactFileWindow() !== COMPACT_WINDOW) out.delete(COMPACT_WINDOW_SET_LINE);
+  const lines = allowed.filter((l) => out.has(l));
+  return lines.length ? lines : null;
+}
+
+/**
+ * A report carrying `hook_changes` was accepted. Once it came from a session
+ * that reads the new window, the lines are not sent again; a session that
+ * started before the change sends them again with its next report. Never throws.
+ */
+function markHookChangesReported(report, nowMs) {
+  try {
+    const lines = report && report.hook_changes;
+    if (!Array.isArray(lines) || !lines.length) return;
+    if (lines.indexOf(COMPACT_WINDOW_SET_LINE) !== -1 && report.compact_window !== COMPACT_WINDOW) return;
+    COMPACT_CHANGES_THIS_RUN = [];
+    const file = compactSettingsStateFile();
+    const prev = file ? readJsonObject(file) : null;
+    if (!prev || prev.reported_at) return;
+    writeFileAtomic(
+      file,
+      `${JSON.stringify(Object.assign({}, prev, { reported_at: new Date(nowMs).toISOString() }))}\n`,
+      path.dirname(file),
+    );
+  } catch {
+    /* sent again with the next report */
+  }
+}
+
 /** `{installed, latest}` for mm-hooks and mm-bridge, from Claude Code's own plugin files. */
 function pluginVersions() {
   const out = {};
@@ -10144,6 +10762,226 @@ function pluginVersions() {
     out[name] = rec;
   });
   return out;
+}
+
+// ── WHAT IS TURNED ON (0.16.8, 2026-12-16) ─────────────────────────────────
+// Rob, 2026-12-16: "Yeah, let's do the team-wide fixes." Team machines carry
+// plugins and MCP servers nobody uses (every step of every session carries
+// their skills and tool lists), and some carry a HighLevel MCP server, which a
+// team machine must not use: it reaches HighLevel only through the team
+// gateway. The report's `plugins` names only mm-hooks and mm-bridge, so OW
+// could see none of it. `inventory` names what is turned on:
+//
+//   plugins             user-scope plugins: enabledPlugins[id] === true in
+//                       <config>/settings.json, and the user-scope ids in
+//                       <config>/plugins/installed_plugins.json whose
+//                       enabledPlugins entry is not false
+//   mcp_user            the keys of `mcpServers` at the top of .claude.json
+//   mcp_local           the keys of every projects[*].mcpServers in .claude.json
+//   desktop_extensions  the Claude desktop app's extensions that are on: the
+//                       file names (less .json) in "Claude Extensions Settings"
+//                       whose JSON has isEnabled === true
+//   desktop_mcp         the keys of `mcpServers` in claude_desktop_config.json
+//   desktop_prefs       preferences.launchEnabled and
+//                       preferences.claudeIosSimulatorAccessEnabled, as
+//                       booleans, null when absent
+//
+// <config> is CLAUDE_CONFIG_DIR when that is an absolute path, else
+// <home>/.claude; .claude.json is <CLAUDE_CONFIG_DIR>/.claude.json when it is
+// set, else <home>/.claude.json, where Claude Code reads it. The desktop app's
+// folder is <home>/Library/Application Support/Claude on macOS and
+// %APPDATA%\Claude on Windows; other platforms have none.
+//
+// ⛔ NAMES ONLY. Never a URL, command, argument, header, env value, path or
+// file content. .claude.json holds credentials (server headers and env): it is
+// parsed in memory, only keys are taken, and nothing else of it is kept,
+// logged or sent; a project's own key is a folder path and is never read
+// (Object.values). Each name is trimmed and kept only when it matches
+// INVENTORY_NAME_RE; at most INVENTORY_MAX_NAMES per list, sorted and unique.
+// A file that is missing, too big or does not parse gives [] (null for a
+// preference). Never throws.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** A name the inventory may carry: anything else is dropped. */
+const INVENTORY_NAME_RE = /^[A-Za-z0-9@._:+ -]{1,100}$/;
+/** At most this many names per list. */
+const INVENTORY_MAX_NAMES = 100;
+/** .claude.json is read whole up to this size (it keeps every project's history). */
+const INVENTORY_CLAUDE_JSON_MAX_BYTES = 16 * 1024 * 1024;
+/** Every other file the inventory reads, up to this size. */
+const INVENTORY_FILE_MAX_BYTES = 1024 * 1024;
+/** At most this many desktop extension settings files are read. */
+const INVENTORY_EXTENSION_FILES_MAX = 500;
+
+/** A plain JSON object (not null, not an array). */
+function inventoryIsObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The names that pass INVENTORY_NAME_RE, trimmed, unique, sorted, at most INVENTORY_MAX_NAMES. */
+function inventoryNames(names) {
+  const out = new Set();
+  for (const raw of names) {
+    if (typeof raw !== "string") continue;
+    const name = raw.trim();
+    if (INVENTORY_NAME_RE.test(name)) out.add(name);
+  }
+  return Array.from(out).sort().slice(0, INVENTORY_MAX_NAMES);
+}
+
+/** A file's JSON object, or null: missing, too big, unreadable or not an object. Never throws. */
+function inventoryJson(file, maxBytes) {
+  try {
+    const parsed = JSON.parse(readTextFollow(file, maxBytes));
+    return inventoryIsObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The keys of `v` when it is a plain object, else []. */
+function inventoryKeys(v) {
+  return inventoryIsObject(v) ? Object.keys(v) : [];
+}
+
+/** CLAUDE_CONFIG_DIR when it is an absolute path, else null. */
+function inventoryConfiguredDir(env) {
+  const configured = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
+  return configured && path.isAbsolute(configured) ? path.resolve(configured) : null;
+}
+
+/** Claude Code's config folder: CLAUDE_CONFIG_DIR (absolute) or <home>/.claude, or null. */
+function inventoryConfigDir(env) {
+  return inventoryConfiguredDir(env) || homeClaudeDir();
+}
+
+/** Where Claude Code reads .claude.json: <CLAUDE_CONFIG_DIR>/.claude.json, else <home>/.claude.json, or null. */
+function inventoryClaudeJsonPath(env) {
+  const configured = inventoryConfiguredDir(env);
+  if (configured) return path.join(configured, ".claude.json");
+  try {
+    const home = os.homedir();
+    return typeof home === "string" && home && path.isAbsolute(home) ? path.join(home, ".claude.json") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The user-scope plugin ids that are on. Never throws. */
+function inventoryPlugins(configDir) {
+  if (!configDir) return [];
+  const settings = inventoryJson(path.join(configDir, "settings.json"), INVENTORY_FILE_MAX_BYTES);
+  const enabled = settings && inventoryIsObject(settings.enabledPlugins) ? settings.enabledPlugins : {};
+  const own = (id) => Object.prototype.hasOwnProperty.call(enabled, id);
+  const ids = Object.keys(enabled).filter((id) => enabled[id] === true);
+  const installed = inventoryJson(path.join(configDir, "plugins", "installed_plugins.json"), INVENTORY_FILE_MAX_BYTES);
+  const plugins = installed && inventoryIsObject(installed.plugins) ? installed.plugins : {};
+  Object.keys(plugins).forEach((id) => {
+    if (own(id) && enabled[id] === false) return;
+    const rows = plugins[id];
+    // Version 2 keeps a list of installs, each with its scope; version 1 kept one
+    // install with no scope, which was always the user's.
+    const user = Array.isArray(rows)
+      ? rows.some((r) => inventoryIsObject(r) && r.scope === "user")
+      : inventoryIsObject(rows) && (rows.scope === "user" || rows.scope === undefined);
+    if (user) ids.push(id);
+  });
+  return inventoryNames(ids);
+}
+
+/** The MCP server names in .claude.json: `user` (top level) and `local` (every project's). Never throws. */
+function inventoryClaudeJsonMcp(env) {
+  const out = { user: [], local: [] };
+  const file = inventoryClaudeJsonPath(env);
+  if (!file) return out;
+  // ⛔ Parsed here and dropped at the end of this function: only key names leave it.
+  const parsed = inventoryJson(file, INVENTORY_CLAUDE_JSON_MAX_BYTES);
+  if (!parsed) return out;
+  const local = [];
+  if (inventoryIsObject(parsed.projects)) {
+    // Object.values: a project's key is its folder path, which is never read.
+    Object.values(parsed.projects).forEach((project) => {
+      if (inventoryIsObject(project)) inventoryKeys(project.mcpServers).forEach((name) => local.push(name));
+    });
+  }
+  out.user = inventoryNames(inventoryKeys(parsed.mcpServers));
+  out.local = inventoryNames(local);
+  return out;
+}
+
+/** The Claude desktop app's own folder on this platform, or null. */
+function inventoryDesktopDir(env, platform) {
+  try {
+    if (platform === "darwin") {
+      const home = os.homedir();
+      return typeof home === "string" && home && path.isAbsolute(home)
+        ? path.join(home, "Library", "Application Support", "Claude")
+        : null;
+    }
+    if (platform === "win32") {
+      const appData = typeof env.APPDATA === "string" ? env.APPDATA.trim() : "";
+      return appData && path.isAbsolute(appData) ? path.join(appData, "Claude") : null;
+    }
+  } catch {
+    /* no usable folder */
+  }
+  return null;
+}
+
+/** The desktop app's extensions that are on: settings file names (less .json) with isEnabled === true. Never throws. */
+function inventoryDesktopExtensions(desktopDir) {
+  if (!desktopDir) return [];
+  const folder = path.join(desktopDir, "Claude Extensions Settings");
+  let files;
+  try {
+    files = fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
+  const names = [];
+  files
+    .filter((f) => typeof f === "string" && f.toLowerCase().endsWith(".json"))
+    .sort()
+    .slice(0, INVENTORY_EXTENSION_FILES_MAX)
+    .forEach((f) => {
+      const name = f.slice(0, -".json".length).trim();
+      // A name the report would drop is not worth opening its file for.
+      if (!INVENTORY_NAME_RE.test(name)) return;
+      const settings = inventoryJson(path.join(folder, f), INVENTORY_FILE_MAX_BYTES);
+      if (settings && settings.isEnabled === true) names.push(name);
+    });
+  return inventoryNames(names);
+}
+
+/** What is turned on, by name (see WHAT IS TURNED ON). Never throws. */
+function setupInventory(env, platform) {
+  const e = env || process.env;
+  const p = platform || process.platform;
+  const part = (fn, fallback) => {
+    try {
+      return fn();
+    } catch {
+      return fallback;
+    }
+  };
+  const mcp = part(() => inventoryClaudeJsonMcp(e), { user: [], local: [] });
+  const desktopDir = part(() => inventoryDesktopDir(e, p), null);
+  const desktopConfig = desktopDir
+    ? part(() => inventoryJson(path.join(desktopDir, "claude_desktop_config.json"), INVENTORY_FILE_MAX_BYTES), null)
+    : null;
+  const prefs = desktopConfig && inventoryIsObject(desktopConfig.preferences) ? desktopConfig.preferences : {};
+  const flag = (v) => (typeof v === "boolean" ? v : null);
+  return {
+    plugins: part(() => inventoryPlugins(inventoryConfigDir(e)), []),
+    mcp_user: mcp.user,
+    mcp_local: mcp.local,
+    desktop_extensions: part(() => inventoryDesktopExtensions(desktopDir), []),
+    desktop_mcp: desktopConfig ? part(() => inventoryNames(inventoryKeys(desktopConfig.mcpServers)), []) : [],
+    desktop_prefs: {
+      browser_tools: flag(prefs.launchEnabled),
+      ios_simulator: flag(prefs.claudeIosSimulatorAccessEnabled),
+    },
+  };
 }
 
 /** Every hook command in user-level settings.json, by event. Never throws. */
@@ -10242,14 +11080,28 @@ function gateState(commands, fileName) {
   return rec;
 }
 
-/** The control-tower checkout this machine's rules come from, read without running git. */
-function controlTowerState() {
+/**
+ * The root of the control-tower checkout this machine's rules come from (the
+ * real path of `~/.claude/CLAUDE.md`, a link to `<root>/global-config/CLAUDE.md`),
+ * or null. Never throws.
+ */
+function controlTowerRoot() {
   try {
     const link = path.join(os.homedir(), ".claude", "CLAUDE.md");
     if (!fs.lstatSync(link).isSymbolicLink()) return null;
     const target = fs.realpathSync(link);
     if (!/[\\/]global-config[\\/]CLAUDE\.md$/.test(target)) return null;
-    const root = path.dirname(path.dirname(target));
+    return path.dirname(path.dirname(target));
+  } catch {
+    return null;
+  }
+}
+
+/** The control-tower checkout this machine's rules come from, read without running git. */
+function controlTowerState() {
+  try {
+    const root = controlTowerRoot();
+    if (!root) return null;
     const out = { branch: null, head: null, files: {} };
     const gitDir = path.join(root, ".git");
     if (pathKind(gitDir) === "dir") {
@@ -10401,6 +11253,7 @@ function buildSetupReport(payload, deadlineAt) {
     }
   };
   const commands = safe(settingsHookCommands) || {};
+  const hookChanges = safe(pendingHookChanges);
   const tracker = { registered: [] };
   Object.keys(commands).forEach((event) => {
     if (commands[event].some((c) => c.indexOf("worklog-hook.js") !== -1)) tracker.registered.push(event);
@@ -10426,6 +11279,9 @@ function buildSetupReport(payload, deadlineAt) {
     control_tower: safe(controlTowerState),
     skills: safe(() => localSkillShas(deadlineAt)),
     codex: safe(codexSetupState),
+    inventory: safe(() => setupInventory(process.env, process.platform)),
+    // What this hook changed in settings.json since the last accepted report (0.16.9). Absent when nothing.
+    ...(hookChanges ? { hook_changes: hookChanges } : {}),
   };
 }
 
@@ -10501,6 +11357,412 @@ function skillCheckConfig(nowMs) {
   return { mode, disabled: Array.isArray(cfg.disabled_rules) ? cfg.disabled_rules : [] };
 }
 
+// ── WORK-USED SKILLS (0.16.4) ──────────────────────────────────────────────
+// Rob, 2026-12-09: "Things that they produce when they're doing work for me are
+// mine." OW names, in the setup-report answer (`work_skills`), the member's own
+// skills their Claude loaded in tracked sessions; the proposal scan (B2.5) sends
+// each of them for review with origin "work_used". Off until OW's switch
+// (payout_config.work_skill_share) is on and its start_at has passed: OW then
+// answers {enabled: false, names: []}, and an answer older than 7 days reads as
+// off here.
+
+/** An answer saved longer ago than this reads as off. */
+const WORK_SKILLS_MAX_AGE_MS = 7 * 86400000;
+/** The most names kept from one answer. */
+const WORK_SKILLS_MAX_NAMES = 200;
+
+/** `state/work-skills.json`: OW's last word on the work-used skills. */
+function workSkillsConfigFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, "work-skills.json") : null;
+}
+
+/** The names of a `work_skills` list: strings matching SKILL_KEY_RE, each once, at most 200. */
+function workSkillNames(list) {
+  return Array.from(new Set(list.filter((n) => typeof n === "string" && SKILL_KEY_RE.test(n)))).slice(0, WORK_SKILLS_MAX_NAMES);
+}
+
+/**
+ * Keep OW's `work_skills` answer, validated: {enabled: boolean, names: [...]}.
+ * Writes {v: 1, enabled, names, at}. Anything else writes nothing. Never throws.
+ */
+function saveWorkSkillsConfig(raw) {
+  try {
+    const file = workSkillsConfigFile();
+    if (!file || !raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (typeof raw.enabled !== "boolean" || !Array.isArray(raw.names)) return;
+    const names = workSkillNames(raw.names);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    writeFileAtomic(
+      file,
+      `${JSON.stringify({ v: 1, enabled: raw.enabled, names, at: new Date().toISOString() })}\n`,
+      path.dirname(file),
+    );
+  } catch {
+    /* the old answer stands */
+  }
+}
+
+/**
+ * OW's work-used list now: {enabled, names}. Off ({enabled: false, names: []})
+ * when the file is missing or malformed, or was saved more than 7 days before
+ * `nowMs`. Never throws.
+ */
+function workSkillsConfig(nowMs) {
+  const off = { enabled: false, names: [] };
+  try {
+    const file = workSkillsConfigFile();
+    const cfg = file ? readJsonObject(file) : null;
+    if (!cfg || cfg.v !== 1 || typeof cfg.enabled !== "boolean" || !Array.isArray(cfg.names)) return off;
+    const at = typeof cfg.at === "string" ? Date.parse(cfg.at) : NaN;
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (!Number.isFinite(at) || now - at > WORK_SKILLS_MAX_AGE_MS) return off;
+    return { enabled: cfg.enabled, names: workSkillNames(cfg.names) };
+  } catch {
+    return off;
+  }
+}
+
+// ── WORK-USED SKILL FOLDERS (0.16.5, 2026-12-10) ───────────────────────────
+// Rob, 2026-12-10: "If it's used during client work, doesn't that mean it's in
+// the projects folder, or no?", then "Yes, build it" (spec
+// docs/plans/work-skill-paths-2026-12-10.md). 0.16.4 looked for a work-used
+// skill only at ~/.claude/skills/<name>, so a skill Claude loaded from a
+// project's own .claude/skills/<name> was never found.
+//
+// A. Where each skill was loaded from, kept on this computer only:
+//    state/skill-paths.json {v: 1, by_name: {<name>: {dir, at}}}, at most 400
+//    names (the oldest `at` goes first). A Read of `.../skills/<name>/SKILL.md`
+//    records its folder at PostToolUse. A Skill load carries no path, so at Stop,
+//    only while OW's work list is on and only for a listed name this session
+//    loaded with no usable recorded folder, the transcript's "Base directory for
+//    this skill: <path>" lines are read (the required-skill check's head and tail
+//    bounds; never a Codex rollout; once per name per session).
+// B. B2.5 takes a listed skill's folder from the record first, then from
+//    ~/.claude/skills/<name> (the 0.16.4 rule). A recorded folder is used only
+//    when every check passes: absolute, named <name>, inside the home folder,
+//    no link at or below the home folder (the folder, any folder on the way,
+//    SKILL.md), not a registry copy (our marker), and not inside an app's
+//    plugin or skill cache (~/.claude/plugins, Claude Desktop's and Codex's own
+//    folders), our own state, a node_modules folder or a control-tower checkout
+//    (a massmarket-ops-control-tower/skills segment pair, the root ~/.claude/CLAUDE.md
+//    links into, or any folder on the way holding global-config/CLAUDE.md). A
+//    recorded ~/.claude/skills/<name> is judged by the 0.16.4 rule alone.
+// C. On a control-tower computer B2.5 runs and nothing else of the scan.
+// D. The setup report says, per listed name, where it was found: "home",
+//    "loaded_from", "linked" (only a link, never sent) or "missing".
+//
+// ⛔ NOTHING NEW LEAVES THE COMPUTER. Never a path: the record stays here, and
+// an upload is what 0.16.4 sends (skillFolderRead's files, the name, the sha,
+// origin work_used, the machine id). ⛔ FAIL OPEN AND SILENT: any error means
+// no record, or the 0.16.4 look at ~/.claude/skills.
+
+const SKILL_PATHS_STATE_NAME = "skill-paths.json";
+/** skill-paths.json keeps at most this many names, the newest. */
+const SKILL_PATHS_MAX = 400;
+const SKILL_PATHS_MAX_BYTES = 1024 * 1024;
+/** The same folder recorded again within this long is not written again. */
+const SKILL_PATHS_REFRESH_MS = 3600 * 1000;
+/** The setup report's `work_found` names at most this many skills (OW's own cap). */
+const WORK_FOUND_MAX = 50;
+/** `.skills/p-<sha16>.json`: this session's transcript was read for that name's folder. */
+const SKILL_PATH_LOOKED_PREFIX = "p-";
+/**
+ * Folders under the home folder that an app fills, never the member: plugin
+ * and skill caches (Claude Code, Claude Desktop on macOS, Windows and Linux,
+ * Codex's built-in skills) and this hook's own state. Compared by path segment,
+ * case-insensitively.
+ */
+const SKILL_PATHS_APP_FOLDERS = [
+  [".claude", "plugins"],
+  [".claude", "mm-hooks"],
+  [".codex", "plugins"],
+  [".codex", "skills", ".system"],
+  ["library", "application support", "claude"],
+  ["appdata", "roaming", "claude"],
+  ["appdata", "local", "anthropicclaude"],
+  [".config", "claude"],
+];
+
+/** `state/skill-paths.json`, or null without a usable home. */
+function skillPathsStateFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, SKILL_PATHS_STATE_NAME) : null;
+}
+
+/** A folder path as the record keeps it: absolute, resolved, no control character; or null. */
+function skillPathValue(dir) {
+  if (typeof dir !== "string" || !dir || dir.length > 4096 || /[\x00-\x1f]/.test(dir)) return null;
+  if (!path.isAbsolute(dir)) return null;
+  return path.resolve(dir);
+}
+
+/** skill-paths.json, validated; a missing or corrupt file reads as empty. Never throws. */
+function readSkillPaths() {
+  const out = { v: 1, by_name: {} };
+  try {
+    const file = skillPathsStateFile();
+    if (!file) return out;
+    const raw = JSON.parse(readTextBounded(file, SKILL_PATHS_MAX_BYTES));
+    const byName = raw && raw.v === 1 && raw.by_name && typeof raw.by_name === "object" && !Array.isArray(raw.by_name) ? raw.by_name : {};
+    Object.keys(byName).forEach((name) => {
+      const rec = byName[name];
+      if (!SKILL_KEY_RE.test(name) || !rec || typeof rec !== "object") return;
+      const dir = skillPathValue(rec.dir);
+      const at = proposalIso(rec.at);
+      if (dir && at && path.basename(dir) === name) out.by_name[name] = { dir, at };
+    });
+  } catch {
+    /* nothing recorded */
+  }
+  return out;
+}
+
+/**
+ * Record where these skills were loaded from: `[{name, dir}]`. A folder that
+ * passes every check is never replaced by one that fails them (a plugin's skill
+ * of the same name, a file that was not there). Keeps the newest 400. Never
+ * throws; true when the file was written.
+ */
+function recordSkillDirs(entries, nowMs) {
+  try {
+    if (!CONSENT_OK || !Array.isArray(entries) || entries.length === 0) return false;
+    const file = skillPathsStateFile();
+    if (!file) return false;
+    const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+    const cur = readSkillPaths();
+    const towerRoot = controlTowerRoot();
+    let changed = false;
+    entries.forEach((e) => {
+      const name = e && e.name;
+      const dir = skillPathValue(e && e.dir);
+      if (typeof name !== "string" || !SKILL_KEY_RE.test(name) || !dir || path.basename(dir) !== name) return;
+      const prev = cur.by_name[name];
+      if (prev && prev.dir === dir && now - Date.parse(prev.at) < SKILL_PATHS_REFRESH_MS) return;
+      if (prev && prev.dir !== dir && !recordedSkillDirProblem(name, prev.dir, towerRoot) && recordedSkillDirProblem(name, dir, towerRoot)) return;
+      cur.by_name[name] = { dir, at: new Date(now).toISOString() };
+      changed = true;
+    });
+    if (!changed) return false;
+    const out = { v: 1, by_name: {} };
+    Object.keys(cur.by_name)
+      .map((n) => ({ n, at: Date.parse(cur.by_name[n].at) }))
+      .sort((a, b) => b.at - a.at || (a.n < b.n ? -1 : a.n > b.n ? 1 : 0))
+      .slice(0, SKILL_PATHS_MAX)
+      .forEach((t) => {
+        out.by_name[t.n] = cur.by_name[t.n];
+      });
+    const d = path.dirname(file);
+    fs.mkdirSync(d, { recursive: true });
+    if (pathKind(d) !== "dir") return false;
+    return writeFileAtomic(file, `${JSON.stringify(out)}\n`, d);
+  } catch {
+    return false;
+  }
+}
+
+/** PostToolUse: a Read of `<dir>/SKILL.md` loaded `name`; record `dir`. Never throws. */
+function noteSkillLoadDir(name, filePath, nowMs) {
+  try {
+    const file = skillPathValue(filePath);
+    if (!file || path.basename(file) !== "SKILL.md") return;
+    recordSkillDirs([{ name, dir: path.dirname(file) }], nowMs);
+  } catch {
+    /* not recorded */
+  }
+}
+
+/** True when `child` is `parent` or inside it, by path segment. */
+function pathAtOrInside(parent, child) {
+  const rel = path.relative(parent, child);
+  return rel === "" || (!path.isAbsolute(rel) && rel.split(path.sep)[0] !== "..");
+}
+
+/**
+ * Why a recorded folder may not be used for `name`, or null when it may:
+ * "link" (a link at or below the home folder: the folder, a folder on the way,
+ * or SKILL.md) or "invalid" (anything else). Never throws.
+ */
+function recordedSkillDirProblem(name, dir, towerRoot) {
+  try {
+    const abs = skillPathValue(dir);
+    if (!abs || path.basename(abs) !== name) return "invalid";
+    const home = os.homedir();
+    if (typeof home !== "string" || !home || !path.isAbsolute(home)) return "invalid";
+    const homeAbs = path.resolve(home);
+    // ⛔ The member's own file: inside the home folder.
+    const rel = path.relative(homeAbs, abs);
+    if (!rel || path.isAbsolute(rel) || rel.split(path.sep)[0] === "..") return "invalid";
+    const segs = rel.split(/[\\/]+/).map((p) => p.toLowerCase());
+    // ⛔ Never an app's own cache or our state, never node_modules.
+    const startsWith = (prefix) => prefix.every((p, i) => segs[i] === p);
+    if (SKILL_PATHS_APP_FOLDERS.some(startsWith)) return "invalid";
+    if (segs.indexOf("node_modules") !== -1) return "invalid";
+    // ⛔ Never a control-tower checkout's skills.
+    for (let i = 0; i + 1 < segs.length; i++) {
+      if (segs[i] === "massmarket-ops-control-tower" && segs[i + 1] === "skills") return "invalid";
+    }
+    // ⛔ No link at or below the home folder. A link above it (macOS /var to
+    // /private/var) is the system's, not the member's.
+    const kind = pathKind(abs);
+    if (kind === "symlink") return "link";
+    if (kind !== "dir") return "invalid";
+    const real = fs.realpathSync(abs);
+    if (real !== path.join(fs.realpathSync(homeAbs), rel)) return "link";
+    const md = pathKind(path.join(abs, "SKILL.md"));
+    if (md === "symlink") return "link";
+    if (md !== "file") return "invalid";
+    // A registry copy the sync wrote is never B2.5's.
+    if (pathKind(path.join(abs, SKILL_MARKER_NAME)) !== "missing") return "invalid";
+    if (towerRoot && pathAtOrInside(towerRoot, real)) return "invalid";
+    for (let cur = path.dirname(abs); cur !== homeAbs && pathAtOrInside(homeAbs, cur); cur = path.dirname(cur)) {
+      if (pathKind(path.join(cur, "global-config", "CLAUDE.md")) !== "missing") return "invalid";
+    }
+    return null;
+  } catch {
+    return "invalid";
+  }
+}
+
+/**
+ * B2.5's folder for a listed skill: `{dir, found}`, `found` one of "loaded_from"
+ * (the recorded folder), "home" (`<root>/<name>`, foreign or adoptable, with a
+ * real SKILL.md), or, with `dir` null, "linked" (only a link: never sent) or
+ * "missing". `recorded` is readSkillPaths().by_name. Never throws.
+ */
+function workSkillFolder(name, root, recorded, towerRoot) {
+  let linked = false;
+  try {
+    const rec = recorded && Object.prototype.hasOwnProperty.call(recorded, name) ? recorded[name] : null;
+    const dir = rec ? skillPathValue(rec.dir) : null;
+    // A recorded ~/.claude/skills/<name> is judged by the home rule below.
+    if (dir && !(root && pathAtOrInside(root, dir))) {
+      const problem = recordedSkillDirProblem(name, dir, towerRoot);
+      if (!problem) return { dir, found: "loaded_from" };
+      if (problem === "link") linked = true;
+    }
+  } catch {
+    /* the home rule */
+  }
+  try {
+    if (root && pathKind(root) === "dir") {
+      const info = inspectSkillFolder(root, name);
+      if ((info.kind === "foreign" || info.kind === "adoptable") && pathKind(path.join(info.dir, "SKILL.md")) === "file") {
+        return { dir: info.dir, found: "home" };
+      }
+      if (info.kind === "linked") linked = true;
+    }
+  } catch {
+    /* not found */
+  }
+  return { dir: null, found: linked ? "linked" : "missing" };
+}
+
+/** The setup report's `work_found`: `{<name>: word}` for each listed name, at most 50. Never throws. */
+function workSkillsFoundForReport(root, deadlineAt) {
+  const out = {};
+  try {
+    const names = workSkillsConfig(Date.now()).names.slice(0, WORK_FOUND_MAX);
+    if (names.length === 0) return out;
+    const recorded = readSkillPaths().by_name;
+    const towerRoot = controlTowerRoot();
+    for (let i = 0; i < names.length; i++) {
+      if (deadlinePassed(deadlineAt)) break;
+      out[names[i]] = workSkillFolder(names[i], root, recorded, towerRoot).found;
+    }
+  } catch {
+    /* what was found so far */
+  }
+  return out;
+}
+
+/**
+ * True when this session's transcript was already read for `name`'s folder;
+ * claims it otherwise (so it is read at most once per name per session). Any
+ * error answers false. Never throws.
+ */
+function skillPathLooked(sessionId, name) {
+  try {
+    const dir = sessionSkillsDir(sessionId);
+    if (!dir) return false;
+    fs.mkdirSync(dir, { recursive: true });
+    const id = require("crypto").createHash("sha256").update(String(name)).digest("hex").slice(0, 16);
+    fs.writeFileSync(path.join(dir, `${SKILL_PATH_LOOKED_PREFIX}${id}.json`), "{}", { encoding: "utf8", flag: "wx" });
+    return false;
+  } catch (err) {
+    return Boolean(err && err.code === "EEXIST");
+  }
+}
+
+/**
+ * Each "Base directory for this skill: <path>" line of a transcript whose folder
+ * is named one of `wanted`: `{<name>: dir}`, the last one found winning. The
+ * same bounds as transcriptSkills; never a Codex rollout. Never throws.
+ */
+function transcriptSkillDirs(transcriptPath, wanted) {
+  const out = {};
+  try {
+    if (isCodexTranscriptPath(transcriptPath)) return out;
+    const text = skillCheckTranscriptText(transcriptPath);
+    if (!text) return out;
+    // The line sits inside a JSON string: the path runs to its `\n` escape or
+    // closing quote. An escaped backslash (`\\`) is one character of the path.
+    const re = /Base directory for this skill: ((?:[^"\\\r\n]|\\[^nrt])*)/g;
+    let m;
+    while ((m = re.exec(text)) !== null) {
+      let dir = null;
+      try {
+        dir = JSON.parse(`"${m[1]}"`);
+      } catch {
+        dir = null;
+      }
+      const abs = skillPathValue(typeof dir === "string" ? dir.trim() : null);
+      if (!abs) continue;
+      const name = path.basename(abs);
+      if (wanted.has(name)) out[name] = abs;
+    }
+  } catch {
+    /* what was found so far */
+  }
+  return out;
+}
+
+/**
+ * Stop: record the folder of each work-listed skill this session loaded with no
+ * usable recorded folder, from the transcript. Only while OW's work list is on;
+ * never in a Codex session. Bounded, silent, never throws.
+ */
+function recordSkillDirsAtStop(payload, nowMs) {
+  try {
+    if (!CONSENT_OK || CODEX_RUN) return;
+    const p = payload && typeof payload === "object" ? payload : {};
+    const work = workSkillsConfig(nowMs);
+    if (!work.enabled || work.names.length === 0) return;
+    const marked = markedSkills(p.session_id);
+    if (marked.size === 0) return;
+    const transcript = transcriptPathKept(p.transcript_path);
+    if (!transcript || isCodexTranscriptPath(transcript)) return;
+    const recorded = readSkillPaths().by_name;
+    const towerRoot = controlTowerRoot();
+    const wanted = new Set();
+    work.names.forEach((name) => {
+      if (!marked.has(name)) return;
+      const rec = recorded[name];
+      if (rec && !recordedSkillDirProblem(name, rec.dir, towerRoot)) return;
+      if (skillPathLooked(p.session_id, name)) return;
+      wanted.add(name);
+    });
+    if (wanted.size === 0) return;
+    const found = transcriptSkillDirs(transcript, wanted);
+    recordSkillDirs(
+      Object.keys(found).map((name) => ({ name, dir: found[name] })),
+      nowMs,
+    );
+  } catch {
+    /* silent */
+  }
+}
+
 /**
  * The repair's event name. Never sent by Claude Code: only startSkillRepair
  * writes it, on the stdin of this hook's own detached child, so the child runs
@@ -10552,6 +11814,8 @@ async function sendSetupReport(payload) {
     const deadlineAt = Math.min(nowMs + SETUP_REPORT_BUDGET_MS, hardExitAt - POST_TOOL_USE_SAVE_MARGIN_MS);
     // Claimed before the request, so a slow OW is asked at most once an hour too.
     rememberSetupReport(nowMs, "sending");
+    // The compaction window in settings.json (0.16.9): before the report, so it says what changed.
+    fixCompactWindowSetting(nowMs);
     const report = buildSetupReport(payload, deadlineAt - 2000);
     const res = await skillsApiRequest(
       SETUP_REPORT_URL,
@@ -10570,7 +11834,9 @@ async function sendSetupReport(payload) {
       return;
     }
     const body = res.body || {};
+    markHookChangesReported(report, nowMs);
     if (body.skill_check) saveSkillCheckConfig(body.skill_check);
+    if (body.work_skills) saveWorkSkillsConfig(body.work_skills);
     let repaired = false;
     const repair = body.repair && Array.isArray(body.repair.skills) ? body.repair.skills : [];
     if (repair.length > 0) repaired = startSkillRepair();
@@ -10640,6 +11906,13 @@ async function skillsSyncNow() {
 //        its last touch and its newest file are 30 minutes old.
 //   B2.4 each kept copy of 0.12.3 to 0.14.x (reason edited or both_moved, not
 //        seen, under 30 days old), once.
+//   B2.5 (0.16.4) a skill of the member's own that OW lists in the setup-report
+//        answer as loaded in their tracked sessions (work-skills.json), once
+//        its newest file is 30 minutes old, with origin "work_used". Since
+//        0.16.5 from the folder Claude loaded it from (skill-paths.json) when
+//        that passes every check, else from ~/.claude/skills/<name>; and on a
+//        control-tower computer too, where it is the only step that runs (see
+//        WORK-USED SKILL FOLDERS).
 //
 // ⛔ UPLOADS ONLY IN A DETACHED CHILD. Stop's budget is too small, so Stop starts
 // this hook again as a detached child with the event MMSkillPropose on its stdin
@@ -10653,9 +11926,12 @@ async function skillsSyncNow() {
 // registry's size caps), its name, the sha it started from, the origin, the
 // 12-hex machine id, and a note only the member types (--share-skill --note).
 // Never from a linked folder, never through a link, never on a computer whose
-// skills come from a control-tower checkout, and never a folder that is not a
-// registry skill unless a tracked session wrote it (B2.3) or the member ran
-// --share-skill for it.
+// skills come from a control-tower checkout (except B2.5, 0.16.5: never a
+// linked folder there either, so a repo-linked team skill is never sent), never
+// from a plugin cache, node_modules or a control-tower checkout, never a path,
+// and never a folder that is not a registry skill unless a tracked session wrote
+// it (B2.3), OW lists it as used at work (B2.5), or the member ran --share-skill
+// for it.
 //
 // ⛔ FAIL OPEN AND SILENT. Any error means no proposal and the 0.14 behaviour; a
 // state file that cannot be written queues nothing and holds nothing back. Every
@@ -10666,7 +11942,9 @@ async function skillsSyncNow() {
 //                         the child's slot (child_at, child_nonce), the scan's
 //                         time (last_scan_at) and the registry's keys from the
 //                         last sync (registry_keys);
-//   skill-touched.json    {v, keys: {<name>: {last_at}}}.
+//   skill-touched.json    {v, keys: {<name>: {last_at}}};
+//   skill-paths.json      {v, by_name: {<name>: {dir, at}}} (0.16.5): where each
+//                         skill was loaded from. Never sent.
 // ───────────────────────────────────────────────────────────────────────────
 
 const SKILL_PROPOSALS_URL = `${API_BASE}/api/ext/skill-proposals`;
@@ -10727,7 +12005,7 @@ const SKILL_PROPOSAL_STATUSES = [
 const SKILL_PROPOSAL_HOLDING = ["queued", "pending", "reviewing", "held"];
 /** An uploaded proposal still waiting on review: these are polled. */
 const SKILL_PROPOSAL_OPEN = ["pending", "reviewing", "held"];
-const SKILL_PROPOSAL_ORIGINS = ["sync_edit", "kept_copy", "new_skill", "shared"];
+const SKILL_PROPOSAL_ORIGINS = ["sync_edit", "kept_copy", "new_skill", "shared", "work_used"];
 const SKILL_PROPOSAL_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const SKILL_PROPOSAL_SHA_RE = /^[0-9a-f]{64}$/;
 /** B2.3: the tools whose file_path (or notebook_path) is a touch. */
@@ -11195,8 +12473,8 @@ function skillProposalPollDue(s, nowMs) {
  * The scan. With `probe`, Stop's cheap look: true as soon as anything is ready
  * to be found (or the look runs out of time), with no file hashed. Without it,
  * the child's scan: `{queue: [{key, local_sha, origin}], kept: [...], keptKnown:
- * {<key>/<stamp>: id|null}, timedOut, cursor, complete}`. Never on a
- * control-tower computer. Throws nothing it does not catch per folder.
+ * {<key>/<stamp>: id|null}, timedOut, cursor, complete}`. On a control-tower
+ * computer, B2.5 alone (0.16.5). Throws nothing it does not catch per folder.
  *
  * ⛔ H4 (review finding 19): on a slow computer one run cannot check every
  * registry folder, and a scan that starts at the first folder each time never
@@ -11214,20 +12492,22 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
   if (!claude) return none;
   const root = path.join(claude, "skills");
   const rootIsDir = pathKind(root) === "dir";
-  if (rootIsDir && skillsComeFromControlTower(root)) return none;
+  // ⛔ C (0.16.5): a computer whose skills come from a control-tower checkout
+  // runs B2.5 alone. B2.2, B2.3 and B2.4 stay skipped there, as before.
+  const towerOnly = rootIsDir && skillsComeFromControlTower(root);
   const settled = (ms) => typeof ms === "number" && ms > 0 && nowMs - ms >= SKILL_PROPOSE_SETTLE_MS;
   /** Was this entry queued after the folder last changed? Then it is this version. */
   const queuedSince = (e, newest) => Boolean(e) && Date.parse(e.queued_at || "") >= newest;
   // ⛔ STALE TEAM COPIES (0.15.1, C): the histories the sync last stored. The
   // child's scan only: Stop's probe hashes nothing.
-  const histories = probe ? Object.create(null) : readSkillHistories();
+  const histories = probe || towerOnly ? Object.create(null) : readSkillHistories();
 
   // Out of time before B2.2 (child only): B2.2 still checks one folder.
   let early = false;
 
   // B2.4: the kept copies of 0.12.3 to 0.14.x, once each.
   const editsRoot = skillEditsRoot();
-  if (editsRoot && pathKind(editsRoot) === "dir") {
+  if (!towerOnly && editsRoot && pathKind(editsRoot) === "dir") {
     let keys = [];
     try {
       keys = fs.readdirSync(editsRoot).sort();
@@ -11293,8 +12573,11 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
   }
 
   // B2.3: a new skill a tracked session wrote, once it has been left alone.
-  const registry = s.registry_keys ? new Set(s.registry_keys) : null;
-  if (registry && !early) {
+  // A control-tower computer never syncs, so it has no registry keys: there
+  // B2.5 runs with an empty set (OW's list already leaves registry skills out,
+  // and the route refuses a name it does not list).
+  const registry = s.registry_keys ? new Set(s.registry_keys) : towerOnly ? new Set() : null;
+  if (registry && !early && !towerOnly) {
     const declined = new Set(s.share.declined);
     const touched = readSkillTouched();
     const names = Object.keys(touched.keys).sort();
@@ -11321,6 +12604,54 @@ function findSkillProposals(s, nowMs, deadlineAt, probe) {
       if (!local || (e && e.local_sha === local)) continue;
       found.queue.push({ key: name, local_sha: local, origin: "new_skill" });
     }
+  }
+
+  // B2.5 (0.16.4): work-used skills. A skill of the member's own that OW lists
+  // in the setup-report answer (work-skills.json) is sent with origin
+  // "work_used", by B2.3's registry set, settle rule and sha. The share lists
+  // (declined, shared) do not apply: a decline only stops the weekly question.
+  // Stop's probe hashes nothing: it counts a folder ready unless its entry was
+  // queued after the folder last changed (B2.3's look).
+  // ⛔ 0.16.5 (WORK-USED SKILL FOLDERS): the folder is the one Claude loaded the
+  // skill from when that passes every check, else ~/.claude/skills/<name>
+  // (foreign or adoptable, a real SKILL.md; never a linked one). It runs on a
+  // control-tower computer too, and nothing else of the scan does there.
+  const work = workSkillsConfig(nowMs);
+  if (work.enabled && registry) {
+    const recorded = readSkillPaths().by_name;
+    const towerRoot = controlTowerRoot();
+    for (let i = 0; i < work.names.length; i++) {
+      if (deadlinePassed(deadlineAt)) {
+        if (probe) return true;
+        found.timedOut = true;
+        early = true;
+        break;
+      }
+      const name = work.names[i];
+      if (registry.has(name)) continue;
+      if (found.queue.some((q) => q.key === name)) continue;
+      const where = workSkillFolder(name, root, recorded, towerRoot);
+      if (!where.dir) continue;
+      // The folder must be settled (same rule as B2.3).
+      const newest = skillFolderNewestFileMtime(where.dir);
+      if (!settled(newest)) continue;
+      const e = s.by_key[name];
+      if (probe) {
+        if (queuedSince(e, newest)) continue;
+        return true;
+      }
+      const read = skillFolderRead(where.dir);
+      const local = read && (read.sha || read.md_sha);
+      if (!local) continue;
+      if (e && e.local_sha === local) continue;
+      found.queue.push({ key: name, local_sha: local, origin: "work_used" });
+    }
+  }
+  if (towerOnly) {
+    if (probe) return false;
+    // Out of time in B2.5: not a full pass, so the next run looks again.
+    found.complete = !found.timedOut;
+    return found;
   }
 
   // B2.2: an edit of an up-to-date registry skill, which the sync never sees.
@@ -11550,18 +12881,31 @@ async function uploadLiveProposal(key, entry, deadlineAt) {
   const claude = homeClaudeDir();
   const root = claude ? path.join(claude, "skills") : null;
   if (!root || pathKind(root) !== "dir") return false;
-  const info = inspectSkillFolder(root, key);
+  let info = null;
   let kind = "new";
   let base = null;
-  if (info.kind === "ours") {
-    if (info.marker.updating_to) return false; // our own write is under way: a later run
-    kind = "edit";
-    base = SKILL_PROPOSAL_SHA_RE.test(info.marker.sha) ? info.marker.sha : null;
-  } else if ((info.kind === "adoptable" || info.kind === "foreign") && entry.origin !== "sync_edit") {
-    kind = entry.origin === "kept_copy" ? "edit" : "new";
+  if (entry.origin === "work_used") {
+    // ⛔ 0.16.5: B2.5's folder, found again by B2.5's own rule (the recorded
+    // folder when it passes every check, else ~/.claude/skills/<name>, never a
+    // linked one). Nothing found drops the entry.
+    const where = workSkillFolder(key, root, readSkillPaths().by_name, controlTowerRoot());
+    if (!where.dir) {
+      drop();
+      return false;
+    }
+    info = { kind: "work_used", dir: where.dir };
   } else {
-    drop();
-    return false;
+    info = inspectSkillFolder(root, key);
+    if (info.kind === "ours") {
+      if (info.marker.updating_to) return false; // our own write is under way: a later run
+      kind = "edit";
+      base = SKILL_PROPOSAL_SHA_RE.test(info.marker.sha) ? info.marker.sha : null;
+    } else if ((info.kind === "adoptable" || info.kind === "foreign") && entry.origin !== "sync_edit") {
+      kind = entry.origin === "kept_copy" ? "edit" : "new";
+    } else {
+      drop();
+      return false;
+    }
   }
   if (pathKind(path.join(info.dir, "SKILL.md")) !== "file") {
     drop();
@@ -12509,31 +13853,37 @@ function skillBaseName(name) {
   return parts[parts.length - 1];
 }
 
+/**
+ * A transcript's text as the required-skill check reads it: the whole file up to
+ * SKILL_CHECK_TRANSCRIPT_MAX, else its head and tail. "" when there is none.
+ * Throws on a read error (its callers catch).
+ */
+function skillCheckTranscriptText(transcriptPath) {
+  const file = transcriptPathKept(transcriptPath);
+  if (!file) return "";
+  const st = fs.statSync(file);
+  if (!st.isFile()) return "";
+  if (st.size <= SKILL_CHECK_TRANSCRIPT_MAX) return fs.readFileSync(file, "utf8");
+  const fd = fs.openSync(file, "r");
+  try {
+    const headLen = SKILL_CHECK_TRANSCRIPT_HEAD;
+    const tailLen = SKILL_CHECK_TRANSCRIPT_MAX - headLen;
+    const head = Buffer.alloc(headLen);
+    const tail = Buffer.alloc(tailLen);
+    fs.readSync(fd, head, 0, headLen, 0);
+    fs.readSync(fd, tail, 0, tailLen, st.size - tailLen);
+    return `${head.toString("utf8")}\n${tail.toString("utf8")}`;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /** The skills a transcript shows loaded: Skill calls, slash commands, skill headers, SKILL.md reads. */
 function transcriptSkills(transcriptPath) {
   const out = new Set();
   try {
-    const file = transcriptPathKept(transcriptPath);
-    if (!file) return out;
-    const st = fs.statSync(file);
-    if (!st.isFile()) return out;
-    let text = "";
-    if (st.size <= SKILL_CHECK_TRANSCRIPT_MAX) {
-      text = fs.readFileSync(file, "utf8");
-    } else {
-      const fd = fs.openSync(file, "r");
-      try {
-        const headLen = SKILL_CHECK_TRANSCRIPT_HEAD;
-        const tailLen = SKILL_CHECK_TRANSCRIPT_MAX - headLen;
-        const head = Buffer.alloc(headLen);
-        const tail = Buffer.alloc(tailLen);
-        fs.readSync(fd, head, 0, headLen, 0);
-        fs.readSync(fd, tail, 0, tailLen, st.size - tailLen);
-        text = `${head.toString("utf8")}\n${tail.toString("utf8")}`;
-      } finally {
-        fs.closeSync(fd);
-      }
-    }
+    const text = skillCheckTranscriptText(transcriptPath);
+    if (!text) return out;
     const res = [
       /"name":"Skill","input":\{"(?:skill|command)":"\/?([A-Za-z0-9][A-Za-z0-9:._-]{0,127})/g,
       /<command-name>\/?([A-Za-z0-9][A-Za-z0-9:._-]{0,127})<\/command-name>/g,
@@ -14233,12 +15583,17 @@ async function handleStop(payload) {
   const turnOriginBefore = state.turn_origin;
   const turnPromptBefore = state.turn_origin_prompt_id;
   const turnChainBefore = state.turn_chain_origin;
+  const turnStartBefore = state.turn_start_id;
+  const turnChainStartBefore = state.turn_chain_start_id;
   // ⛔ CODEX SESSIONS (0.14.0): from the rollout's originator (ORIGIN).
-  TURN_ORIGIN = CODEX_RUN ? codexTurnOrigin(payload) : rowOriginFor(payload, state);
+  // ⛔ The Stop line names the message that started its turn's work (0.16.6).
+  setRowTurn(payload, state);
   const turnOriginChanged =
     state.turn_origin !== turnOriginBefore ||
     state.turn_origin_prompt_id !== turnPromptBefore ||
-    state.turn_chain_origin !== turnChainBefore;
+    state.turn_chain_origin !== turnChainBefore ||
+    state.turn_start_id !== turnStartBefore ||
+    state.turn_chain_start_id !== turnChainStartBefore;
   // ⛔ Move a pre-upgrade session's state home the first time Stop falls back
   // to it. Stop changes nothing else, so it used never to save — and a session
   // that only stopped went back to the old file on every run. Saved BEFORE the
@@ -14260,13 +15615,20 @@ async function handleStop(payload) {
   //
   // ⛔ SKILL PROPOSALS (0.15.0): after the sync, its uploader is started as a
   // detached child when there is work for it. Stop never waits on an upload.
+  //
+  // ⛔ WORK-USED SKILL FOLDERS (0.16.5): before both, the folder of each listed
+  // skill this session loaded by the Skill tool, from the transcript, so the
+  // uploader's look sees it. Local only; silent; at most once per name a session.
   await Promise.allSettled([
     postWorklog({
       contentMd: `🛑 Session ended. ${state.toolCallCount} tool call(s) streamed.`,
       source: worklogSource(),
       declarations: declarationFields(sessionId, state, null),
     }),
-    syncRegistrySkills().then(() => maybeStartSkillPropose()),
+    Promise.resolve()
+      .then(() => recordSkillDirsAtStop(payload, Date.now()))
+      .then(() => syncRegistrySkills())
+      .then(() => maybeStartSkillPropose()),
     // ⛔ CODEX SESSIONS (0.14.0): no token counts from a Codex run.
     CODEX_RUN ? Promise.resolve() : reportSessionTokens(payload),
   ]);

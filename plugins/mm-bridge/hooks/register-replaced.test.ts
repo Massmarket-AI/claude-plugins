@@ -190,3 +190,48 @@ describe('0.7.64: no update goes by itself into a thread in the middle of a turn
     expect(sentTo(w)).toEqual(['local_new'])
   })
 })
+
+describe('⛔ 0.7.129 (Roman Stone, 2026-12-14): a replaced thread is told, on its next message of any kind, that the newer thread has the client', () => {
+  const LINE = "[mm-bridge] Acme Roofing's newer thread (local_new) has this client now: it replaced this thread and holds the client's link and pin. Do nothing more for Acme Roofing here: send, book, draft, approve or file nothing for them, and stop any watcher or background job this thread started for them. If this message is about Acme Roofing, say in one line that local_new has it, and leave it there. Work for anyone else goes on as before."
+  const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "Acme: the client picked a time"</summary>\n</task-notification>'
+  const entered = (w: { prompts: Array<{ text: string }> }) => w.prompts.map(p => p.text)
+
+  test('the old thread: a task\'s notification carries the line, once; the person\'s next prompt carries nothing more', async ($, on) => {
+    const w = oldThreadWorld(on)
+    await tickOnce($, w)
+    await $.prompt.submit({ text: NOTICE, wait: false, origin: { kind: 'task-notification' } } as never)
+    await $.prompt.submit({ text: 'what is left today?', wait: false, origin: { kind: 'composer' } } as never)
+    expect(entered(w)).toEqual([`${NOTICE}\n\n${LINE}`, 'what is left today?'])
+  })
+
+  test('a peer\'s message carries it too', async ($, on) => {
+    const w = oldThreadWorld(on)
+    await tickOnce($, w)
+    await $.prompt.submit({ text: 'Another session: Acme replied on LinkedIn.', wait: false, origin: { kind: 'peer' } } as never)
+    expect(entered(w)).toEqual([`Another session: Acme replied on LinkedIn.\n\n${LINE}`])
+  })
+
+  test('nothing for the person\'s own word on the client here (their /mm link), or in the client\'s linked thread', async ($, on) => {
+    const w = oldThreadWorld(on, { store: { 'mm.current': { [SELF]: { pid: ACME, how: 'link', at: NOW - 10 * 60_000, declared: [ACME] } } } })
+    await tickOnce($, w)
+    await $.prompt.submit({ text: NOTICE, wait: false, origin: { kind: 'task-notification' } } as never)
+    expect(entered(w)).toEqual([NOTICE])
+  })
+
+  test('nothing in the thread that holds the link', async ($, on) => {
+    const w = world(on, {
+      skillMap: skillsOk,
+      feed: acmeOnly(),
+      threads: [thread('local_old', 'Roof quote', 30)],
+      store: {
+        'mm.links': { [ACME]: SELF },
+        'mm.marked': { local_old: ACME, [SELF]: ACME },
+        'mm.markedAt': { local_old: NOW - 6 * DAY, [SELF]: NOW - HOUR },
+        'mm.current': { [SELF]: { pid: ACME, how: 'marker', at: NOW - HOUR, declared: [ACME] } },
+      },
+    })
+    await tickOnce($, w)
+    await $.prompt.submit({ text: NOTICE, wait: false, origin: { kind: 'task-notification' } } as never)
+    expect(entered(w)).toEqual([NOTICE])
+  })
+})

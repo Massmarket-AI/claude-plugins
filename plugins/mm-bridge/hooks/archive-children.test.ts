@@ -142,7 +142,7 @@ describe('0.7.90 (Rob, 11-27: "this should be how the bridge handles any pinned 
   }
 
   const leftByStore: Array<[string, Record<string, unknown>]> = [
-    ['waiting only on a scheduled run (mm waiting scheduled)', { 'mm.runwait': { local_c1: { what: 'the 4:15 PM send', ticket: RUN_TICKET, at: NOW - HOUR, runs: [{ at: NOW + HOUR }] } } }],
+    ['Queued: waiting only on armed automation (mm waiting queued, or the older mm waiting scheduled)', { 'mm.runwait': { local_c1: { what: 'the 4:15 PM send', ticket: RUN_TICKET, at: NOW - HOUR, runs: [{ at: NOW + HOUR }] } } }],
     ['a scheduled task\'s run', { 'mm.scheduled': { local_c1: NOW - HOUR } }],
     ['brought back from the archive by the person (archived by the bridge, open again)', { 'mm.archived': { local_c1: { at: NOW - 2 * HOUR, parent: P, ok: true } } }],
     ['asked before with no answer yet', { 'mm.archived': { local_c1: { at: NOW - 7 * HOUR, parent: P, ok: null } } }],

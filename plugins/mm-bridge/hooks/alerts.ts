@@ -60,6 +60,10 @@ export type NewPin = {
   sig: string
   /** The words of the notification: the client and what is due. */
   text: string
+  /** (0.7.123) A pin for booked calls alone (`prepOnly`, sig `prep:`): put on record, with no notification and no sound. */
+  calm?: true
+  /** (0.7.123) A thread already pinned: it alerts only when the record says its pin was a quiet one (`prep:`). */
+  upgrade?: true
 }
 
 /** The record, kept on the sync record as `alerted` (`mm.last`). */
@@ -136,6 +140,9 @@ export const waitingAlertText = (title: string, ask: string): string => cutAlert
 export const moreAlertText = (n: number): string => `${n} more ${n === 1 ? 'thread is' : 'threads are'} pinned for you.`
 /** What a pin of the feed's is for: its kind and act-by time. */
 export const pinSig = (kind: string, actBy: number): string => `${kind}:${Number.isFinite(actBy) ? actBy : 'none'}`
+/** (0.7.123) What a pin for booked calls alone is for: its act-by time, after PREP_SIG. */
+export const PREP_SIG = 'prep:'
+export const prepSig = (actBy: number): string => `${PREP_SIG}${Number.isFinite(actBy) ? actBy : 'none'}`
 /** What a declaration's pin is for: the kind and when it was declared (a newer declaration is a new question). */
 export const waitingSig = (type: string, at: number): string => `waiting:${type}:${at}`
 
@@ -149,10 +156,16 @@ export function planAlerts(had: Alerted | null, o: { now: number; quiet: boolean
   const pins: Alerted['pins'] = {}
   for (const [pid, p] of Object.entries(had?.pins ?? {})) if (o.now - p.at <= PIN_KEEP_MS) pins[pid] = p
   const fresh: NewPin[] = []
+  const done = new Set<string>()
   for (const pin of o.pins) {
-    if (pins[pin.pid]?.sig === pin.sig || fresh.some(f => f.pid === pin.pid)) continue
+    const was = pins[pin.pid]
+    if (was?.sig === pin.sig || done.has(pin.pid)) continue
+    // (0.7.123) a thread already pinned alerts only over a quiet pin for booked calls
+    if (pin.upgrade === true && !(was?.sig ?? '').startsWith(PREP_SIG)) continue
     pins[pin.pid] = { sig: pin.sig, at: o.now }
-    fresh.push(pin)
+    done.add(pin.pid)
+    // (0.7.123) a quiet pin is on record, and raises nothing
+    if (pin.calm !== true) fresh.push(pin)
   }
   const seen = had?.packages ?? []
   const landed = o.ready.filter(id => !seen.includes(id))

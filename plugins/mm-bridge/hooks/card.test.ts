@@ -5,12 +5,16 @@ import {
   CHECK_BUTTON, CHECK_DRAFT, CHECK_TYPE, FEEDBACK_LABEL, FEEDBACK_MAX, FEEDBACK_PLACEHOLDER, FEEDBACK_SAID, FEEDBACK_SUBMIT, FEEDBACK_TEXT, NOT_DRAWN, NO_CARD, NO_OWNER_CHECK, SAMPLE_GAP, SIGNED_NOTE, SIGN_FILL_MS, SIGN_VALID_MS, THREAD_CHECKING, THREAD_NOT_CHECKED, askedOf, busyOf, canChange, cardDrawable, cardVerdict, checkMissOf, checkedOf, copyCheck, currentOf, drawCard, feedbackOf, fnv1a, holdOf, holdText, isChecked, isFresh, marksOf, noteAsked, noteCurrent, notePending, noteVersion, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, readTree,
   drawHref, printedTags, refreshCard, sha256Hex, signOf, signatureLine, signatureSvg, standing, turnBegan, turnEnded, turnMark, type CardDraw,
 } from './card'
-import { SIGN_BUTTON, SIGN_CAPTION, closesOnly, goWordsOf, sendGo } from './card'
+import { PRESS_WAIT_MS, PROCEED_CLOSING, SIGN_BUTTON, SIGN_CAPTION, closesOnly, feedbackTextOf, goKindOf, goWordsOf, proceedsPlan, sendGo, type SignLog } from './card'
+import { verify } from './ed25519'
+import { forgetPressKeys, postPress, pressKeyOf, pressMessage, type Press } from './press'
+import { PRESS_HOME, pressWorld } from './press-fake.test-helper'
 import { drawnText, pageGap } from './card-parity'
 import { CARD_PAIRS } from './card-pairs.test-helper'
 import { NEXT_LABEL as NEXT, NEXT_PAGE, NEXT_SHA, NEXT_TREE, SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
 import { ME, fakeApp, hooks, mm, pid, press } from './fake-app.test-helper'
-import { CARD_NOT_SHOWN, DRAW_FAILED, EARLIER_WAIT_MS, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, RESULT_HINT, RESULT_HINT_BELOW, ROW_AGAIN, ROW_BELOW, ROW_FAILURES_MAX, ROW_GONE, ROW_LEFT, ROW_REPLACED, ROW_REPLACED_PANE, SHOWN_WAIT_MS, firstRowFailure, noteCardAnswer, resetShown, sameVersion } from './register'
+import { CARD_NOT_SHOWN, DRAW_FAILED, EARLIER_WAIT_MS, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, RESULT_HINT, RESULT_HINT_BELOW, ROW_AGAIN, ROW_BELOW, ROW_FAILURES_MAX, ROW_GONE, ROW_LEFT, ROW_REPLACED, ROW_REPLACED_PANE, SHOWN_WAIT_MS, firstRowFailure, noteCardAnswer, resetShown, sameVersion, withViewer } from './register'
+import { viewerSentence } from './media'
 import { transcriptPath } from './threads'
 import type { Feed } from './queue'
 
@@ -3248,6 +3252,79 @@ describe('0.7.79 the card goes under the newest line', () => {
     expect(t.asks).toEqual([])
   })
 
+  // (0.7.122) A ready answer with what the client sent has the thread call SendUserFile on the page of it before its line (media.ts).
+  // That call, its row and its result sit between the answer and the line: none of them is the thread printing anything, so the line
+  // after them still takes the card, the call's row says the card is below, and nothing is owed to the screen.
+  const VIEWER = '/work/thread/.mm-package-media/aaaaaaaa-bbb/what-they-sent.html'
+  const READY_WHOLE = (label: string) =>
+    `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now, and in the side pane. Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if any of it doesn't show, ending "Package ${label}.", then wait for the person.`
+  const WITH_MEDIA = (label: string) => withViewer(READY_WHOLE(label), viewerSentence({ path: VIEWER, pictures: 2, videos: 0, audio: 0, name: 'Example Dental' }))
+  const SEND_FILE = { files: [VIEWER], display: 'render', status: 'normal', caption: 'What Example Dental sent' }
+  const fileCall = (msg: string, id: string) => JSON.stringify({ type: 'assistant', uuid: `u-${id}`, message: { id: msg, role: 'assistant', content: [{ type: 'tool_use', id, name: 'SendUserFile', input: SEND_FILE }] } })
+  const fileDone = (id: string) => JSON.stringify({ type: 'user', uuid: `r-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Shown to the person.' }] } })
+  const fileMsg = (id: string): Msg => ({ role: 'assistant', text: '', toolUses: [{ tool_use_id: id, tool: 'SendUserFile', input: SEND_FILE, text: 'Shown to the person.' }] })
+  const mediaRow = (id: string, label: string) => ({ ...useRow(id, label), props: { ...useRow(id, label).props, output: WITH_MEDIA(label) } })
+
+  test('(0.7.122) the answer with what they sent keeps its first sentence: the live call is noted, and its row draws the card', async () => {
+    const label = tag(14)
+    expect(WITH_MEDIA(label)).toMatch(new RegExp(`^card ready: Package ${label}\\.`))
+    expect(WITH_MEDIA(label)).toContain(`then do not print the page. Print one line saying the card is below`)
+    const t = watching(label)
+    t.messages.push(asked('', 'toolu_m0', WITH_MEDIA(label)))
+    await begin(t)
+    await noteCardAnswer(t.$, { args: `card ${PKG}`, toolUseId: 'toolu_m0', ownCall: true }, WITH_MEDIA(label))
+    expect(await askedOf(t.$)).toMatchObject({ packageId: PKG, label, toolUseId: 'toolu_m0' })
+    expect(texts(await rowHook(t.$, mediaRow('toolu_m0', label), engine)).join('\n')).toContain(CARD)
+  })
+
+  for (const [n, sameMessage] of [[15, false], [16, true]] as const) {
+    test(`(0.7.122) a SendUserFile call between the ready answer and the line${sameMessage ? ' (the line written first, in the same message as the call)' : ''}: the line still takes the card, and nothing is owed`, async () => {
+      const label = tag(n)
+      const t = onDisk(label)
+      const call = `toolu_m${n}`
+      const file = `toolu_f${n}`
+      const line = `msg_01M${n}line`
+      if (sameMessage) {
+        t.messages.push(asked('', call, WITH_MEDIA(label)), { ...fileMsg(file), text: SAME(label) })
+        t.write(jsonl.call(`msg_01M${n}call`, call), jsonl.answer(call, label), jsonl.said(line, SAME(label)), fileCall(line, file), fileDone(file))
+      } else {
+        t.messages.push(asked('', call, WITH_MEDIA(label)), fileMsg(file), said(SAME(label)))
+        t.write(jsonl.call(`msg_01M${n}call`, call), jsonl.answer(call, label), fileCall(`msg_01M${n}file`, file), fileDone(file), jsonl.said(line, SAME(label)))
+      }
+      await begin(t)
+      await t.advance(1_000)
+      await noteCardAnswer(t.$, { args: `card ${PKG}`, toolUseId: call, ownCall: true }, WITH_MEDIA(label))
+      await t.advance(1_000)
+      // until the line is drawn, the call's row draws the card; the line after the SendUserFile call takes it
+      expect(texts(await rowHook(t.$, mediaRow(call, label), engine)).join('\n')).toContain(CARD)
+      expect(texts(await lineHook(t.$, row(line, SAME(label)), engine)).join('\n')).toContain(CARD)
+      expect(texts(await rowHook(t.$, mediaRow(call, label), engine))).toEqual([ROW_BELOW(label)])
+      // the turn ends and a surface draws the thread: the card is on screen under the line, so the thread is never told to print the page
+      await end(t)
+      await bandHook(t.$, band(), engine)
+      await t.advance(SHOWN_WAIT_MS * 2)
+      await settle()
+      expect(t.asks).toEqual([])
+      // drawn again: the same line keeps it
+      expect(texts(await lineHook(t.$, row(line, SAME(label)), engine)).join('\n')).toContain(CARD)
+    })
+  }
+
+  test('(0.7.122) by the words alone (no transcript file): the SendUserFile call between the answer and the line is no line of its own, and the line takes the card', async () => {
+    const label = tag(17)
+    const t = watching(label)
+    t.messages.push(asked('', 'toolu_m17', WITH_MEDIA(label)), fileMsg('toolu_f17'), said(SAME(label)))
+    await begin(t)
+    await t.advance(1_000)
+    await noteCardAnswer(t.$, { args: `card ${PKG}`, toolUseId: 'toolu_m17', ownCall: true }, WITH_MEDIA(label))
+    expect(texts(await lineHook(t.$, line('msg_m17', SAME(label)), engine)).join('\n')).toContain(CARD)
+    await end(t)
+    await bandHook(t.$, band(), engine)
+    await t.advance(SHOWN_WAIT_MS * 2)
+    await settle()
+    expect(t.asks).toEqual([])
+  })
+
   test('transcriptPath: under CLAUDE_CONFIG_DIR where it is set, else ~/.claude', () => {
     expect(transcriptPath('/Users/rob', '/Users/rob/Projects', TRANSCRIPT)).toBe(`/Users/rob/.claude/projects/-Users-rob-Projects/${TRANSCRIPT}.jsonl`)
     expect(transcriptPath('/Users/rob', '/Users/rob/Projects', TRANSCRIPT, '/Users/rob/.claude-work/')).toBe(`/Users/rob/.claude-work/projects/-Users-rob-Projects/${TRANSCRIPT}.jsonl`)
@@ -3713,5 +3790,243 @@ describe('0.7.96 a package whose go only closes it: "Close with no reply", and t
     const t = thread()
     expect(await sendGo(t.$, LABEL)).toBe('sent')
     expect(t.gos).toEqual([`Send package ${LABEL}`])
+  })
+})
+
+// (0.7.133) Plan prep's scope review (control tower handoffs/payment-starts-plan-prep-2026-12-15.md §6 and §8; Rob 2026-12-15:
+// "Approve all ten"): "The card's go reads 'Proceed', never 'Send package'", and one press sends `Proceed with plan <12>`. Changes go
+// through the Changes box; Reprocess there runs Stage 4 for the client first.
+describe('0.7.133 a plan run\'s scope review: the go reads "Proceed", and a press sends "Proceed with plan <12>"', () => {
+  const PROCEED_LINE = `One go proceeds with this plan: it records your scope review and writes the plan. Package ${LABEL}.`
+  /** The fixture as the renderer would write a scope review: its last closing line, fingerprinted. */
+  const proceedRaw = (line = PROCEED_LINE) => {
+    const raw = JSON.parse(JSON.stringify(SMS_TREE))
+    const go = raw.nodes.at(-1)
+    go.k[0].r = [{ s: line }]
+    go.k[0].fp = fnv1a(line)
+    return raw
+  }
+  const proceedTree = (line = PROCEED_LINE) => readTree(proceedRaw(line)) as MmCardTree
+  const proceedPage = () => String(SMS_PAGE).replace(/One go sends 1 item\. Package `?[0-9a-f]{12}`?\./, PROCEED_LINE.replace(`Package ${LABEL}.`, `Package \`${LABEL}\`.`))
+  const ELS_IN = { Box: 'Box', Text: 'Text', Button: 'Button', Link: 'Link', Svg: 'Svg', Input: 'Input' } as never
+  const draw = (card: MmCard, marks: MmCardMarks = { signed: {} }, now = 0, over: Partial<CardDraw> = {}) =>
+    drawChecked({ card, marks, now, onSign: () => undefined, onAsk: () => undefined, onPage: () => undefined, ...over })
+  /** On the desktop, with the Changes field drawn above the box. */
+  const drawDesk = (card: MmCard, over: Partial<CardDraw> = {}) =>
+    drawCard(ELS_IN, { card, marks: { signed: {} }, checked: { [LABEL]: 0 }, busy: false, checkMiss: null, now: 1_000_000, onSign: () => undefined, onCheck: () => undefined, onAsk: () => undefined, onPage: () => undefined, onFeedback: () => undefined, surface: 'desktop', ...over })
+
+  test('the go words follow the last closing line alone: "Proceed with plan <12>"', () => {
+    expect(proceedsPlan(proceedTree())).toBe(true)
+    expect(goKindOf(proceedTree())).toBe('proceed')
+    expect(goWordsOf(proceedTree(), LABEL)).toBe(`Proceed with plan ${LABEL}`)
+    // whatever the renderer says the go does, between the opening words and the tag
+    expect(goWordsOf(proceedTree(`${PROCEED_CLOSING}: the scope is reviewed and the plan is written. Package ${LABEL}.`), LABEL)).toBe(`Proceed with plan ${LABEL}`)
+    // a package that sends, or only closes, keeps its words
+    expect(goWordsOf(tree(), LABEL)).toBe(`Send package ${LABEL}`)
+    expect(goKindOf(tree())).toBe('send')
+    expect(goWordsOf(proceedTree(`One go closes this package: no reply needed. Package ${LABEL}.`), LABEL)).toBe(`Close package ${LABEL}`)
+    // another tag's line, no tree, or the words in a banner are not this card's go
+    expect(proceedsPlan(proceedTree(`${PROCEED_CLOSING}: it writes the plan. Package ${'0'.repeat(12)}.`))).toBe(false)
+    expect(proceedsPlan(null)).toBe(false)
+    const banner = JSON.parse(JSON.stringify(SMS_TREE))
+    banner.nodes.at(-1).k.splice(1, 0, { c: 'rp-banner rp-warn', r: [{ s: PROCEED_LINE }] })
+    expect(proceedsPlan(readTree(banner) as MmCardTree)).toBe(false)
+    // only the LAST closing line counts: a proceed line above a sending one is not this card's go
+    const two = proceedRaw()
+    two.nodes.at(-1).k.splice(1, 0, { c: 'rp-closing', r: [{ s: `One go sends 1 item. Package ${LABEL}.` }] })
+    expect(proceedsPlan(readTree(two) as MmCardTree)).toBe(false)
+  })
+
+  test('drawn: the box reads "Click to sign and proceed", never "Send package"; its caption says Proceed and names Reprocess', () => {
+    const drawn = draw(cardOf({ tree: proceedTree() }))
+    const all = texts(drawn).join('\n')
+    // on the desktop, with the Changes field above the box, the caption also names Reprocess
+    expect(texts(drawDesk(cardOf({ tree: proceedTree() }))).join('\n')).toContain('Changes go in the Changes box above or the chat box. Type Reprocess there to run Stage 4 again first.')
+    expect(texts(drawDesk(cardOf())).join('\n')).not.toContain('Reprocess')
+    expect(SIGN_BUTTON('proceed')).toBe('✍  Click to sign and proceed')
+    expect([...buttons(drawn).keys()]).toContain('✍  Click to sign and proceed')
+    expect([...buttons(drawn).keys()]).not.toContain('✍  Click to sign and send')
+    expect(all).toContain(PROCEED_LINE)
+    expect(all).toContain(`One press signs and proceeds: "Proceed with plan ${LABEL}" goes to your thread as your go, and it records your scope review and writes the plan.`)
+    expect(all).not.toContain('Send package')
+    expect(all).not.toContain('signs and sends')
+    expect(SIGN_CAPTION(LABEL, 'proceed')).toBe(`One press signs and proceeds: "Proceed with plan ${LABEL}" goes to your thread as your go, and it records your scope review and writes the plan.`)
+    // the older calls read as before
+    expect(SIGN_BUTTON(true)).toBe('✍  Click to sign and close with no reply')
+    expect(SIGN_BUTTON()).toBe('✍  Click to sign and send')
+  })
+
+  test('a press records the signature, then sends exactly "Proceed with plan <12>" as the person\'s own message; the sealed line says so', async () => {
+    const t = thread()
+    t.now.render = JSON.stringify(proceedRaw())
+    t.now.page = { markdown: proceedPage(), sha: SHA }
+    t.state.set('card', cardOf({ tree: proceedTree() }))
+    t.state.set('cardMarks', { signed: {} })
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.submits).toEqual([{ text: `Proceed with plan ${LABEL}`, asUser: true }])
+    expect(t.gos).toEqual([`Proceed with plan ${LABEL}`])
+    expect(t.order).toEqual(['record', 'note', 'go'])
+    const m = t.state.get('cardMarks') as MmCardMarks
+    expect(m.signed[LABEL]?.filled).toBe('sent')
+    const all = texts(draw(t.state.get('card') as MmCard, m, 1_000_000 + 10_000)).join(' ')
+    expect(all).toContain(`Sealed: your Proceed for Package ${LABEL} is in the thread, and it is recording your scope review and writing the plan now.`)
+    expect(all).not.toContain('sending the package')
+  })
+
+  test('a go that cannot enter the thread falls back to the prompt box with the Proceed words', async () => {
+    const t = thread()
+    t.now.submit = 'drop'
+    t.now.render = JSON.stringify(proceedRaw())
+    t.now.page = { markdown: proceedPage(), sha: SHA }
+    t.state.set('card', cardOf({ tree: proceedTree() }))
+    t.state.set('cardMarks', { signed: {} })
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.fills).toEqual([`Proceed with plan ${LABEL}`])
+    const m = t.state.get('cardMarks') as MmCardMarks
+    expect(texts(draw(t.state.get('card') as MmCard, m, 1_000_000 + 10_000)).join(' ')).toContain(`Sealed, but the go did not reach your thread, so "Proceed with plan ${LABEL}" is in your prompt box. Press Enter to send it.`)
+  })
+
+  test('Changes on a scope review: a change goes as the scope\'s, "Reprocess" asks for Stage 4 first, and "Proceed" typed there is never the go', async () => {
+    const signer = 'Rob Eason'
+    expect(feedbackTextOf(proceedTree(), LABEL, signer, 'Move the FAQ refresh to a quick fix')).toBe(`Scope changes for plan ${LABEL} from ${signer}: Move the FAQ refresh to a quick fix`)
+    expect(feedbackTextOf(proceedTree(), LABEL, signer, 'Reprocess: the 12-10 call is missing')).toBe(`Reprocess plan ${LABEL} from ${signer}: Reprocess: the 12-10 call is missing`)
+    expect(feedbackTextOf(proceedTree(), LABEL, signer, 'reprocess')).toBe(`Reprocess plan ${LABEL} from ${signer}: reprocess`)
+    // any other card keeps the words it always sent
+    expect(feedbackTextOf(tree(), LABEL, signer, 'Reprocess')).toBe(FEEDBACK_TEXT(LABEL, signer, 'Reprocess'))
+    const sent: string[] = []
+    const t = thread()
+    t.state.set('card', cardOf({ tree: proceedTree() }))
+    ;(t.$ as unknown as { prompt: Record<string, unknown> }).prompt.submit = async (input: { text: string }) => {
+      sent.push(input.text)
+      return { text: input.text }
+    }
+    const drawnOn = { packageId: SMS_TREE.package_id as string, label: LABEL }
+    for (const go of ['Proceed', 'proceed.', `Proceed with plan ${LABEL}`, 'Proceed with the plan']) {
+      await pressFeedback(t.$, drawnOn, go)
+      expect(await feedbackOf(t.$), go).toEqual({ label: LABEL, said: 'go' })
+    }
+    expect(sent).toEqual([])
+    const said = texts(drawDesk(cardOf({ tree: proceedTree() }), { feedback: { label: LABEL, said: 'go' } })).join('\n')
+    expect(said).toContain(FEEDBACK_SAID.goProceed)
+    expect(FEEDBACK_SAID.goProceed).toBe('That reads like a go. Use the box below to sign and proceed.')
+    await pressFeedback(t.$, drawnOn, 'Proceed, but drop the webinar funnel first')
+    const who = signOf(proceedTree())?.signer ?? proceedTree().signer
+    expect(sent).toEqual([`Scope changes for plan ${LABEL} from ${who}: Proceed, but drop the webinar funnel first`])
+  })
+})
+
+describe('0.7.120 (H4) a press of the card also posts a signed press to OW, beside the envelope, and the go never waits on it', () => {
+  /** Lets every promise already settled run on: what a press does between two clock moments. */
+  const flush = async () => {
+    for (let i = 0; i < 200; i++) await Promise.resolve()
+  }
+  const pressed = (t: ReturnType<typeof thread>) => t.log as SignLog
+
+  test('the press goes after the record and the note, for the package and the page just signed; its id is added to the record; then the go', async () => {
+    const t = thread()
+    t.state.set('card', cardOf())
+    const asked: unknown[] = []
+    pressed(t).press = async p => {
+      asked.push(p)
+      t.order.push('press')
+      return 'press_0001'
+    }
+    await pressSign(t.$, LABEL, t.log)
+    await flush()
+    expect(asked).toEqual([{ packageId: SMS_TREE.package_id, packageSha: SHA, pageSha: await sha256Hex(SMS_PAGE) }])
+    expect(t.gos).toEqual([])
+    await t.advance(SIGN_FILL_MS)
+    // record, note, press (its id written onto the record), then the go: and the go when it always went
+    expect(t.order).toEqual(['record', 'note', 'press', 'record', 'go'])
+    expect(t.gos).toEqual([`Send package ${LABEL}`])
+    const lines = (t.files.get(SIGNED_FILE) ?? '').split('\n').filter(Boolean)
+    expect(lines).toHaveLength(1)
+    const record = JSON.parse(lines[0] as string) as Record<string, unknown>
+    // the record the gate reads is the same record, with the press id last
+    expect(record).toEqual({ v: 1, session_id: TRANSCRIPT, package_id: SMS_TREE.package_id, package_sha256: SHA, page_sha256: await sha256Hex(SMS_PAGE), label: LABEL, signer: 'Test Signer', at: new Date(1_000_000).toISOString(), press_id: 'press_0001' })
+    // the gate's own reading of a record (send-gate.js `cardRecordOk`) checks its fields one by one: one more changes nothing
+    expect(Object.keys(record).slice(0, 8)).toEqual(['v', 'session_id', 'package_id', 'package_sha256', 'page_sha256', 'label', 'signer', 'at'])
+    expect((t.files.get(SIGNED_FILE) ?? '').endsWith('\n')).toBe(true)
+    expect(t.ran.at(-1)).toEqual(['chmod', '600', SIGNED_FILE])
+  })
+
+  test('a signed press, through press.ts: the press OW gets verifies under this device\'s key; and the go goes whatever OW answers (404, 500, no answer, never)', async () => {
+    for (const answer of [{ status: 200, text: '{"press_id":"press_0001"}' }, { status: 404, text: '{"error":"not_found"}' }, { status: 500, text: 'oops' }, 'throw' as const, 'hang' as const]) {
+      forgetPressKeys()
+      const pw = pressWorld()
+      pw.answers.press = answer
+      const t = thread()
+      t.state.set('card', cardOf())
+      let posting: Promise<string | null> | null = null
+      pressed(t).press = p => (posting = postPress(pw.$, pw.deps, { kind: 'card', ...p, member: 'builder@massmarket.ai' }))
+      await pressSign(t.$, LABEL, t.log)
+      // the envelope flies its usual time, and not a moment more
+      await t.advance(SIGN_FILL_MS - 1)
+      expect(t.gos).toEqual([])
+      await t.advance(1)
+      expect(t.gos).toEqual([`Send package ${LABEL}`])
+      expect(t.submits).toEqual([{ text: `Send package ${LABEL}`, asUser: true }])
+      if (answer !== 'hang') {
+        await posting
+        const post = pw.posts.find(p => p.url.endsWith('/reply-package/press'))
+        const press = post?.body.press as Press
+        expect(press).toMatchObject({ v: 1, kind: 'card', package_id: SMS_TREE.package_id, package_sha256: SHA, page_sha256: await sha256Hex(SMS_PAGE), member: 'builder@massmarket.ai' })
+        const key = await pressKeyOf(pw.$, PRESS_HOME, pw.deps.note)
+        const sig = Uint8Array.from(atob(String(post?.body.sig).replace(/-/g, '+').replace(/_/g, '/') + '=='), c => c.charCodeAt(0))
+        expect(await verify(key!.publicKey, new TextEncoder().encode(pressMessage(press)), sig)).toBe(true)
+        // ⛔ the private key is never in the record, the transcript note or the log
+        const seed = JSON.parse(pw.files.get(`${PRESS_HOME}/.claude/mm-hooks/bridge-press.key`)?.text ?? '{}').seed as string
+        expect(t.files.get(SIGNED_FILE)).not.toContain(seed)
+        expect(JSON.stringify(t.appends)).not.toContain(seed)
+        expect([...t.notes, ...pw.notes].join('\n')).not.toContain(seed)
+      }
+      if (typeof answer === 'object' && answer.status !== 200) expect(pw.notes.join('\n')).toContain(`HTTP ${answer.status}`)
+    }
+  })
+
+  test('a press that throws, or answers only after PRESS_WAIT_MS: the go goes on time, and a late id is never written onto the record', async () => {
+    expect(PRESS_WAIT_MS).toBeLessThan(SIGN_FILL_MS)
+    const t = thread()
+    t.state.set('card', cardOf())
+    pressed(t).press = async () => {
+      throw new Error('no network here')
+    }
+    await pressSign(t.$, LABEL, t.log)
+    await t.advance(SIGN_FILL_MS)
+    expect(t.gos).toEqual([`Send package ${LABEL}`])
+    expect(t.notes.join('\n')).toContain('not sent: no network here')
+
+    const late = thread()
+    late.state.set('card', cardOf())
+    let answer: (id: string) => void = () => undefined
+    pressed(late).press = () => new Promise<string | null>(resolve => void (answer = resolve))
+    await pressSign(late.$, LABEL, late.log)
+    await late.advance(SIGN_FILL_MS)
+    expect(late.gos).toEqual([`Send package ${LABEL}`])
+    answer('press_late')
+    await flush()
+    expect(late.files.get(SIGNED_FILE)).not.toContain('press_late')
+    expect(late.order).toEqual(['record', 'note', 'go'])
+  })
+
+  test('no press where nothing is signed: a record that cannot be written, a note that cannot be appended, a card not drawn here', async () => {
+    for (const how of ['record', 'note', 'held'] as const) {
+      const t = thread()
+      t.state.set('card', cardOf())
+      if (how === 'record') t.files.set(SIGNED_FILE, 'x'.repeat(5 * 1024 * 1024))
+      if (how === 'note') t.now.append = 'denied'
+      if (how === 'held') t.now.held = false
+      let asked = 0
+      pressed(t).press = async () => {
+        asked++
+        return 'press_0001'
+      }
+      await pressSign(t.$, LABEL, t.log)
+      await t.advance(SIGN_FILL_MS)
+      expect(asked).toBe(0)
+      expect(t.gos).toEqual([])
+    }
   })
 })

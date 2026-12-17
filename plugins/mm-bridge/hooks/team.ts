@@ -175,6 +175,10 @@ const nyClock = (t: number): string => {
   return `${p.hour}:${p.minute} ${String(p.dayPeriod ?? '').toUpperCase()}`
 }
 const nyWeekdayClock = (t: number): string => `${nyParts(t).weekday} ${nyClock(t)}`
+/** (0.7.138) Short month and day in New York: `Nov 26`. */
+const nyMonthDay = (t: number): string => new Intl.DateTimeFormat('en-US', { timeZone: NY, month: 'short', day: 'numeric' }).format(new Date(t))
+/** (0.7.138) How far past its time an internal row still reads by weekday: six days. Further back a weekday reads as next week. */
+const WEEKDAY_BACK_MS = 6 * 24 * 60 * 60 * 1000
 
 const hasKey = (o: Readonly<Record<string, string>>, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k)
 const kindWord = (kind: string): string => (hasKey(KIND, kind) ? (KIND[kind] as string) : kind)
@@ -194,9 +198,11 @@ const TONE_COLOR: Readonly<Record<TeamTone, 'error' | 'warning' | 'success'>> = 
 /**
  * `15h late` (business time: a weekend adds nothing), `due Wed 2:29 PM`, or null with no due time. ⛔ (0.7.60) A row on an
  * internal clock never reads late: `due Wed 2:29 PM` past its time too (its kind already says `behind`), as on OW's photo.
+ * (0.7.138) An internal row more than six days past reads `due Nov 26`: a weekday that far back reads as next week.
  */
 export function itemTime(i: Pick<TeamItem, 'dueAt' | 'internal'>, now: number): string | null {
   if (i.dueAt === null) return null
+  if (i.internal === true && i.dueAt <= now - WEEKDAY_BACK_MS) return `due ${nyMonthDay(i.dueAt)}`
   return i.dueAt <= now && i.internal !== true ? `${photoSpan(businessMsBetween(i.dueAt, now))} late` : `due ${nyWeekdayClock(i.dueAt)}`
 }
 

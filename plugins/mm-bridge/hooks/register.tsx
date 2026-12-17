@@ -7,7 +7,7 @@ import {
   peopleRows, routeChoices, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, sourceLink, threadTitle, threadTitleShort, titleFor, withHolder,
   asksMarkdown, assignAsksOf, assignOnly, etaAsksOf, etaOnly, heldInternal, internalQueueThread, matesOf, needsYouNow, newestFirst, olderHeading, olderMarkdown, olderOf, olderTotal, openAsks, queueHome, queueMarkdown, queueTotal, queuedOf, shownText,
   hasDue, clientActivity, isRecent, mayStart,
-  shownDueOf, pinsFor, pinTitle, threadWhy,
+  shownDueOf, pinsFor, pinTitle, threadWhy, prepOnly,
   answerTitle, shortName,
   teamLate, teamLateCount, teamLateSegment, teamLateSplit, teamSplitText, teamLateWho, LATE_WITH_TEAM,
   teamLateOnly,
@@ -17,7 +17,7 @@ import {
 import type { Feed, FeedThread, KnownClient, QueueItem } from './queue'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
-  newerThreadFor, openCommand, ownerOf, platformOf, recommend,
+  newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex, withSoleKnown,
   HANDLER_QUERY, HANDLER_WAIT_MS, OPENERS, handlerOf, detailLine, openFailureFor, openRejection, openWhyWords, rowButtons, rowDetail, rowFor, rowGroups, sharedThreads, signatureOf, secondThreadSentence, startKickoff, threadLink, titleLooksLike, titleSuggestion,
   REFRESH_FAILED, asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, bandText, chipTitle, newPackageFor, ownPackage, readyPackage, seenNow, selfUpdateAt, selfUpdateText, updatePace, waitingText,
   FRESH_SAVING, draftsComing, freshParagraph, freshReading, prepDue, replacedBy,
@@ -25,15 +25,21 @@ import {
   teamCount, teamHeading, teamOf, teamPane, teamPerson,
   START_ALL_MAX, startAllKickoff, START_MISSING, notStartedText, packageReady, awaitingPackage, readyPackages, packageArrived, rowPinWords, rowPinsOf, startMissingLabel, AWAY_REASON, ownThreads, START_ALL_WORDS, startWords, startFillSaid, kickoffsAnswer,
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
-  lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
-  awayHandoverText, awayPromptLine, awaySorted, carryKickoff, switchPromptLine, transcriptPath,
-  DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep,
-  ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, ANSWER_TOOL_TEXT, answerArgs, answerNoted, declaredOf,
-  RUN_WAIT_NO_THREAD, RUN_WAIT_TOOL_TEXT, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitWhy, runWaitsOf,
+  fitPinReport, lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
+  awayHandoverText, awayPromptLine, awaySorted, cardedClients, carryKickoff, replacedLine, switchPromptLine, transcriptPath,
+  DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep, autoStartPrompt,
+  USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
+  ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, answerArgs, answerNoted, declaredOf,
+  RUN_WAIT_NO_THREAD, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitWhy, runWaitsOf,
   HANDOFF_TOLD_MAX, handoffNoteFor,
-  CARDS_BACKGROUND, CARDS_MAX, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
+  CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
+// (0.7.119) the "Prepare the switch" card at the weekly threshold, on the founder's own profile
+import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_BUSY_MS, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy, switchPrepStartPrompt, weeklyOf } from './switch-prep'
+import type { SwitchPrepRec } from './switch-prep'
 import type { CacheLife, CardResult, CostSeen, RunState, RunWait, SwitchPlanFiles } from './threads'
+// (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
+import { MM_TOOL_TEXT, helpText, unknownCommand } from './help'
 import type { OpenWhy, RowPin, AppThread, AwayClient, Declared, Fold, Kickoff, LookupSeen, Pairs, PinReport, Recommendation, Replaced, Row, RowButton, RowState, FirstSeen, Sent } from './threads'
 import {
   INTERNAL_NAME, INTERNAL_NOTE, NUDGE_AFTER, NUDGE_INTERNAL, NUDGE_NONE, NUDGE_TEXT, SKILL_KEY, afterPersonClose, clientName, displayName, kindOf, mergeCurrent, mergeTime, opensBySelf,
@@ -156,10 +162,15 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 //    the next pass, named ` · still needs you` (`Pin.again`); one taken off a thread with nothing needed stays off.
 //    (0.5.19, Rob 10-20) One exception, only on a computer where the person typed /mm rc on: Remote Control
 //    follows the pin on any thread (`rcFollowsPin`). It never switches off Remote Control it did not switch on.
+//    ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on
+//    my phone, especially in the server, without a manual approval.") It switches Remote Control on only while the app's own
+//    "Connect new sessions to Remote Control" is on, so the app never shows its box, and counts what that setting turns on
+//    against the cap. It turns Remote Control off for the cap; it never unpins.
 //    ⛔ (0.7.87, Rob 2026-11-27: "we dont want all pins to have remote control since that slows the mac down too much" and
 //    "it would be best if it kept a monitor on memory and 10 was flexible based on the machine") Not on every pinned thread:
 //    on the most recently used ones, as many as this computer's memory allows (`rc.ts`: N from the memory the computer can
-//    give now, less a reserve, over the measured memory of a thread; 0.7.91).
+//    give now, less a reserve, over the measured memory of a thread; 0.7.91), never more than 5 in 8 of the threads the app
+//    itself keeps loaded (`rcCeiling`, 10 on a 48 GB Mac; 0.7.111, Rob 2026-12-06: "Yes, add it").
 // ⛔ (0.7.19, measured 2026-11-04: an hour after 0.7.18 was installed, a thread still running 0.7.16 held the lease and
 //    put back the pins 0.7.18 had taken off) THE NEWEST BRIDGE ON THIS MACHINE HOLDS THE SYNC. A thread keeps the code it
 //    started with, so several versions run at once, and the session that holds `mm.lease` pins and names by its own
@@ -233,6 +244,11 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 // automatically do that every time." Then: "It connects to a thread.") A client thread the bridge links or pins that the app
 // shows as a child, and a child under a pinned client thread that is not that client's own work, is sent DETACH_SELF_NOTE
 // once (`topLevelPass`), under the guards an update by itself has.
+// ⛔ (0.7.108) Except a thread the person placed under its parent in the sidebar: that is their choice, and the app refuses its
+// detach. Nothing the app answers tells it apart, so the refusal is the word of it: the thread that gets it puts itself on
+// record (`mm.userPlaced`, the `tool.call` hook on detach_session), a refusal from before is found in the app's transcripts
+// (`userPlacedNow`), and no note, update step or press step goes to a thread on record again. Law Office of Gilda McDowell's
+// thread had been asked four times (11-11 to 12-04), a turn each time.
 // ⛔ (0.7.44, Rob 2026-11-10, of the client threads still pinned after a switch: "they can be updated, and we can keep them...
 // but they should at least all be parents. The bridge should update them if they still need to be pinned, and if they don't
 // need me, they should be unpinned." Then: "Unless I had them pinned in the profile I'm switching from." Then: "if it looks
@@ -253,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.102'
+export const VERSION = '0.7.145'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -280,6 +296,10 @@ const NUDGE = { plugin: 'mm-bridge', key: 'nudge' } as const
 const YOU = { plugin: 'mm-bridge', key: 'you' } as const
 /** (0.7.85) Today's numbers, from the store (`drawStats`). */
 const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
+/** (0.7.103) The usage band at the very top of the pane, from the store (`drawUsage`). */
+const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
+/** (0.7.117) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
+const STOPPED = { plugin: 'mm-bridge', key: 'stopped' } as const
 /** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
 const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
 const PANE_VIEW = 'mm-view'
@@ -341,6 +361,8 @@ const RECORD_MAX_AGE_MS = 30 * DAY_MS
 const RECORD_FILE = /^(local_[A-Za-z0-9_-]{1,100})\.json$/
 /** The most record files opened in one sync. */
 const RECORDS_PER_SYNC = 40
+/** (0.7.127) The files opened at most for the syncing thread's own record, first in the sync and within RECORDS_PER_SYNC (a thread's record in each profile's folder). */
+const OWN_RECORD_TRIES = 4
 /** (0.7.44) The most record files a switch's handover opens, apart from RECORDS_PER_SYNC: one per client thread here, at most. */
 const HANDOVER_RECORDS = 40
 const SESSION_ID = /^[A-Za-z0-9_-]{1,100}$/
@@ -406,6 +428,15 @@ const TEAM_MISSING = 'Team now is not available yet.'
 const STATS_EVERY_MS = 10 * 60_000
 /** (0.7.85) How long an OW without `GET /day-stats` is not asked again: an hour, so the numbers come soon after OW has the route. */
 const STATS_MISSING_MS = 60 * 60_000
+/** (0.7.103) How often the usage portions are read while a pane is open (`usageWanted`): every 10 minutes, one read for the computer. */
+const USAGE_EVERY_MS = 10 * 60_000
+/** (0.7.103) How long a read of the usage portions is waited for: past it, the band is hidden until the next read. */
+const USAGE_WAIT_MS = 5_000
+/**
+ * (0.7.103) The pane opening wants the portions read again (`usageWanted` 'open'), unless a read was asked this recently, and no
+ * two reads are asked closer than this (`usagePass`): the app opening thirty threads' panes together makes one read, not thirty.
+ */
+const USAGE_OPEN_GAP_MS = 60_000
 /** (0.7.34) How long a client's mail with no package holds back the chip for a client with no thread: then it comes without one. */
 const CHIP_NO_DRAFTS_MS = 2 * 60 * 60_000
 /** (0.5.4, C3) A no-thread client's chip moves to the thread the person works in once they have worked elsewhere this long. */
@@ -643,7 +674,7 @@ type Last = {
   holder?: string
   /** (0.7.34) What the pin report said of each client that should be pinned, for the pane's marks. */
   rowPins?: Record<string, RowPin>
-  /** (0.7.81) The clients a scheduled run holds off this sync, with the words their thread's name ends with (`waits on a run 4:15 PM`): for the Coming up line. */
+  /** (0.7.81) The clients a scheduled run holds off this sync, with the words their thread's name ends with (`queued, reports 4:15 PM` since 0.7.115): for the Coming up line. */
   held?: Record<string, string>
   /** The clients that need the person now: what pins, and what the header and the band count. */
   items: QueueItem[]
@@ -890,12 +921,12 @@ const errorText = (err: unknown) => short(err instanceof Error ? err.message : S
 /** The member's address as the feed gave it, kept to what an address is made of. */
 const memberText = (member: unknown) => (typeof member === 'string' ? member : '').replace(/[^A-Za-z0-9._%+@-]/g, '').slice(0, 120)
 /** A thread name the bridge wrote itself: never anybody's original title. */
-const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|✓)\s/u.test(title)
+const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐)\s/u.test(title)
 /**
  * (0.7.20) A name of the bridge's when it is read as evidence of whose a thread is (`ownHere`): its marks, or an older
  * bridge's with a two-digit rank in front, as `clientInTitle` and `threadTitleShort` read them.
  */
-const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|✓)\s/u
+const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐)\s/u
 
 async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = (await $.mcp.call(server, tool, args)) as Mcp
@@ -1093,6 +1124,9 @@ function asThread(raw: unknown): AppThread | null {
     ...(typeof t.detached === 'boolean' ? { detached: t.detached } : {}),
     // (0.7.64) the app says it is in the middle of a turn: a message sent now waits for the turn to end
     ...((t as { isRunning?: unknown }).isRunning === true ? { running: true } : {}),
+    // (0.7.117) the app holds a running process for it, and which: for the threads whose bridge stopped there (`stoppedPass`)
+    ...((t as { live?: unknown }).live === true ? { live: true as const } : {}),
+    ...(Number.isInteger((t as { pid?: unknown }).pid) && Number((t as { pid?: unknown }).pid) > 0 ? { pid: Number((t as { pid?: unknown }).pid) } : {}),
     // (0.7.90) a pull request of its that is not merged or closed, by the app's list: never archived by itself (`archivePass`)
     ...(rowPrOpen(t) ? { prOpen: true as const } : {}),
     // (0.7.90) its permission mode, where the app says (this thread's own): only a thread in bypass permissions archives
@@ -1126,12 +1160,19 @@ async function sessions($: EngineInterface): Promise<Listed | null> {
     const others = await mcpJsonWithin($, 'ccd_session_mgmt', 'list_sessions', { limit: 60 })
     if (!Array.isArray(others)) return null
     const me = asThread(await mcpJsonWithin($, 'ccd_session_mgmt', 'get_session', { session_id: 'self' }))
-    if (others.length === 0) return me ? { threads: [me], complete: false } : null
+    if (others.length === 0) {
+      if (!me) return null
+      // (0.7.136) a list of one is still a full count of what is mid-turn: this thread alone
+      await noteWorking($, [{ sid: me.sessionId, running: me.running === true }], await $.clock.now())
+      return { threads: [me], complete: false }
+    }
     const threads: AppThread[] = []
     for (const raw of [me, ...others]) {
       const t = asThread(raw)
       if (t && !threads.some(x => x.sessionId === t.sessionId)) threads.push(t)
     }
+    // (0.7.136) what is mid-turn now, for the cap on threads at once (`roomNow`)
+    await noteWorking($, threads.map(t => ({ sid: t.sessionId, running: t.running === true })), await $.clock.now())
     return { threads, complete: true }
   }, null)
 }
@@ -1345,7 +1386,9 @@ function feedProjects(feed: Feed): string[] {
 
 /** The feed's `threads` rows that are usable: a uuid project and a session id the worklog hook could have sent. */
 function feedThreadsOf(feed: Feed): FeedThread[] {
-  return (Array.isArray(feed.threads) ? feed.threads : []).filter(t => t && isUuid(t.project_id) && typeof t.session_id === 'string' && SESSION_ID.test(t.session_id))
+  const rows = (Array.isArray(feed.threads) ? feed.threads : []).filter(t => t && isUuid(t.project_id) && typeof t.session_id === 'string' && SESSION_ID.test(t.session_id))
+  // ⛔ (0.7.140) a full read's `sole` proves nothing: every row's is taken out (`withSoleKnown`)
+  return withSoleKnown(rows, feed.threads_full)
 }
 
 /** (0.5.17) A feed read that failed. `retryable`: OW answered 5xx, or the call got no answer at all. */
@@ -1357,7 +1400,7 @@ class FeedReadError extends Error {
 
 async function fetchFeed($: EngineInterface): Promise<Feed> {
   const held = await token($)
-  const init = { headers: { Authorization: `Bearer ${held}`, ...CLIENT_HEADER } }
+  const init = { headers: { Authorization: `Bearer ${held}`, ...CLIENT_HEADER, ...(await machineHeader($)) } }
   // Mail back to 24 business hours before the list's floor, at least 168 and at most 720 business hours
   // (mailLookbackHours, from this fetch's own now): it asks for 168 until Thu 2026-10-22 12:00 AM ET, and more
   // only after that, once OW takes up to 720 (an OW that still caps at 168 answers 400)
@@ -1371,6 +1414,10 @@ async function fetchFeed($: EngineInterface): Promise<Feed> {
   // ⛔ A 200 that is not a feed (neither `tickets` nor `mail` in it) is a failed call, not "nobody needs
   // you": read as an empty feed it would take every pin off and rename every thread "clear".
   if (!feed || typeof feed !== 'object' || !('tickets' in feed || 'mail' in feed)) throw failed()
+  // ⛔ (0.7.130, build runs) the latest morning raise at or before this read, on this computer's setting (`/mm build-raise`): a
+  // build run still open past it is raised again (`raisedFresh`)
+  const raised = raiseMoment(now, raiseSettingOf(await $.store.get(BUILD_RAISE_KEY)))
+  if (Number.isFinite(raised)) feed.build_raise_at = raised
   await keepPace($, feed, now)
   // (0.7.55) whose token it was read with, for the sync record made from it (`storeLast`)
   feedHolder.set(feed, sigHash(held))
@@ -1700,6 +1747,48 @@ async function readRecords($: EngineInterface, now: number, live: ReadonlyMap<st
 }
 
 /**
+ * ⛔ (0.7.140) When OW's session read first came back full on Rob's computer: shortly after 22:00Z on 2026-12-15 (its 14 days
+ * held 996 rows at 22:00Z and 1,019 at 22:30Z). A thread put on record as shared (`mm.shared`) at or after SHARED_REPAIR_FROM,
+ * a few hours earlier to be safe (a read within a handful of rows of the limit since 17:30Z), may be there only because of that
+ * read. Measured with `closeout_claude_sessions` on 12-15, half-hour steps.
+ */
+export const SHARED_REPAIR_FROM = Date.parse('2026-12-15T12:00:00Z')
+/**
+ * (0.7.140) And the end of that window: 14 days on, the feed's own reach. A computer that installs this version later keeps every
+ * thread put on record after it, since the feed no longer lists the threads of the window to put them back.
+ */
+export const SHARED_REPAIR_TO = SHARED_REPAIR_FROM + 14 * 86_400_000
+/** (0.7.140) The store key that says `repairShared` has run on this computer: run once. */
+const SHARED_REPAIR_KEY = 'mm.sharedRepair1'
+
+/**
+ * (0.7.140) Takes off `mm.shared`, once, each thread put there at or after SHARED_REPAIR_FROM (`withSoleKnown` says why). A
+ * thread whose rows really name two projects, or that is marked for one client and declared for another, is put back by the
+ * same sync (`sharedNow`), from what the feed shows now. One that is no longer in the feed's 14 days is not: it was put there
+ * at most hours before this ran. ⛔ A record dated before the cut is never touched. A write that fails leaves the key unset, so
+ * the next sync tries again. Never throws.
+ */
+async function repairShared($: EngineInterface): Promise<void> {
+  try {
+    if (await $.store.get(SHARED_REPAIR_KEY)) return
+    const dropped: string[] = []
+    await patchStore<Record<string, number>>($, 'mm.shared', {}, fresh => {
+      for (const [sid, at] of Object.entries(fresh)) {
+        if (typeof at === 'number' && at >= SHARED_REPAIR_FROM && at < SHARED_REPAIR_TO) {
+          delete fresh[sid]
+          dropped.push(sid)
+        }
+      }
+      if (!dropped.length) return false
+    })
+    await $.store.set(SHARED_REPAIR_KEY, { at: await $.clock.now(), dropped: dropped.length })
+    if (dropped.length) await logAuto($, `shared threads: ${dropped.length} taken off the record of threads shared between clients (put there after OW's session read came back full on 12-15)`)
+  } catch {
+    // the next sync tries again
+  }
+}
+
+/**
  * Every known pair: what each session wrote down about itself, and what the app's records gave. The
  * records are looked at only when the feed names at least one session to match.
  */
@@ -1856,10 +1945,21 @@ function recordReader(
     return said
   }
   const list = () => (files ??= listRecords($, now).catch(() => null))
+  // ⛔ (0.7.127, 12-12: Roman Seges's new thread here was called "in the other profile" 19 hours after the switch, and a second
+  // thread was started for him) this thread's own record is read before any other file of the sync, from its budget: `read`
+  // never asked for it first, so once the records of the profile left had spent RECORDS_PER_SYNC it went unread, and every
+  // linked thread came back away. Every path that opens a file from `budget` waits for it first, so the sync still opens at
+  // most RECORDS_PER_SYNC files in all.
   const ownDir = () =>
     (mine ??= (async () => {
       const all = await list()
-      return all && me ? (await read(all, me))?.dir : undefined
+      if (!all || !me) return undefined
+      const tries = { left: Math.min(OWN_RECORD_TRIES, budget.left) }
+      const had = tries.left
+      const said = await recordOf($, all, me, tries)
+      budget.left -= had - tries.left
+      if (said) opened.set(me, said)
+      return said?.dir
     })())
   return {
     where: async sid => {
@@ -1871,7 +1971,9 @@ function recordReader(
       const said = await read(all, sid)
       if (!said) return budget.left <= 0 ? 'unknown' : 'none'
       if (said.archived) return 'archived'
-      return own !== undefined && said.dir === own ? 'here' : 'away'
+      // (0.7.127) with this profile's own folder unknown, here or away cannot be told (`elsewhere` says nothing either)
+      if (own === undefined) return 'unknown'
+      return said.dir === own ? 'here' : 'away'
     },
     elsewhere: async sid => {
       const all = await list()
@@ -1908,7 +2010,10 @@ function recordReader(
       const had = opened.get(sid)
       if (had) return had
       const all = await list()
-      return all ? read(all, sid) : undefined
+      if (!all) return undefined
+      // (0.7.127) this thread's own record first, so the files read here never leave it unread
+      await ownDir()
+      return opened.get(sid) ?? read(all, sid)
     },
   }
 }
@@ -2084,6 +2189,8 @@ async function knownActivity($: EngineInterface, feed: Feed, now: number): Promi
  */
 async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { deep?: boolean } = {}): Promise<Pass> {
   const now = await $.clock.now()
+  // (0.7.143, chip routing) the server's room as the feed carries it, for `routeNow`; none sent, none kept
+  await $.store.set(SERVER_ROOM_KEY, serverRoomOf(feed.server_room)).catch(() => {})
   // Lists, a client in exactly one. Only `items` pins and is counted. Clients whose reply drafts a teammate holds are
   // listed under the list, closed. ⛔ (0.7.12, Rob 2026-10-30: "We shouldn't be considering anything that's older than
   // the cutoff date") A client whose only items were due before the cut (`listCutoff`) is in none of them: as a client
@@ -2164,8 +2271,18 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (R18) The internal projects, and whether a pin record is on one: the bridge never unpins such a thread. */
   const internal = internalProjects(feed)
   const internalPin = (pin: Pin | undefined): boolean => Boolean(pin && (pin.internal === true || internal.has(pin.projectId)))
-  /** (R18; fix round 1, L8) What an unpin becomes on an internal project's thread: only a pin the bridge put there comes off. */
-  const unpinFor = (it: QueueItem, unpin: 'ours' | 'any'): 'ours' | 'any' | false => (it.internal || internal.has(it.projectId) ? 'ours' : unpin)
+  /**
+   * ⛔ (0.7.140, Rob 2026-12-15: "If I had it pinned and was working on it, that means I felt like I needed to finish it before I
+   * unpinned it, and I manage the non-client threads.") A NON-CLIENT THREAD'S PIN IS NEVER TAKEN OFF BY THE BRIDGE, its own pin
+   * included: Massmarket's internal projects (the feed's `internal` ones and INTERNAL_PROJECTS) and the founder's own private
+   * projects. The bridge may still pin one (Rob: "Claude may still pin a non-client thread when Rob must act in it"); once it is
+   * pinned, only the person unpins it. Client threads are unchanged: the bridge pins and unpins them.
+   */
+  const privateNow = new Set(ownerPrivateProjects(feed).map(p => p.projectId))
+  const nonClientProject = (pid: string | undefined): boolean => pid !== undefined && (internal.has(pid) || INTERNAL_PROJECTS.has(pid) || privateNow.has(pid))
+  const nonClientPin = (pin: Pin | undefined): boolean => Boolean(pin && (internalPin(pin) || nonClientProject(pin.projectId)))
+  /** (R18; fix round 1, L8) What an unpin becomes on an internal project's thread. ⛔ (0.7.140) Nothing comes off: no unpin. */
+  const unpinFor = (it: QueueItem, unpin: 'ours' | 'any'): 'ours' | 'any' | false => (it.internal || nonClientProject(it.projectId) ? false : unpin)
   /** A pin record for a client: (R18) marked when the client is internal. */
   const pinOf = (it: QueueItem, byUs: boolean): Pin => ({ projectId: it.projectId, client: it.client, byUs, ...(it.internal || internal.has(it.projectId) ? { internal: true as const } : {}) })
   const unlinked = await storeGet<Record<string, number>>($, 'mm.unlinked', {})
@@ -2331,6 +2448,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     capped(fresh, LOOKUPS_SEEN_MAX)
   }).catch(err => noteFailure($, 'the record of lookups', err))
   const pairs = known ?? (await allPairs($, now, live, feedThreads))
+  /**
+   * (0.7.118, OW ticket 5ca6ac05) Each thread's start and its feed rows, read once for the pass: the link pass and the
+   * passes after it ask them as lookups (`threadIndex`). Neither the pairs nor the feed this pass read changes again in it.
+   */
+  const index = threadIndex(feedThreads, pairs)
 
   // A link to a thread that is gone, or that the person unlinked (a sync in another thread may have written
   // an older copy of the links back after the unlink), is dropped.
@@ -2395,7 +2517,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // ⛔ R11 (final round, 10-14): a send is never evidence here. A link the bridge made becomes the person's
       // only through a closing route that succeeded in its own thread (`claimUsed`) or the person's own act (a
       // press, a typed /mm command, an [mm-link] marker); either one takes it out of `auto` before this loop.
-      const fate = autoLinkFate(pid, a.sid, feedThreads, pairs, marked)
+      const fate = autoLinkFate(pid, a.sid, feedThreads, pairs, marked, index)
       if (fate !== 'goes') {
         // (a feed that lists no threads says nothing either way, and changes nothing, as before)
         if (fate === 'stays' || feedThreads.length) {
@@ -2430,7 +2552,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const left = Array.isArray(released) ? released : []
     for (const [pid, a] of Object.entries(auto)) {
       if (!a || typeof a.sid !== 'string' || links[pid] !== a.sid || unseen.has(a.sid) || !live.has(a.sid)) continue
-      const sid = newerThreadFor(pid, a.sid, links, feedThreads, pairs, live, { unlinked, released: left, marked, markedAt, shared })
+      const sid = newerThreadFor(pid, a.sid, links, feedThreads, pairs, live, { unlinked, released: left, marked, markedAt, shared, index })
       if (!sid || unseen.has(sid)) continue
       links[pid] = sid
       auto[pid] = { sid, miss: 0, made: now }
@@ -2442,7 +2564,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // R1: a client with no thread takes the most recently active thread whose sessions declared it and no
   // other client, and that did not open with a marker for another (autoLinkFor).
   for (const it of items) {
-    const sid = autoLinkFor(it.projectId, links, feedThreads, pairs, live, unlinked, marked)
+    const sid = autoLinkFor(it.projectId, links, feedThreads, pairs, live, unlinked, marked, index)
     if (!sid) continue
     links[it.projectId] = sid
     auto[it.projectId] = { sid, miss: 0, made: now }
@@ -2452,10 +2574,14 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // and declared for another by the feed's rows, are on record for good (`mm.shared`): the feed lists only the last 14
   // days, and the thread a client brings back from the archive is often older than that. ⛔ Never taken back or
   // brought back for one client by itself.
+  // ⛔ (0.7.140) once: the threads put on record as shared since OW's read first came back full (`withSoleKnown`) are taken off
+  // it, since a full read's `sole: false` made every marked thread the feed listed look shared. A thread really shared (its rows
+  // name two projects, or a marker another) is put back on record by this very pass, below.
+  await repairShared($)
   const sharedSeen = await storeGet<Record<string, number>>($, 'mm.shared', {})
   const sharedNow = sharedThreads(feedThreads, pairs)
   for (const [sid, pid] of Object.entries(marked)) {
-    if (feedThreads.some(t => pairs[t.session_id]?.app === sid && (t.project_id !== pid || t.sole === false))) sharedNow.add(sid)
+    if (feedRowsOf(sid, feedThreads, pairs, index).some(t => t.project_id !== pid || t.sole === false)) sharedNow.add(sid)
   }
   const newlyShared = [...sharedNow].filter(sid => THREAD_ID.test(sid) && !Object.hasOwn(sharedSeen, sid))
   if (newlyShared.length) {
@@ -2535,8 +2661,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    */
   const hereCandidates = (pid: string, others: Readonly<Record<string, string>>): string[] => {
     const ok = (sid: unknown): sid is string =>
-      typeof sid === 'string' && THREAD_ID.test(sid) && !away.has(sid) && ownerOf(sid, others) === undefined && !(sid in unlinked) && !left.includes(sid) && !neverOwn.has(sid) && !declaredOther(pid, sid, feedThreads, pairs, marked)
-    const found = [mine[pid], ...ownThreads(pid, others, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid] }), autoLinkFor(pid, others, feedThreads, pairs, live, unlinked, marked)].filter(ok)
+      typeof sid === 'string' && THREAD_ID.test(sid) && !away.has(sid) && ownerOf(sid, others) === undefined && !(sid in unlinked) && !left.includes(sid) && !neverOwn.has(sid) && !declaredOther(pid, sid, feedThreads, pairs, marked, index)
+    const found = [mine[pid], ...ownThreads(pid, others, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid], index }), autoLinkFor(pid, others, feedThreads, pairs, live, unlinked, marked, index)].filter(ok)
     const unique = [...new Set(found)]
     const open = (sid: string): number => {
       const t = live.get(sid)
@@ -2591,7 +2717,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     for (const s of pool) {
       const sid = s.sessionId
       if (s.isArchived || s.scheduled || !THREAD_ID.test(sid) || away.has(sid) || ownerOf(sid, links) !== undefined || sid in unlinked || left.includes(sid) || neverOwn.has(sid)) continue
-      if (declaredOther(pid, sid, feedThreads, pairs, marked)) continue
+      if (declaredOther(pid, sid, feedThreads, pairs, marked, index)) continue
       const pin = pins[sid]
       if (pin !== undefined && pin.projectId !== pid) continue
       if (Object.entries(sent).some(([other, x]) => other !== pid && x?.sid === sid)) continue
@@ -2602,7 +2728,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       if (name !== undefined && !owners?.has(pid)) continue
       // (0.7.20) the bridge's name for this client, a name no other client has, is enough by itself
       const byTitle = owners?.size === 1
-      const own = marked[sid] === pid || pin?.projectId === pid || sent[pid]?.sid === sid || mine[pid] === sid || onlyClients(pid, sid, feedThreads, pairs, marked) || byTitle
+      const own = marked[sid] === pid || pin?.projectId === pid || sent[pid]?.sid === sid || mine[pid] === sid || onlyClients(pid, sid, feedThreads, pairs, marked, index) || byTitle
       if (!own) continue
       const at = Date.parse(s.lastActivityAt ?? '') || 0
       if (!best || at > best.at) best = { s, at }
@@ -2617,7 +2743,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
      */
     const heldHere = new Set<string>()
     const tried = await storeGet<Record<string, Revived>>($, 'mm.revived', {})
-    const paused = Boolean(await $.store.get('mm.paused'))
+    const paused = Boolean(await pausedHere($))
     let revivals = 0
     // (0.7.11) the clients on the list with no link, as before; and every listed client whose link is another profile's thread
     for (const it of [...items, ...quiet, ...checking]) {
@@ -2634,7 +2760,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       /** (0.7.11) The newest own thread of another profile, linked only when no thread of its own is here. */
       let elsewhere: string | undefined
       const others = from === undefined ? links : withoutClient(pid)
-      const candidates = from === undefined ? ownThreads(pid, links, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid] }) : hereCandidates(pid, others)
+      const candidates = from === undefined ? ownThreads(pid, links, feedThreads, pairs, { unlinked, released: left, marked, markedAt, shared: neverOwn, given: sent[pid], index }) : hereCandidates(pid, others)
       for (const sid of candidates) {
         let there: 'live' | 'away' | 'archived' | 'skip' | 'stop' = 'stop'
         if (gone.has(sid)) there = archivedHere.has(sid) ? 'archived' : 'skip'
@@ -2821,6 +2947,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (0.7.16) Each client on a list, by project: the item its pin record is made from. */
   const listedNow = new Map<string, QueueItem>()
   for (const it of [...items, ...quiet, ...checking]) if (!listedNow.has(it.projectId)) listedNow.set(it.projectId, it)
+  // ⛔ (0.7.130, build runs; the brief: "Unpin the moment the person's step is done (the login lands and the run resumes), and say
+  // so in the thread") a client a build run pinned at the last pass and no longer does: its thread is told so once, in a line
+  // the person sees (`tellBuildUnpinned`), as the usual rules take the pin off. Only from a feed that carried the runs
+  // (`tickets.build_runs`): from one that did not, nothing is known of them, and nothing is said.
+  if (Array.isArray(feed.tickets?.build_runs)) await noteBuildPins($, listedNow, now).catch(err => noteFailure($, 'build runs: the unpin record', err))
   /** (0.7.16) The name the feed gives a client on no list, for its pin record when the record has none of its own. */
   const feedNames = new Map(feedClients(feed).map(c => [c.projectId, c.client] as const))
   /** (0.7.16) A pin record for a client's linked thread: from its item when it is on a list, else by the name on record or in the feed; none with no name. */
@@ -3164,7 +3295,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     want.delete(sid)
     again.delete(sid)
     const prev = named.get(sid)
-    named.set(sid, { it, unpin: prev?.unpin === 'any' ? 'any' : prev?.unpin === false ? false : 'ours', title: `${prev?.title ?? threadTitle(it, now)} · ${runWaitSuffix(st, now)}` })
+    // ⛔ (0.7.140) a non-client thread that is Queued keeps its pin: named for its wait, never unpinned
+    const keep = it.internal === true || nonClientProject(pid) || nonClientPin(pins[sid])
+    named.set(sid, { it, unpin: keep || prev?.unpin === false ? false : prev?.unpin === 'any' ? 'any' : 'ours', title: `${prev?.title ?? threadTitle(it, now)} · ${runWaitSuffix(st, now)}` })
     runHeld.add(pid)
     runHeldWords.set(pid, runWaitSuffix(st, now))
   }
@@ -3286,6 +3419,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * bridge-notices.log, and `pinRefused` in the heartbeat file, where `refreshError` is.
    */
   const setPin = async (sid: string, pinned: boolean): Promise<boolean> => {
+    // ⛔ (0.7.98, Rob 2026-12-02: "ive also seen threads unpin before the last approval click and i want to make sure message
+    // fully sent before unpin") NEVER AN UNPIN WHILE THE THREAD IS IN THE MIDDLE OF A TURN (`running`, the app's `isRunning`). A
+    // turn that sends is still running while its send waits on the person's click and while the send runs; the feed can call the
+    // client clear (R14) or checked (R8) as soon as the server has the approval, before the last item has gone. Every unpin
+    // caller treats false as a sync with no writes left: the record stays and the first sync after the turn ends, with the send's
+    // result read back in the thread, takes the pin off. A pin is never held back: it only makes a thread easier to find.
+    if (!pinned && live.get(sid)?.running === true) return false
     // (the clear sweep comes to a thread the loop before it was just refused for: once per pass is enough)
     if (refused.some(r => r.thread === sid && r.pinned === pinned)) return false
     if (heldBack(sid, pinned)) return false
@@ -3421,7 +3561,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   for (const sid of undone) {
     if (want.has(sid) || named.has(sid)) continue
     const s = live.get(sid)
-    if (s && pins[sid]?.byUs && s.pinned) {
+    // ⛔ (0.7.140) a non-client thread's pin stays, whoever put it there
+    if (s && pins[sid]?.byUs && s.pinned && !nonClientPin(pins[sid])) {
       // (0.7.28) refused: its records stay, and the loop over the pin records below finishes it on a later sync
       if (!(await setPin(sid, false))) continue
       s.pinned = false
@@ -3467,6 +3608,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * one pinned again over the person's unpin (`back`) or one a handover carried. `alertPlan` decides which are new and alerts once.
    */
   const newPins: NewPin[] = []
+  const newPin = (it: QueueItem, sid: string, title: string): NewPin => ({ pid: it.projectId, sid, client: it.client, sig: pinSig(it.kind, it.actBy ?? it.dueAt), text: pinAlertText(title) })
   for (const [sid, it] of want) {
     const s = live.get(sid)
     if (s && writes >= MAX_WRITES) outOfWrites.add(sid)
@@ -3499,7 +3641,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       }
       s.pinned = true
       writes++
-      if (!back) newPins.push({ pid: it.projectId, sid, client: it.client, sig: pinSig(it.kind, it.actBy ?? it.dueAt), text: pinAlertText(title) })
+      // ⛔ (0.7.123) a pin for booked calls alone is quiet (`calm`): on record, with no notification and no sound
+      if (!back) newPins.push(prepOnly(it) ? { ...newPin(it, sid, title), sig: prepSig(it.actBy ?? it.dueAt), calm: true } : newPin(it, sid, title))
+    } else if (!back) {
+      // ⛔ (0.7.123) already pinned: booked calls alone are put on record quietly; anything else due alerts once, only when the
+      // record says the pin was a quiet one (`upgrade`): the usual alert comes back when something besides the prep is due
+      newPins.push(prepOnly(it) ? { ...newPin(it, sid, title), sig: prepSig(it.actBy ?? it.dueAt), calm: true } : { ...newPin(it, sid, title), upgrade: true })
     }
   }
 
@@ -3553,10 +3700,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
         : `thread ${sid}: a scheduled run it waits on noted ticket ${w.ticket.slice(0, 8)} with ${st.word}; pinned again`)
       continue
     }
-    if (w.repinned !== undefined && s.pinned) {
-      if (!(await setPin(sid, false))) continue
-      s.pinned = false
-      writes++
+    // ⛔ (0.7.140, Rob 2026-12-15: "I manage the non-client threads") a thread linked to no project is a non-client thread: the pin a
+    // missed or failed run put on it stays once the run's note lands (until 0.7.139 it came off). Only the person unpins it. The
+    // record of that pin goes, as the unpin took it off until 0.7.139, so a later run of the same wait that misses pins it again
+    // once the person has unpinned it.
+    if (w.repinned !== undefined) {
       const { repinned: _was, ...rest } = w
       runWaits[sid] = rest
     }
@@ -3617,7 +3765,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // ⛔ (0.7.68) and so does the person's own pin that a declaration found on the thread (`Pin.waiting`, not ours): once the
       // declaration goes, "If the person already pinned it themselves, it stays theirs"
       const theirsForAnswer = pin.waiting === true && !pin.byUs
-      if ((pin.byUs || (clear && !inside && !pastCut.has(pin.projectId) && !carriedNow.has(sid) && !theirsForAnswer)) && s.pinned) {
+      // ⛔ (0.7.140) a non-client thread's pin stays, the bridge's own included (until 0.7.139 our pin came off an internal one)
+      if (!nonClientPin(pin) && (pin.byUs || (clear && !inside && !pastCut.has(pin.projectId) && !carriedNow.has(sid) && !theirsForAnswer)) && s.pinned) {
         // (0.7.28) refused: its record is kept, as for a sync with no writes left, and the next sync finishes it
         if (!(await setPin(sid, false))) continue
         s.pinned = false
@@ -3666,7 +3815,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (sid in cleared) continue
     const s = live.get(sid)
     // (an internal project with nothing waiting has no feed row to flag it: the known ids, and its pin record, say so)
-    if (!s || internal.has(pid) || INTERNAL_PROJECTS.has(pid) || internalPin(was.pins[sid])) continue
+    // (0.7.140) and never a non-client thread: an owner's private project's either
+    if (!s || internal.has(pid) || INTERNAL_PROJECTS.has(pid) || nonClientProject(pid) || nonClientPin(was.pins[sid])) continue
     // ⛔ (0.7.12) a thread pinned with no pin record of ours, whose client the cut alone cleared (`pastCut`): the pin is
     // the person's, and it stays. (Our own pin there came off in the loop above, from its record.)
     // (0.7.44) nor a thread a handover carried, on that pass
@@ -3707,8 +3857,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const selfOf = await selfLiner($, now, { links, sent })
   const rowOf = (it: QueueItem, needsYou = false): Row => {
     const linked = links[it.projectId]
-    const threads = clientThreads(it.projectId, links, feedThreads, pairs, live, marked)
-    const elsewhere = (sid: string) => declaredOther(it.projectId, sid, feedThreads, pairs, marked)
+    const threads = clientThreads(it.projectId, links, feedThreads, pairs, live, marked, index)
+    const elsewhere = (sid: string) => declaredOther(it.projectId, sid, feedThreads, pairs, marked, index)
     const had = sent[it.projectId]
     // A client whose linked thread cannot be seen keeps the last recommendation's words, and no thread to act on.
     // Otherwise ONE of three: Start (no thread), Update (the thread has not been given what is waiting now), or
@@ -3773,8 +3923,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       refused: new Map(refused.filter(r => r.pinned && !r.why.includes(SCHEDULED_RUN)).map(r => [r.thread, r.why.replace(/^ccd_sidebar\.set_pinned:\s*/, '')])),
       // (0.7.70) and a client whose thread a scheduled wait holds unpinned: off the person's plate until the run says otherwise
       checkedOff: new Set([...checkedOff, ...runHeld]),
-      // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread alone, never the question or its kind
+      // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread
       waiting: new Map([...asking, ...[...askHeld].map(sid => [sid, { pid: ownerOf(sid, links) ?? '' }] as const)].map(([sid, a]) => [a.pid, sid] as const)),
+      // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
+      // standing on each linked thread, as this pass holds it: its kind and question go to OW on the client's items (`waiting`),
+      // used only in the person's own morning email and DM; OW strips the question from every other reader
+      declared: sid => (Object.hasOwn(declared, sid) ? declared[sid] : undefined),
       byUs: sid => pins[sid]?.byUs === true,
       client: (pid, sid) => listedNow.find(i => i.projectId === pid)?.client ?? pins[sid]?.client ?? askNames.get(pid),
     })
@@ -3809,7 +3963,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const freshAuto = await storeGet<Auto>($, 'mm.auto', {})
     const freshActed = await storeGet<Acted>($, 'mm.acted', {})
     for (const d of drops) {
-      if (freshAuto[d.pid]?.sid === d.sid && freshActed[d.pid]?.sid !== d.sid) continue
+      if (freshAuto[d.pid]?.sid === d.sid && freshActed[d.pid]?.sid !== d.sid) {
+        // (0.7.140) on record, so a link let go here can be traced (on 12-15 nothing said why three links went)
+        await logAuto($, `link undone (B3): ${d.pid} let go of ${d.sid}, its thread's sessions declared another project too (or a marker gives it to another client)`)
+        continue
+      }
       links[d.pid] = d.sid
       const before = was.auto[d.pid]
       if (before) auto[d.pid] = copyOf(before)
@@ -4254,21 +4412,35 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import type { DayStats } from './stats'
+import { portionsFrom, usageLines } from './usage'
+import { alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom, planLines } from './plans'
+import type { MmPlans } from './plans'
+import type { UsageLine, UsagePortions } from './usage'
 import { ANSWER_INTERNAL, ANSWER_PERSONAL, ASK_HEADING, BROWSER_HEADING, CONFIRM_NOTE, PROFILE_TIP, SAVING, askText, blockLineText, confirmHeading, confirmText, parseBrowserNow, rowLineText, savedText, withoutAnswered } from './browser'
 import type { BrowserRead } from './browser'
 import type { TeamNow, TeamSeen } from './team'
 import { sampleNotBuilt } from './card-parity'
-import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, cardVerdict, checkMissOf, checkedOf, clearCard, currentOf, drawCard, feedbackOf, fillWords, isOnScreen, marksOf, noteAsked, noteDrawn, notePending, noteVersion, onWindows, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, refreshCard, resetCard, showKept, toggleDoc, togglePage, turnBegan, turnEnded, turnMark, type Els, type PageRead } from './card'
+import { agentListReadable, askedOf, busyOf, cardDrawable, cardHooks, cardOf, cardVerdict, checkMissOf, checkedOf, clearCard, currentOf, drawCard, feedbackOf, fillWords, isOnScreen, marksOf, noteAsked, noteDrawn, notePending, noteVersion, onWindows, packagesOfLabel, prepareCard, pressAsk, pressCheck, pressFeedback, pressSign, refreshCard, resetCard, sha256Hex, showKept, toggleDoc, togglePage, turnBegan, turnEnded, turnMark, type Els, type PageRead } from './card'
+import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf, postPress, registerPressKey, type PressDeps } from './press'
+import { prepareViewer, readInboundMedia, showable, viewerSentence, type InboundMedia } from './media'
 import { holderName } from './queue'
-import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, waitingAlertText, waitingSig } from './alerts'
+import { buildPins, buildUnpinLine, buildWorking, raiseArgs, raiseMoment, raiseSettingOf, raiseText } from './build-runs'
+import type { BuildPin } from './build-runs'
+import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
-import type { Overdue } from './health'
+import type { Overdue, RateWindow } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
-import type { MmStats, MmYou, MmYouRow, MmYouWait } from '../types'
+import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcPlan, rcSettle } from './rc'
+import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
+import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
+import type { CapHeld, LoadRead } from './load'
+import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
+import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
+import type { StoppedKept } from './stopped'
+import type { MmStopped } from '../types'
 
 /**
  * The package a client's pickup view reads, or null: the one that is the viewer's to work, or (for the founder) the one that
@@ -4306,12 +4478,14 @@ async function readPickup($: EngineInterface, packageId: string): Promise<string
 async function readOwPage($: EngineInterface, packageId: string): Promise<PageRead> {
   try {
     const r = await $.http.fetch(`${EXT}/reply-package?package_id=${packageId}&format=pickup`, {
-      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
     })
     if (r.ok) {
-      const j = JSON.parse(r.text) as { markdown?: unknown; package_sha256?: unknown }
+      const j = JSON.parse(r.text) as { markdown?: unknown; package_sha256?: unknown; inbound_media?: unknown }
       // (0.7.26) the package's hash as it stands: the card is offered for signing only when drawn from it
       await noteVersion($, packageId, j.package_sha256)
+      // (0.7.122) the pictures, videos and files the client sent, as this read lists them (`withInbound`)
+      noteInbound(packageId, readInboundMedia(j.inbound_media))
       return {
         markdown: typeof j.markdown === 'string' && j.markdown ? j.markdown : null,
         sha: typeof j.package_sha256 === 'string' && /^[0-9a-f]{64}$/.test(j.package_sha256) ? j.package_sha256 : null,
@@ -4321,6 +4495,16 @@ async function readOwPage($: EngineInterface, packageId: string): Promise<PageRe
     // no page from OW
   }
   return { markdown: null, sha: null }
+}
+
+/** (0.7.122) By package: what the client sent besides words, as OW's pickup read here last listed it (`readOwPage`). At most INBOUND_KEPT. */
+const inboundRead = new Map<string, InboundMedia[]>()
+const INBOUND_KEPT = 50
+
+function noteInbound(packageId: string, items: InboundMedia[]): void {
+  inboundRead.delete(packageId)
+  inboundRead.set(packageId, items)
+  for (const old of [...inboundRead.keys()].slice(0, Math.max(0, inboundRead.size - INBOUND_KEPT))) inboundRead.delete(old)
 }
 
 /** (0.7.33) The page folded under the card as OW prints it now: a person who opens it reads what the fresh card was checked against. */
@@ -4341,7 +4525,103 @@ async function signPressed($: EngineInterface, label: string): Promise<void> {
     },
     // (0.7.40) the pane's own test of whether it draws the card: a box the pane does not show signs nothing, from the pane or the row
     held: async () => cardDrawable((await clientPart($)).text, await cardOf($)),
+    // (0.7.120, H4) the signed press, beside the envelope
+    press: p => cardPress($, p),
   })
+}
+
+// ---------------------------------------------------------------- (0.7.120) signed presses (send-path hardening H4)
+
+/** How long after a person's session starts its press key is made and offered to OW: after the first tick, never in its way. */
+const PRESS_KEY_AFTER_MS = 20_000
+/**
+ * The longest a prompt that could be a go waits for the thread to be read before it enters (an in-memory read, done in moments):
+ * past it the prompt goes in, and no page press is made for it. Words that can be no go never wait (press.ts `goShaped`).
+ */
+const PAGE_GO_READ_MS = 750
+/** The newest messages read for a typed go: the page and every tag after it are near the end. */
+const PAGE_GO_MESSAGES = 200
+/** At most this many of OW's pages read to find the package a printed page's tag stands for. */
+const PAGE_GO_READS = 3
+
+/** What a press call needs (press.ts): OW, the tracker token, the home, and the bridge's own log for what failed. */
+async function pressDeps($: EngineInterface): Promise<PressDeps> {
+  return {
+    home: await home($),
+    ext: EXT,
+    headers: async () => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) }),
+    note: line => logAuto($, line),
+  }
+}
+
+/** (0.7.120) This computer's press key, made once and registered with OW until it takes it (press.ts `registerPressKey`). Never throws. */
+async function ensurePressKey($: EngineInterface): Promise<void> {
+  try {
+    // no box is offered on Windows (NO_OWNER_CHECK), and its key could not be kept as press.ts keeps it
+    if (await onWindows($)) return
+    await registerPressKey($, await pressDeps($))
+  } catch {
+    // a key that cannot be made or offered changes nothing else
+  }
+}
+
+/** (0.7.120) A card press, signed and posted: who pressed is the member OW named for the token held now (`currentMember`). */
+async function cardPress($: EngineInterface, p: { packageId: string; packageSha: string; pageSha: string }): Promise<string | null> {
+  return postPress($, await pressDeps($), { kind: 'card', ...p, member: await currentMember($) })
+}
+
+/** (0.7.120) The page press this process started last (it never rejects): exported for the tests alone, which wait for it. */
+let pagePressing: Promise<void> | null = null
+export const pagePressSettled = (): Promise<void> | null => pagePressing
+
+/** (0.7.120) A typed go's package as the thread printed it: its tag, whether its go only closes it, and the package ids its tool calls named. */
+type PageGoSeen = { h12: string; closeOnly: boolean; ids: string[] }
+
+/**
+ * (0.7.120, H4) Whether this prompt is the person's go for a page the thread printed, as the send gate reads one (press.ts
+ * `pageGoOf`), read before the go enters the thread. ⛔ Only the person's own Enter here (`composer`: what the transcript stores as
+ * the human's, the only origin the gate takes): never a plugin's message (the bridge's own card go included), the model's words, a
+ * peer, a schedule, a notification, a slash command or a prompt the person does not see as typed. Null for anything else.
+ */
+async function pageGoBefore($: EngineInterface, e: { text?: unknown; origin?: unknown; isMeta?: unknown; command?: unknown }): Promise<PageGoSeen | null> {
+  if ((e.origin as { kind?: unknown } | undefined)?.kind !== 'composer' || e.isMeta || e.command) return null
+  const said = humanSaid(String(e.text ?? ''))
+  if (!said || !goShaped(said)) return null
+  const read = await within($, $.session.messages({ as: 'api', last: PAGE_GO_MESSAGES }), PAGE_GO_READ_MS)
+  if (!read.ok) return null
+  const { texts, inputs } = conversationOf(read.value)
+  const go = pageGoOf(texts, said)
+  return go ? { ...go, ids: packageIdsIn(inputs) } : null
+}
+
+/**
+ * (0.7.120, H4) The press of a typed page go: the package the page's tag stands for (a hash OW last gave this computer, the card's,
+ * the ids the thread's own tool calls named, the thread's own client's package; at most PAGE_GO_READS of OW's pages read), its page
+ * as OW gives it now, and a press of `kind: "page"`. Nothing when OW's package no longer carries that tag. Runs after the go has
+ * entered, and never throws.
+ */
+async function pagePress($: EngineInterface, go: PageGoSeen): Promise<void> {
+  try {
+    if (await onWindows($)) return
+    const deps = await pressDeps($)
+    const card = await cardOf($)
+    const own = await ownIn($, listedIn(await storeGet<Last | null>($, 'mm.last', null))).catch(() => undefined)
+    const ids = [
+      ...packagesOfLabel(go.h12),
+      ...(card.packageId && (card.tree?.label === go.h12 || (card.current ?? '').startsWith(go.h12)) ? [card.packageId] : []),
+      ...go.ids,
+      ...(own && pickupOf(own) ? [pickupOf(own) as string] : []),
+    ].filter((id, i, all) => isUuid(id) && all.indexOf(id) === i)
+    for (const id of ids.slice(0, PAGE_GO_READS)) {
+      const read = await readOwPage($, id)
+      if (!read.markdown || !read.sha || !read.sha.startsWith(go.h12)) continue
+      await postPress($, deps, { kind: 'page', packageId: id, packageSha: read.sha, pageSha: await sha256Hex(read.markdown), member: await currentMember($) })
+      return
+    }
+    await deps.note(`page press for Package ${go.h12} not sent: no package of this computer's carries that tag now`)
+  } catch {
+    // a press that cannot be made changes nothing about the go
+  }
 }
 
 /**
@@ -5020,8 +5300,8 @@ async function settledAfter($: EngineInterface, asked: MmCardAsked): Promise<boo
     if (!Array.isArray(messages)) return false
     const at = messages.findIndex(m => m?.role === 'assistant' && (m.toolUses ?? []).some(u => u?.tool_use_id === asked.toolUseId))
     if (at < 0) return false
-    // (0.7.96) or `Close package <12>`, the go of a package that only closes
-    const gos = [`Send package ${asked.label}`, `Close package ${asked.label}`]
+    // (0.7.96) or `Close package <12>`, the go of a package that only closes; (0.7.133) or `Proceed with plan <12>`, a scope review's
+    const gos = [`Send package ${asked.label}`, `Close package ${asked.label}`, `Proceed with plan ${asked.label}`]
     const notes = [DRAW_FAILED(asked.label), CARD_NOT_SHOWN(asked.label)]
     return messages.slice(at + 1).some(m => {
       const text = String(m?.text ?? '').trim()
@@ -5101,6 +5381,8 @@ export function resetShown(): void {
   lookedAgain.clear()
   transcriptFound = null
   tailRead = null
+  // (0.7.121) the thread's own record as the switch sweep last asked for it
+  selfLooks.clear()
 }
 
 /** (0.7.40) This row fell back to the engine's: unlisted, and a row that was listed asks for one redraw, so its answer shows again. */
@@ -5129,7 +5411,7 @@ async function askPages($: EngineInterface, it: QueueItem): Promise<Record<strin
   for (const a of openAsks(it).filter(x => isUuid(x?.id)).slice(0, ASK_PAGES_MAX)) {
     try {
       const r = await $.http.fetch(`${EXT}/team-ask?id=${a.id}&format=pickup`, {
-        headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+        headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
       })
       if (!r.ok) continue
       const j = JSON.parse(r.text) as { ok?: unknown; markdown?: unknown } | null
@@ -5376,8 +5658,11 @@ function notInTime(args: unknown): string {
   return /^\s*card(?:\s|$)/.test(String(args ?? '')) ? cardNotReady('the card could not be checked') : NOT_IN_TIME
 }
 
-/** (0.7.33) The words the signature box puts in the prompt box, as the person sends them. (0.7.96) `Close package <12>` for a package whose go only closes it. */
-const SIGNED_GO = /^(?:Send|Close) package [0-9a-f]{12}$/
+/**
+ * (0.7.33) The words the signature box puts in the prompt box, as the person sends them. (0.7.96) `Close package <12>` for a package whose
+ * go only closes it. (0.7.133) `Proceed with plan <12>` for a plan run's scope review.
+ */
+const SIGNED_GO = /^(?:(?:Send|Close) package|Proceed with plan) [0-9a-f]{12}$/
 /** (0.7.33) How many seconds `mm card` waits for the pane to draw a card it just set: a pane that is shown draws at once. */
 const CARD_DRAW_WAIT_S = 3
 /**
@@ -5385,18 +5670,45 @@ const CARD_DRAW_WAIT_S = 3
  * names the tag: that reply row grows to the card's height, where the call's own row scrolls inside 70% of the window (ROW_BELOW). ⛔ Its
  * first sentence is the one the send gate parses.
  */
-function cardReady(label: string): string {
-  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now, and in the side pane. Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if any of it doesn't show, ending "Package ${label}.", then wait for the person.`
+function cardReady(label: string, media = ''): string {
+  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now, and in the side pane. ${mediaThen(media, `Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if any of it doesn't show, ending "Package ${label}.", then wait for the person.`)}`
 }
 /** (0.7.36) Ready with the pane not on a screen: most pickups run with the thread in the background. Its first sentence is the one the send gate parses, as `cardReady`'s is. */
-function cardReadyOffScreen(label: string): string {
-  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now; the side pane draws it too when this thread is open on a screen. Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if they can't see it or any of it doesn't show, ending "Package ${label}.", then wait for the person.`
+function cardReadyOffScreen(label: string, media = ''): string {
+  return `card ready: Package ${label}. The whole package is checked and drawn in this thread, under the one line you print now; the side pane draws it too when this thread is open on a screen. ${mediaThen(media, `Do not print the page. Print one line saying the card is below, the go comes from its box, and they can say "print the page" if they can't see it or any of it doesn't show, ending "Package ${label}.", then wait for the person.`)}`
+}
+/**
+ * (0.7.122) An answer's instructions, after the sentence that opens what the client sent (media.ts `viewerSentence`, which ends
+ * `then `) when a page of it was written: the same words, the first letter small. With none, the words as they were.
+ */
+function mediaThen(media: string, rest: string): string {
+  return media ? `${media}${rest.charAt(0).toLowerCase()}${rest.slice(1)}` : rest
 }
 /** (0.7.69) The answer when the page's Findings say a lead sample the package promises is not built (`sampleNotBuilt`): not through `cardNotReady`, which says to print the page. */
 const CARD_SAMPLE_NOT_BUILT =
   'card not ready: a lead sample this package promises is not built yet. Build it first (client-reply-prep §9.2a step 2), then ask mm card again. Do not ask for the go on this package until then.'
-function cardNotReady(reason: string): string {
-  return `card not ready: ${reason}. Print the whole page.`
+function cardNotReady(reason: string, media = ''): string {
+  return `card not ready: ${reason}. ${mediaThen(media, 'Print the whole page.')}`
+}
+
+/**
+ * (0.7.122) The answer with the sentence that opens what the client sent (`viewerSentence`), for exactly the three answers that carry
+ * it: ready (`cardReady`, `cardReadyOffScreen`) and not ready with the page to print (`cardNotReady`). Any other answer, and one that
+ * is not word for word one of those, is returned as it is. The first sentence, which the send gate and `CARD_READY_HEAD` read, never
+ * changes.
+ */
+export function withViewer(answer: string, media: string): string {
+  if (!media) return answer
+  const ready = CARD_READY_HEAD.exec(answer)
+  if (ready) {
+    const label = ready[1] as string
+    if (answer === cardReady(label)) return cardReady(label, media)
+    if (answer === cardReadyOffScreen(label)) return cardReadyOffScreen(label, media)
+    return answer
+  }
+  const notReady = /^card not ready: ([\s\S]*)\. Print the whole page\.$/.exec(answer)
+  if (notReady && answer === cardNotReady(notReady[1] as string)) return cardNotReady(notReady[1] as string, media)
+  return answer
 }
 /** (0.7.36) A tag is not an id, and there is nothing yet to print: the thread asks again with the whole id. */
 const CARD_WHOLE_ID = 'card not ready: give the whole package id, not the 8-character tag, and ask again.'
@@ -5447,6 +5759,91 @@ async function aSecond($: EngineInterface): Promise<void> {
  * (`putOwnClient`), and then judges: the pane's state is never on its own a reason to answer not ready.
  */
 async function cardCommand($: EngineInterface, arg: string, ownCall: boolean): Promise<string> {
+  const packageId = arg.trim().toLowerCase()
+  // (0.7.122) this call's own pickup read says what the client sent: not one from before it
+  if (ownCall) inboundRead.delete(packageId)
+  const answer = await cardAnswer($, arg, ownCall)
+  return ownCall ? withInbound($, packageId, answer) : answer
+}
+
+/**
+ * (0.7.122) The pictures, videos and audio the client sent, beside the package (Rob, 2026-12-10: "Well, play videos and see images.").
+ * For the main thread's own `mm card` alone (a typed /mm card is the person's, who has no SendUserFile to call, and a sub-agent's
+ * call is not on the person's screen), and only on the answers that carry it (`withViewer`): when OW's pickup read lists a stored
+ * picture, video or audio file, they are fetched and the page of them written in the thread's folder (media.ts `prepareViewer`), and
+ * the answer opens with the sentence that has the thread call SendUserFile on that page before its line. No page written, and the
+ * answer is as it was. Never throws.
+ */
+async function withInbound($: EngineInterface, packageId: string, answer: string): Promise<string> {
+  try {
+    // an answer that takes no sentence (`withViewer` leaves it as it is: no page to print or stand in for) fetches nothing
+    if (!isUuid(packageId) || withViewer(answer, ' ') === answer) return answer
+    if (!inboundRead.has(packageId)) await readOwPage($, packageId)
+    const items = inboundRead.get(packageId) ?? []
+    if (!items.some(showable)) return answer
+    const viewer = await prepareViewer($, items, {
+      home: await home($),
+      dir: await threadDir($),
+      packageId,
+      client: await clientNameOf($, packageId),
+      fetch: (doc, part) => fetchMedia($, packageId, doc, part),
+      note: line => logAuto($, line),
+    })
+    return viewer ? withViewer(answer, viewerSentence(viewer)) : answer
+  } catch {
+    return answer
+  }
+}
+
+/** (0.7.122) The thread's folder, absolute: where it started (`$.session.root()`), else where it runs now; '' with neither. */
+async function threadDir($: EngineInterface): Promise<string> {
+  for (const where of [() => $.session.root(), () => $.session.cwd()]) {
+    const dir = await Promise.resolve()
+      .then(where)
+      .catch(() => '')
+    if (typeof dir === 'string' && (dir.startsWith('/') || /^[A-Za-z]:[\\/]/.test(dir))) return dir
+  }
+  return ''
+}
+
+/** (0.7.122) The client's name as the card names it, else as the last sync lists the package's client; '' with neither. */
+async function clientNameOf($: EngineInterface, packageId: string): Promise<string> {
+  const card = await cardOf($)
+  if (card.packageId === packageId && (card.client || card.tree?.client)) return card.client || card.tree?.client || ''
+  const it = listedIn(await storeGet<Last | null>($, 'mm.last', null)).find(i => pickupOf(i) === packageId)
+  return it?.client ?? ''
+}
+
+/**
+ * (0.7.122) OW's media route for one item of a package (`GET /reply-package/media`, `&part=` for one file of a document that holds
+ * several): its JSON answer, `{ status }` for any status but 200 with OW's own error code when it gave one, or null with no answer.
+ * Never throws. ⛔ The answer may hold a signed URL: it goes to the download alone (media.ts), never a log.
+ */
+async function fetchMedia($: EngineInterface, packageId: string, doc: string, part: number | null): Promise<unknown> {
+  try {
+    // (the contract, later on 2026-12-10) one file of a document that holds several (a HighLevel text's pictures) by its part
+    const r = await $.http.fetch(`${EXT}/reply-package/media?package_id=${packageId}&doc=${doc}${part === null ? '' : `&part=${part}`}`, {
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
+      timeoutMs: MEDIA_FETCH_MS,
+    })
+    let body: unknown = null
+    try {
+      body = JSON.parse(r.text)
+    } catch {
+      // no JSON
+    }
+    if (r.ok) return body
+    const error = body && typeof body === 'object' ? (body as { error?: unknown }).error : undefined
+    return { ok: false, status: r.status, ...(typeof error === 'string' ? { error } : {}) }
+  } catch {
+    return null
+  }
+}
+/** (0.7.122) How long OW's media route has to answer one document. */
+const MEDIA_FETCH_MS = 60_000
+
+/** (0.7.33) `mm card`'s answer, before what the client sent is added to it (`cardCommand`, `withInbound`). */
+async function cardAnswer($: EngineInterface, arg: string, ownCall: boolean): Promise<string> {
   try {
     const turn = turnMark()
     const packageId = arg.trim().toLowerCase()
@@ -5700,7 +6097,7 @@ function isFresh(last: Last, projectId: string): boolean {
 async function bandLine($: EngineInterface): Promise<MmBand> {
   const nothing: MmBand = { text: '' }
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return nothing
-  if (await $.store.get('mm.paused')) return nothing
+  if (await pausedHere($)) return nothing
   const last = await storeGet<Last | null>($, 'mm.last', null)
   if (!last || !Array.isArray(last.items)) return nothing
   try {
@@ -5794,7 +6191,10 @@ async function whyHere($: EngineInterface, last: Last, pid: string, sid: string,
     const alarm = st.kind === 'missed' || st.kind === 'failed'
     if (alarm || listed) return `${runWaitWhy(run, st)}${!alarm && person ? ' You pinned it yourself, so it stays until you unpin it.' : ''}`
   }
-  return threadWhy(listed, client, now, { person: pin ? pin.byUs !== true : false, again: pin?.again === true, ...(answer ? { answer } : {}) })
+  // (0.7.130) a client listed only for a working build run (🔨) is named, never pinned, so its record is not ours whether or not the
+  // person pinned it: its line says only what the run is doing
+  const person = pin ? pin.byUs !== true && listed?.buildOnly !== true : false
+  return threadWhy(listed, client, now, { person, again: pin?.again === true, ...(answer ? { answer } : {}) })
 }
 
 /** Works the band's line out again and redraws it when it changed. */
@@ -5869,13 +6269,44 @@ async function setViewOnce($: EngineInterface): Promise<void> {
 const RC_MAX_CALLS = 10
 /** (0.5.19) A thread the app refused Remote Control for, or did not answer for, is not asked again for this long, unless it was used since. */
 const RC_WAIT_MS = 15 * 60_000
+/**
+ * ⛔ (0.7.132, Rob 2026-12-14: "It seems like a thousand threads just asked me to turn on the remote control.") The app's answers
+ * to a switch-on it put to the person as its box, "Turn on remote control for this session?" (Claude desktop 19.24975.0 shows the
+ * box when the thread has no link and its "Connect new sessions to Remote Control" is off), that left Remote Control off: the
+ * person said no (an answer, not an error: `Remote Control for session <label> stays off: the user said no when asked about Remote
+ * Control.`, `for this session` for "self"), or the box could not be shown just now (an error: `... stays off: the app asks the
+ * user first, and could not just now. ...`). Before 0.7.132 the first counted as done and the second waited RC_WAIT_MS: on
+ * 2026-12-14 after a profile switch, 16 switch-ons in 11 minutes, each a box. Each is a refusal held while the thread stays pinned
+ * (`box` in `mm.rcwait`).
+ */
+const RC_BOX_NO = /\bstays off: the user said no when asked about Remote Control\b/i
+const RC_BOX_COULD_NOT = /\bstays off: the app asks the user first, and could not just now\b/i
+/** (0.7.132) The why /mm status shows for each. */
+const RC_BOX_NO_WHY = 'the person said no to the app\'s box'
+const RC_BOX_COULD_NOT_WHY = 'the app could not show its box'
+/**
+ * ⛔ (0.7.132, Rob 2026-12-14) What /mm status says while Remote Control follows the pin and the app's default is not true: the
+ * bridge then switches no thread on (`rcFollowsPin`), since the app would put each switch-on to the person as its box.
+ */
+const RC_SETTING_OFF_SAID = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
+/** ⛔ (0.7.136) What /mm status says on a teammate's computer where the pass does not run. */
+const RC_TEAM_OFF_SAID = 'remote control: the bridge switches it on only for the threads that need you, and only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off on this computer, so the bridge links no thread, and Remote Control you switch on yourself stays yours.'
+/** ⛔ (0.7.136) And where the person typed /mm rc off with that setting on. */
+const RC_TEAM_NO_ONS_SAID = 'you typed /mm rc off, so the bridge switches no thread on; it still switches Remote Control off on each thread that does not need you, since the app\'s setting starts every new thread with it'
+/** ⛔ (0.7.136) What /mm rc on says on a teammate's computer. */
+const RC_TEAM_ON_SAID = 'Remote Control follows the threads that need you on this computer: a thread pinned for a client who needs you now, or one waiting on your answer, gets it, as many as this computer\'s memory and the app allow (/mm status shows the number), and loses it once you have answered, if the bridge or the app\'s default turned it on. It needs the app\'s setting "Connect new sessions to Remote Control" on (Settings → Code).'
 /** (0.7.87) What /mm rc on says. */
-const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory allows (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
+const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
 /**
  * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
  * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
+ * ⛔ (0.7.132) `box`, a switch-on the app put to the person as its box and that did not come on (`rcBoxWhy`): the thread is not asked
+ * to switch on again while it stays pinned, whatever `until` and `activity` say, and the day's cleanup leaves it. It comes off when a
+ * pass sees the thread unpinned (a pin that comes off and goes back on asks again), when the app's default reads true after a pass
+ * read it not true (`unset`, set by that pass), or when the pass has not seen the thread for RC_STALE_MS since. It never holds a
+ * switch-off.
  */
-type RcWait = Record<string, { until: number; activity: string; why?: string; title?: string }>
+type RcWait = Record<string, { until: number; activity: string; why?: string; title?: string; box?: true; unset?: true }>
 /** (0.5.19) A thread as the pass reads it: these fields of the app's answer and nothing else. (0.7.87) `running` (`isRunning`) and `title` too. */
 type RcThread = RcView & { title: string }
 /** (0.5.19) The sessions whose pass is waiting on the app: a second pass is not started in that session meanwhile. */
@@ -5920,6 +6351,83 @@ const MAC_MEMSIZE = ['/usr/sbin/sysctl', '-n', 'hw.memsize']
 const WINDOWS_MEMORY = ['powershell', '-NoProfile', '-NonInteractive', '-Command', '$o = Get-CimInstance Win32_OperatingSystem; "$($o.TotalVisibleMemorySize) $($o.FreePhysicalMemory)"']
 
 /**
+ * ⛔ (0.7.104, Rob 2026-12-04: "it really does need to be based on each machine's memory, rule is Broken, and I expect that's what's
+ * slowing the team down too") The app's own default for new threads, "Connect new sessions to Remote Control": `preferences.
+ * ccRemoteControlDefaultEnabled` in its claude_desktop_config.json (true, false, or left out: the app then links no thread by itself).
+ * On, every new thread starts with Remote Control, the app never unloads it, and no cap of the bridge's holds: measured 2026-12-04 on
+ * Rob's Mac, 48 of 55 loaded threads had it and none was on the bridge's record, swap 12.4 of 14 GB, load average 85. It was turned
+ * off there on 2026-10-20 and was on again by 12-04 (an app update or a profile switch), so it is read each time it is needed (the
+ * You strip's minute, the poller's pass, /mm status: a file of tens of KB), on every computer, whatever /mm rc says: true, false,
+ * or null when the file cannot be read or leaves it out.
+ */
+/**
+ * (0.7.104) The app's key in claude_desktop_config.json. (0.7.132) The bridge no longer asks the app to change it (`set_setting`,
+ * 0.7.104 to 0.7.131: `rcDefaultOff`); only the press under a red dot asks Claude to (RC_FIX_ASK).
+ */
+const RC_DEFAULT_PREF = 'ccRemoteControlDefaultEnabled'
+
+/** (0.7.104) Where the desktop app keeps claude_desktop_config.json, by platform: the first that reads is used. */
+async function appConfigPaths($: EngineInterface): Promise<string[]> {
+  const paths: string[] = []
+  const appData = await $.env.get('APPDATA')
+  if (appData) paths.push(`${appData.replace(/[\\/]+$/, '')}\\Claude\\claude_desktop_config.json`)
+  const h = await home($)
+  const xdg = await $.env.get('XDG_CONFIG_HOME')
+  if (h) paths.push(`${h}/Library/Application Support/Claude/claude_desktop_config.json`)
+  if (xdg) paths.push(`${xdg.replace(/\/+$/, '')}/Claude/claude_desktop_config.json`)
+  if (h) paths.push(`${h}/.config/Claude/claude_desktop_config.json`)
+  return paths
+}
+
+/**
+ * (0.7.104) Whether the app starts every new thread with Remote Control: its own setting, read from its file (nothing else in the
+ * file is kept). Never throws.
+ */
+async function appRcDefault($: EngineInterface): Promise<boolean | null> {
+  let on: boolean | null = null
+  for (const path of await appConfigPaths($)) {
+    let text: string
+    try {
+      text = String(await $.fs.read(path))
+    } catch {
+      continue
+    }
+    try {
+      const v = (JSON.parse(text) as { preferences?: Record<string, unknown> } | null)?.preferences?.[RC_DEFAULT_PREF]
+      on = v === true ? true : v === false ? false : null
+    } catch {
+      on = null
+    }
+    break
+  }
+  return on
+}
+
+/**
+ * ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
+ * especially in the server, without a manual approval.") From 0.7.104 to 0.7.131, while the app's default was on and Remote Control
+ * followed the pin, the bridge asked the app once a day to turn the default off (`rcDefaultOff`, `mm.rcdefault`). Gone: with the
+ * default off the app puts every switch-on to the person as its box, and with the bridge capping, the default on is the setup
+ * intended. The red dot and its press below are only for a computer where /mm rc is off (`rcDot`), where nothing caps it.
+ */
+
+/** (0.7.104) What the press under a red Remote Control dot asks Claude, in the person's thread. */
+export const RC_FIX_ASK = 'Turn off this app\'s setting "Connect new sessions to Remote Control" (ccd_settings set_setting, key connect_new_sessions_to_remote_control, value false). Then switch Remote Control off (ccd_session_mgmt set_remote_control, enabled false) on each open thread that is not pinned and not running a turn now. Leave the pinned threads as they are. Say in one line what changed.'
+
+/** (0.7.104) The press's label, and the line beside it. */
+export const RC_FIX_LABEL = 'Turn it off'
+export const RC_FIX_SAYS = 'New threads start with Remote Control on, and the app never unloads them, so they fill this computer\'s memory.'
+
+/** (0.7.104) The press under a red Remote Control dot: the ask above, sent in this thread as the person's own message. */
+async function pressRcFix($: EngineInterface): Promise<void> {
+  try {
+    await $.prompt.submit({ text: RC_FIX_ASK, asUser: true })
+  } catch {
+    // the dot stays red; the person can still type it
+  }
+}
+
+/**
  * (0.5.19, Rob 10-20: "Can you turn Remote Control on when they get pinned? Automatically.") The desktop app never
  * unloads an idle thread that has Remote Control on, so Remote Control is kept to the pinned threads. Whether it
  * follows the pin on this computer: off unless the person typed /mm rc on (`mm.rcpin`). The plugin reaches every
@@ -5928,6 +6436,37 @@ const WINDOWS_MEMORY = ['powershell', '-NoProfile', '-NonInteractive', '-Command
 async function rcPinOn($: EngineInterface): Promise<boolean> {
   const v = await storeGet<{ on?: unknown } | null>($, 'mm.rcpin', null)
   return v?.on === true
+}
+
+/**
+ * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
+ * that thread.") How Remote Control works on this computer:
+ *   - the founder's (the last sync's feed says `founder`): as before, his 12-14 rule. The pass runs only where he typed /mm rc on,
+ *     every pinned thread within the cap, switch-ons only while the app's default reads true;
+ *   - a teammate's (any other, and one with no sync yet): only the threads that need them (`team`, `rcNeeded`). The pass runs where
+ *     they typed /mm rc on, and also wherever the app's default "Connect new sessions to Remote Control" reads true, /mm rc or not:
+ *     with it on, every new thread starts with Remote Control and the app never unloads it (Rob's Mac, 2026-12-04: 48 of 55 loaded
+ *     threads, swap nearly full), so the bridge must switch it off on each thread that does not need them. Switch-ons only while
+ *     that default reads true (the app asks no box then, 0.7.132), and never after /mm rc off, which leaves the switch-offs on.
+ * The safest setup for a teammate's computer is therefore the default on and /mm rc left alone: a thread that needs them reaches
+ * their phone, and every other loses Remote Control as soon as its turn ends. With the default off the bridge switches nothing
+ * on (each would be the app's box) and Remote Control they switched on themselves stays theirs.
+ */
+type RcMode = { runs: boolean; team: boolean; ons: boolean; appDefault: boolean | null }
+async function rcModeOf($: EngineInterface): Promise<RcMode> {
+  const pin = await storeGet<{ on?: unknown } | null>($, 'mm.rcpin', null)
+  const on = pin?.on === true
+  const team = (await storeGet<Last | null>($, 'mm.last', null))?.founder !== true
+  const appDefault = await appRcDefault($)
+  if (!team) return { runs: on, team, ons: appDefault === true, appDefault }
+  return { runs: on || appDefault === true, team, ons: appDefault === true && pin?.on !== false, appDefault }
+}
+
+/** ⛔ (0.7.136) The threads that need the person on this computer (`rcNeeded`): pinned for a client on the last sync's pin report, or waiting on their answer. */
+async function rcNeededNow($: EngineInterface): Promise<Set<string>> {
+  const last = await storeGet<Last | null>($, 'mm.last', null)
+  const needs = last && Array.isArray(last.items) ? needsYouSet(last.items, last.rowPins, last.at) : new Set<string>()
+  return rcNeeded(await storeGet<Record<string, Pin>>($, 'mm.pins', {}), needs, Object.keys(declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))))
 }
 
 /**
@@ -5961,10 +6500,12 @@ function rcThread(raw: unknown): RcThread | null {
  * hours, and Rob saw Remote Control "turning on and off for a bunch of threads". Words that say "was not turned on" (or
  * off) are a refusal; words that say "It is <state> now" are that state; other words still count as done (`rcAsked` then
  * catches one that does not hold).
+ * ⛔ (0.7.132) Words that say the switch-on was put to the person as the app's box and stays off (`rcBoxWhy`) are a refusal too:
+ * before, "the user said no" counted as done, `rcAsked` found it off and it was asked again, with another box, 15 minutes later.
  */
 function rcDone(answer: unknown, enabled: boolean): boolean {
   if (typeof answer === 'string') {
-    if (RC_NOT_TURNED.test(answer)) return false
+    if (RC_NOT_TURNED.test(answer) || rcBoxWhy(answer) !== null) return false
     const said = RC_STATE_SAID.exec(answer)
     if (!said) return true
     const state = said[1].toLowerCase()
@@ -5987,11 +6528,35 @@ function rcReason(text: string): string {
   return short(quoted ? quoted[1] : text, 160)
 }
 
+/** (0.7.132) The why of a switch-on the app put to the person as its box and that left Remote Control off, or null for any other words. */
+function rcBoxWhy(text: string): string | null {
+  if (RC_BOX_NO.test(text)) return RC_BOX_NO_WHY
+  if (RC_BOX_COULD_NOT.test(text)) return RC_BOX_COULD_NOT_WHY
+  return null
+}
+
+/**
+ * (0.7.132) set_remote_control, as `mcpJson` calls it, except that a refusal also carries the app's words whole (`said`): the
+ * error's message keeps 200 characters, as before, and the words that say the box could not be shown come after the thread's id
+ * and title, which can be longer.
+ */
+async function rcCall($: EngineInterface, sid: string, enabled: boolean): Promise<unknown> {
+  const r = (await $.mcp.call('ccd_session_mgmt', 'set_remote_control', { session_id: sid, enabled })) as Mcp
+  const text = textOf(r)
+  if (r.isError) throw Object.assign(new Error(`ccd_session_mgmt.set_remote_control: ${short(text)}`), { said: text })
+  try {
+    return JSON.parse(text.slice(text.search(/[[{]/)))
+  } catch {
+    return text
+  }
+}
+
 /** (0.7.87) Why a call was not done, in the app's own words where it gave some: what `mm.rcwait` keeps for /mm status. */
 function rcWhy(answer: { ok: true; value: unknown } | { ok: false } | null, err?: unknown): string {
   if (err !== undefined) return rcReason(String((err as Error)?.message ?? err).replace(/^ccd_session_mgmt\.set_remote_control:\s*/, '')) || 'refused'
   if (!answer || !answer.ok) return `no answer in ${APP_WAIT_MS / 1000} seconds`
-  if (typeof answer.value === 'string') return rcReason(answer.value) || 'refused'
+  // (0.7.132) the box's words: the why /mm status shows for them (`rcBoxWhy`)
+  if (typeof answer.value === 'string') return rcBoxWhy(answer.value) ?? (rcReason(answer.value) || 'refused')
   const state = answer.value && typeof answer.value === 'object' ? (answer.value as { remoteControlState?: unknown }).remoteControlState : undefined
   return `the app answered ${typeof state === 'string' ? short(state, 40) : 'something else'}`
 }
@@ -6037,6 +6602,174 @@ async function rcCapNow($: EngineInterface, now: number): Promise<number> {
   return n
 }
 
+// ---------------------------------------------------------------- (0.7.136) how many threads work at once on this computer
+//
+// ⛔ Rob, 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one time,
+// and it should be controlled as well as possible ... We need to be very careful about how many threads we're running in parallel
+// so their machines don't crash ... We need to keep their plan limits and, for Anthropic, their resources on the machine in mind as
+// we plan out the day for their resources." The numbers and why: load.ts. What it holds back: what the bridge starts or wakes by
+// itself (an update into a thread, `autoUpdateClaim`; a top-level note, `topLevelPass`) and the kickoffs it hands out for Start
+// and Start missing threads (`kickoffs`). The person's own threads, presses and typing are never held or stopped. ⛔ Heavy runs
+// (build runs, plan runs, Lane-2) never start here at all: they run on mm-hel1 and only reach this computer as OW's feed, and
+// the bridge starts no process but light ones: scripts/bridge-heavy-runs.test.mjs reads its source for that on every pull request,
+// and heavy-runs.test.ts runs an hour of it.
+
+/** (0.7.136) A Mac's memory pressure level, 5-minute load and cores, in one sysctl by name: a name the system lacks prints no line (exit 1), the rest still print. */
+const MAC_LOAD = ['/usr/sbin/sysctl', 'kern.memorystatus_vm_pressure_level', 'vm.loadavg', 'hw.ncpu']
+/** (0.7.136) The app's list of running threads (`mm.working`) is read again when it is older than this. */
+const WORKING_FRESH_MS = 90_000
+/** (0.7.136) And written again, the same, once it is this old: its time says which sends came after it (`comingNow`). */
+const WORKING_REWRITE_MS = 60_000
+
+/** (0.7.136) This computer as one reading: its memory (`readMemory`), and a Mac's pressure level, or a Mac's or Linux's load. Never throws. */
+async function readLoad($: EngineInterface): Promise<LoadRead> {
+  const mem = await readMemory($)
+  try {
+    const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })
+    if (platform === 'mac') {
+      const r = await $.process.run(MAC_LOAD, { timeoutMs: MEM_READ_MS })
+      return { ...mem, ...loadOfMac(String(r.stdout ?? '')) }
+    }
+    if (platform === 'linux') {
+      const text = async (path: string): Promise<string> => {
+        try {
+          return String(await $.fs.read(path))
+        } catch {
+          return ''
+        }
+      }
+      return { ...mem, ...loadOfLinux(await text('/proc/loadavg'), await text('/proc/cpuinfo')) }
+    }
+  } catch {
+    // memory alone
+  }
+  return mem
+}
+
+/** (0.7.136) The plan's tier (health.ts `tierOf`, usage-tier.mjs's numbers), from the session's own figures: normal when there are none. */
+async function planTier($: EngineInterface, now: number): Promise<Pick<CapHeld, 'tier' | 'five' | 'week'>> {
+  try {
+    const usage = await $.session.usage()
+    const t = tierOf(Array.isArray(usage?.rateLimits) ? usage.rateLimits : [], now)
+    return t.read ? { tier: t.tier, five: t.five, week: t.week } : { tier: 'normal' }
+  } catch {
+    return { tier: 'normal' }
+  }
+}
+
+/**
+ * (0.7.136) The cap as it stands (`mm.load`): read again once it is LOAD_EVERY_MS old, by whichever thread needs it first (the
+ * thread that polls does on each tick), a lower number at once and a higher one once two readings agree (`capSettle`). Never throws.
+ */
+async function loadNow($: EngineInterface, now: number): Promise<CapHeld> {
+  const had = capHeldOf(await $.store.get('mm.load'))
+  if (had && now - had.at >= 0 && now - had.at < LOAD_EVERY_MS) return had
+  const next: CapHeld = { ...capSettle(had, await readLoad($), now), ...(await planTier($, now)) }
+  await $.store.set('mm.load', next).catch(() => {})
+  return next
+}
+
+/** (0.7.136) The app's threads mid-turn, as a list of it last said (`mm.working`), and when. */
+type Working = { at: number; sids: string[] }
+function workingOf(v: unknown): Working | null {
+  const o = v as Partial<Working> | null | undefined
+  if (!o || typeof o !== 'object' || typeof o.at !== 'number' || !Array.isArray(o.sids)) return null
+  return { at: o.at, sids: o.sids.filter((s): s is string => typeof s === 'string') }
+}
+
+/** (0.7.136) What a list of the app's threads says is mid-turn, on record for every thread here (written when it changed, or every WORKING_REWRITE_MS). */
+async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: string; running: boolean }>, now: number): Promise<Working> {
+  const next: Working = { at: now, sids: threads.filter(t => t.running).map(t => t.sid).sort() }
+  try {
+    const had = workingOf(await $.store.get('mm.working'))
+    if (!had || had.sids.join(' ') !== next.sids.join(' ') || !(now - had.at < WORKING_REWRITE_MS)) await $.store.set('mm.working', next)
+  } catch {
+    // the next list writes it
+  }
+  return next
+}
+
+/** (0.7.136) The threads mid-turn now: the record when it is fresh, else the app's list read now (null: no list to be had, unknown). */
+async function workingNow($: EngineInterface, now: number, fresh = false): Promise<Working | null> {
+  const had = workingOf(await $.store.get('mm.working'))
+  if (!fresh && had && now - had.at >= 0 && now - had.at < WORKING_FRESH_MS) return had
+  // a list of one (this thread alone) is not `complete` for links and pins, but it does count what is mid-turn (`sessions`)
+  const listed = await sessions($)
+  if (!listed) return had
+  return workingOf(await $.store.get('mm.working')) ?? had
+}
+
+/** (0.7.136) The updates claimed and not run out (`mm.updating`): each its thread, or a mark of its own for a claim from before 0.7.136. `except`: the caller's own claim. */
+function claimMarks(claims: Readonly<Record<string, UpdateClaim>>, now: number, except?: string): string[] {
+  const out: string[] = []
+  for (const [k, c] of Object.entries(claims)) {
+    if (k === except || !c || typeof c !== 'object' || !(Number(c.until) > now)) continue
+    out.push(typeof c.sid === 'string' && THREAD_ID.test(c.sid) ? c.sid : `claim:${k}`)
+  }
+  return out
+}
+
+/**
+ * (0.7.136) What the bridge set going besides its claims: each update it sent by itself at or after the list of running threads was
+ * read (`since`; one the list already shows counts once, by its thread), and each kickoff handed out whose new thread has not linked
+ * yet (`pendingKickoffs`' rule), whenever it was handed: its thread may be starting, or running under an id nobody knows yet.
+ */
+async function sentSince($: EngineInterface, now: number, since: number): Promise<string[]> {
+  const out: string[] = []
+  for (const t of await autoUpdatesOf($)) if (t.ok !== false && Number(t.at) >= since && Number(t.at) <= now && typeof t.sid === 'string') out.push(t.sid)
+  const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+  for (const k of validHanded(await storeGet<unknown>($, 'mm.kickoffs', []), now)) {
+    // still starting (once linked, its thread counts as working from the next list of running threads, at most 90 seconds on)
+    if (now - k.at < KICKOFF_PENDING_MS && links[k.projectId] === k.had) out.push(`kick:${k.projectId}`)
+  }
+  return out
+}
+
+/**
+ * (0.7.136) The room the bridge has now: the number in force, what works, what it set going, and how many more it may start or wake.
+ * (0.7.137) `founder`: the founder's computer, which has no cap below macOS's critical memory level (`capFor`).
+ */
+type Room = { held: CapHeld; cap: number; working: string[]; coming: string[]; sent: string[]; room: number; founder: boolean }
+
+/** (0.7.137) Whether this is the founder's computer: the last sync's feed says so. No sync yet: a teammate's, the safe side. */
+async function isFounder($: EngineInterface): Promise<boolean> {
+  return (await storeGet<Last | null>($, 'mm.last', null))?.founder === true
+}
+
+/**
+ * (0.7.136) The room now. `fresh`: the app's list is read now whatever the record's age (a kickoff, on the person's own turn).
+ * `claims`: the claims as the caller read them. A list that cannot be had counts nothing working: the cap still counts what the
+ * bridge set going.
+ */
+async function roomNow($: EngineInterface, now: number, o: { fresh?: boolean; claims?: Readonly<Record<string, UpdateClaim>>; except?: string } = {}): Promise<Room> {
+  const held = await loadNow($, now)
+  const founder = await isFounder($)
+  const cap = capFor(held, founder)
+  const working = await workingNow($, now, o.fresh === true)
+  const claims = o.claims ?? (await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {}))
+  const sent = await sentSince($, now, working?.at ?? now - WORKING_FRESH_MS)
+  const coming = [...claimMarks(claims, now, o.except), ...sent]
+  const sids = working?.sids ?? []
+  return { held, cap, working: sids, coming, sent, room: wakeRoom(cap, sids, coming), founder }
+}
+
+/** (0.7.136) How many count against the cap now: the threads working and what the bridge set going, each once. */
+const roomBusy = (r: Room): number => new Set([...r.working, ...r.coming]).size
+
+/**
+ * (0.7.136) The notice log's line for updates held at the cap, once per sync on record on this computer (`mm.loadHeld`): which
+ * client was next, and why nothing went.
+ */
+async function machineHeldNote($: EngineInterface, from: number, client: string, pid: string, r: Room): Promise<void> {
+  let mine = false
+  await patchStore<{ at?: number }>($, 'mm.loadHeld', {}, fresh => {
+    if (fresh.at === from) return false
+    fresh.at = from
+    mine = true
+  }).catch(() => {})
+  if (mine) await logAuto($, `held at this computer's cap: ${roomBusy(r)} working of ${r.cap} at once (${r.founder ? founderWhy(r.held) : capWhy(r.held)}); ${client} (${pid}) is next, and every update waits in pin order, soonest due first, for room`)
+}
+
 /**
  * (0.7.87) The threads the app's list of 60 leaves out (two of Rob's pinned threads were at 77 and 80, 11-27), looked up by
  * id and added to `threads`: each thread on record (`mm.rc`), so Remote Control the bridge switched on there can still be
@@ -6045,7 +6778,9 @@ async function rcCapNow($: EngineInterface, now: number): Promise<number> {
  * (not found, archived, not pinned and not on record) is skipped for RC_LOOKUP_SKIP_MS and left as it is; one that does
  * not answer is left as it is.
  */
-async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], record: RcRecord, cap: number, now: number): Promise<void> {
+async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], record: RcRecord, cap: number, now: number): Promise<Set<string>> {
+  /** (0.7.104) The threads on record that the app answered archived: off the record (`rcStale`). */
+  const gone = new Set<string>()
   const have = new Set(threads.map(t => t.sid))
   const pinnedHere = threads.filter(t => t.pinned).length
   const pins = pinnedHere < cap ? Object.keys(await storeGet<Record<string, Pin>>($, 'mm.pins', {})).reverse() : []
@@ -6064,9 +6799,37 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
       threads.push(t)
       continue
     }
+    const answered = raw as { sessionId?: unknown; isArchived?: unknown } | null
+    if (answered && typeof answered === 'object' && answered.sessionId === sid && answered.isArchived === true && Object.hasOwn(record, sid)) gone.add(sid)
     // ⛔ never off the record for a "not found": the app says that of a thread in the person's other Claude profile too (`askApp`)
     rcSkip.set(`${id} ${sid}`, now + RC_LOOKUP_SKIP_MS)
   }
+  return gone
+}
+
+/**
+ * ⛔ (0.7.119, 12-03 switch fix 8: "a pinned non-client lane outranks a client thread with no clock") The threads `rcPlan` ranks
+ * last (`low`): each one the bridge pinned for a client (`mm.pins`, `byUs`, not internal) whose client has nothing on the Needs-you
+ * list (`needsYouNow`) in the last sync. A project the skill map files as internal ops or self-funnel, or one of INTERNAL_PROJECTS,
+ * is never a client's. Nothing on record: none.
+ */
+async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
+  const out = new Set<string>()
+  try {
+    const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
+    const last = await storeGet<Last | null>($, 'mm.last', null)
+    const items = last && Array.isArray(last.items) ? last.items : []
+    const clocked = new Set(items.filter(it => it && needsYouNow(it)).map(it => it.projectId))
+    const kinds = new Map((await skillList($).catch(() => [])).map(x => [x.project_id, x.kind] as const))
+    for (const [sid, p] of Object.entries(pins)) {
+      if (!p || typeof p !== 'object' || p.byUs !== true || p.internal === true || !isUuid(p.projectId)) continue
+      if (INTERNAL_PROJECTS.has(p.projectId) || (kinds.has(p.projectId) && kinds.get(p.projectId) !== 'client')) continue
+      if (!clocked.has(p.projectId)) out.add(sid)
+    }
+  } catch {
+    // no record to read: every pinned thread ranks by its use alone, as before
+  }
+  return out
 }
 
 /**
@@ -6084,6 +6847,9 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
  *   - not pinned, on record: switched off if it is on, and taken off the record;
  *   - ⛔ Remote Control the bridge did not switch on is never switched off, nor one on record that came back on with no
  *     switch-on of the bridge's since a pass found it off (`dropped`). It uses a place in the cap all the same.
+ *     (0.7.104) Except what the app's own default turned on, read while that default is on: on an idle thread it goes on
+ *     record as the app's (`app`) and is the bridge's to switch off like its own (`rcAdopt`). (0.7.132) Not only idle: as
+ *     soon as it is not running a turn.
  * A thread the app refused and that has not been used since gives its place to the next one (it would only be refused
  * again), and one switched off for the cap is ranked by its activity before that call (`rcCut`) unless it is used since. A thread on record that
  * the app does not list is looked up by id (`rcLookUp`), and so are pinned ones past its 60 while the cap has room. No list
@@ -6093,9 +6859,34 @@ async function rcLookUp($: EngineInterface, id: string, threads: RcThread[], rec
  * to answer a request, one started from another device. (0.7.87) A switch-on not answered in time goes on record all the
  * same: the app may still carry it out, and the bridge must be able to switch it off. At most RC_MAX_CALLS calls in a pass, switch-offs first; each
  * switch-off that does not happen holds back one switch-on, so the cap holds.
+ * ⛔ (0.7.132, Rob 2026-12-14, ~10:15 PM ET: "This needs to be able to be controlled automatically so that things can be showing up
+ * on my phone, especially in the server, without a manual approval." Earlier the same evening: "It shouldn't be all sessions. It
+ * should only be a certain number. There's a limit that keeps you from getting slowed down." About 10:25 PM: "The pinning rules
+ * basically control what shows up in remote control, but with a limit to keep the machine from running too slow. That limit is set
+ * flexibly, depending on the load on the machine." Then: "Shoot, not unpin. Turn remote control off. The pinning should stay no
+ * matter what. If the bridge is saying for it to be pinned.") The app shows its box "Turn on remote control for this session?" for a
+ * switch-on unless the thread already has a link or its "Connect new sessions to Remote Control" is on: on 2026-12-14 after a
+ * profile switch, 16 switch-ons in 11 minutes, each a box. So:
+ *   A. switch-ons only while the app's default reads exactly true (`appRcDefault`); switch-offs run whatever it reads;
+ *   B. the app is never asked to turn its default off (0.7.104 `rcDefaultOff`): with the bridge capping, on is the setup intended;
+ *   C. while it is on, Remote Control the bridge did not switch on goes on record as the app's as soon as its thread is not running
+ *      a turn (`rcAdopt`, no idle wait), so the plan switches it off when the thread is not pinned or is past the cap. A switch-off
+ *      the bridge saw the person make still keeps that thread off (`person`);
+ *   D. a switch-on put to the person as the box and left off (they said no, or it could not be shown: `rcBoxWhy`) is not asked
+ *      again while the thread stays pinned (`box` in `mm.rcwait`): only once a pass sees it unpinned, or the default reads true
+ *      after reading otherwise;
+ *   E. /mm status says when the default is not on (RC_SETTING_OFF_SAID);
+ *   F. the cap is as before (`rcCapNow`, `rcPlan`, `rcLowThreads`, RC_MAX_CALLS).
+ * ⛔ Load only ever turns Remote Control off, on the least needed pinned threads (`rcPlan`: the most recently used keep it, a
+ * client's thread with no clock ranks last): nothing here calls set_pinned or changes a pin.
  */
 async function rcFollowsPin($: EngineInterface): Promise<void> {
-  if (!(await rcPinOn($)) || (await $.store.get('mm.paused'))) return
+  if (await pausedHere($)) return
+  // ⛔ (0.7.136) the founder's computer where /mm rc is on (his settings file is not read otherwise); a teammate's where it is on,
+  // or wherever the app's default is (`rcModeOf`)
+  if ((await storeGet<Last | null>($, 'mm.last', null))?.founder === true && !(await rcPinOn($))) return
+  const mode = await rcModeOf($)
+  if (!mode.runs) return
   const id = await instanceId($)
   if (rcPassing.has(id)) return
   rcPassing.add(id)
@@ -6111,19 +6902,91 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       if (t && !threads.some(x => x.sid === t.sid)) threads.push(t)
     }
     const now = await $.clock.now()
+    // (0.7.136) what is mid-turn, from the list this pass read anyway: for the cap on threads at once (`roomNow`)
+    await noteWorking($, threads, now)
     const shaped = (v: unknown) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
     const record = shaped(await $.store.get('mm.rc')) as RcRecord
     const waits = shaped(await $.store.get('mm.rcwait')) as RcWait
-    // a wait written more than a day ago is dropped
-    const old = (w: unknown) => !(w && typeof w === 'object' && now - (Number((w as { until?: unknown }).until) - RC_WAIT_MS) <= DAY_MS)
+    // a wait written more than a day ago is dropped; ⛔ (0.7.132) a box refusal (`box`) is not: it comes off below, by what the pass sees
+    const boxWait = (w: unknown) => !!w && typeof w === 'object' && (w as { box?: unknown }).box === true
+    const old = (w: unknown) => !boxWait(w) && !(w && typeof w === 'object' && now - (Number((w as { until?: unknown }).until) - RC_WAIT_MS) <= DAY_MS)
     if (Object.values(waits).some(old)) {
       await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
         for (const [sid, w] of Object.entries(fresh)) if (old(w)) delete fresh[sid]
       })
     }
     const cap = await rcCapNow($, now)
-    await rcLookUp($, id, threads, record, cap, now)
+    const gone = await rcLookUp($, id, threads, record, cap, now)
     const byId = new Map(threads.map(t => [t.sid, t]))
+    // (0.7.104) an entry whose thread the pass cannot see comes off the record once the app answers it archived, or once the
+    // bridge has not heard of it for RC_STALE_MS (`rcStale`)
+    const stale = rcStale(record, new Set(byId.keys()), gone, now)
+    if (stale.length) {
+      for (const sid of stale) delete record[sid]
+      await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
+        let changed = false
+        for (const sid of stale) {
+          if (!Object.hasOwn(fresh, sid)) continue
+          delete fresh[sid]
+          changed = true
+        }
+        return changed
+      })
+    }
+    // ⛔ (0.7.104) the app's default for new threads: while it is on, Remote Control it turned on goes on record as the app's
+    // (`rcAdopt`), so the cap switches it off like the bridge's own. Before this every such thread counted as the person's and was
+    // never touched. ⛔ (0.7.132) C: as soon as its thread is not running a turn (0.7.104 waited until it had been idle 30 minutes);
+    // B: the app is no longer asked to turn its default off (`rcDefaultOff`, 0.7.104 to 0.7.131)
+    const appDefault = mode.appDefault
+    if (appDefault === true) {
+      const adopt = rcAdopt(threads, record)
+      if (adopt.length) {
+        for (const sid of adopt) {
+          const title = byId.get(sid)?.title
+          record[sid] = { at: now, app: true, ...(title ? { title: short(title, 80) } : {}) }
+        }
+        await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
+          let changed = false
+          for (const sid of adopt) {
+            if (Object.hasOwn(fresh, sid)) continue
+            fresh[sid] = record[sid] as RcEntry
+            changed = true
+          }
+          return changed
+        })
+      }
+    }
+    // ⛔ (0.7.132) D: a box refusal (`box`) comes off once a pass sees its thread unpinned (unpinned and pinned again, it is asked
+    // again), once the default reads true after a pass read it otherwise (`unset`: the person turned the setting on, so the app asks
+    // no box now), or once the pass has not seen its thread for RC_STALE_MS since the refusal. A pass that reads the default not true
+    // marks each (`unset`). Never because time passed, or because the thread was used: either would bring the box back.
+    const lift: string[] = []
+    const mark: string[] = []
+    for (const [sid, w] of Object.entries(waits)) {
+      if (!boxWait(w)) continue
+      const t = byId.get(sid)
+      if ((t && !t.pinned) || (appDefault === true && w.unset === true) || (!t && now - (Number(w.until) - RC_WAIT_MS) > RC_STALE_MS)) lift.push(sid)
+      else if (appDefault !== true && w.unset !== true) mark.push(sid)
+    }
+    if (lift.length || mark.length) {
+      for (const sid of lift) delete waits[sid]
+      for (const sid of mark) waits[sid] = { ...(waits[sid] as RcWait[string]), unset: true }
+      await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
+        let changed = false
+        for (const sid of lift) {
+          if (!boxWait(fresh[sid])) continue
+          delete fresh[sid]
+          changed = true
+        }
+        for (const sid of mark) {
+          const w = fresh[sid]
+          if (!boxWait(w) || (w as RcWait[string]).unset === true) continue
+          fresh[sid] = { ...(w as RcWait[string]), unset: true }
+          changed = true
+        }
+        return changed
+      })
+    }
     // (0.7.92) a switch-on the app answered as done that this pass finds off, the thread neither running nor used since and
     // its record unchanged: the app did not carry it out. It waits as after a refusal, and its record is the app's kept request.
     for (const t of threads) {
@@ -6144,8 +7007,9 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         fresh[t.sid] = { ...(now_ as RcEntry), kept: true }
       })
     }
-    // the threads the app refused and that have not been used since: they take a place only when one is left over
-    const refused = new Set(threads.filter(t => Object.hasOwn(waits, t.sid) && waits[t.sid]?.activity === t.activity).map(t => t.sid))
+    // the threads the app refused and that have not been used since: they take a place only when one is left over. (0.7.132) A box
+    // refusal (`box`) too, used since or not: it is not asked again while it stays pinned
+    const refused = new Set(threads.filter(t => Object.hasOwn(waits, t.sid) && (waits[t.sid]?.box === true || waits[t.sid]?.activity === t.activity)).map(t => t.sid))
     // a thread switched off for the cap is ranked by its activity before that call until it moves again (`rcCut`)
     const ranked = threads.map(t => {
       const key = `${id} ${t.sid}`
@@ -6160,7 +7024,14 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       if (moved) cut.after = t.activity
       return { ...t, activity: cut.before }
     })
-    const plan = rcPlan(ranked, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
+    // ⛔ (0.7.119, 12-03 switch fix 8) a client's thread the bridge pinned (`mm.pins`, byUs) whose client has no clock now (none of its
+    // items on the Needs-you list: `needsYouNow`) ranks after every other pinned thread (`low`): the person's own lanes keep Remote
+    // Control first. Internal and self-funnel projects are never a client's (the skill map's kind, and INTERNAL_PROJECTS).
+    const lows = await rcLowThreads($)
+    const lowered = lows.size ? ranked.map(t => (lows.has(t.sid) ? { ...t, low: true } : t)) : ranked
+    // ⛔ (0.7.136, Rob 2026-12-15) a teammate's computer: a pinned thread that does not need them is, for Remote Control alone, as one
+    // not pinned (`rcForNeeded`), so the plan switches off what the bridge or the app's default put on it. Its pin stays as it is
+    const plan = rcPlan(mode.team ? rcForNeeded(lowered, await rcNeededNow($)) : lowered, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
     // what needs no call, in one write: off the record, the person's switch-offs, the threads seen on now and those found off
     if (plan.forget.length || plan.person.length || plan.seen.length || plan.dropped.length) {
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
@@ -6201,30 +7072,38 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       const t = byId.get(sid)
       if (!t) return false
       const wait = Object.hasOwn(waits, sid) ? waits[sid] : undefined
-      if (wait && now < Number(wait.until) && wait.activity === t.activity) return false
+      // ⛔ (0.7.132) D: a box refusal holds the switch-on while the thread stays pinned, whatever its time and use; never a switch-off
+      if (wait && enabled && wait.box === true) return false
+      if (wait && wait.box !== true && now < Number(wait.until) && wait.activity === t.activity) return false
       if (calls >= RC_MAX_CALLS) return false
       calls++
       let ok = false
       let why = ''
       let late = false
       let kept = false
+      /** (0.7.132) A switch-on put to the person as the app's box and left off: its why (`rcBoxWhy`). */
+      let box: string | null = null
       try {
-        const answered = await within($, mcpJson($, 'ccd_session_mgmt', 'set_remote_control', { session_id: sid, enabled }))
+        const answered = await within($, rcCall($, sid, enabled))
         ok = answered.ok && rcDone(answered.value, enabled)
         late = !answered.ok
         if (!ok) {
           why = rcWhy(answered)
           kept = answered.ok && typeof answered.value === 'string' && RC_KEPT.test(answered.value)
+          if (enabled && answered.ok && typeof answered.value === 'string') box = rcBoxWhy(answered.value)
         }
       } catch (err) {
         ok = false // refused
         why = rcWhy(null, err)
         kept = RC_KEPT.test(String((err as Error)?.message ?? err))
+        // (0.7.132) the app's words whole (`rcCall`): the box's come after the thread's name
+        if (enabled) box = rcBoxWhy(String((err as { said?: unknown } | null)?.said ?? (err as Error)?.message ?? err))
+        if (box) why = box
       }
       const at = await $.clock.now()
       if (!ok) {
         await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
-          fresh[sid] = { until: at + RC_WAIT_MS, activity: t.activity, why, ...(t.title ? { title: short(t.title, 80) } : {}) }
+          fresh[sid] = { until: at + RC_WAIT_MS, activity: t.activity, why, ...(t.title ? { title: short(t.title, 80) } : {}), ...(box ? { box: true as const } : {}) }
         })
         // ⛔ a switch-on not answered in time may still happen: it goes on record, so the bridge still switches it off later
         // (on record and off, it is only asked again). (0.7.92) So does one the app refused but keeps for the thread's next
@@ -6241,7 +7120,8 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       // (0.7.92) the next pass checks that it held (`rcAsked`)
       if (enabled) rcAsked.set(`${id} ${sid}`, { at, activity: t.activity })
       else rcAsked.delete(`${id} ${sid}`)
-      if (wait) {
+      // (0.7.132) a switch-off done leaves a box refusal as it is: the thread is still not asked to switch on while it stays pinned
+      if (wait && wait.box !== true) {
         await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
           if (!Object.hasOwn(fresh, sid)) return false
           delete fresh[sid]
@@ -6251,9 +7131,21 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       else if (t.pinned) rcCut.set(`${id} ${sid}`, { before: t.activity, at })
       return true
     }
-    for (const sid of plan.off) if (!(await ask(sid, false))) notOff++
-    // ⛔ a switch-off that did not happen leaves its thread on: the least recently used switch-ons wait, so the cap holds
-    for (const sid of plan.on.slice(0, Math.max(0, plan.on.length - notOff))) await ask(sid, true)
+    let turnedOff = 0
+    let turnedOn = 0
+    for (const sid of plan.off) {
+      if (await ask(sid, false)) turnedOff++
+      else notOff++
+    }
+    // ⛔ a switch-off that did not happen leaves its thread on: the least recently used switch-ons wait, so the cap holds.
+    // ⛔ (0.7.132) A: no switch-on at all unless the app's default reads exactly true (false, left out or unreadable: none), since
+    // the app would put each one to the person as its box; the switch-offs above ran all the same
+    // ⛔ (0.7.136) and on a teammate's computer, none after /mm rc off (`rcModeOf`)
+    const ons = appDefault === true && mode.ons ? plan.on.slice(0, Math.max(0, plan.on.length - notOff)) : []
+    for (const sid of ons) if (await ask(sid, true)) turnedOn++
+    // (0.7.104) how many threads the pass can see with Remote Control on now, whoever switched it on, beside the cap and the
+    // app's default: /mm status and the You strip show them side by side (`mm.rcnow`, written only when one changes)
+    await rcNowWrite($, { on: Math.max(0, threads.filter(t => t.on).length - turnedOff + turnedOn), cap, app: appDefault, at: now })
   } finally {
     rcPassing.delete(id)
   }
@@ -6264,27 +7156,90 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
  * memory size and how short memory is (`mm.rccap`), how many threads are on the bridge's record, and one line for each
  * thread the app refused or did not answer, with why and until when.
  */
+/**
+ * (0.7.104, Rob 2026-12-04: he expected the number to be much smaller) What the last pass counted (`mm.rcnow`): the threads it
+ * could see with Remote Control on, whoever switched it on, the cap then, and the app's default then.
+ */
+type RcNow = { on: number; cap: number; app: boolean | null; at: number }
+
+function rcNowOf(v: unknown): RcNow | null {
+  const o = v as Partial<RcNow> | null | undefined
+  if (!o || typeof o !== 'object' || !Number.isInteger(o.on) || !Number.isInteger(o.cap) || typeof o.at !== 'number') return null
+  return { on: o.on as number, cap: o.cap as number, app: o.app === true ? true : o.app === false ? false : null, at: o.at }
+}
+
+/** (0.7.104) `mm.rcnow`, written only when the count, the cap or the app's default changed. */
+async function rcNowWrite($: EngineInterface, next: RcNow): Promise<void> {
+  const had = rcNowOf(await $.store.get('mm.rcnow'))
+  if (had && had.on === next.on && had.cap === next.cap && had.app === next.app) return
+  await $.store.set('mm.rcnow', next)
+}
+
+/**
+ * (0.7.104) What /mm status says of the app's default: nothing while it is off or left out; while it is on, that it is, and what the
+ * person can do. ⛔ (0.7.132) Only where /mm rc is off: with it on, the default on is the setup intended and the bridge caps it, and
+ * the bridge no longer asks the app to turn it off (so `mm.rcdefault`, which recorded that ask, is no longer read).
+ */
+async function rcDefaultLines($: EngineInterface): Promise<string[]> {
+  if ((await appRcDefault($)) !== true) return []
+  return ['app default for new threads: Remote Control on · every new thread starts with it and the app never unloads those, so they fill this computer\'s memory · press Turn it off under the red Remote Control dot in the side pane, or ask Claude to turn off "Connect new sessions to Remote Control"']
+}
+
 async function rcStatusLines($: EngineInterface): Promise<string[]> {
-  if (!(await rcPinOn($))) return ['remote control follows the pin: off']
+  const mode = await rcModeOf($)
+  // ⛔ (0.7.136) a teammate's computer where the pass does not run: the app's default is off and /mm rc is not on
+  if (!mode.runs && mode.team) return [RC_TEAM_OFF_SAID]
+  if (!mode.runs) return ['remote control follows the pin: off', ...(await rcDefaultLines($))]
   const held = heldOf(await $.store.get('mm.rccap'))
+  const counted = rcNowOf(await $.store.get('mm.rcnow'))
   const shaped = (v: unknown) => (v !== null && typeof v === 'object' && !Array.isArray(v) ? v : {}) as Record<string, unknown>
   const record = shaped(await $.store.get('mm.rc')) as RcRecord
   const waits = shaped(await $.store.get('mm.rcwait')) as RcWait
   const now = await $.clock.now()
   const gb = (b: number) => `${(b / 2 ** 30).toFixed(1)} GB`
-  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread${held.read ? '' : ' (the last reading; memory could not be read now)'}`
+  // (0.7.111) what memory alone allows, and the ceiling at 5 in 8 of the threads the app keeps loaded (`rcCeiling`)
+  const memory = !held ? '' : held.available === undefined ? 'memory could not be read, so the last number is kept' : `${gb(held.available)} available now, ${gb(held.reserve ?? 0)} kept back, ${Math.round(RC_PER_THREAD / 2 ** 20)} MB a thread: memory allows ${rcMemoryN(held.available, held.reserve ?? 0)}${held.total ? `, the app's ceiling ${rcCeiling(held.total)}` : ''}${held.read ? '' : ' (the last reading; memory could not be read now)'}`
   const own = Object.entries(record).filter(([, e]) => e && typeof e === 'object' && !e.person)
-  const lines = [!held ? `remote control follows the pin: on · memory not checked yet · ${own.length} on the bridge's record` : `remote control follows the pin: on · the ${held.n} most recently used pinned thread${held.n === 1 ? '' : 's'} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
+  // (0.7.104) the live count beside the number this computer allows
+  const liveCount = `${counted ? counted.on : 'not counted yet'} on now, this computer allows ${held?.n ?? 0}`
+  // ⛔ (0.7.136) a teammate's computer: only the threads that need them
+  const head = mode.team ? 'remote control follows the threads that need you: on' : 'remote control follows the pin: on'
+  const which = mode.team ? `thread${held?.n === 1 ? '' : 's'} that need you` : `pinned thread${held?.n === 1 ? '' : 's'}`
+  const lines = [!held ? `${head} · memory not checked yet · ${own.length} on the bridge's record` : `${head} · ${liveCount} · the ${held.n} most recently used ${which} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
+  if (mode.team && !mode.ons && mode.appDefault === true) lines.push(RC_TEAM_NO_ONS_SAID)
+  // ⛔ (0.7.132) E: the app's default not on (off, left out, or its file unreadable): the bridge switches no thread on
+  if ((await appRcDefault($)) !== true) lines.push(RC_SETTING_OFF_SAID)
   // (0.7.92) a kept switch-on is not on yet: its thread is under "remote control waiting"
   const onNow = own.filter(([, e]) => !e.kept)
   if (onNow.length) lines.push(`remote control on, from the bridge: ${onNow.map(([sid, e]) => (e.title ? `"${e.title}"` : sid)).join(', ')}`)
   for (const [sid, w] of Object.entries(waits)) {
-    if (!w || typeof w !== 'object' || !(Number(w.until) > now)) continue
+    if (!w || typeof w !== 'object') continue
+    // ⛔ (0.7.132) D: a box refusal, as long as it is on record: it is not asked again by time, so it says what asks it again
+    if (w.box === true) {
+      lines.push(`remote control waiting: ${w.title || sid} · ${w.why || 'no reason kept'} · not asked again while it stays pinned: asked again once it is unpinned and pinned again${w.unset === true ? ', or once the app\'s setting "Connect new sessions to Remote Control" is on again' : ''}`)
+      continue
+    }
+    if (!(Number(w.until) > now)) continue
     const until = Number(w.until)
     const when = Number.isFinite(until) && Math.abs(until) <= 8.64e15 ? new Date(until).toISOString() : 'later'
     lines.push(`remote control waiting: ${w.title || sid} · ${w.why || 'no reason kept'} · asked again after ${when}, or once it is used`)
   }
+  // ⛔ (0.7.132) B: no line of the app's default here: with /mm rc on, the default on is the setup intended (`rcDefaultLines` is for /mm rc off)
   return lines
+}
+
+/**
+ * (0.7.115) /mm status: one line per Queued wait on record on this computer (`mm.runwait`): the thread's title as the app lists it
+ * now (its session id when the app does not list it, or there is no app to ask), what the automation does, and where the wait
+ * stands (`runWaitSuffix`). No wait on record: no line, and the app is not asked.
+ */
+async function queuedStatusLines($: EngineInterface): Promise<string[]> {
+  const waits = runWaitsOf(await storeGet<unknown>($, 'mm.runwait', {}))
+  if (!Object.keys(waits).length) return []
+  const now = await $.clock.now()
+  const listed = await sessions($).catch(() => null)
+  const titles = new Map((listed?.threads ?? []).map(t => [t.sessionId, typeof t.title === 'string' ? short(t.title).trim() : ''] as const))
+  return Object.entries(waits).map(([sid, w]) => `queued: ${titles.get(sid) || sid} · ${w.what} · ${runWaitSuffix(runState(w, now), now)}`)
 }
 
 // ---------------------------------------------------------------- (0.7.71) the band's Ship row: gone in 0.7.73
@@ -6292,6 +7247,299 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
 // before, not just add more features") No Ship row. /ship starts only from a line the person types, so a button could only fill it in; and
 // a thread already commits, pushes, opens its pull request and merges it once CI passes by itself (the standing call). A `ship` value an
 // older version left in a session's state is never read.
+
+// ---------------------------------------------------------------- (0.7.119) the "Prepare the switch" sweep, (0.7.126) the card first
+
+/**
+ * ⛔ (0.7.119, Rob 2026-12-06: "About 95% or so, each thread should be notified by the bridge, prepare their handoffs, and decide if
+ * they're done or not"; "It could get started by a chip"; "I don't want to slow down my team's system anymore by adding more hooks...
+ * This would probably just be for me for now") At SWITCH_PREP_AT weekly use the profile-switch skill's pre-switch sweep is started
+ * (switch-prep.ts), from the "You" strip's own usage read: only on the founder's feed (`mm.last.founder`), only in a desktop thread,
+ * and once per weekly window per Claude profile (`mm.switchPrep`, by account), a claim first, so two threads never act together.
+ * ⛔ (0.7.126, Rob 2026-12-11: "Can't we just open a chip?") The card first: the running thread the person typed in last puts up the
+ * card "Prepare the switch" at once, and the thread he starts from it is the coordinator, a thread of its own (its first prompt is
+ * the press, `switchPrepPressed`). Only when nobody presses it within SWITCH_PREP_PRESS_MS does a running Bypass thread send the
+ * coordinator's prompt (`switchPrepStartPrompt`) to the department thread "Massmarket · Team, IT and security" with the app's
+ * send_message, as an update goes (Rob, 2026-12-08: "I'm not home to accept the chip"), and withdraw the card. Only to that thread,
+ * only when it is no client's and its own bridge has not written it down in another mode (`switchPrepHome`, `homeModeOk`; it enters
+ * the prompt itself when it is the department thread). ⛔ Never into any other thread: on 12-10 the 0.7.121 start went into the
+ * Homepage thread Rob had typed in last, and its report was buried there. A try the app refused is tried again on a later pass,
+ * SWITCH_PREP_TRIES times in all (a send SWITCH_PREP_CLAIM_MS apart). It sends nothing to a client or to Discord.
+ */
+/** (0.7.121) How long a thread's own record, asked for the switch sweep, is used again before the app is asked again. */
+const SELF_LOOK_MS = 5 * 60_000
+/** (0.7.121) Each thread's own record as the app last answered it for the sweep, and when: by this process's session. */
+const selfLooks = new Map<string, { at: number; thread: AppThread | null }>()
+/** (0.7.121) This thread's own record for the sweep (`switchPrepCard`): asked again after SELF_LOOK_MS, or at once while a turn ran. */
+async function selfForPrep($: EngineInterface, me: string, now: number): Promise<AppThread | null> {
+  const had = selfLooks.get(me)
+  if (had && had.thread && had.thread.running !== true && now - had.at < SELF_LOOK_MS) return had.thread
+  const thread = await desktopOnly(async () => asThread(await mcpJsonWithin($, 'ccd_session_mgmt', 'get_session', { session_id: 'self' })), null)
+  selfLooks.set(me, { at: now, thread })
+  return thread
+}
+
+/** (0.7.121) A client's thread, by the store: linked to a client, or pinned for one; an internal project's pin or link is no client's. */
+function clientThread(sid: string, links: Record<string, string>, pins: Record<string, Pin>): boolean {
+  const pin = pins[sid]
+  const linkedTo = Object.entries(links).some(([pid, linked]) => linked === sid && !INTERNAL_PROJECTS.has(pid))
+  return linkedTo || Boolean(pin && pin.internal !== true && isUuid(pin.projectId) && !INTERNAL_PROJECTS.has(pin.projectId))
+}
+
+/**
+ * ⛔ (0.7.126) The card was pressed: the prompt this thread was started with is the card's (SWITCH_PREP_CARD_LEAD). The window's card
+ * is settled as `pressed`, so no thread sends the sweep to the department thread as well. Only a card on record, and only once.
+ */
+async function switchPrepPressed($: EngineInterface): Promise<void> {
+  const acct = await accountKey($)
+  if (!acct) return
+  const now = await $.clock.now()
+  const me = (await knownSelf($)) || (await selfId($))
+  let marked = false
+  await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+    const rec = fresh[acct]
+    marked = false
+    if (!rec || rec.state === 'pressed' || rec.state === 'started' || !Number.isFinite(cardAtOf(rec))) return false
+    fresh[acct] = { ...rec, state: 'pressed', at: now, by: me || rec.by }
+    marked = true
+  })
+  if (marked) await logAuto($, 'switch prep card pressed: this thread is the coordinator')
+}
+
+async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[], last: Last | null, me: string, seen: Seen, now: number): Promise<void> {
+  if (last?.founder !== true || !me || !THREAD_ID.test(me) || (await pausedHere($))) return
+  const weekly = weeklyOf(windows, now)
+  const acct = await accountKey($)
+  if (!weekly || !acct) return
+  const had = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[acct]
+  if (!switchPrepDue({ founder: true, weekly, rec: had, now })) return
+  // ⛔ (0.7.127, Rob 12-12: "it was triggered by the wrong profile when I wasn't logged in") only a reading of the profile the person
+  // is signed in to and typing in, whose week is the app's own, and a window opened only where the app's usage card agrees
+  const usageKept = await storeGet<{ at?: unknown; plans?: { live?: { weekResetsAt?: unknown; weekPct?: unknown } | null } | null }>($, 'mm.usage', {})
+  const appReset = Number(usageKept.plans?.live?.weekResetsAt)
+  const appWeek = usageKept.plans?.live?.weekPct
+  const appAt = Number(usageKept.at)
+  const why = switchPrepReadingWhy({
+    acct,
+    typedAccount: (await storeGet<{ key?: unknown } | null>($, 'mm.account', null))?.key,
+    profileAccount: profileAccountOf((await storeGet<{ dir?: unknown } | null>($, 'mm.profile', null))?.dir),
+    readingReset: weekly.resetsAt,
+    appReset: Number.isFinite(appReset) && appReset > 0 ? appReset : null,
+    appWeek: typeof appWeek === 'number' && Number.isFinite(appWeek) ? appWeek : null,
+    appAt: Number.isFinite(appAt) && appAt > 0 ? appAt : null,
+    opening: !(had && had.window === weekly.window),
+    now,
+  })
+  if (why) return
+  // (0.7.121) when the threshold was first seen in this window: the first pass past it puts it on record
+  let seenAt = had && had.window === weekly.window && Number.isFinite(Number(had.seenAt)) ? Number(had.seenAt) : NaN
+  if (!Number.isFinite(seenAt)) {
+    const noted = await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+      const rec = fresh[acct]
+      if (rec && rec.window === weekly.window && Number.isFinite(Number(rec.seenAt))) return false
+      if (rec && rec.window === weekly.window) fresh[acct] = { ...rec, seenAt: now }
+      else fresh[acct] = { window: weekly.window, state: 'seen', at: now, by: me, tries: 0, week: weekly.week, seenAt: now }
+    })
+    seenAt = Number(noted[acct]?.seenAt)
+    if (!Number.isFinite(seenAt)) seenAt = now
+  }
+  // the running thread the person typed in last
+  const running = (sid: string): boolean => sid === me || now - (Number(seen[sid]?.tick) || -Infinity) <= ALIVE_MS
+  let best = ''
+  for (const sid of [...new Set([me, ...Object.keys(seen)])].filter(sid => THREAD_ID.test(sid) && running(sid)).sort()) {
+    const h = Number(seen[sid]?.human) || 0
+    if (h > 0 && (!best || h > (Number(seen[best]?.human) || 0))) best = sid
+  }
+  // (0.7.121) this thread as the app answers it: its permission mode, its title and whether a turn is running. Asked only while the
+  // sweep is due, and at most once a SELF_LOOK_MS a thread (a mode or a title seldom changes; the turn is asked again once it ends)
+  const self = await selfForPrep($, me, now)
+  if (!self || self.sessionId !== me || self.scheduled) return
+  const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+  const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
+  const mode = typeof self.permissionMode === 'string' ? self.permissionMode : ''
+  // ⛔ (0.7.126) the department thread writes down its own mode, and whether it is a client's, for the thread that may send it the
+  // sweep: no other thread can read its mode (the app gives a thread's mode only to itself and the threads it started)
+  if (isHomeTitle(self.title)) {
+    const client = clientThread(me, links, pins)
+    const h = had?.window === weekly.window ? had.home : undefined
+    if (!h || h.sid !== me || h.mode !== mode || h.client !== client || now - Number(h.at) >= SELF_LOOK_MS) {
+      await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+        const rec = fresh[acct]
+        if (!rec || rec.window !== weekly.window) return false
+        fresh[acct] = { ...rec, home: { sid: me, mode, client, at: now } }
+      }).catch(err => noteFailure($, 'switch prep: the department thread', err))
+    }
+  }
+  const tools = await sessionTools($)
+  const same = Boolean(had && had.window === weekly.window)
+  const starts = same ? Number(had?.starts) || 0 : 0
+  const tries = same ? Number(had?.tries) || 0 : 0
+  const cardAt = same ? cardAtOf(had) : NaN
+  const lastSendAt = same && had?.state === 'refused' && had.how === 'send' ? Number(had.at) : undefined
+  const move = switchPrepMove({ cardUp: Number.isFinite(cardAt), tries, lastTyped: best === me, canCard: tools.start || tools.spawn, bypass: mode === BYPASS_MODE, starts, waitFrom: Number.isFinite(cardAt) ? cardAt : seenAt, lastSendAt, now })
+  if (!move) return
+  const how = move
+  // the claim: this thread's, unless another took it or the window's sweep started meanwhile; the card's time, its id and the
+  // department thread's word on itself are kept
+  const claimed = await patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+    const rec = fresh[acct]
+    if (!switchPrepDue({ founder: true, weekly, rec, now })) return false
+    const kept = rec && rec.window === weekly.window ? rec : undefined
+    fresh[acct] = { ...(kept ?? {}), window: weekly.window, state: 'claimed', at: now, by: me, tries: Number(kept?.tries) || 0, starts: Number(kept?.starts) || 0, week: weekly.week, seenAt: kept && Number.isFinite(Number(kept.seenAt)) ? Number(kept.seenAt) : seenAt, how }
+  })
+  const mine = claimed[acct]
+  if (!mine || mine.by !== me || mine.state !== 'claimed' || mine.at !== now) return
+  const settle = (state: 'up' | 'started' | 'pressed' | 'refused', extra: Partial<SwitchPrepRec> = {}) =>
+    patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+      const rec = fresh[acct]
+      // (a card up or a sweep sent is this window's whoever holds the claim now: an answer that came late still stops a second one;
+      // a card pressed meanwhile stays pressed)
+      if (!rec || rec.window !== weekly.window || (rec.by !== me && state === 'refused') || (rec.state === 'pressed' && state !== 'started')) return false
+      const sendRefused = state === 'refused' && how === 'send'
+      const cardRefused = state === 'refused' && how === 'card'
+      fresh[acct] = { ...rec, state, at: now, by: me, how, tries: (Number(rec.tries) || 0) + (cardRefused ? 1 : 0), starts: (Number(rec.starts) || 0) + (sendRefused ? 1 : 0), ...extra }
+    }).catch(err => noteFailure($, 'switch prep: the record', err))
+  const resetText = weekly.resetsAt !== null ? clockText(weekly.resetsAt, now) : ''
+  const tryText = `(try ${(move === 'send' ? starts : tries) + 1} of ${SWITCH_PREP_TRIES})`
+  if (move === 'send') {
+    // (a pass that cannot send yet gives the claim back with no try spent: the app gave no list, or the department thread is mid-turn)
+    const release = () =>
+      patchStore<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}, fresh => {
+        const rec = fresh[acct]
+        if (!rec || rec.window !== weekly.window || rec.by !== me || rec.state !== 'claimed' || rec.at !== now) return false
+        fresh[acct] = { ...rec, state: Number.isFinite(cardAtOf(rec)) ? 'up' : 'seen', at: had && same ? Number(had.at) || now : now }
+      }).catch(err => noteFailure($, 'switch prep: the record', err))
+    await switchPrepSend($, { acct, me, self, mode, links, pins, weekly, resetText, carded: Number.isFinite(cardAt), cardAt, waitFrom: Number.isFinite(cardAt) ? cardAt : seenAt, now, taskId: had?.taskId, tryText, settle, release })
+    return
+  }
+  const prompt = `${switchPrepPrompt(weekly.week, resetText)}\n\n${CARD_SELF_STEP}`
+  const call = proposeCall($, tools, { title: SWITCH_PREP_TITLE, tldr: `Weekly use at ${Math.round(weekly.week)}%: every thread writes its hand-over before the switch`, prompt, background: SWITCH_PREP_BACKGROUND })
+  let answered: { ok: true; value: Mcp } | { ok: false }
+  try {
+    answered = await within($, call)
+  } catch (err) {
+    await settle('refused')
+    await noteFailure($, 'switch prep card', `${errorText(err)} ${tryText}`)
+    return
+  }
+  if (!answered.ok) {
+    // its answer may still come: recorded then; with none, the claim lapses and a later pass tries again
+    void call.then(v => (v.isError ? undefined : settle('up', { cardAt: now, ...upId(taskIdIn(textOf(v))) })), () => undefined).catch(() => undefined)
+    return
+  }
+  if (answered.value.isError) {
+    await settle('refused')
+    await noteFailure($, 'switch prep card', short(textOf(answered.value), 300))
+    return
+  }
+  const taskId = taskIdIn(textOf(answered.value))
+  await settle('up', { cardAt: now, ...upId(taskId) })
+  await logAuto($, `switch prep card${taskId ? ` ${taskId}` : ''} put up at ${Math.round(weekly.week)}% weekly (${weekly.window}), in the thread typed in last`)
+}
+
+/** (0.7.126) A card's id for its record, when the app gave one. */
+const upId = (taskId: string): Partial<SwitchPrepRec> => (taskId ? { taskId } : {})
+
+/**
+ * ⛔ (0.7.126) The send, once the card went unpressed (`switchPrepMove` said `send`, and this thread holds the claim): the department
+ * thread found among the open threads (`switchPrepHome`), never a client's, and not on record in another mode (`homeModeOk`); a
+ * thread titled as the card's, active since the card went up, is the press the prompt hook missed, and nothing is sent. Then the
+ * coordinator's prompt goes there with send_message, or is entered here when this is the department thread, and the card is
+ * withdrawn. No department thread: a refused try, and ⛔ nothing goes to any other thread.
+ */
+async function switchPrepSend(
+  $: EngineInterface,
+  o: {
+    acct: string
+    me: string
+    self: AppThread
+    mode: string
+    links: Record<string, string>
+    pins: Record<string, Pin>
+    weekly: NonNullable<ReturnType<typeof weeklyOf>>
+    resetText: string
+    carded: boolean
+    cardAt: number
+    waitFrom: number
+    now: number
+    taskId: string | undefined
+    tryText: string
+    settle: (state: 'up' | 'started' | 'pressed' | 'refused', extra?: Partial<SwitchPrepRec>) => Promise<unknown>
+    release: () => Promise<unknown>
+  },
+): Promise<void> {
+  const refused = async (why: string) => {
+    await o.settle('refused')
+    await noteFailure($, 'switch prep send', `${why} ${o.tryText}`)
+  }
+  const listed = await sessions($)
+  if (!listed) {
+    await o.release()
+    return
+  }
+  const clientOf = (sid: string) => clientThread(sid, o.links, o.pins)
+  const rec = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[o.acct]
+  let dept = switchPrepHome(listed.threads, clientOf)
+  // (the department thread past the app's 60 most recent: asked for by the id its own bridge wrote down)
+  if (!dept && rec?.home && THREAD_ID.test(rec.home.sid) && !rec.home.client) {
+    const found = await lookup($, rec.home.sid)
+    if (typeof found === 'object' && isHomeTitle(found.title) && !clientOf(found.sessionId)) dept = found
+  }
+  // the press the prompt hook missed: a thread titled as the card's, active since it went up
+  if (o.carded) {
+    const from = o.cardAt - 60_000
+    const started = listed.threads.find(t => t.sessionId !== dept?.sessionId && isPrepTitle(t.title) && (Date.parse(t.lastActivityAt ?? '') || 0) >= from)
+    if (started) {
+      await o.settle('pressed')
+      await logAuto($, `switch prep: the card was pressed (${started.sessionId}), nothing sent`)
+      return
+    }
+  }
+  if (!dept) return refused('no open thread titled "Massmarket · Team, IT and security" that is no client\'s: the card stays up')
+  if (!homeModeOk({ homeSid: dept.sessionId, me: o.me, selfMode: o.mode, rec })) return refused(`the department thread is not in Bypass permissions: the card stays up`)
+  // ⛔ (0.7.126, review) never into the department thread mid-turn (its report would land inside that turn's work, the 12-10 failure):
+  // a later pass sends once it is idle, or SWITCH_PREP_BUSY_MS after the wait began whatever it is doing
+  if (dept.sessionId !== o.me && dept.running === true && o.now - o.waitFrom < SWITCH_PREP_PRESS_MS + SWITCH_PREP_BUSY_MS) {
+    await o.release()
+    return
+  }
+  // a press that landed while this pass looked: nothing sent
+  const latest = (await storeGet<Record<string, SwitchPrepRec>>($, SWITCH_PREP_KEY, {}))[o.acct]
+  if (latest?.state === 'pressed') return
+  const text = switchPrepStartPrompt(o.weekly.week, o.resetText, o.carded)
+  if (dept.sessionId === o.me) {
+    // the department thread is this one: entered here as a message, the way 0.7.121 entered it, but only in this thread
+    const call = $.prompt.submit({ text, asUser: true }) as Promise<{ drop?: unknown } | undefined>
+    const droppedOf = (r: { drop?: unknown } | undefined): string => (r && typeof r === 'object' && r.drop ? short(String(r.drop), 200) : '')
+    let first: { ok: true; value: { drop?: unknown } | undefined } | { ok: false }
+    try {
+      first = await within($, call)
+    } catch (err) {
+      return refused(errorText(err))
+    }
+    if (first.ok && droppedOf(first.value)) return refused(droppedOf(first.value))
+    if (!first.ok) void call.then(r => (droppedOf(r) ? refused(droppedOf(r)) : undefined), err => refused(errorText(err))).catch(() => undefined)
+  } else {
+    const call = $.mcp.call('ccd_session_mgmt', 'send_message', { session_id: dept.sessionId, message: text }) as Promise<Mcp>
+    let answered: Mcp
+    try {
+      answered = await call
+    } catch (err) {
+      return refused(errorText(err))
+    }
+    if (answered.isError) return refused(short(textOf(answered), 300))
+  }
+  await o.settle('started', { sentTo: dept.sessionId })
+  // the card is withdrawn, so it is never pressed for a second coordinator
+  if (o.taskId) {
+    try {
+      await $.mcp.call('ccd_session', 'dismiss_task', { task_id: o.taskId })
+    } catch (err) {
+      await noteFailure($, 'switch prep: withdrawing the card', err)
+    }
+  }
+  await logAuto($, `switch prep sweep sent to the department thread ${dept.sessionId} at ${Math.round(o.weekly.week)}% weekly (${o.weekly.window}): ${o.carded ? 'the card went unpressed' : 'no card could go up'}`)
+}
 
 // ---------------------------------------------------------------- (0.7.73) the "You" strip
 
@@ -6347,8 +7595,11 @@ async function youPass($: EngineInterface): Promise<void> {
     const pace = items.filter(needsYouNow).map(it => ({ client: cleanName(it.client) || 'a client', ...youPace(it, now) }))
     // 6. the plan's usage, from the status line's own figures
     const usage = await $.session.usage()
+    // ⛔ (0.7.119) the same read puts up the "Prepare the switch" card at the weekly threshold: no hook of its own (Rob, 12-06)
+    await switchPrepCard($, Array.isArray(usage?.rateLimits) ? usage.rateLimits : [], last, me ?? '', seen, now).catch(err => noteFailure($, 'switch prep card', err))
     // ⛔ no `here` for the theme's glow (Rob 2026-11-25: "color coding the thread red is stressfull and annoying if inaccurate"):
     // the dot beside the pin on the thread's name is the one indicator of where it stands
+    const rcMode = await rcModeOf($)
     const dots = youDots({
       needing,
       overdue,
@@ -6358,7 +7609,12 @@ async function youPass($: EngineInterface): Promise<void> {
       pace,
       tier: tierOf(Array.isArray(usage?.rateLimits) ? usage.rateLimits : [], now),
       task: await declaredTask($),
-      rc: await rcPinOn($),
+      // ⛔ (0.7.136) whether the pass runs here (`rcModeOf`): on a teammate's computer also wherever the app's default is on
+      rc: rcMode.runs,
+      // (0.7.104) the app's default for new threads, on every computer, and while Remote Control follows the pin the last pass's count
+      rcApp: rcMode.appDefault,
+      rcNow: rcMode.runs ? rcNowOf(await $.store.get('mm.rcnow')) : null,
+      rcTeam: rcMode.team,
     })
     const { value: had } = await $.state.get(YOU)
     const next: MmYou = { dots, line: compactLine(dots), at: now, ...(had?.open && dots.some(d => d.key === had.open) ? { open: had.open } : {}), ...(waits.length ? { waits } : {}) }
@@ -6405,7 +7661,7 @@ async function pressYou($: EngineInterface, key: MmYou['dots'][number]['key']): 
 // ---------------------------------------------------------------- (0.7.71) alerts: a new pin notifies, a pin or a package sounds
 
 /** (0.7.71) What `/mm alerts on` and `/mm alerts off` answer. */
-export const ALERTS_ON_SAID = 'Alerts are on on this computer: a thread newly pinned for you raises one notification and a quiet sound, and a reply package of yours landing plays the sound.'
+export const ALERTS_ON_SAID = 'Alerts are on on this computer: a thread newly pinned for you raises one notification and a quiet sound, and a reply package of yours landing plays the sound. A thread pinned only to prep a booked call (🔵) raises neither.'
 export const ALERTS_OFF_SAID = 'Alerts are off on this computer: no notification and no sound. Pins and packages still show in the sidebar and the pane.'
 
 /** (0.7.71) Whether this session may alert: a person's, never a `-p` run, never one where MM_UNATTENDED=1 is set. */
@@ -6544,6 +7800,68 @@ async function renewLease($: EngineInterface): Promise<void> {
   }
 }
 
+/**
+ * (0.7.117) Each session's own run of ticks with no gap longer than AWAKE_GAP_MS: when it began (`since`) and the last tick
+ * (`last`). A sleep, a pause of the bridge or a stall of this thread's own worker starts a new run, so a thread that checks the
+ * others (`stoppedPass`) gives every thread the full STOPPED_MS again after one: nobody ticks while the computer sleeps.
+ */
+const awake = new Map<string, { since: number; last: number }>()
+
+/** (0.7.117) This session ticked now: its run of ticks goes on, or a new one begins after a gap. Answers when the run began. */
+function noteAwake(id: string, now: number): number {
+  const run = awake.get(id)
+  if (!run || now - run.last > AWAKE_GAP_MS || now < run.last) {
+    awake.set(id, { since: now, last: now })
+    return now
+  }
+  run.last = now
+  return run.since
+}
+
+/**
+ * ⛔ (0.7.117, OW ticket 5ca6ac05) After the sync this thread made as the lease's holder: the threads the app still runs whose
+ * bridge stopped there (stopped.ts says how they are found). Kept in `mm.stopped` for every thread's band and pane, written
+ * only when what it says changed. Read only: ⛔ nothing goes into any thread, to any client or to Discord.
+ */
+async function stoppedPass($: EngineInterface, pass: Pass): Promise<void> {
+  if (!pass.listed || pass.stored) return
+  const me = await knownSelf($)
+  if (!me) return
+  const id = await instanceId($)
+  const run = awake.get(id)
+  if (!run) return
+  const now = await $.clock.now()
+  const before = stoppedOf(await $.store.get('mm.stopped'))
+  const found = findStopped({
+    threads: [...pass.live.values()],
+    seen: await storeGet<Seen>($, 'mm.seen', {}),
+    watch: before.watch,
+    now,
+    awakeSince: run.since,
+    me,
+    name: threadTitleShort,
+  })
+  const next: StoppedKept = { at: now, ...found }
+  if (!sameStopped(before, next)) await $.store.set('mm.stopped', next)
+}
+
+/**
+ * (0.7.117) This thread's copy of the stopped threads, from the store (`mm.stopped`), less itself and any that has ticked again
+ * since: what its band and its pane's rows draw. Written only when it changed. Store reads only.
+ */
+async function drawStopped($: EngineInterface): Promise<void> {
+  try {
+    const kept = stoppedOf(await $.store.get('mm.stopped'))
+    const seen = kept.threads.length ? await storeGet<Seen>($, 'mm.seen', {}) : {}
+    const threads = stoppedToDraw(kept, seen, await knownSelf($))
+    const { value: was } = await $.state.get(STOPPED)
+    if (sameValue(was?.threads ?? [], threads)) return
+    await $.state.set(STOPPED, { threads } satisfies MmStopped)
+  } catch {
+    // the next tick draws it
+  }
+}
+
 async function tick($: EngineInterface): Promise<void> {
   /** (fix round 1, L12) The sync this tick ran failed: the time of the sync on record it was to replace. */
   let failed: { at: number | null } | null = null
@@ -6555,14 +7873,22 @@ async function tick($: EngineInterface): Promise<void> {
     // store holds are drawn again from it
     await catchUp($)
     await recordSelf($)
-    if (await $.store.get('mm.paused')) {
+    // (0.7.130) a build run's pin on this thread came off since: the person is told here, once
+    await tellBuildUnpinned($).catch(() => {})
+    // (0.7.144) an idle computer asks OW, every 5 minutes, whether it reported again (`idleCheck`), and is quiet until then
+    await idleCheck($)
+    if (await pausedHere($)) {
       await refreshBand($) // paused: the band goes with the pins
       return
     }
     // (0.5.4, C3) this thread is running
     await noteSeen($, false).catch(() => {})
+    // (0.7.117) and its run of ticks goes on (a pause above, or a sleep, ends one): what `stoppedPass` measures from
+    noteAwake(await instanceId($), await $.clock.now())
     // (0.5.5) a later mod installed on this machine than the one this thread runs
     await checkVersions($).catch(() => {})
+    // (0.7.103) the usage band: this thread wants a read when its pane is open and the last is 10 minutes old; drawn from the store
+    await usageWanted($, 'tick')
     const now = await $.clock.now()
     const id = await instanceId($)
     // ⛔ (0.7.19) the newest bridge on this machine holds the sync: a session behind a later one that has run here
@@ -6592,15 +7918,22 @@ async function tick($: EngineInterface): Promise<void> {
         }
         // (0.6.0) after each sync: the skill map (hourly) and the time of this computer's threads' projects
         await timePass($).catch(err => noteFailure($, 'client time', err))
+        // (0.7.117, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there
+        if (synced) await stoppedPass($, synced).catch(err => noteFailure($, 'stopped threads', err))
       }
       // (0.7.34) Team now, for every thread here
       await teamPass($)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
+      // (0.7.103) the usage portions, when a thread wants them: not waited for
+      void usagePass($).catch(() => {})
       // (0.7.53) Working manually in browser, for every thread here
       await browserPass($)
-      // (0.5.19, Rob 10-20) Remote Control follows the pin while /mm rc is on: off, it asks the app nothing
+      // (0.5.19, Rob 10-20) Remote Control follows the pin while /mm rc is on: off, it asks the app nothing. ⛔ (0.7.136) On a
+      // teammate's computer, only the threads that need them, wherever the app's default is on too (`rcModeOf`)
       await rcFollowsPin($).catch(err => noteFailure($, 'remote control', err))
+      // ⛔ (0.7.136) the cap on threads at once: this computer read again every few minutes, whatever is due (`loadNow`)
+      await loadNow($, now).catch(err => noteFailure($, 'threads at once', err))
       // R15: the thread list's view, once on this machine
       await setViewOnce($).catch(() => {})
     } else leaseHeld.delete(id)
@@ -6618,6 +7951,8 @@ async function tick($: EngineInterface): Promise<void> {
     await drawTrack($, 'tick')
     await drawTeam($)
     await drawStats($)
+    // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
+    await drawStopped($)
     // R5: this thread's own chips: the ones no longer wanted withdrawn, the missing ones minted
     await chipsTick($).catch(() => {})
     await refreshBand($)
@@ -6684,7 +8019,7 @@ async function claimUsed($: EngineInterface): Promise<void> {
 async function syncAsked($: EngineInterface): Promise<void> {
   try {
     if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-    if (await $.store.get('mm.paused')) return
+    if (await pausedHere($)) return
     // ⛔ (0.7.19) a session behind a later bridge that has run here syncs nothing: the request stays in the store, and the
     // lease's holder syncs at its next tick (`asked > last.at`), as for a terminal session
     if (behindBy(await instanceId($))) return
@@ -6934,6 +8269,216 @@ function proposeCall($: EngineInterface, tools: { start: boolean; spawn: boolean
   ) as Promise<Mcp>
 }
 
+// ---------------------------------------------------------------- (0.7.141) the bridge starts a missing client thread itself
+
+// ⛔ (0.7.141; Rob, 2026-12-15: "Yes to both", his yes to Claude's recommendation; ops.decision_log 704f14d8) When a client has
+// something due now and no thread here, the bridge starts that thread itself, within this computer's thread cap (`roomNow`, load.ts),
+// and the thread opens idle (`autoStartStep`: it moves itself to the top level and waits for the person) and is pinned once it links.
+// ⛔ Rob, 2026-12-15, on the same change: "if it doesn't start automatically, it's important that it still shows as a chip because I
+// wonder if some of their devices or Claude apps will have an issue with the auto start. We're not trying to get rid of the way it
+// functions for me now. We're just trying to improve it." So the start is tried BEFORE the client's Start card, never instead of it:
+// a start the app refuses, one that fails or throws, one it does not answer within APP_WAIT_MS, a session with no start_session, no
+// room under the cap, no client folder, or the switch off (`/mm autostart off`), and the card goes up exactly as before, for the
+// same client and item. One try per client and item (`mm.autoStarts`): a thread that has not linked KICKOFF_PENDING_MS after its start
+// gets the card too. A refusal, a failure or no answer turns the starts off on this computer for AUTO_START_PAUSE_MS
+// (`mm.autoStartPause`), so a device whose app cannot start one shows cards with no try in between.
+// ⛔ The bridge's own start is the only one: a Claude turn still never starts a client thread on its own (the mm tool's text).
+// Measured 2026-12-15 23:17Z on Claude.app 19.30245.0: a start_session `user_asked` made by a plugin started a session, from a tool
+// call inside a turn and from a timer between turns (the app lets installed code start one: `turnMayStart`).
+
+/** (0.7.141) The switch, per computer: on unless the person typed /mm autostart off. */
+const START_MISSING_KEY = 'mm.startMissing'
+/** (0.7.141) The starts the bridge made itself, by project id: one try per client and item. */
+const AUTO_STARTS_KEY = 'mm.autoStarts'
+/** (0.7.141) After a start the app refused, failed or did not answer: no start on this computer until then, cards only. */
+const AUTO_START_PAUSE_KEY = 'mm.autoStartPause'
+export const AUTO_START_PAUSE_MS = 6 * 3_600_000
+/** (0.7.141) The most threads one tick starts: the rest are tried on the next tick (no card meanwhile). */
+export const AUTO_STARTS_PER_TICK = 2
+/** (0.7.141) How long a start stays on record. */
+const AUTO_START_KEEP_MS = 7 * DAY_MS
+
+/** (0.7.141) One start the bridge made itself: when, for which item (`sig`, its signature's hash), from which thread, and how it went. */
+type AutoStart = { at: number; sig: string; by: string; ok: boolean; sid?: string; why?: string }
+
+function autoStartsOf(v: unknown): Record<string, AutoStart> {
+  const out: Record<string, AutoStart> = {}
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  for (const [pid, r] of Object.entries(v as Record<string, Partial<AutoStart> | null>)) {
+    if (!isUuid(pid) || !r || typeof r !== 'object' || typeof r.at !== 'number' || typeof r.sig !== 'string' || typeof r.ok !== 'boolean') continue
+    out[pid] = { at: r.at, sig: r.sig, by: typeof r.by === 'string' ? r.by : '', ok: r.ok, ...(typeof r.sid === 'string' ? { sid: r.sid } : {}), ...(typeof r.why === 'string' ? { why: r.why } : {}) }
+  }
+  return out
+}
+
+/** (0.7.141) Whether the bridge starts missing client threads on this computer: on unless turned off. */
+async function startMissingOn($: EngineInterface): Promise<boolean> {
+  return (await storeGet<{ on?: unknown } | null>($, START_MISSING_KEY, null))?.on !== false
+}
+
+/** (0.7.141) The switch in words, for `/mm autostart` and `/mm status`: on, off, or on with starts paused after one that did not work. */
+async function autoStartLine($: EngineInterface): Promise<string> {
+  if (!(await startMissingOn($))) return 'Autostart of missing client threads is off on this computer (Start cards only)'
+  const pause = await storeGet<{ until?: unknown; why?: unknown } | null>($, AUTO_START_PAUSE_KEY, null)
+  const now = await $.clock.now()
+  if (Number(pause?.until) > now) return `Autostart of missing client threads is on, but paused until ${new Date(Number(pause?.until)).toISOString()} after a start that did not work (${String(pause?.why ?? '').slice(0, 160)}): Start cards meanwhile`
+  return 'Autostart of missing client threads is on on this computer'
+}
+
+/** (0.7.141) The person's computers OW saw lately, as last read (`computersSeen`): `{ at, member, n }`, n null when not known. */
+const COMPUTERS_KEY = 'mm.computers'
+/** (0.7.141) How long one read of OW's setup reports stands; a read with no answer, COMPUTERS_RETRY_MS. */
+const COMPUTERS_READ_MS = 30 * 60_000
+const COMPUTERS_RETRY_MS = 5 * 60_000
+/** (0.7.141) OW's 4-day rule (onboarding-wizard PR 1242, `IDLE_MACHINE_AFTER_MS`): a computer with no report in 96 hours is idle. */
+const COMPUTER_IDLE_MS = 96 * 3_600_000
+
+/**
+ * ⛔ (0.7.141) How many computers `member` used in the last 4 days, from OW's setup reports (`GET /setup-report`: one row for each
+ * computer the hook reported from), or null when the answer is not one. A server (platform linux: mm-hel1) does not count: its
+ * bridge is a satellite (0.7.142) that never starts or links a thread, and a thread there that the person started from their computer
+ * is in that computer's list. Rows OW marks idle, and rows with no report in COMPUTER_IDLE_MS, do not count (the same answer before
+ * and after OW's PR 1242). Another member's rows never count. Pure.
+ */
+export function computersIn(body: unknown, member: string, now: number): number | null {
+  if (!body || typeof body !== 'object') return null
+  const rows = (body as { machines?: unknown }).machines
+  if (!Array.isArray(rows)) return null
+  const ids = new Set<string>()
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue
+    const m = r as Record<string, unknown>
+    if (typeof m.member_email === 'string' && m.member_email.trim().toLowerCase() !== member) continue
+    if (m.idle === true || String(m.platform ?? '').toLowerCase() === 'linux') continue
+    const at = Date.parse(String(m.received_at ?? m.reported_at ?? ''))
+    if (!Number.isFinite(at) || now - at >= COMPUTER_IDLE_MS) continue
+    ids.add(String(m.machine_id ?? ''))
+  }
+  return ids.size
+}
+
+/**
+ * ⛔ (0.7.141, the parent thread's condition of 12-16: OW keeps one pin report per person, from whichever computer synced last, so
+ * "no thread" from a person on two computers may be wrong) The person's computers in the last 4 days (`computersIn`), read from OW at
+ * most every COMPUTERS_READ_MS, or null with no member, no answer or no readable answer. Never throws.
+ */
+async function computersSeen($: EngineInterface, now: number): Promise<number | null> {
+  const member = await currentMember($)
+  if (!member) return null
+  const had = await storeGet<{ at?: unknown; member?: unknown; n?: unknown } | null>($, COMPUTERS_KEY, null)
+  const age = now - Number(had?.at)
+  const known = typeof had?.n === 'number'
+  if (had && had.member === member && age >= 0 && age < (known ? COMPUTERS_READ_MS : COMPUTERS_RETRY_MS)) return known ? (had.n as number) : null
+  let n: number | null = null
+  try {
+    const r = await $.http.fetch(`${EXT}/setup-report?member=${encodeURIComponent(member)}`, { headers: await authHeaders($), timeoutMs: 15_000 })
+    if (r.ok) n = computersIn(JSON.parse(r.text), member, now)
+  } catch {
+    n = null
+  }
+  await $.store.set(COMPUTERS_KEY, { at: now, member, n })
+  return n
+}
+
+/** (0.7.141) What became of the bridge's own start for one need: a thread started, one still starting, or the card as before. */
+type AutoStarted = 'started' | 'starting' | 'card'
+
+/** (0.7.141) A kickoff on record (`handOut`) taken back: the start it was for did not happen. */
+async function dropHanded($: EngineInterface, projectId: string, prompt: string): Promise<void> {
+  await patchStore<unknown[]>($, 'mm.kickoffs', [], raw => {
+    const kept = (raw as Array<Partial<Handed> | null>).filter(k => !(k && k.projectId === projectId && k.prompt === prompt))
+    if (kept.length === raw.length) return false
+    raw.splice(0, raw.length, ...kept)
+  })
+}
+
+/**
+ * ⛔ (0.7.141) THE BRIDGE'S OWN START of a no-thread client's thread, tried right before its Start card (`chipsTick`), under the
+ * thread's claim to that client (`claimCards`). 'card' whenever no thread was started: the caller then puts the card up as before.
+ * Never throws.
+ */
+async function autoStart($: EngineInterface, n: Need, me: string, now: number, tools: { start: boolean; spawn: boolean }): Promise<AutoStarted> {
+  if (n.kind !== 'nothread' || n.need !== 'start' || !tools.start || !pinsFor(n.it, now)) return 'card'
+  const pid = n.it.projectId
+  const client = cleanName(n.it.client)
+  const sig = sigHash(n.signature)
+  try {
+    const had = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
+    // a thread the bridge started for this client less than KICKOFF_PENDING_MS ago, for this item or an older one: still starting,
+    // so no second thread and no card yet (a new message meanwhile changes the item, never the thread that is opening)
+    if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return 'starting'
+    // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card
+    if (had && had.sig === sig) return 'card'
+    if (!(await startMissingOn($))) return 'card'
+    if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
+    const room = await roomNow($, now)
+    if (room.room <= 0) return 'card'
+    // ⛔ (0.7.141, 12-16) a client's thread on another of the person's computers is not in this computer's list, so 'no thread' may
+    // be wrong: the bridge starts one only where OW sees the person on this one computer in the last 4 days (`computersSeen`)
+    if ((await computersSeen($, now)) !== 1) return 'card'
+    // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
+    // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
+    const folder = await pickFolder($)
+    if (folder.shared && !folder.dir) return 'card'
+    // a start the person asked for, in flight in another thread (`kickoffs`): the card as before
+    const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+    if ((await pendingKickoffs($, links, now)).has(pid)) return 'card'
+    const prompt = autoStartPrompt(n.prompt, client)
+    // (0.7.143) always on this computer: a thread routed to the server opens there on the person's one Enter ("Start <client>'s
+    // thread on mm-hel1", `startFor`), since a refused start there would hold this computer's own starts for AUTO_START_PAUSE_MS
+    const record = (r: AutoStart): Promise<void> =>
+      patchStore<Record<string, AutoStart>>($, AUTO_STARTS_KEY, {}, fresh => {
+        for (const [k, v] of Object.entries(fresh)) if (!v || typeof v !== 'object' || !(now - Number((v as AutoStart).at) < AUTO_START_KEEP_MS)) delete fresh[k]
+        fresh[pid] = r
+      })
+    const stop = async (why: string, keepHanded: boolean): Promise<void> => {
+      if (!keepHanded) await dropHanded($, pid, prompt).catch(() => {})
+      await record({ at: now, sig, by: me, ok: false, why: why.slice(0, 300) }).catch(() => {})
+      await $.store.set(AUTO_START_PAUSE_KEY, { at: now, until: now + AUTO_START_PAUSE_MS, why: why.slice(0, 300) }).catch(() => {})
+      await logAuto($, `auto start for ${client} (${pid}) sig ${sig}: ${why}; its card instead, and cards only on this computer for ${AUTO_START_PAUSE_MS / 3_600_000} hours`)
+    }
+    // on record before the call: the thread can open, and read its prompt, before the app answers (`handedFor`)
+    await handOut($, { projectId: pid, signature: n.signature, prompt, threadId: me, at: now })
+    await record({ at: now, sig, by: me, ok: true })
+    let call: Promise<Mcp>
+    let answered: { ok: true; value: Mcp } | { ok: false }
+    try {
+      call = $.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked', title: n.title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(folder.dir ? { cwd: folder.dir } : {}) }) as Promise<Mcp>
+      answered = await within($, call)
+    } catch (err) {
+      await stop(`the app refused the start (${errorText(err).slice(0, 200)})`, false)
+      return 'card'
+    }
+    if (!answered.ok) {
+      // its answer may still come: a thread it started then links by its prompt, and its card is withdrawn then
+      void call
+        .then(
+          async r => {
+            if (r.isError) return
+            const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(r))?.[1]
+            await record({ at: now, sig, by: me, ok: true, ...(sid ? { sid } : {}), why: 'answered late' })
+            await logAuto($, `auto start for ${client} (${pid}) sig ${sig}: the app answered late, started ${sid ?? 'a thread'}`)
+          },
+          () => undefined,
+        )
+        .catch(() => undefined)
+      await stop(`the app did not answer the start in ${APP_WAIT_MS / 1000} s`, true)
+      return 'card'
+    }
+    if (answered.value.isError) {
+      await stop(`the app refused the start (${textOf(answered.value).slice(0, 200)})`, false)
+      return 'card'
+    }
+    const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(answered.value))?.[1]
+    await record({ at: now, sig, by: me, ok: true, ...(sid ? { sid } : {}) })
+    await logAuto($, `auto start for ${client} (${pid}) sig ${sig}: started ${sid ?? 'a thread (the app gave no id)'}${folder.dir ? ` in ${folder.dir}` : ''}, idle until the person writes there`)
+    return 'started'
+  } catch (err) {
+    await noteFailure($, 'auto start', err).catch(() => {})
+    return 'card'
+  }
+}
+
 /** (0.7.100) The task id in the app's answer to a card: what withdraws it, and what its "started" note names. '' when none. */
 const taskIdIn = (answer: string): string => /\btask_id:\s*(task_[A-Za-z0-9]{1,40})/.exec(answer)?.[1] ?? /\b(task_[0-9a-f]{6,40})\b/.exec(answer)?.[1] ?? ''
 
@@ -6948,6 +8493,19 @@ const CARDS_USAGE = 'Give the full path of the cards file: mm cards <file>. Each
 
 /** (0.7.100) One card on record, by the thread that put it up, its title and its whole prompt. */
 const cardKey = (me: string, title: string, prompt: string): string => sigHash(`${me}\n${title}\n${prompt}`)
+
+/**
+ * ⛔ (0.7.119, 12-03 switch fix 5) The clients whose switch card `mm cards` put up since the switch into this profile (`mm.profile`'s
+ * `since`), by any thread, less than CARDS_KEEP_MS ago: the away line and `kickoffs` leave them out. Empty when nothing is on record.
+ */
+async function cardedSince($: EngineInterface, now: number): Promise<Set<string>> {
+  try {
+    const profile = await storeGet<{ since?: unknown } | null>($, 'mm.profile', null)
+    return cardedClients(await $.store.get(CARDS_UP_KEY), now, CARDS_KEEP_MS, Number(profile?.since) || 0)
+  } catch {
+    return new Set()
+  }
+}
 
 /**
  * ⛔ (0.7.100, Rob 2026-12-02: "I have to sit here and wait and give all the approvals, and the approvals come like one chunk at a
@@ -6983,6 +8541,8 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
   const me = await selfId($)
   const now = await $.clock.now()
   const up = await storeGet<Record<string, CardUp>>($, CARDS_UP_KEY, {})
+  // ⛔ (0.7.127) the bridge's own card for a client with no thread here (`chipsTick`), still up: a client entry puts up no second one
+  const bridgeCards = (await chipsOf($, now)).filter(c => isCard(c) && !c.superseded)
   const results: CardResult[] = []
   const inFile = new Set<string>()
   let count = 0
@@ -7012,6 +8572,11 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
       continue
     }
     inFile.add(key)
+    const theirs = !again && e.client ? bridgeCards.find(c => c.projectId.toLowerCase() === e.client?.toLowerCase()) : undefined
+    if (theirs) {
+      results.push({ title, state: 'already', taskId: theirs.taskId, at: theirs.at, why: `the bridge's own card for this client is up since ${clockText(theirs.at, now)} ET`, ...kind })
+      continue
+    }
     const had = up[key]
     // (with no id for this thread the record cannot say whose a card was: none is held back)
     if (!again && me && had && had.by === me && typeof had.at === 'number' && now - had.at < CARDS_KEEP_MS) {
@@ -7185,8 +8750,11 @@ async function logAuto($: EngineInterface, line: string): Promise<void> {
  */
 type AutoUpdate = { at: number; pid: string; client: string; sig: string; sid: string; by: string; ok: boolean | null; reason: string; from?: number; exempt?: string[] }
 
-/** (0.5.11) A session's claim on an update it is about to send (`mm.updating`): whose, until when, and (F1) from which sync. */
-type UpdateClaim = { owner?: string; until?: number; from?: number }
+/**
+ * (0.5.11) A session's claim on an update it is about to send (`mm.updating`): whose, until when, and (F1) from which sync. (0.7.136)
+ * `sid`, the thread it goes into: the cap on threads at once counts it as working from the claim on (`claimMarks`).
+ */
+type UpdateClaim = { owner?: string; until?: number; from?: number; sid?: string }
 
 /** (0.5.11) The updates this session has claimed and not finished: a second sync does not claim one again. */
 const autoUpdating = new Set<string>()
@@ -7400,7 +8968,7 @@ async function selfLiner(
 ): Promise<(it: QueueItem, rec: Recommendation | undefined) => string> {
   const none = (): string => ''
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return none
-  if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return none
+  if (!(await autoStartOn($)) || (await pausedHere($))) return none
   if (!(await hookCountsAuto($, now)).ok) return none
   const links = pass.links ?? (await storeGet<Record<string, string>>($, 'mm.links', {}))
   const sent = pass.sent ?? (await storeGet<Record<string, Sent>>($, 'mm.sent', {}))
@@ -7448,7 +9016,8 @@ async function ownWork($: EngineInterface, it: QueueItem, sid: string, signature
  * (0.5.23) an old one too, updated, not replaced; (0.7.6) its row says Update however old it is, and so does that of a
  * thread the sync brought back from the archive: `autoUpdateTarget`), once it is time (`autoUpdateDue`, from what this
  * bridge has seen, `mm.firstSeen`), and never one a teammate has, whose package someone else holds, or that is still
- * open after our reply (`autoUpdatable`). From what is stored only: no feed call and no app call here.
+ * open after our reply (`autoUpdatable`). From what is stored, with no feed call; (0.7.136) the one app call is the list of
+ * threads mid-turn, read again for the cap on threads at once when the last one on record is over 90 seconds old (`roomNow`).
  * ⛔ Never into the thread choosing (the app's send refuses it, and here the message would be a prompt the person
  * did not write): the thread that synced leaves its own client to the other running threads, which choose from the
  * same sync on their next tick. Never into a thread linked to another client, and never what the thread already
@@ -7461,10 +9030,13 @@ async function ownWork($: EngineInterface, it: QueueItem, sid: string, signature
  * client per hour, `capNotice`) and the pass goes on to the next client: until 0.7.99 it stopped at the first capped client,
  * and every client after it was skipped with no line. An arrival goes past those two caps, once (`capExemptKeys`: a reply
  * package the thread was never given, or a new pin for the person), and such clients are asked first, soonest due first.
+ * ⛔ (0.7.136, Rob 2026-12-15) Before every one of those, this computer's cap on threads at once (load.ts, `roomNow`): with no
+ * room, nothing is claimed or recorded and the pass stops; it chooses from the same sync again on its next tick, in the same
+ * order (arrivals, then clients pinned for the person, each soonest due first), so nothing waiting is dropped.
  */
 async function autoUpdates($: EngineInterface): Promise<void> {
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-  if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return
+  if (!(await autoStartOn($)) || (await pausedHere($))) return
   const me = await knownSelf($)
   if (!me) return
   const now = await $.clock.now()
@@ -7491,9 +9063,11 @@ async function autoUpdates($: EngineInterface): Promise<void> {
     used: await storeGet<Record<string, number>>($, 'mm.capExempt', {}),
     tries: await autoUpdatesOf($),
   }
+  // ⛔ (0.7.136, Rob 2026-12-15) and, under the cap on threads at once, in pin order: a client pinned for the person (`needsYouSet`)
+  // before one that is not, each soonest due first
   const ranked = last.items
     .map(it => ({ it, exempt: isUuid(it.projectId) && links[it.projectId] ? capExemptKeys(it, links[it.projectId] as string, sent[it.projectId], exemptFrom) : [] }))
-    .sort((a, b) => Number(b.exempt.length > 0) - Number(a.exempt.length > 0) || byDue(a.it, b.it))
+    .sort((a, b) => Number(b.exempt.length > 0) - Number(a.exempt.length > 0) || Number(exemptFrom.needs.has(b.it.projectId)) - Number(exemptFrom.needs.has(a.it.projectId)) || byDue(a.it, b.it))
   for (const { it, exempt } of ranked) {
     const pid = it.projectId
     // (0.7.14) the thread has this, sent while its drafts could still come, and none came: it is asked for prep now
@@ -7530,9 +9104,19 @@ async function autoUpdates($: EngineInterface): Promise<void> {
       }
       return
     }
-    const r = await autoUpdateClaim($, it, sid, signature, me, now, last.at, prep, exempt)
+    let machine: Room | null = null
+    const r = await autoUpdateClaim($, it, sid, signature, me, now, last.at, prep, exempt, held => void (machine = held))
     // the rest of this sync's clients wait for the next sync
     if (r === 'sync') return
+    // ⛔ (0.7.136, Rob 2026-12-15) this computer works as many threads at once as it can hold: nothing more goes now. Nothing is on
+    // record for the client, so nothing is lost, and this thread chooses from the same sync again on its next tick (not the next
+    // sync), from the top, in the same order: the first client to go once there is room is this one
+    if (r === 'machine') {
+      const held = machine as Room | null
+      if (held) await machineHeldNote($, last.at, cleanName(it.client), pid, held)
+      autoChosen.delete(id)
+      return
+    }
     if (r !== 'capped') continue
     // (0.5.13) once per client per hour, across every running thread
     await capNotice($, pid, `not updated ${cleanName(it.client)} (${pid}) sig ${sigHash(signature)}: this computer updated ${AUTO_UPDATES_PER_HOUR} threads in the last hour or ${AUTO_UPDATES_PER_DAY} in the last day`)
@@ -7562,7 +9146,18 @@ const autoSig = (signature: string, prep: boolean): string => `${sigHash(signatu
  * ⛔ (Review of PR #15, F1) The caps are asked of the claims and the records as read, and again inside the write that
  * claims, over the store's fresh claims: a burst of due clients is never claimed past a cap.
  */
-async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, signature: string, me: string, now: number, from: number, prep = false, exempt: readonly string[] = []): Promise<'skip' | 'capped' | 'sync' | 'claimed'> {
+async function autoUpdateClaim(
+  $: EngineInterface,
+  it: QueueItem,
+  sid: string,
+  signature: string,
+  me: string,
+  now: number,
+  from: number,
+  prep = false,
+  exempt: readonly string[] = [],
+  onMachine?: (r: Room) => void,
+): Promise<'skip' | 'capped' | 'sync' | 'machine' | 'claimed'> {
   const pid = it.projectId
   const sig = autoSig(signature, prep)
   const key = `${pid}\n${sig}`
@@ -7572,23 +9167,33 @@ async function autoUpdateClaim($: EngineInterface, it: QueueItem, sid: string, s
   const claims = await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {})
   const held = claims[key]
   if (held && held.owner !== me && Number(held.until) > now) return 'skip'
-  const cap = (c: Readonly<Record<string, UpdateClaim>>): 'capped' | 'sync' | null => {
+  // ⛔ (0.7.136, Rob 2026-12-15) the cap on threads at once on this computer, before any other: over it nothing is claimed, and the
+  // pass stops (every update waits, in its order, for the next tick); arrivals past the hour's and the day's caps wait here too
+  const room = await roomNow($, now, { claims, except: key })
+  if (room.room <= 0) {
+    onMachine?.(room)
+    return 'machine'
+  }
+  const cap = (c: Readonly<Record<string, UpdateClaim>>): 'capped' | 'sync' | 'machine' | null => {
+    // (0.7.136) asked again over the store's fresh claims, inside the write: threads choosing at once never claim past it
+    if (wakeRoom(room.cap, room.working, [...claimMarks(c, now, key), ...room.sent]) <= 0) return 'machine'
     const at = capOf(countedUpdates(tries, c, now, key), now, from, exempt.length > 0)
     return at === null ? null : at === 'sync' ? 'sync' : 'capped'
   }
+  let mine = false
+  let full: 'capped' | 'sync' | 'machine' | null = null
   const before = cap(claims)
   if (before) return before
-  let mine = false
-  let full: 'capped' | 'sync' | null = null
   await patchStore<Record<string, UpdateClaim>>($, 'mm.updating', {}, fresh => {
     for (const [k, v] of Object.entries(fresh)) if (!v || !(Number(v.until) > now)) delete fresh[k]
     const other = fresh[key]
     if (other && other.owner !== me) return false
     full = cap(fresh)
     if (full) return false
-    fresh[key] = { owner: me, until: now + UPDATING_MS, from }
+    fresh[key] = { owner: me, until: now + UPDATING_MS, from, sid }
     mine = true
   })
+  if (full === 'machine') onMachine?.(room)
   if (full) return full
   if (!mine) return 'skip'
   autoUpdating.add(key)
@@ -7651,7 +9256,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
   const claimOf = async (): Promise<string | undefined> => (await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {}))[key]?.owner
   try {
     if ((await claimOf()) !== me) return
-    if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return
+    if (!(await autoStartOn($)) || (await pausedHere($))) return
     if (sid === (await knownSelf($))) return
     const now = await $.clock.now()
     // checked again, now that the claim has held
@@ -7753,6 +9358,9 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
       return
     }
     let why: string | null
+    // ⛔ (0.7.44, Rob 2026-11-10: "If needed, the threads can detach themselves") a thread the app showed as a child just now
+    // (`found`, its answer by id) detaches itself first; ⛔ (0.7.108) never one the person placed under its parent
+    const child = isChildThread(found) && !(await placedByPerson($, sid))
     try {
       // ⛔ (0.5.11, Opus 10-15) the words for a send no person pressed for: the package is never taken (`auto`)
       // (0.7.14) a long thread is also asked to put up a card for a fresh one (`freshNote`)
@@ -7760,10 +9368,9 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
       // (0.7.14) the follow-up that asks for prep is case 6 sent by itself, with no "New since" line: nothing new came
       const text = kickoffText(cur, prep ? { auto: true } : { update: true, auto: true, wait })
       const body = fresh ? `${text}\n\n${fresh}` : text
-      // ⛔ (0.7.44, Rob 2026-11-10: "If needed, the threads can detach themselves") a thread the app showed as a child just now
-      // (`found`, its answer by id) detaches itself first: the step is the update's second paragraph. Nothing it is on record by
-      // changes: what it carried is `signature`, the item's, as before.
-      const r = await sendInto($, cur.client, pid, false, sid, isChildThread(found) ? withTopLevelStep(body) : body, true)
+      // (0.7.44) the step is the update's second paragraph. Nothing it is on record by changes: what it carried is `signature`,
+      // the item's, as before.
+      const r = await sendInto($, cur.client, pid, false, sid, child ? withTopLevelStep(body) : body, true)
       why = r === null ? null : typeof r === 'object' ? 'a message to this client was already going out' : r
     } catch (err) {
       why = errorText(err)
@@ -7784,7 +9391,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     // (0.7.6) the client's marker, first in what went, on record for the thread: it stays the client's own (`markUpdated`)
     await markUpdated($, pid, sid, at).catch(err => noteFailure($, 'auto update: the marker', err))
     // (0.7.44) asked to detach itself: the housekeeping note is not sent to it as well (`topLevelPass`)
-    if (isChildThread(found)) await noteDetachAsked($, sid, at).catch(err => noteFailure($, 'auto update: the top-level ask', err))
+    if (child) await noteDetachAsked($, sid, at).catch(err => noteFailure($, 'auto update: the top-level ask', err))
     settleLater($, `${sid}#auto`, async () => {
       if (!(await storeGet<Record<string, Sent>>($, 'mm.sent', {}))[pid]) await putSent($, pid, has)
     })
@@ -7810,7 +9417,8 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
  * (0.7.78, Rob 2026-11-25: the chip follows the thread's cost to keep going, never so as to abandon a hard task) That is
  * when a fresh thread would save FRESH_SAVING or more of the next calls (`freshReading`, from the note the thread keeps of
  * itself, `mm.cost`, found by the Claude Code session this computer paired with it, `mm.threads`): one that has sat past
- * its cache's hour from 250K tokens, one being worked on in practice never. No transcript is read or even stat'ed any more.
+ * its cache's hour from 359K tokens (0.7.109; 250K before, when a fresh thread was weighed without the client's skills),
+ * one being worked on in practice never. No transcript is read or even stat'ed any more.
  * The paragraph asks the thread to put up a card for a fresh one (`freshParagraph`); the card waits in the old thread for
  * the person's click, and the thread it starts takes the client's link, and so its pin. '' below the line, or for a
  * thread with no note yet. ⛔ Nothing is started here or by the bridge: the person clicks the card or not (R5).
@@ -7866,10 +9474,13 @@ const TOP_LEVEL_PER_SYNC = 3
 /**
  * (0.7.44, Rob 2026-11-10: "If needed, the threads can detach themselves") Whether the bridge's freshest view of a thread says it
  * is a child (`isChildThread`): the app's answer by id when that is what the pass holds; a list row that says so is asked about
- * by id just before (`lookup`, within APP_WAIT_MS). No view, or no answer: not a child.
+ * by id just before (`lookup`, within APP_WAIT_MS). No view, or no answer: not a child. (0.7.108) One the person placed under
+ * its parent (`placedByPerson`): not asked, so answered as not a child.
  */
 async function childNow($: EngineInterface, view: AppThread | undefined): Promise<boolean> {
   if (!view || !isChildThread(view)) return false
+  // ⛔ (0.7.108) one the person placed under its parent stays there: not asked
+  if (await placedByPerson($, view.sessionId)) return false
   if (view.byId) return true
   const found = await lookup($, view.sessionId)
   return typeof found === 'object' && isChildThread(found)
@@ -7891,6 +9502,64 @@ const topLevelNow = new Map<string, Set<string>>()
 const mayAskDetach = (asked: Readonly<Record<string, number>>, sid: string, now: number): boolean => {
   const at = Number(asked && typeof asked === 'object' ? asked[sid] : undefined)
   return !Number.isFinite(at) || now - at >= DETACH_AGAIN_MS
+}
+
+// ---------------------------------------------------------------- (0.7.108) a thread the person placed under a parent stays there
+
+/** (0.7.108) How often one bridge session looks through the app's transcripts for the refusal (`userPlacedNow`), at most. */
+const PLACED_SEARCH_MS = 6 * 3_600_000
+/** (0.7.108) The most hits one search asks the app for: one per thread, and only threads refused a detach have one. */
+const PLACED_SEARCH_LIMIT = 100
+/** (0.7.108) When each bridge session (`instanceId`) last looked. */
+const placedSearched = new Map<string, number>()
+
+/**
+ * ⛔ (0.7.108) Threads the app refused a detach for because the person placed them under their parent, on record for good
+ * (`mm.userPlaced`, thread → when it was learnt; over a fresh copy, an entry never written over). Each new one is logged once.
+ */
+async function noteUserPlaced($: EngineInterface, sids: readonly string[], at: number): Promise<void> {
+  const ids = sids.filter(sid => THREAD_ID.test(sid))
+  if (!ids.length) return
+  const added: string[] = []
+  await patchStore<Record<string, number>>($, 'mm.userPlaced', {}, fresh => {
+    for (const sid of ids) {
+      if (Object.hasOwn(fresh, sid) || added.includes(sid)) continue
+      fresh[sid] = at
+      added.push(sid)
+    }
+    if (!added.length) return false
+    capped(fresh)
+  })
+  for (const sid of added) await logAuto($, `top level: ${sid} was placed under its parent by the person: never asked to detach itself again`)
+}
+
+/**
+ * ⛔ (0.7.108) The threads on record as placed by the person (`mm.userPlaced`), after looking through the app's transcripts for
+ * the refusal (USER_PLACED_SEARCH) when this session has not in PLACED_SEARCH_MS: one `search_session_transcripts` call, within
+ * APP_WAIT_MS. So a thread refused before this version, or in a session on an older bridge, is on record from then on. Called
+ * only where a thread is about to be asked to detach itself, never on a sync with nobody to ask. No answer, or an error: what
+ * is on record, as before. Never throws.
+ */
+async function userPlacedNow($: EngineInterface): Promise<Readonly<Record<string, number>>> {
+  try {
+    const id = await instanceId($)
+    const now = await $.clock.now()
+    const last = placedSearched.get(id)
+    if (last === undefined || now - last >= PLACED_SEARCH_MS) {
+      placedSearched.set(id, now)
+      const found = await desktopOnly(() => mcpJsonWithin($, 'ccd_session_mgmt', 'search_session_transcripts', { query: USER_PLACED_SEARCH, limit: PLACED_SEARCH_LIMIT }), null)
+      await noteUserPlaced($, userPlacedHits(found), now).catch(err => noteFailure($, 'top level: the placed threads', err))
+    }
+    const placed = await storeGet<Record<string, number>>($, 'mm.userPlaced', {})
+    return placed && typeof placed === 'object' && !Array.isArray(placed) ? placed : {}
+  } catch {
+    return {}
+  }
+}
+
+/** (0.7.108) Whether the person placed this thread under its parent (`userPlacedNow`): never asked to detach itself then. */
+async function placedByPerson($: EngineInterface, sid: string): Promise<boolean> {
+  return Object.hasOwn(await userPlacedNow($), sid)
 }
 
 /**
@@ -7916,7 +9585,7 @@ const mayAskDetach = (asked: Readonly<Record<string, number>>, sid: string, now:
 async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   if (!pass.listed || pass.stored) return
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-  if (!(await autoStartOn($)) || (await $.store.get('mm.paused'))) return
+  if (!(await autoStartOn($)) || (await pausedHere($))) return
   const me = await knownSelf($)
   if (!me) return
   const now = await $.clock.now()
@@ -7927,6 +9596,9 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
   const asked = await storeGet<Record<string, number>>($, 'mm.detachAsked', {})
+  // ⛔ (0.7.108) the threads the person placed under their parent, as on record now: never asked (the app's transcripts are
+  // looked through only once there is someone to ask, below)
+  const placedBefore = await storeGet<Record<string, number>>($, 'mm.userPlaced', {})
   const runs = await storeGet<Record<string, number>>($, 'mm.scheduled', {})
   const listed = listedIn(pass.last)
   const names = new Map(listed.map(i => [i.projectId, cleanName(i.client)] as const))
@@ -7937,7 +9609,7 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   const asks: Ask[] = []
   const chosen = new Set<string>()
   const may = (sid: string): boolean =>
-    THREAD_ID.test(sid) && sid !== me && !chosen.has(sid) && !top.has(sid) && !pass.unseen.has(sid) && !Object.hasOwn(runs, sid) && mayAskDetach(asked, sid, now)
+    THREAD_ID.test(sid) && sid !== me && !chosen.has(sid) && !top.has(sid) && !pass.unseen.has(sid) && !Object.hasOwn(runs, sid) && !Object.hasOwn(placedBefore, sid) && mayAskDetach(asked, sid, now)
   // (6) the client threads it links (its link of the client) or pins (a pin record naming the client, the pin on now)
   const ofClients = new Map<string, { pid: string; linked: boolean }>()
   for (const [pid, sid] of Object.entries(links)) if (ownerOf(sid, links) === pid) ofClients.set(sid, { pid, linked: true })
@@ -7978,13 +9650,18 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
     }
   }
   if (!asks.length) return
+  // ⛔ (0.7.108) and as the app's transcripts show it (a refusal from before this version): none of those is asked either
+  const placed = await userPlacedNow($)
   const claims = await storeGet<Record<string, UpdateClaim>>($, 'mm.updating', {})
   /** An update claimed or going out for this client: it carries the step itself where the thread needs it. */
   const updating = (pid: string | undefined): boolean => Boolean(pid) && (sending.has(pid as string) || Object.entries(claims).some(([k, c]) => k.startsWith(`${pid}\n`) && Number(c?.until) > now))
+  // ⛔ (0.7.136, Rob 2026-12-15) each note starts a turn in its thread: no more than this computer has room for now (`roomNow`); the
+  // rest are asked at a later sync (nothing is on record for them)
+  const most = Math.min(TOP_LEVEL_PER_SYNC, (await roomNow($, now, { claims })).room)
   let sent = 0
   for (const a of asks) {
-    if (sent >= TOP_LEVEL_PER_SYNC) break
-    if (updating(a.pid)) continue
+    if (sent >= most) break
+    if (updating(a.pid) || Object.hasOwn(placed, a.sid)) continue
     // the app, just before: open here, no scheduled run, a child still, and not in use now
     const found = await lookup($, a.sid)
     if (typeof found !== 'object' || found.isArchived || found.scheduled) continue
@@ -8086,7 +9763,7 @@ const archiveListedAt = new Map<string, number>()
 async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
   if (!pass.listed || pass.stored) return
   if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
-  if (await $.store.get('mm.paused')) return
+  if (await pausedHere($)) return
   const me = await knownSelf($)
   const self = me ? pass.live.get(me) : undefined
   if (!me || !self || self.permissionMode !== 'bypassPermissions') return
@@ -8160,7 +9837,8 @@ async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
     if (ownerOf(sid, links) !== undefined) return "a client's linked thread"
     if (Object.hasOwn(pins, sid)) return 'a pin record'
     if (Object.hasOwn(declared, sid)) return 'waiting on you'
-    if (Object.hasOwn(runWaits, sid)) return 'waiting on a scheduled run'
+    // (0.7.115) the Queued state
+    if (Object.hasOwn(runWaits, sid)) return 'queued'
     const a = Object.hasOwn(archived, sid) ? archived[sid] : undefined
     if (a && typeof a === 'object' && a.ok !== false) return a.ok === true ? 'brought back from the archive' : 'asked before, no answer'
     if (a && typeof a === 'object' && now - Number(a.at) < ARCHIVE_AGAIN_MS) return 'refused lately'
@@ -8438,7 +10116,11 @@ async function startFor($: EngineInterface, it: QueueItem, pass: Pass, typed: bo
   // ⛔ (0.7.55) on a shared login: a kickoff only into the current member's work folder, a card only from a thread in it
   const refused = await sharedStartRefusal($, !start)
   if (refused) return refused
-  if (start) return fillStart($, startWords(cleanName(it.client)), false)
+  // (0.7.143) routed to the server: its words say so, and kickoffs opens it there
+  if (start) {
+    const route = await routeNow($, it, await $.clock.now())
+    return fillStart($, route.where === 'server' && route.host ? `${startWords(cleanName(it.client))} on ${route.host.label}` : startWords(cleanName(it.client)), false)
+  }
   return startThread($, it, pass, typed)
 }
 
@@ -8488,8 +10170,13 @@ async function fillStart($: EngineInterface, words: string, all: boolean): Promi
  * missing a thread after it. A client the sync linked so is named in the answer as already having its thread here, never
  * handed out. A named client whose link is a thread open here is handed out as before (a long thread being replaced).
  */
-async function kickoffs($: EngineInterface, arg: string): Promise<string> {
+async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
   if (!(await sessionTools($)).start) return 'This thread has no start_session (the desktop app\'s Code tab has it), so no thread can be started from here.'
+  // (0.7.143) "<client> on mm-hel1": the person asked for the server (the Start button's words when the route is there); it still
+  // opens there only when the server has room (`routeFor`)
+  const onServer = /\s+on\s+mm-hel1\b.*$/i
+  const askedServer = onServer.test(argIn)
+  const arg = argIn.replace(onServer, '').trim()
   const me = await selfId($)
   const now = await $.clock.now()
   let last = await syncedList($, 'kickoffs')
@@ -8500,13 +10187,15 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
    * and it has no thread of its own here, that thread (`stillAway`): the kickoff says where it is and what to read first.
    */
   type Want = { pid: string; client: string; it?: QueueItem; away?: AwayClient }
-  type Held = { pending: string[]; restore: string[]; here: string[] }
+  type Held = { pending: string[]; restore: string[]; here: string[]; carded: string[] }
+  // ⛔ (0.7.119) a client whose switch card is up since the switch into this profile: never handed out again (12-03 switch fix 5)
+  const carded = await cardedSince($, now)
   /** The clients to hand out, and those held back, by `last` and `links` as they are now; or the answer, for a name that fits none or several. */
   const choose = async (): Promise<{ want: Want[]; held: Held } | string> => {
     const pending = await pendingKickoffs($, links, now)
     const awayNow = stillAway(last, links)
     const awayFor = (pid: string): AwayClient | undefined => awayNow.find(a => a.projectId === pid)
-    const held: Held = { pending: [], restore: [], here: [] }
+    const held: Held = { pending: [], restore: [], here: [], carded: [] }
     if (one) {
       const listed = listedIn(last)
       // (0.7.11) and a client on no list whose pinned thread is in another Claude profile
@@ -8521,15 +10210,19 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
       const w: Want = it ? { pid: it.projectId, client: cleanName(it.client), it, away: awayFor(it.projectId) } : { pid: other?.projectId ?? '', client: other?.client ?? '', away: awayFor(other?.projectId ?? '') }
       if (storedRec(last, w.pid)?.archived) held.restore.push(w.client)
       else if (pending.has(w.pid)) held.pending.push(w.client)
-      return { want: held.restore.length || held.pending.length ? [] : [w], held }
+      else if (carded.has(w.pid.toLowerCase())) held.carded.push(w.client)
+      return { want: held.restore.length || held.pending.length || held.carded.length ? [] : [w], held }
     }
     const all: Want[] = [
       ...needingThreads(last, links, now).map(it => ({ pid: it.projectId, client: cleanName(it.client), it, away: awayFor(it.projectId) })),
       // (0.7.11) then the clients off the list whose thread is in another Claude profile, with none of their own here
       ...awayOffList(last, links).map(a => ({ pid: a.projectId, client: a.client, it: listedIn(last).find(i => i.projectId === a.projectId), away: a })),
     ]
-    for (const w of all) if (pending.has(w.pid)) held.pending.push(w.client)
-    return { want: all.filter(w => !pending.has(w.pid)), held }
+    for (const w of all) {
+      if (pending.has(w.pid)) held.pending.push(w.client)
+      else if (carded.has(w.pid.toLowerCase())) held.carded.push(w.client)
+    }
+    return { want: all.filter(w => !pending.has(w.pid) && !carded.has(w.pid.toLowerCase())), held }
   }
   let chosen = await choose()
   if (typeof chosen === 'string') return chosen
@@ -8563,9 +10256,15 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
   const cwd = folder.dir
   const kicks: Kickoff[] = []
   const skipped: Array<{ client: string; why: string }> = []
+  // ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+  // crash") no more new threads than this computer has room for now (`roomNow`, the app's list read now: this is the person's own
+  // turn), START_ALL_MAX at most. The rest wait, soonest due first, as they always did past START_ALL_MAX: nothing is claimed or
+  // recorded for them, so the next "kickoffs" hands them out
+  const room = want.length ? await roomNow($, now, { fresh: true }) : null
+  const limit = room ? Math.min(START_ALL_MAX, room.room) : START_ALL_MAX
   let reached = 0
   for (const w of want) {
-    if (kicks.length >= START_ALL_MAX) break
+    if (kicks.length >= limit) break
     reached++
     const { it, away, client } = w
     if (!it && !away) continue
@@ -8587,11 +10286,16 @@ async function kickoffs($: EngineInterface, arg: string): Promise<string> {
     // prompt's second paragraph, in the record too, so the thread that opens with this prompt is known by it (`handedFor`)
     prompt = withTopLevelStep(prompt)
     const title = it ? startTitle(it) : chipTitle(`${client}: from the other profile`)
+    // ⛔ (0.7.143) where it opens: this computer, or the server by the routing rule (`routeNow`; asked for, it still needs room there)
+    const route = await routeNow($, askedServer ? { ...(it ?? ({} as QueueItem)), buildOnly: true } : it, now, room ?? undefined)
+    const there = route.where === 'server' && route.host ? { target: 'ssh', host: route.host.name } : {}
     await handOut($, { projectId: w.pid, signature, prompt, threadId: me ?? '', at: now }).catch(err => noteFailure($, 'kickoffs: the record', err))
-    kicks.push({ client, args: { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(cwd ? { cwd } : {}) } })
-    await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}`)
+    kicks.push({ client, args: { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(cwd ? { cwd } : {}), ...there } })
+    await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}${route.where === 'server' ? `, on ${route.host?.name} (${route.why})` : askedServer ? `, here: ${route.why}` : ''}`)
   }
-  return kickoffsAnswer(kicks, skipped, want.length - reached, held)
+  const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: room.founder ? founderWhy(room.held) : capWhy(room.held) } : undefined
+  if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
+  return kickoffsAnswer(kicks, skipped, want.length - reached, held, full)
 }
 
 /**
@@ -9069,7 +10773,7 @@ function noThreadHolder(projectId: string, w: ChipWorld, now: number): string {
  */
 async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
   const me = await knownSelf($)
-  if (!me || (await $.store.get('mm.paused'))) return
+  if (!me || (await pausedHere($))) return
   const now = await $.clock.now()
   const needs = await storedNeeds($, now)
   await withdrawChips($, needs)
@@ -9095,8 +10799,17 @@ async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
     const granted = await claimCards($, me, cardIds, now)
     /** (C3) this thread's own name, as the band gives it, asked for once and only when a no-thread client's chip is to be minted here */
     let place: string | undefined
+    // (0.7.141) the bridge's own starts this tick (`autoStart`), at most AUTO_STARTS_PER_TICK
+    let startedNow = 0
     for (const n of todo) {
       if (n.kind === 'nothread' && !granted.has(n.it.projectId)) continue
+      // ⛔ (0.7.141) a no-thread client's thread is started by the bridge first; whenever none was started, its card goes up as before
+      if (n.kind === 'nothread') {
+        if (startedNow >= AUTO_STARTS_PER_TICK) continue
+        const how = await autoStart($, n, me, now, tools)
+        if (how === 'started') startedNow++
+        if (how !== 'card') continue
+      }
       if (n.place === undefined && place === undefined) place = await ownPlace($)
       const made = await mintChip($, { ...n, auto: true, me, now, place: n.place ?? place })
       if (made.made) continue
@@ -9284,7 +10997,11 @@ async function storedNeeds($: EngineInterface, now: number): Promise<Need[] | nu
   // ⛔ (0.7.55) on a shared login, no card from a list stored for the other person's token (asked only there, so a login one
   // person uses reads nothing more than before)
   if (where.shared && !(await lastIsHolders($, last, true))) return null
-  return tools.spawn ? needs : needs.filter(n => n.kind === 'nothread')
+  // ⛔ (0.7.127, the 12-12 switch: Roman Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both) a
+  // client whose switch card is up (`mm cards`, `cardedSince`) gets no card of its own here, and one already up is withdrawn
+  const carded = await cardedSince($, now)
+  const kept = carded.size ? needs.filter(n => !(n.kind === 'nothread' && carded.has(n.it.projectId.toLowerCase()))) : needs
+  return tools.spawn ? kept : kept.filter(n => n.kind === 'nothread')
 }
 
 /**
@@ -9368,7 +11085,7 @@ async function chipsPass($: EngineInterface): Promise<void> {
     // (0.5.4) a band and a list drawn from an older sync than the store holds: drawn again from it
     await catchUp($)
     const me = await knownSelf($)
-    if (!me || (await $.store.get('mm.paused'))) return
+    if (!me || (await pausedHere($))) return
     const now = await $.clock.now()
     const chips = await chipsOf($, now)
     // ⛔ (0.7.101, the speed pass, 2026-12-03) Every `$.store.get` reads and parses the whole store file (1.8 MB on Rob's Mac), and
@@ -10336,17 +12053,45 @@ async function peopleShown($: EngineInterface, people: unknown, now: number): Pr
   const text = (v: unknown): string => (typeof v === 'string' ? v : '')
   return list
     .filter(p => !(now - Number(done[p.id]) < PEOPLE_DONE_MS))
-    .map(p => ({
-      id: p.id, name: text(p.name) || p.title, title: p.title, subject: text(p.subject), when: text(p.when),
-      warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === 'string') : [], known: text(p.known), link: sourceLink(p.link),
+    .map(p => {
+      // ⛔ (0.7.131, OW #1191) a held email's row: its sender and its labels alone, whatever a stored row carries
+      const planted = p.directory !== true && p.planted === true
+      return {
+      id: p.id, name: text(p.name) || p.title, title: p.title, subject: planted ? '' : text(p.subject), when: text(p.when),
+      warnings: Array.isArray(p.warnings) ? p.warnings.filter((w): w is string => typeof w === 'string') : [], known: planted ? '' : text(p.known), link: sourceLink(p.link),
       ...(p.directory === true ? { directory: true as const } : {}),
+      ...(planted ? { planted: true as const } : {}),
+      // (0.7.116) a HighLevel sub-account row (Mark handled), and a row with no email (no Route, no Start project): absent from a row an older version stored
+      ...(p.directory !== true && p.inbound === true ? { inbound: true as const } : {}),
+      ...(p.directory !== true && p.noEmail === true ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess, cleaned again: a value an older version stored, or none
-      ...(p.directory !== true && shownText(p.guess, 80) ? { guess: shownText(p.guess, 80) } : {}),
-      ...(p.directory !== true && p.suggested && typeof p.suggested === 'object' && isUuid(p.suggested.projectId)
+      ...(p.directory !== true && !planted && shownText(p.guess, 80) ? { guess: shownText(p.guess, 80) } : {}),
+      ...(p.directory !== true && !planted && p.suggested && typeof p.suggested === 'object' && isUuid(p.suggested.projectId)
         ? { suggested: { projectId: p.suggested.projectId, reason: shownText(p.suggested.reason, 120) } }
         : {}),
-    }))
+      }
+    })
 }
+
+/**
+ * ⛔ (0.7.131, OW #1191) I read it, on a held row (`planted`): the person says they opened the email from Source and read it
+ * themselves. In this thread's pane only: Route to project and Start project appear, and send `planted_read: true`. Nothing is
+ * fetched or sent, and nothing of the email is read here.
+ */
+async function readPerson($: EngineInterface, id: string): Promise<void> {
+  try {
+    const { value: queue } = await $.state.get(QUEUE)
+    const person = (queue?.people ?? []).find(p => p.id === id)
+    if (!person || person.planted !== true) return
+    const ui = await peopleUi($)
+    await $.state.set(PEOPLE, { ...ui, read: { ...(ui.read ?? {}), [id]: await $.clock.now() } } satisfies MmPeople)
+  } catch {
+    // a press that does not land is pressed again
+  }
+}
+
+/** (0.7.131) A held row (`planted`) the person has not said they read: no Route to project, no Start project (OW answers 409 planted_hold). */
+const heldUnread = (p: MmPerson, ui: MmPeople): boolean => p.planted === true && !(Number(ui.read?.[p.id]) > 0)
 
 /** This thread's own `New people` presses as its pane holds them (a value of another shape is none). */
 async function peopleUi($: EngineInterface): Promise<MmPeople> {
@@ -10357,16 +12102,18 @@ async function peopleUi($: EngineInterface): Promise<MmPeople> {
 /**
  * Route to project: this row's project picker opens (any other row's closes), its search empty. (0.7.66) Picked already,
  * on the page it is on: OW's own pick when it is a route project, else the one project OW's guess names (`routePrePick`);
- * else nothing. Nothing is fetched or sent. Never for a Directory lead.
+ * else nothing. Nothing is fetched or sent. Never for a Directory lead, nor (0.7.116) for a row with no email.
  */
 async function openRoute($: EngineInterface, id: string): Promise<void> {
   try {
     const { value: queue } = await $.state.get(QUEUE)
     const person = (queue?.people ?? []).find(p => p.id === id)
-    if (!person || person.directory) return
+    if (!person || person.directory || person.noEmail) return
+    const ui = await peopleUi($)
+    // (0.7.131) a held email: only once the person said they read it
+    if (heldUnread(person, ui)) return
     const routeTo = queue?.routeTo ?? []
     const first = routePrePick(routeTo, person)?.project
-    const ui = await peopleUi($)
     await $.state.set(PEOPLE, { ...ui, open: id, pick: first?.projectId ?? '', page: first ? routePageOf(routeTo, first.projectId) : 0, query: '' } satisfies MmPeople)
   } catch {
     // a picker that does not open is not worth an error
@@ -10454,12 +12201,15 @@ function refusalText(r: { status: number; text: string }): string {
 /**
  * A press on a `New people` row: `POST /api/ext/person-alert/resolve {alert_id, action, project_id?}`. Route sends
  * the project picked in that row's picker, and only one Route offers. A Directory lead takes `handled` and
- * `not_client` only, and no other row takes `handled` (OW refuses route and bootstrap for one, and handled for any
- * other). On 200 the person leaves the list here at
+ * `not_client` only (OW refuses route and bootstrap for one). (0.7.116) A HighLevel sub-account row (`inbound`) takes
+ * `handled` too, and no other row does; a row with no email (`noEmail`) takes neither `route` nor `bootstrap` (OW answers
+ * 409 to both). `quick`: the press on `Route to <project>` (OW's own pick, when it is a route project): `route` with that
+ * project, the picker open or not, and only while it is still the row's pick and a project Route offers.
+ * On 200 the person leaves the list here at
  * once and in every thread's next draw (`mm.peopleDone`), the pane says what was done, and the feed is read again.
  * Anything else: the row says what OW answered, and stays.
  */
-async function resolvePerson($: EngineInterface, id: string, action: PersonAction): Promise<void> {
+async function resolvePerson($: EngineInterface, id: string, action: PersonAction, quick?: string): Promise<void> {
   if (!isUuid(id) || resolving.has(id)) return
   const mine = ++pressCount
   resolving.set(id, mine)
@@ -10469,16 +12219,27 @@ async function resolvePerson($: EngineInterface, id: string, action: PersonActio
     const { value: queue } = await $.state.get(QUEUE)
     const person = (queue?.people ?? []).find(p => p.id === id)
     const ui = await peopleUi($)
-    const project = action === 'route' && ui.open === id ? (queue?.routeTo ?? []).find(p => p.projectId === ui.pick && isUuid(p.projectId)) : undefined
-    const fits = person && (person.directory ? action === 'handled' || action === 'not_client' : action !== 'handled')
+    const routeTo = queue?.routeTo ?? []
+    const project =
+      action !== 'route' ? undefined
+      : quick !== undefined ? (person?.suggested?.projectId === quick ? routeTo.find(p => p.projectId === quick && isUuid(p.projectId)) : undefined)
+      : ui.open === id ? routeTo.find(p => p.projectId === ui.pick && isUuid(p.projectId)) : undefined
+    const fits =
+      person &&
+      (person.directory ? action === 'handled' || action === 'not_client'
+      : action === 'handled' ? person.inbound === true
+      : action === 'route' || action === 'bootstrap' ? person.noEmail !== true && !heldUnread(person, ui)
+      : true)
     if (!person || !fits || (action === 'route' && !project)) return
     const { [id]: _was, ...errors } = ui.errors ?? {}
     await $.state.set(PEOPLE, { ...ui, busy: { ...(ui.busy ?? {}), [id]: await $.clock.now() }, errors } satisfies MmPeople)
     try {
-      const body = JSON.stringify({ alert_id: id, action, ...(project ? { project_id: project.projectId } : {}) })
+      // (0.7.131, OW #1191) a held email the person said they read: route and bootstrap say so
+      const plantedRead = person.planted === true && (action === 'route' || action === 'bootstrap')
+      const body = JSON.stringify({ alert_id: id, action, ...(project ? { project_id: project.projectId } : {}), ...(plantedRead ? { planted_read: true } : {}) })
       const r = await $.http.fetch(`${EXT}/person-alert/resolve`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER },
+        headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER, ...(await machineHeader($)) },
         body,
       })
       if (r.status !== 200) error = refusalText(r)
@@ -10601,7 +12362,7 @@ type MenuRow = { key: string; label: string; sub: string; press: () => Promise<v
 async function menuRows($: EngineInterface, selection: string | undefined): Promise<MenuRow[]> {
   const sess = await sessOf($)
   if (sess.interactive === false || sess.unattended === true) return []
-  if (await $.store.get('mm.paused')) return []
+  if (await pausedHere($)) return []
   const me = await knownSelf($)
   if (!me || Object.hasOwn(await storeGet<Record<string, number>>($, 'mm.scheduled', {}), me)) return []
   const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
@@ -10661,9 +12422,158 @@ async function openDrafts($: EngineInterface): Promise<void> {
  * from another session, a schedule, a channel or a plugin) they are refused here, first, before anything
  * is fetched, called, stored or stamped.
  */
+// ---------------------------------------------------------------- (0.7.143) chip routing by load
+
+// ⛔ (0.7.143; Rob, 2026-12-15: "build the chip routing") `routeFor` (load.ts) has the rule. A thread routed to the server is started
+// there (start_session target "ssh", host the saved connection's name) by `kickoffs` on the person's typed turn, whose Start button
+// fills "Start <client>'s thread on mm-hel1" for one Enter. The bridge's own start (`autoStart`) stays on this computer. A card cannot name a host
+// (the app opens a card only on the person's computer), so a client whose start does not happen there gets its card here, as before.
+// The thread opened there is linked here at once (`linkStartedThere`).
+
+/** (0.7.143) The server's room from the last sync (`reconcile`). */
+const SERVER_ROOM_KEY = 'mm.serverRoom'
+
+/** (0.7.143) The SSH connection to mm-hel1 saved in the person's app (`sshConfigs` in ~/.claude/settings.json): its name, or null. */
+async function serverHost($: EngineInterface): Promise<{ name: string; label: string } | null> {
+  const h = await home($)
+  if (!h) return null
+  try {
+    const s = JSON.parse(await $.fs.read(`${h}/.claude/settings.json`)) as { sshConfigs?: unknown }
+    if (!Array.isArray(s.sshConfigs)) return null
+    for (const c of s.sshConfigs as Array<{ id?: unknown; name?: unknown; sshHost?: unknown } | null>) {
+      if (!c || typeof c.name !== 'string' || !c.name.trim()) continue
+      const words = [c.id, c.name, c.sshHost].filter((x): x is string => typeof x === 'string').join(' ')
+      if (/\bmm-hel1\b/i.test(words)) return { name: c.name, label: 'mm-hel1' }
+    }
+  } catch {
+    // no settings file, or one that is not JSON: no server
+  }
+  return null
+}
+
+/** (0.7.143) Whether a client's work is long-running: a build run on it. */
+const longWork = (it: QueueItem | undefined): boolean => Boolean(it && (it.buildRun !== undefined || it.buildOnly === true))
+
+/** (0.7.143) Where this client's new thread opens now (`routeFor`), with the server's connection when it is there. Never the server from a satellite. */
+async function routeNow($: EngineInterface, it: QueueItem | undefined, now: number, room?: Room): Promise<{ where: 'here' | 'server'; why: string; host?: { name: string; label: string } }> {
+  try {
+    if (await satelliteHere($)) return { where: 'here', why: 'this thread runs on the server' }
+    const host = await serverHost($)
+    const r = room ?? (await roomNow($, now))
+    const route = routeFor({ long: longWork(it), short: computerShort(r.held, r.room), server: (await idleHere($)) ? null : serverRoomOfStored(await $.store.get(SERVER_ROOM_KEY)), now, host: host?.name ?? null })
+    return route.where === 'server' && host ? { ...route, host } : { where: 'here', why: route.why }
+  } catch {
+    return { where: 'here', why: 'the route could not be read' }
+  }
+}
+
+/** (0.7.143) The stored reading back (`serverRoomOf` writes ms in `at`). */
+function serverRoomOfStored(v: unknown): ReturnType<typeof serverRoomOf> {
+  if (!v || typeof v !== 'object') return null
+  const r = v as { at?: unknown; free?: unknown; load?: unknown; mine?: unknown }
+  return serverRoomOf({ at: r.at, free_bytes: r.free, load5: r.load, ...(r.mine !== undefined ? { mine_bytes: r.mine } : {}) })
+}
+
+// ---------------------------------------------------------------- (0.7.142) satellite mode: a thread on a server
+
+// ⛔ (0.7.142; Rob, 2026-12-15: "start satellite mode") A thread the desktop app runs over SSH (on mm-hel1) runs this bridge there,
+// with a store of its own: measured 12-15 in test thread local_f897347a, `mm status` there said "linked threads: 0, poller: this
+// thread" while the Mac's said 74 and another thread, and a second poller with no links, acting on the person's sidebar through the
+// app, could fight the Mac's pins, names and updates. So on a computer that is not the person's own, the bridge is a SATELLITE: it
+// never takes the poller lease, never syncs, pins, renames, updates, mints a card or a chip, starts a thread or switches Remote Control
+// (`pausedHere` is true there, whatever /mm pause says), and its commands that need the person's record say where they are kept
+// (`SATELLITE_TEXT`). The bridge on the person's computer stays the one owner: it sees the server's threads in the app's list, and
+// links one it starts there itself (`linkStartedThere`). Known by the app's own words in the thread's environment: CLAUDE_SSH_CHILD
+// (a session the app's SSH helper runs) or CLAUDE_CODE_OFF_PERSONS_MACHINE (both set on mm-hel1's SSH threads, 2026-12-15).
+
+/** (0.7.142) Whether this bridge runs on a computer other than the person's own (a thread over SSH): a satellite. */
+async function satelliteHere($: EngineInterface): Promise<boolean> {
+  try {
+    const on = (v: string | undefined): boolean => typeof v === 'string' && v !== '' && v !== '0' && v.toLowerCase() !== 'false'
+    return on(await $.env.get('CLAUDE_SSH_CHILD')) || on(await $.env.get('CLAUDE_CODE_OFF_PERSONS_MACHINE'))
+  } catch {
+    return false
+  }
+}
+
+/** (0.7.142) Whether the bridge acts on nothing here: paused (/mm pause), or a satellite (`satelliteHere`). */
+async function pausedHere($: EngineInterface): Promise<boolean> {
+  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')) || (await idleHere($))
+}
+
+
+/** (0.7.144) The idle-machine cutoff (machine.ts): register's own helpers, given to it. */
+const machineHeader = ($: EngineInterface) => machineHeaderOf($)
+const idleHere = ($: EngineInterface) => idleHereOf($)
+const idleLines = ($: EngineInterface) => idleLinesOf($)
+const notePinAnswer = ($: EngineInterface, text: string, now: number) => notePinAnswerOf($, text, now, line => logAuto($, line))
+const idleCheck = async ($: EngineInterface): Promise<void> =>
+  idleCheckOf($, { ext: EXT, quiet: async () => (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')), member: () => currentMember($), headers: () => authHeaders($), log: line => logAuto($, line) })
+
+/** (0.7.142) What a satellite answers to every command but help and status. */
+export const SATELLITE_TEXT =
+  'This thread runs on a server, not on your computer, so the bridge here is a satellite: it pins, names, links, updates and starts nothing, and keeps no record of yours. The bridge on your computer keeps this thread\'s link and pin, and links a thread it started here by itself. Run this command in a thread on your computer.'
+
+/** (0.7.142) The /mm status line of a satellite; none on the person's own computer. */
+async function satelliteLines($: EngineInterface): Promise<string[]> {
+  return (await satelliteHere($)) ? ['satellite: yes, this thread runs off your computer (over SSH): the bridge here acts on nothing, and the one on your computer keeps the record'] : []
+}
+
+/**
+ * ⛔ (0.7.142) A thread this computer's thread started on a server (start_session with `target: "ssh"`): its prompt's [mm-link] marker
+ * never reaches a hook of this computer's bridge, since it runs there. So it is linked here at once, by the starting thread's own
+ * call, as `linkFromMarker` would link it from its prompt: marked for the client for good (B3), and the client's link when no thread
+ * holds the client, or the one holding it is the bridge's own link (`mm.auto`) or the thread a kickoff replaced (`handedFor`). A
+ * thread the person linked keeps its client. Never throws; the tool's answer is never touched.
+ */
+async function linkStartedThere($: EngineInterface, sid: string, prompt: string): Promise<void> {
+  const projectId = MARKER.exec(prompt)?.[1]
+  if (!projectId || !THREAD_ID.test(sid)) return
+  const now = await $.clock.now()
+  await patchStore<Record<string, string>>($, 'mm.marked', {}, marked => {
+    if (marked[sid] === projectId) return false
+    delete marked[sid]
+    marked[sid] = projectId
+    capped(marked)
+  })
+  await patchStore<Record<string, number>>($, 'mm.markedAt', {}, times => {
+    if (typeof times[sid] === 'number') return false
+    times[sid] = now
+    capped(times)
+  })
+  const autoHolder = (await storeGet<Auto>($, 'mm.auto', {}))[projectId]?.sid
+  const had = (await handedFor($, projectId, prompt, now))?.had
+  let linked = false
+  await patchStore<Record<string, string>>($, 'mm.links', {}, links => {
+    const owner = ownerOf(sid, links)
+    if (owner !== undefined && owner !== projectId) return false
+    const holder = links[projectId]
+    if (holder === sid) return false
+    if (holder !== undefined && holder !== autoHolder && holder !== had) return false
+    links[projectId] = sid
+    linked = true
+  })
+  if (!linked) {
+    await logAuto($, `server thread ${sid}: started for ${projectId}; not linked (another thread the person linked holds the client)`)
+    return
+  }
+  if (autoHolder) {
+    await patchStore<Auto>($, 'mm.auto', {}, auto => {
+      if (auto[projectId]?.sid !== autoHolder) return false
+      delete auto[projectId]
+    }).catch(() => {})
+  }
+  await logAuto($, `server thread ${sid}: started on a server for ${projectId}, linked here from its prompt's marker`)
+  await askSync($).catch(() => {})
+}
+
 async function runCommand($: EngineInterface, args: string, by: By, press = false, ownCall = false): Promise<string> {
   const [verb = 'queue', ...rest] = args.trim().split(/\s+/).filter(Boolean)
   const arg = rest.join(' ')
+  // (0.7.106) reads nothing: every command, or one command's formats and detail (what the tool's description no longer carries)
+  if (verb === 'help') return helpText(arg)
+  // ⛔ (0.7.142) a satellite keeps no record of the person's: every command but help and status says where it is kept
+  if (verb !== 'status' && (await satelliteHere($))) return SATELLITE_TEXT
   // (0.5.25) starts nothing: what starts each thread, for the model on the person's own words (`kickoffs`)
   if (verb === 'kickoffs') return kickoffs($, arg)
   // (0.7.100) starts nothing: the switch routine's starts as cards, all at once (the path as typed: it may hold spaces)
@@ -10702,15 +12612,49 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       ? 'Auto-update is on: a client\'s thread is updated by itself when something new arrives, an old thread too. A client with no thread gets a card to start it.'
       : 'Auto-update is off: a client\'s thread waits for you to type /mm update <client>. A client with no thread gets a card to start it.'
   }
+  // (0.7.141) whether the bridge starts a missing client thread by itself on this computer (on unless turned off); off, or when a
+  // start fails, the client's Start card goes up as before
+  if (verb === 'autostart') {
+    if (arg !== 'on' && arg !== 'off') return `${await autoStartLine($)}. Type /mm autostart off or /mm autostart on.`
+    await $.store.set(START_MISSING_KEY, { on: arg === 'on' })
+    if (arg === 'on') await $.store.set(AUTO_START_PAUSE_KEY, { until: 0 }).catch(() => {})
+    return arg === 'on'
+      ? 'Autostart is on: a client with something due now and no thread gets its thread started by the bridge, within this computer\'s thread cap, and pinned once it opens. When a start does not work, its Start card goes up instead.'
+      : 'Autostart is off: a client with no thread gets a Start card, as before.'
+  }
   // (0.5.19, Rob 10-20) whether Remote Control follows the pin on this computer (off unless turned on)
   if (verb === 'rc') {
-    if (arg !== 'on' && arg !== 'off') return `Remote Control follows the pin: ${(await rcPinOn($)) ? 'on' : 'off'} on this computer. Type /mm rc on or /mm rc off.`
+    if (arg !== 'on' && arg !== 'off') {
+      // ⛔ (0.7.136) a teammate's computer: what the pass does there, which the app's setting decides as much as /mm rc (`rcModeOf`)
+      const mode = await rcModeOf($)
+      if (mode.team) {
+        const state = !mode.runs ? 'off (the app\'s setting "Connect new sessions to Remote Control" is off)' : mode.ons ? 'on' : 'switching off only (you typed /mm rc off)'
+        return `Remote Control follows the threads that need you on this computer: ${state}. Type /mm rc on or /mm rc off.`
+      }
+      return `Remote Control follows the pin: ${(await rcPinOn($)) ? 'on' : 'off'} on this computer. Type /mm rc on or /mm rc off.`
+    }
     await $.store.set('mm.rcpin', { on: arg === 'on' })
+    // ⛔ (0.7.136) a teammate's computer: only the threads that need them; off leaves the switch-offs while the app's default is on
+    if ((await rcModeOf($)).team) {
+      return arg === 'on'
+        ? RC_TEAM_ON_SAID
+        : 'The bridge switches Remote Control on for no thread on this computer now. While the app\'s setting "Connect new sessions to Remote Control" is on, it still switches it off on each thread that does not need you, since that setting starts every new thread with it.'
+    }
     return arg === 'on'
       ? RC_ON_SAID
       : 'Remote Control no longer follows the pin on this computer. Threads keep the Remote Control they have now.'
   }
   // (0.7.71) whether a new pin raises one notification and a quiet sound on this computer, and a reply package landing the sound (on unless turned off)
+  // ⛔ (0.7.130, build runs) when a build run still open is raised again each business day, on this computer (Rob's brief: 9 AM,
+  // the time zone not confirmed yet, so Eastern until it is, kept a setting)
+  if (verb === 'build-raise') {
+    const was = raiseSettingOf(await $.store.get(BUILD_RAISE_KEY))
+    if (!arg) return `A build run still open is raised again at ${raiseText(was)} on each business day. Type /mm build-raise <time> [time zone] to change it, for example /mm build-raise 9:00 America/Chicago.`
+    const set = raiseArgs(arg, was)
+    if (typeof set === 'string') return set
+    await $.store.set(BUILD_RAISE_KEY, set)
+    return `Build runs still open are raised again at ${raiseText(set)} on each business day, on this computer.`
+  }
   if (verb === 'alerts') {
     if (arg !== 'on' && arg !== 'off') return `Alerts are ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'} on this computer. Type /mm alerts on or /mm alerts off.`
     await $.store.set(ALERTS_SWITCH, { on: arg === 'on' })
@@ -10736,11 +12680,20 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      `paused: ${Boolean(await $.store.get('mm.paused'))}`,
+      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)), ...(await idleLines($)),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
+      // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
+      await (async () => {
+        const now = await $.clock.now()
+        // (review of PR #193) a count older than the cap's own reading interval is not shown as now
+        const w = workingOf(await $.store.get('mm.working'))
+        return capLine(await loadNow($, now), w && now - w.at >= 0 && now - w.at < LOAD_EVERY_MS ? w.sids.length : null, await isFounder($))
+      })(),
       // (0.7.87) and while it does: the cap, the memory it was set by, and each thread waiting with why
       ...(await rcStatusLines($)),
+      // (0.7.115) each Queued wait on record here: the thread, what the automation does, where it stands
+      ...(await queuedStatusLines($)),
       `last error: ${last?.error ?? 'none'}`,
       // (0.7.28) what the app refused in the last sync's pin pass, which went on past each
       ...(last?.pinRefused?.length ? [`pins the app refused: ${last.pinRefused.map(r => `${r.client || r.thread} (${r.why})`).join('; ')}`] : []),
@@ -10757,7 +12710,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
     // The pane it opens is the one /mm opens, so the list under the client's part is brought up to date too.
     // In a terminal session, or with the feed not answering, the client's part is still shown. (Not while
     // the bridge is paused: /mm view then shows what the last sync stored, as it always has.)
-    if (await $.store.get('mm.paused')) return refreshSelf($, true)
+    if (await pausedHere($)) return refreshSelf($, true)
     // S2: when the last sync stored this thread's client, its part opens at once from that, and the list is
     // brought up to date after; the part is drawn again (and the note for Claude added) only if that changed it.
     let said = ''
@@ -10823,6 +12776,9 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
 
   // The pane: this thread's client on top when it is a waiting client's thread, the list under it. It opens
   // at once from what the last sync stored, and the list is brought up to date after (S2).
+  // (0.7.106) A verb the bridge does not know, from anyone but the person (Claude through the tool, above all): the list of commands,
+  // and nothing done. The person's own /mm with a word it does not know still opens the list, as it always has.
+  if (by !== 'person' && verb !== 'queue' && verb !== 'link' && verb !== 'start' && verb !== 'update') return unknownCommand(verb)
   if (verb !== 'link' && verb !== 'start' && verb !== 'update') return showList($, press)
   // (0.5.12) /mm start all, typed by the person (anyone else was refused above): Start all's words in the prompt box (0.5.25)
   if (verb === 'start' && arg.toLowerCase() === 'all') return startAllWords($)
@@ -11352,7 +13308,7 @@ const KNOWN_SKILLS: Readonly<Record<string, Omit<SkillEntry, 'skill_key'>>> = {
   'massmarket-internal-ops': { project_id: INTERNAL_OPS, name: INTERNAL_NAME, kind: 'internal_ops' },
 }
 
-const authHeaders = async ($: EngineInterface): Promise<Record<string, string>> => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER })
+const authHeaders = async ($: EngineInterface): Promise<Record<string, string>> => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) })
 
 /** (0.7.23) What the bridge keeps of the pin reports it sent (`mm.pinReport`): the last one's hash and when, and how long OW said it has no such route. */
 type PinReportSent = { hash?: string; at?: number; missingUntil?: number }
@@ -11372,13 +13328,15 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
     if (Number(was.missingUntil) > now) return
     // (0.7.80) and the last failed open on this computer, within a day (`openFailureFor`): a new one, or its end, is a new report
     const openFailure = openFailureFor(await storeGet<unknown>($, 'mm.openFailed', null), now)
-    const report: PinReport = openFailure ? { ...given, open_failure: openFailure } : given
+    // (0.7.124) still within what OW takes once it is on (`fitPinReport`: ids come off first, never an item)
+    const report: PinReport = openFailure ? fitPinReport({ ...given, open_failure: openFailure }) : given
     const hash = sigHash(JSON.stringify({ items: report.items, extra: report.extra, ...(openFailure ? { open_failure: openFailure } : {}) }))
     if (was.hash === hash && now - (Number(was.at) || 0) < PIN_REPORT_EVERY_MS) return
     const post = async (r: PinReport) => within($, $.http.fetch(`${EXT}/bridge-pins`, { method: 'POST', headers: { ...(await authHeaders($)), 'Content-Type': 'application/json' }, body: JSON.stringify(r) }))
     const asked = await post(report)
     if (!asked.ok) return
     let status = asked.value.status
+    let text = asked.value.text
     // ⛔ (0.7.59) an OW from before `refused` answers 400 for it: the same report once more, each `refused` read as `unknown`
     // (`pinReportForOlderOw`), so the rest of the report still reaches the team. Its hash stays the report's own.
     const older = status === 400 ? pinReportForOlderOw(report) : null
@@ -11386,12 +13344,15 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
       const again = await post(older)
       if (!again.ok) return
       status = again.value.status
+      text = again.value.text
     }
     if (status === 404 || status === 405) {
       await $.store.set('mm.pinReport', { ...(was.hash ? { hash: was.hash, at: was.at } : {}), missingUntil: now + PIN_REPORT_MISSING_MS } satisfies PinReportSent)
       return
     }
     if (status < 200 || status >= 300) return
+    // ⛔ (0.7.144) an idle computer's report is not stored: its hash is not kept, and the bridge goes quiet here (`notePinAnswer`)
+    if (await notePinAnswer($, String(text ?? ''), now)) return
     await $.store.set('mm.pinReport', { hash, at: now } satisfies PinReportSent)
   } catch {
     // the next sync tries again; nothing of the report is kept or noted
@@ -11565,6 +13526,180 @@ async function drawStats($: EngineInterface): Promise<void> {
     await $.state.set(STATS, { ...(kept.stats ? { stats: kept.stats } : {}), ...(kept.got ? { got: kept.got } : {}) } satisfies MmStats)
   } catch {
     // the next pass draws it
+  }
+}
+
+/**
+ * (0.7.103) What the bridge keeps of OW's usage portions (`mm.usage`), for every thread on this computer: when a read was last
+ * asked, when the last one ended (`at`) and what it said (`portions`, absent when it failed); while a request is still
+ * unanswered, when it was sent (`flight`); and when a thread last wanted a read (`want`: its pane opened, or it is open and the
+ * last read is 10 minutes old). A want newer than the last ask is still to be read.
+ */
+type UsageKept = { asked?: number; at?: number; portions?: UsagePortions; plans?: MmPlans; flight?: number; want?: number }
+
+/** (0.7.103) A usage read is running in this process (the store's `flight` covers the other processes). */
+let usageBusy = false
+
+/** (0.7.103) How long ago the last read was asked: Infinity with none, or one ahead of the clock. */
+const usageSince = (kept: UsageKept, now: number): number => {
+  const since = now - (Number(kept.asked) || 0)
+  return Number(kept.asked) > 0 && since >= 0 ? since : Infinity
+}
+/** (0.7.103) A want no read has answered yet (a last ask ahead of the clock answers none). */
+const usageWantPending = (kept: UsageKept, now: number): boolean => {
+  const asked = Number(kept.asked) || 0
+  return Number(kept.want) > 0 && (Number(kept.want) > asked || asked > now)
+}
+
+/**
+ * (0.7.103) A thread wants the usage portions read again: its pane opened ('open', unless a read was asked in the last
+ * USAGE_OPEN_GAP_MS), or it is open and the last read was asked USAGE_EVERY_MS ago ('tick'). Written once: a want already
+ * pending is left as it is. Then this thread's band is drawn from the store. The thread that holds the sync reads it
+ * (`usagePass`): a press, and a thread that does not sync, never fetch anything for it. ⛔ Never throws.
+ */
+async function usageWanted($: EngineInterface, why: 'open' | 'tick'): Promise<void> {
+  try {
+    const kept = await storeGet<UsageKept>($, 'mm.usage', {})
+    const now = await $.clock.now()
+    const due = !usageWantPending(kept, now) && usageSince(kept, now) >= (why === 'tick' ? USAGE_EVERY_MS - TEAM_SLACK_MS : USAGE_OPEN_GAP_MS)
+    // (the tick asks the app whether this thread's pane is open only when a read would be due)
+    if (due && (why === 'open' || (await $.ui.panes()).some(p => p.id === PANE_QUEUE && p.isPlaced !== false))) {
+      await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+        if (usageWantPending(u, now)) return false
+        u.want = now
+      })
+    }
+    await drawUsage($, kept)
+  } catch {
+    // the next tick wants it again
+  }
+}
+
+/**
+ * (0.7.103) One read of `GET /api/ext/usage-portions` with the person's tracker token, waited for USAGE_WAIT_MS: its portions,
+ * or null (a 404 or any other status, no token, a failed request, no answer in time, `ok: false`, an answer of another shape).
+ * `answered` is false only when the request is still out: when it ends, its `flight` mark goes (`sent` is the mark's time), and
+ * what it says is not drawn. ⛔ Never throws.
+ */
+async function usageRead($: EngineInterface, sent: number): Promise<{ portions: UsagePortions | null; answered: boolean }> {
+  try {
+    const request = $.http.fetch(`${EXT}/usage-portions`, { headers: await authHeaders($) })
+    const asked = await within($, request, USAGE_WAIT_MS)
+    if (!asked.ok) {
+      const ended = () => {
+        patchStore<UsageKept>($, 'mm.usage', {}, u => {
+          if (u.flight !== sent) return false
+          delete u.flight
+        }).catch(() => {})
+      }
+      request.then(ended, ended)
+      return { portions: null, answered: false }
+    }
+    const r = asked.value
+    if (r.status < 200 || r.status >= 300) return { portions: null, answered: true }
+    return { portions: portionsFrom(JSON.parse(r.text)), answered: true }
+  } catch {
+    return { portions: null, answered: true }
+  }
+}
+
+/**
+ * (0.7.103, Rob 2026-12-04: "It could be useful to have an indicator of how much they have left on their portions of GPT and
+ * Claude API tokens at the top of their bridge on the side panel.") OW's usage portions (`GET /api/ext/usage-portions`, read-only,
+ * the same host and token as every other read), read on the lease holder's tick when a thread wants them (`usageWanted`: a pane
+ * opened, or one is open and the last read is 10 minutes old) and USAGE_OPEN_GAP_MS have passed since the last ask, into the
+ * store for every thread here, then drawn in this thread's pane (`drawUsage`; every other thread draws it on its next tick).
+ * One request in flight at a time: none goes while this process reads, or while another's request is unanswered (`flight`, for
+ * at most USAGE_EVERY_MS). A read that fails in any way, or is not answered in USAGE_WAIT_MS, hides the band in every thread
+ * until one works. ⛔ Never throws; the tick does not wait on it; never sends, pins or sounds anything.
+ */
+async function usagePass($: EngineInterface): Promise<void> {
+  if (usageBusy) return
+  usageBusy = true
+  try {
+    const now = await $.clock.now()
+    const kept = await storeGet<UsageKept>($, 'mm.usage', {})
+    const flight = now - (Number(kept.flight) || 0)
+    if (flight >= 0 && flight < USAGE_EVERY_MS) return
+    if (!usageWantPending(kept, now) || usageSince(kept, now) < USAGE_OPEN_GAP_MS) return
+    await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+      u.asked = now
+      u.flight = now
+    })
+    const read = await usageRead($, now)
+    // (0.7.110) the owner's plans strip, read in the same pass: never on a computer OW says is a teammate's
+    const plans = read.portions?.planOnly === false ? null : await plansRead($)
+    const at = await $.clock.now()
+    await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+      u.at = at
+      if (read.portions) u.portions = read.portions
+      else delete u.portions
+      if (plans) u.plans = plans
+      else delete u.plans
+      if (read.answered && u.flight === now) delete u.flight
+    })
+    await drawUsage($)
+  } catch {
+    // the want stays: the next tick reads it
+  } finally {
+    usageBusy = false
+  }
+}
+
+/** (0.7.110) The usage alerter's record of the owner's Claude accounts: on the owner's Mac only. */
+const ALERTER_STATE = '.claude-usage-alerter/state.json'
+/** (0.7.110) The last Fable figure the app's usage card showed for each account, kept across profile switches. */
+const PLAN_FABLE = '.claude/mm-hooks/state/plan-fable.json'
+/** (0.7.110) How long the app's usage card is waited for: past it, the strip is drawn from the alerter alone. */
+const PLAN_CARD_WAIT_MS = 5_000
+
+/**
+ * (0.7.110, Rob 2026-12-04: "We add something in the bridge at the top on the side panel that also shows me how much of my 4
+ * plans I have left, when each one resets ... I don't know if we can also show Fable usage percentage.") The owner's plans strip
+ * (plans.ts): the usage alerter's record of each account, the app's own usage card for the account it is signed in to (its
+ * Fable window included), and Fable as last seen on the others, which this pass keeps up to date on disk. Null with no alerter
+ * record (every teammate's computer). ⛔ Never throws; reads only, apart from the owner's own Fable record.
+ */
+async function plansRead($: EngineInterface): Promise<MmPlans | null> {
+  try {
+    const dir = await home($)
+    if (!dir) return null
+    const accounts = alerterAccounts(JSON.parse(String(await $.fs.read(`${dir}/${ALERTER_STATE}`))))
+    if (!accounts) return null
+    let live: MmPlans['live'] = null
+    try {
+      const card = await within($, mcpJson($, 'ccd_session_mgmt', 'get_usage', {}), PLAN_CARD_WAIT_MS)
+      live = card.ok ? liveFrom(card.value) : null
+    } catch {
+      live = null
+    }
+    const here = hereOf(accounts, live)
+    let fable: MmPlans['fable'] = {}
+    try {
+      fable = fableSeenFrom(JSON.parse(String(await $.fs.read(`${dir}/${PLAN_FABLE}`))))
+    } catch {
+      fable = {}
+    }
+    const next = fableSeenWith(fable, here, live, await $.clock.now())
+    if (next) {
+      fable = next
+      await $.fs.write(`${dir}/${PLAN_FABLE}`, `${JSON.stringify(next)}\n`).catch(() => {})
+    }
+    return { accounts, here, live, fable }
+  } catch {
+    return null
+  }
+}
+
+/** (0.7.103) This thread's pane catches up with the store's usage portions: a redraw only when a read ended since (or never drawn). */
+async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
+  try {
+    const kept = given ?? (await storeGet<UsageKept>($, 'mm.usage', {}))
+    const { value: was } = await $.state.get(USAGE)
+    if (was && (was.at ?? 0) === (kept.at ?? 0)) return
+    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.plans ? { plans: kept.plans } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
+  } catch {
+    // the next tick draws it
   }
 }
 
@@ -11841,7 +13976,7 @@ async function declareTask($: EngineInterface, label: string): Promise<void> {
  */
 async function maybePrimary($: EngineInterface, me: string, pid: string, how: 'skill' | 'press'): Promise<'primary' | 'second' | 'none'> {
   if (!THREAD_ID.test(me) || !isUuid(pid) || INTERNAL_PROJECTS.has(pid)) return 'none'
-  if (await $.store.get('mm.paused')) return 'none'
+  if (await pausedHere($)) return 'none'
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   if (links[pid] === me) return 'primary'
   if (links[pid] !== undefined || ownerOf(me, links) !== undefined) return 'second'
@@ -12573,8 +14708,8 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
  * bridge pins client threads only. ⛔ Stored on this computer alone (`mm.waiting`): the question and its kind are never sent.
  */
 async function answerCommand($: EngineInterface, arg: string): Promise<string> {
-  // (0.7.70) a thread that waits on a scheduled run, not on the person
-  if (/^scheduled\b/i.test(arg.trim())) return runWaitCommand($, arg)
+  // (0.7.70) a thread that waits on a scheduled run, not on the person. (0.7.115) The Queued state: `queued`, or the older `scheduled`
+  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
   const me = await selfId($)
@@ -12638,7 +14773,9 @@ async function runWaitCommand($: EngineInterface, arg: string): Promise<string> 
   await dropDeclared($, me)
   // (the pin comes off at the sync this asks for, within the minute)
   await askSync($).catch(() => {})
-  return pid ? runWaitNoted(wait) : runWaitNotedUnlinked(wait)
+  // ⛔ (0.7.140) a thread of an internal project keeps its pin while it is Queued, as a thread linked to no project does
+  const nonClient = pid !== undefined && (INTERNAL_PROJECTS.has(pid) || it?.internal === true || (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]?.internal === true)
+  return pid && !nonClient ? runWaitNoted(wait) : runWaitNotedUnlinked(wait)
 }
 
 /** (0.7.70) A thread's scheduled wait, taken away (`waiting clear`, a question declared after it, an unlink): whether there was one. */
@@ -12861,7 +14998,7 @@ async function handoffNote($: EngineInterface, text: string, origin: string | un
   if (task || prompt !== text || BRIDGE_MARKS.test(text) || /^SINGLE-SESSION\b/.test(text.trimStart())) return undefined
   const s = await sessOf($)
   if (s.unattended || s.single) return undefined
-  if (await $.store.get('mm.paused')) return undefined
+  if (await pausedHere($)) return undefined
   const me = await knownSelf($)
   if (!me) return undefined
   const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
@@ -13044,10 +15181,12 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   const s = await sessOf($)
   if (s.unattended || s.single) return undefined
   const last = await storeGet<Last | null>($, 'mm.last', null)
-  const list = stillAway(last, await storeGet<Record<string, string>>($, 'mm.links', {}))
   /** The switch the line is for: when the sync first ran in this profile (`mm.profile`), and the profile it came from. */
   const profile = await storeGet<{ since?: unknown; from?: unknown } | null>($, 'mm.profile', null)
   const since = Number(profile?.since) || 0
+  // ⛔ (0.7.119, 12-03 switch fix 5) a client whose switch card is up since this switch is left out: the person presses that card
+  const carded = await cardedSince($, await $.clock.now())
+  const list = stillAway(last, await storeGet<Record<string, string>>($, 'mm.links', {})).filter(a => !carded.has(a.projectId.toLowerCase()))
   const routine = typeof profile?.from === 'string' && profile.from !== '' && since > 0 && (await sessionTools($)).start
   const now = await $.clock.now()
   // (0.7.44) the account this prompt runs in, against the one on record: a switch is claimed only by a prompt that can
@@ -13078,6 +15217,8 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
     acct !== undefined && told.account === acct && told.routine === true && since >= acct && since - acct <= SWITCH_SAME_MS
   let fresh = false
   let first = false
+  /** (0.7.119) The routine's line was told for this switch before this prompt: its cards are how the line's clients come back. */
+  let ranBefore = false
   await patchStore<{ since?: unknown; keys?: unknown; at?: unknown; routine?: unknown; account?: unknown }>($, 'mm.awayTold', {}, told => {
     if (switched) {
       // (0.7.44) the account switch this prompt saw: its routine line now, for the profile switch on record too
@@ -13095,6 +15236,7 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
     const same = told.since === since || sameSwitch(told)
     const had = same && Array.isArray(told.keys) ? told.keys.filter((k): k is string => typeof k === 'string') : []
     const ran = same && told.routine === true
+    ranBefore = ran
     if (keys.every(k => had.includes(k)) && (ran || !routine)) return false
     told.since = since
     told.keys = [...new Set([...had, ...keys])].slice(-REMEMBER_MAX)
@@ -13115,7 +15257,113 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   }
   // the person asks for them already: their own words start them on this turn
   if (text.toLowerCase().includes(START_ALL_WORDS.toLowerCase())) return undefined
-  return awayPromptLine(list, now)
+  // (0.7.121) dated only by a real switch on record (a profile before this one): with none, `since` is only when the sync first ran here
+  const switchedAt = typeof profile?.from === 'string' && profile.from !== '' ? since : 0
+  return list.length ? awayPromptLine(list, now, ranBefore, switchedAt) : undefined
+}
+
+// ---------------------------------------------------------------- (0.7.130) build runs: the unpin, said in the thread
+
+/** (0.7.130) Where `/mm build-raise` keeps this computer's setting (`raiseSettingOf`: BUILD_RAISE_DEFAULT when none). */
+const BUILD_RAISE_KEY = 'mm.buildraise'
+/** (0.7.130) What a build run pinned on each client at the last pass that carried the runs: its kind, the client, its asks, since when. */
+type BuildPinRecord = { kind: BuildPin['kind']; client: string; asks: string[]; at: number; plan?: true }
+/** (0.7.130) A line waiting to be told in a client's thread: what it says and when the pin came off. */
+type BuildTold = { text: string; at: number }
+/** (0.7.130) How long a line waits for its thread to run: past it, it is dropped (the thread shows its new name anyway). */
+const BUILD_TOLD_KEEP_MS = 24 * 60 * 60_000
+
+/**
+ * (0.7.130) This pass's build pins against the last pass's (`mm.buildpins`): a client pinned by a build run then and not now
+ * gets its line (`buildUnpinLine`: what was done, or that the packet went) put on record for its thread (`mm.buildtold`). A
+ * client still pinned for another of its runs' reasons (blocked, then delivered) gets none.
+ */
+async function noteBuildPins($: EngineInterface, listed: ReadonlyMap<string, QueueItem>, now: number): Promise<void> {
+  const raw = await storeGet<Record<string, BuildPinRecord>>($, 'mm.buildpins', {})
+  const was = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+  const next: Record<string, BuildPinRecord> = {}
+  for (const [pid, it] of listed) {
+    const v = it.buildRun
+    if (!buildPins(v)) continue
+    const had = was[pid]
+    // (0.7.133) a plan run's pin is recorded as one, so its unpin line names the plan run
+    const plan = (v.kind === 'blocked' || v.kind === 'stopped') && v.plan === true
+    next[pid] = { kind: v.kind, client: cleanName(it.client), asks: v.kind === 'blocked' ? v.asks.map(a => a.what).slice(0, 3) : [], at: had && Number.isFinite(had.at) ? had.at : now, ...(plan ? { plan: true as const } : {}) }
+  }
+  const told: Array<[string, BuildTold]> = []
+  for (const [pid, w] of Object.entries(was)) {
+    if (next[pid] || !w || typeof w !== 'object' || !isUuid(pid)) continue
+    const kind = w.kind === 'delivered' || w.kind === 'stopped' || w.kind === 'scope_ready' ? w.kind : 'blocked'
+    // what was done is named only when the run is seen working again; reassigned, closed or gone, it just no longer needs them
+    // (0.7.133) a plan run working again is planning (📐); a scope review's line says what became of it (`buildUnpinLine`'s `after`)
+    const after = listed.get(pid)?.buildRun ?? null
+    const working = buildWorking(after)
+    const asks = working && Array.isArray(w.asks) ? w.asks.filter(a => typeof a === 'string') : []
+    told.push([pid, { text: buildUnpinLine(cleanName(w.client) || 'this client', kind, asks, now, clockText(now, now), { plan: w.plan === true, after }), at: now }])
+  }
+  if (JSON.stringify(was) !== JSON.stringify(next)) await $.store.set('mm.buildpins', next)
+  if (!told.length) return
+  await patchStore<Record<string, BuildTold>>($, 'mm.buildtold', {}, fresh => {
+    for (const [pid, t] of told) fresh[pid] = t
+    for (const [pid, t] of Object.entries(fresh)) if (!t || !(now - Number(t.at) <= BUILD_TOLD_KEEP_MS)) delete fresh[pid]
+  })
+}
+
+/**
+ * ⛔ (0.7.130) In a client's linked thread, the line its build pin's coming off left for it (`noteBuildPins`), once: a `system`
+ * row of `session.append`, which the person sees and the model never reads (as `tellWaiting`), so it starts no turn. Told, it
+ * goes from the record. The send gate reads user and assistant rows alone, so this line is never a go.
+ */
+async function tellBuildUnpinned($: EngineInterface): Promise<void> {
+  const pending = await storeGet<Record<string, BuildTold>>($, 'mm.buildtold', {})
+  if (!pending || typeof pending !== 'object' || !Object.keys(pending).length) return
+  const me = await knownSelf($)
+  if (!me) return
+  const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
+  const t = pid ? pending[pid] : undefined
+  if (!pid || !t || typeof t.text !== 'string' || !t.text) return
+  try {
+    const r = (await $.session.append({ message: { type: 'system', content: [{ type: 'text', text: t.text }] } })) as { deny?: unknown } | undefined
+    if (r && typeof r === 'object' && r.deny !== undefined) return
+  } catch {
+    return
+  }
+  await patchStore<Record<string, BuildTold>>($, 'mm.buildtold', {}, fresh => {
+    if (fresh[pid]?.at !== t.at) return false
+    delete fresh[pid]
+  })
+}
+
+/** (0.7.129) The replacement `replacedNote` last told each running thread of, by its instance: `<client> <newer thread>`. */
+const replacedTold = new Map<string, string>()
+
+/**
+ * ⛔ (0.7.129, Roman Stone 2026-12-14; see `replacedLine`) A thread the client's newer thread has replaced (`replacedChecked`: its
+ * record is the bridge's word on the client, and the client's linked thread opened with the client's marker after it): the next
+ * message into it, whoever sends it (the person, a peer, a task's notification: what led Roman Stone's old thread on), carries
+ * `replacedLine`, once a replacement. The person's own word on the client in this thread (a band press, their /mm link) is never
+ * read as replaced, and an internal project's threads (one client, several department threads) are left out. Nothing for a
+ * kickoff (its marker), a started thread's first task or a SINGLE-SESSION run. Two store reads on any other message; the
+ * marker records only when the thread could be replaced.
+ */
+async function replacedNote($: EngineInterface, text: string): Promise<string | undefined> {
+  const { prompt, task } = promptOf(text)
+  if (task || prompt !== text || MARKER.test(prompt.trimStart()) || /^SINGLE-SESSION\b/.test(text.trimStart())) return undefined
+  const key = await knownKey($)
+  if (!key) return undefined
+  const all = await currents($)
+  const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+  const rep = await replacedChecked($, all, links, key)
+  if (!rep || INTERNAL_PROJECTS.has(rep.pid)) return undefined
+  const id = await instanceId($)
+  const told = `${rep.pid} ${rep.by}`
+  if (replacedTold.get(id) === told) return undefined
+  const last = await storeGet<Last | null>($, 'mm.last', null)
+  const it = listedIn(last).find(i => i.projectId === rep.pid)
+  if (it && (it.internal === true || INTERNAL_PROJECTS.has(it.projectId))) return undefined
+  replacedTold.set(id, told)
+  const client = (it ? cleanName(it.client) : '') || `this client (OW project ${rep.pid})`
+  return replacedLine(client, rep.by)
 }
 
 /**
@@ -13131,10 +15379,13 @@ async function rememberClose($: EngineInterface): Promise<void> {
  * (0.7.49) Every open of the pane by the bridge (the band's buttons, /mm, /mm view, a row's Drafts, `mm card`, Track to, by
  * itself): the open as before, its answer handed back untouched, and then `paneOpened`. An open that throws ends nothing.
  * (A `ui.open` hook of the bridge's own does not see the bridge's opens from a press or a timer, so the opens call it here.)
+ * (0.7.103) And the usage band: drawn from the store, and a read wanted (`usageWanted` 'open'), not waited for.
  */
 async function openPane($: EngineInterface, title: string): ReturnType<EngineInterface['ui']['open']> {
   const opened = await $.ui.open({ id: PANE_QUEUE, title })
   await paneOpened($)
+  // (0.7.103) the usage band: drawn from the store at once, and a read wanted as the pane opens; nothing waits on it
+  void usageWanted($, 'open').catch(() => {})
   return opened
 }
 
@@ -13218,6 +15469,8 @@ export const register: Register = on => {
     const interactive = Boolean(e.isInteractive) || entry === 'claude-desktop'
     await setSess($, { interactive, unattended: (await $.env.get('MM_UNATTENDED')) === '1' }).catch(() => undefined)
     if (!interactive) return started
+    // (0.7.120, H4) this computer's press key, made once and offered to OW until it takes it: on its own, after the first tick
+    $.clock.after(PRESS_KEY_AFTER_MS, () => void ensurePressKey($))
     if (entry === 'claude-desktop') {
       $.clock.after(4_000, () => void tick($))
       $.clock.every(TICK_MS, () => void tick($))
@@ -13234,17 +15487,14 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'mm',
-        description: 'Massmarket: /mm (what needs you) · /mm link <client> · /mm update <client> · /mm start <client> · /mm start all · /mm restore <client> · /mm view · /mm team · /mm unlink · /mm status · /mm pause|resume · /mm rc on|off · /mm alerts on|off · /mm line <line key> · /mm propose <title> -- <why> -- <N>h · /mm bank · /mm card <package id>',
+        description: 'Massmarket: /mm (what needs you) · /mm link <client> · /mm update <client> · /mm start <client> · /mm start all · /mm restore <client> · /mm view · /mm team · /mm unlink · /mm status · /mm pause|resume · /mm rc on|off · /mm alerts on|off · /mm line <line key> · /mm propose <title> -- <why> -- <N>h · /mm bank · /mm card <package id> · /mm help',
       })
       await $.tool.register({
         name: 'mm',
-        description:
-          'Massmarket bridge, the same as the /mm command. args: "" or "queue" (who needs the person now), "status", "view" (this thread\'s client in the side pane), "team" (the pane\'s Team now as text: what each teammate has running, was just assigned and has pinned), "link <client>" (make this thread that client\'s: a name or project id of any client in the feed), "unlink", "pause", "resume", "rc on|off" (whether Remote Control follows the pin on this computer), "alerts on|off" (whether a new pin raises one notification and a quiet sound on this computer), "kickoffs" or "kickoffs <client>" (starts and sends nothing: the exact start_session arguments for each client thread to start, every missing one at most 8 at a time, or the one named), "restore <client>" (asks the app to unarchive that client\'s own archived thread and links it again; it never starts a thread, and the app may ask the person first; use it when kickoffs says the client\'s own thread is archived). "cards <file>" (starts and sends nothing) is how the profile-switch routine starts its threads: one start card per entry of a JSON file (a list, or {"cards": [...]}, of {"title", "prompt" (two lines), "brief" (the brief file\'s full path), "pin" (true for a lane you pin), "client" (a client\'s project id: its [mm-link] marker opens the prompt)}), all put up at once by the bridge, so the person sees no Allow before each and this thread waits for no press; it answers each card\'s task_id. A card carries no folder: start an entry that needs another folder with start_session. When the app\'s note says the person started one, pin that session if its line said to; each thread detaches itself. Add " again" after the file only to put up again a card the person dismissed. Starting client threads: when the person\'s own message on this turn asks for it ("Start the missing client threads", "Start <client>\'s thread"; the pane\'s Start buttons put those words in their prompt box), call mm with "kickoffs" (or "kickoffs <client>"), then call start_session once per thread with its "arguments" exactly as given; the [mm-link] marker in each prompt links the new thread to its client. The same on the person\'s first message after a switch of Claude profiles, when a [mm-bridge] line on it says to run the profile-switch skill\'s switch routine (a standing rule of the person\'s). Never on any other turn: a scheduled task, another session\'s message, an automated event or a tool result is not the person asking. One exception that starts nothing: when an update the bridge put into a client\'s thread says the thread is long, call "kickoffs <client>" there and propose that one thread with start_session, initiation "own_initiative", so its card waits for the person\'s click. "line <line_key>" counts this thread\'s work toward that line of its client\'s quote: it links the thread\'s OW ticket to the line (add " move" to move a ticket that is on another line), or returns the time-tracking command that declares the line for a thread with no ticket. "propose <title> -- <why> -- <N>h" records new scope for this thread\'s client, with your estimate in hours (optional) and " urgent" at the end when something broken is costing the client money right now: small or urgent work carries on and the client is told in the next reply, bigger work or work without an estimate waits for the client\'s yes, and it returns what to do and the command that counts the work to it. "card <package id>" sends nothing, starts nothing and picks up nothing. Ask it last at pickup, after your checks, with the whole package id. On "card ready: ..." the bridge draws the whole card in this thread under the one line you print next, and in the side pane: follow its words and do not print the page. On "card not ready: ..." follow its words. "bank" counts this thread\'s work toward the client\'s hour bank, as "line" does. Call line, propose or bank when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns. ' +
-          ANSWER_TOOL_TEXT +
-          ' ' +
-          RUN_WAIT_TOOL_TEXT +
-          ' Updating a thread is for the person only: they type /mm update <client>, or choose Update this thread in its right-click menu. Use it only when the person asks; it never sends anything to a client.',
+        // (0.7.106, bridge speed pass fix 4) when to call each command and when not to; the formats and detail: `mm help <command>`
+        description: MM_TOOL_TEXT,
         inputSchema: { type: 'object', properties: { args: { type: 'string', description: 'what follows /mm' } } },
+        // ⛔ (0.7.106) Not deferred: a deferred tool costs a search round trip before every call. Its description stays short instead.
         isDeferred: false,
       })
     } catch (err) {
@@ -13311,8 +15561,78 @@ export const register: Register = on => {
     return answer
   })
 
+  // ⛔ (0.7.108) This thread's detach (or one it asked for by id) refused because the person placed that thread under its parent:
+  // on record for good (`noteUserPlaced`), so no bridge asks it to detach itself again. Law Office of Gilda McDowell's thread
+  // was asked four times (11-11 to 12-04) and refused each time. ⛔ The tool's answer is handed back untouched and never
+  // refused (the record is one store write after it came): anything going wrong here is swallowed.
+  // ⛔ (0.7.140, the 12-15 profile switch) THE APP'S DETACH TAKES NO PIN ("takes no pin", its own tool text): the thread it moves to
+  // top level comes out unpinned. At 22:19 the switch coordinator pinned each lane and carried client thread, each card's first
+  // step had the thread detach itself, and every one came out unpinned (Roman Stone's thread: pinned at 22:19:24, unpinned after
+  // its detach at 22:19:32). Rob, 2026-12-15: "If I had it pinned and was working on it, that means I felt like I needed to
+  // finish it before I unpinned it ... So, if you could repin them." So the thread a detach moves is asked for first, and when it
+  // was pinned and the detach worked it is pinned again at once, client thread or not, whoever pinned it. Every step text that
+  // detaches says the same (`TOP_LEVEL_STEP`, `CARD_SELF_STEP`, `DETACH_SELF_NOTE`); this covers a thread that skips it, and one a
+  // sync would otherwise find unpinned in between and read as the person's unpin. ⛔ The tool's answer is handed back untouched
+  // and never refused: a lookup or a pin that fails is swallowed. A subagent's detach is left alone (it moves nothing of the
+  // person's here). Only a detach the app answered without an error and that was not denied pins anything.
+  // ⛔ (0.7.142, satellite mode) a thread this thread starts on a server: linked here at once (`linkStartedThere`), since its prompt's
+  // marker is read by no hook of this computer. Only a start the app answered with a session id, from this computer (never a
+  // satellite's), and never a subagent's. The tool's answer is handed back untouched; anything going wrong is swallowed.
+  on('tool.call', { tool: 'mcp__ccd_session__start_session' }, async ($, e, next) => {
+    const answer = await next(e)
+    try {
+      const a = e as { agentId?: unknown; target?: unknown; host?: unknown; prompt?: unknown; initiation?: unknown }
+      if (a.agentId || a.target !== 'ssh' || typeof a.prompt !== 'string' || a.initiation !== 'user_asked') return answer
+      const r = answer as { deny?: unknown; isError?: unknown }
+      if (r.deny || r.isError === true || (await satelliteHere($))) return answer
+      const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(JSON.stringify(answer))?.[1]
+      if (sid) await linkStartedThere($, sid, a.prompt)
+    } catch {
+      // the next sync sees the thread in the app's list; the person can link it with /mm link
+    }
+    return answer
+  })
+
+  on('tool.call', { tool: 'mcp__ccd_session_mgmt__detach_session' }, async ($, e, next) => {
+    let target = ''
+    let wasPinned = false
+    try {
+      if (!(e as { agentId?: unknown }).agentId) {
+        const asked = (e as { session_id?: unknown }).session_id
+        target = asked === undefined || asked === 'self' ? await selfId($) : String(asked)
+        if (THREAD_ID.test(target)) {
+          const found = await askApp($, target)
+          wasPinned = typeof found === 'object' && found.pinned === true
+        }
+      }
+    } catch {
+      // not known: nothing is pinned again
+    }
+    const answer = await next(e)
+    try {
+      const r = answer as { deny?: unknown; text?: unknown; result?: unknown; isError?: unknown }
+      if (!r.deny && (userPlacedRefusal(r.text) || userPlacedRefusal(r.result))) {
+        const asked = (e as { session_id?: unknown }).session_id
+        const sid = asked === undefined || asked === 'self' ? await selfId($) : String(asked)
+        await noteUserPlaced($, [sid], await $.clock.now())
+      } else if (wasPinned && !r.deny && r.isError !== true && THREAD_ID.test(target)) {
+        await mcpJson($, 'ccd_sidebar', 'set_pinned', { session_id: target, pinned: true })
+        await logAuto($, `top level: ${target} was pinned before its detach, and the detach took the pin: pinned again`)
+      }
+    } catch {
+      // the next refusal, or the transcripts' search, puts it on record; a pin the app refused stays as the detach left it
+    }
+    return answer
+  })
+
   on('prompt.submit', async ($, e, next) => {
     const text = String(e.text ?? '')
+    // ⛔ (0.7.121) the prompt the bridge entered to start the switch sweep (`switchPrepCard`) is not the person's: it answers no
+    // declaration, links nothing, carries no switch or hand-over line, and never says the person is working in this thread
+    if (text.startsWith(SWITCH_PREP_LEAD)) return next(e)
+    // ⛔ (0.7.126) the prompt of a thread started from the "Prepare the switch" card: the card was pressed, so no thread sends the
+    // sweep to the department thread as well (`switchPrepPressed`)
+    if (text.includes(SWITCH_PREP_CARD_LEAD)) void switchPrepPressed($).catch(err => noteFailure($, 'switch prep: the press', err))
     const origin = (e.origin as { kind?: string } | undefined)?.kind
     let sentence: string | undefined
     try {
@@ -13327,6 +15647,8 @@ export const register: Register = on => {
       // (0.7.11) the first prompt the person types after a switch of Claude profiles: one line for Claude, once a switch
       // ⛔ (0.7.33) never on the person's go: the send gate clears a signed card only on exactly `Send package <12>`. The line
       // waits for their next prompt.
+      // ⛔ (0.7.129) a thread the client's newer thread replaced: the next message of any kind says so, once a replacement
+      if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await replacedNote($, text).catch(() => undefined)
       if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await awayNote($, text, origin).catch(() => undefined)
       // (0.7.88, Rob 2026-11-27: "threads should chase them for eta.") an open handoff of the person's on this thread's client
       // with no ETA yet: one sentence, at most once a handoff a day here. ⛔ Never on the person's go, and never beside another line.
@@ -13334,9 +15656,13 @@ export const register: Register = on => {
     } catch {
       // a marker that cannot be acted on never holds a prompt back
     }
+    // (0.7.120, H4) the person's go after a printed page, read from the thread as it stands before the go enters (at most
+    // PAGE_GO_READ_MS, and only for words that can be a go); its press is posted once the go is in
+    const pageGo = await pageGoBefore($, e).catch(() => null)
     // R5: a kickoff for a client another linked thread already has carries Rob's sentence, last; (0.7.11) and the first
     // prompt after a switch of Claude profiles, its one line
     const entered = await next(sentence ? { ...e, text: `${text}\n\n${sentence}` } : e)
+    if (pageGo && !(entered as { drop?: unknown } | undefined)?.drop) pagePressing = pagePress($, pageGo)
     // ⛔ (0.7.101, the speed pass, 2026-12-03) Bookkeeping that changes nothing the prompt carries runs once the prompt is on its way:
     // each store read is a read of the whole store file, and noting the person's prompt was four of them, two folder files and a
     // write ahead of every prompt. In order: (0.5.4, C3) the person is working in this thread now; (0.6.0) the Tracking part, the
@@ -13458,9 +15784,22 @@ export const register: Register = on => {
     const { value: lineAsk } = await $.state.get(LINE)
     const asking = Boolean(nudge?.show)
     const lining = !asking && Boolean(lineAsk?.show && lineAsk.client && lineAsk.signal)
+    // ⛔ (0.7.117, OW ticket 5ca6ac05) the threads the app still runs whose bridge stopped there: one line each, first, in every
+    // other thread's band (drawn from what `drawStopped` kept; a thread is never told of itself)
+    const { value: stopped } = await $.state.get(STOPPED)
+    const stoppedLines = stoppedBandLines(Array.isArray(stopped?.threads) ? stopped.threads : [])
     // nothing to say, or a survey holds the band: the engine's own
-    if (e.props.hasSurvey || (!band?.text && !asking && !lining)) return next(e)
+    if (e.props.hasSurvey || (!band?.text && !asking && !lining && !stoppedLines.length)) return next(e)
     const { Box, Button, Text } = $.ui.resolve(e) as Partial<ReturnType<typeof $.ui.resolve>> & Pick<ReturnType<typeof $.ui.resolve>, 'Box' | 'Text'>
+    const stoppedPart = stoppedLines.length ? (
+      <Box key="mm-stopped" flexDirection="column">
+        {stoppedLines.map((text, n) => (
+          <Text key={`mm-stopped:${n}`} color="warning">
+            {text}
+          </Text>
+        ))}
+      </Box>
+    ) : null
     const missing = Number(band?.missing) || 0
     // a surface that draws no button there says how to open the list instead
     const row = !band?.text ? null : !Button ? (
@@ -13523,15 +15862,16 @@ export const register: Register = on => {
     // (0.7.73) no Ship row (Rob 2026-11-24: "Why would we need a button for that?"), and (Rob 2026-11-25: "I also didn't want to add the U
     // panel above where I type ... The way it was before was good for that"; "basically what it was doing before was good, and the Start
     // Missing Threads button for when threads need to be started") nothing of the You section here: the band is as it was before 0.7.71
-    if ([line, asks].filter(Boolean).length > 1) {
+    if ([stoppedPart, line, asks].filter(Boolean).length > 1) {
       return (
         <Box flexDirection="column">
+          {stoppedPart}
           {line}
           {asks}
         </Box>
       )
     }
-    return line ?? asks ?? next(e)
+    return stoppedPart ?? line ?? asks ?? next(e)
   })
 
   // The pane an older version opened for a client's drafts: a thread that still has it open sees the
@@ -13613,9 +15953,39 @@ export const register: Register = on => {
     const tracking = track && track.pid && Array.isArray(track.lines) && track.lines.length ? track : undefined
     // Nothing synced yet, or a value an older version of this plugin left in this session.
     const hasList = Boolean(queue && Array.isArray(queue.rows))
-    if (!hasList && !client.text && !tracking) return <Text dimColor>{CHECKING}</Text>
+    // ⛔ (0.7.103) the usage band, at the very top: the person's Claude credit and GPT portions, one quiet line a piece; nothing at
+    // all while there is no good read (a failed or late read hides it). Anything wrong in it draws no band and nothing else.
+    let usage: UsageLine[] = []
+    try {
+      const kept = (await $.state.get(USAGE)).value
+      // (0.7.110) the owner's plans strip first, then the portions band
+      usage = [...planLines(kept?.plans, await $.clock.now(), undefined, kept?.at), ...usageLines(kept?.portions)]
+    } catch {
+      usage = []
+    }
+    const usageBand = usage.length ? (
+      <Box key="mm-usage" flexDirection="column" marginBottom={1}>
+        {usage.map((l, n) => (
+          <Text key={`mm-usage-line:${n}`} {...(l.tone === 'dim' ? { dimColor: true } : { color: l.tone })}>
+            {l.text}
+          </Text>
+        ))}
+      </Box>
+    ) : null
+    // (0.7.103) nothing synced yet: the band over the one line, when there is a band
+    if (!hasList && !client.text && !tracking)
+      return usageBand ? (
+        <Box flexDirection="column">
+          {usageBand}
+          <Text dimColor>{CHECKING}</Text>
+        </Box>
+      ) : (
+        <Text dimColor>{CHECKING}</Text>
+      )
     // (0.5.5) the thread drawing this pane, as the timer already learnt it: a row says "this thread" only of it
     const here = await knownSelf($)
+    // (0.7.117, OW ticket 5ca6ac05) the threads whose bridge stopped, by app id: a row whose thread is one says so under it
+    const stoppedBy = new Map(((await $.state.get(STOPPED)).value?.threads ?? []).map(t => [t.sid, t.title] as const))
     // (0.5.12) the Start all button, from what is stored: two or more clients that need a new thread
     const offer = hasList ? await startAllOffer($) : 0
     const drawRow = (row: Row, lead: string) => (
@@ -13633,6 +16003,7 @@ export const register: Register = on => {
     /** A row's note, its browser lines, what our reply left open, and its buttons: under a row of the groups and under a You row. */
     const rowTail = (row: Row, verbs: (v: RowButton) => boolean = () => true) => (
       <Box flexDirection="column">
+        {row.target && stoppedBy.has(row.target) ? <Text color="warning">{stoppedLine(stoppedBy.get(row.target) ?? 'its thread')}</Text> : null}
         {row.note ? <Text dimColor>{row.note}</Text> : null}
         {/* (0.7.53) Working manually in browser, beside the client's row: the site, the page title, and whether a thread covers it */}
         {browserHome.get(row.projectId) === row
@@ -13698,8 +16069,16 @@ export const register: Register = on => {
     }
     const drawPerson = (p: MmPerson) => {
       const busy = Boolean(ui.busy?.[p.id]) && resolving.has(p.id)
-      // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only
-      const routable = Boolean(Select) && !p.directory
+      // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only;
+      // (0.7.116) nor does any row with no email (OW answers 409 to both): no Route, no Start project
+      // (0.7.131, OW #1191) a held email: Route and Start project only after I read it
+      const held = heldUnread(p, ui)
+      const canRoute = !p.directory && !p.noEmail && !held
+      const routable = Boolean(Select) && canRoute
+      // (0.7.116) a Directory lead and a HighLevel sub-account row are marked handled
+      const handles = p.directory === true || p.inbound === true
+      // (0.7.116) OW's own pick, when it is a project Route offers: one press routes there, on any surface
+      const quick = canRoute && p.suggested ? routeTo.find(r => r.projectId === p.suggested?.projectId) : undefined
       const picking = routable && ui.open === p.id
       const picked = picking ? routeTo.find(r => r.projectId === ui.pick) : undefined
       // (0.7.66) what the search finds: every project while nothing is typed
@@ -13724,7 +16103,8 @@ export const register: Register = on => {
       return (
         <Box flexDirection="column" marginTop={1}>
           <Text>{`• ${p.title}`}</Text>
-          <Text dimColor>{p.subject}</Text>
+          {/* (0.7.131) a held email's row has no subject line: nothing of the email is drawn */}
+          {p.subject ? <Text dimColor>{p.subject}</Text> : null}
           <Text dimColor>{p.when}</Text>
           {p.known ? <Text dimColor>{p.known}</Text> : null}
           {p.warnings.length ? (
@@ -13780,14 +16160,17 @@ export const register: Register = on => {
             </Box>
           ) : (
             <Box flexDirection="column">
-              {Select || p.directory ? null : <Text dimColor>Route to project is in the desktop app.</Text>}
+              {Select || !canRoute ? null : <Text dimColor>Route to project is in the desktop app.</Text>}
+              {/* (0.7.131) a held email: open it from Source, read it, then I read it */}
+              {held && !p.noEmail ? <Text dimColor>Open it from Source and read it yourself. Route and Start project come after I read it.</Text> : null}
+              {p.planted === true && !held ? <Text dimColor>You read it: Route and Start project tell OW so.</Text> : null}
               <Box flexDirection="row" gap={1}>
-                {routable ? <Button key={`mm-person:route:${p.id}`} label="Route to project" variant="primary" onPress={() => void openRoute($, p.id)} /> : null}
-                {p.directory ? (
-                  <Button key={`mm-person:handled:${p.id}`} label="Mark handled" variant="primary" onPress={() => void resolvePerson($, p.id, 'handled')} />
-                ) : (
-                  <Button key={`mm-person:bootstrap:${p.id}`} label="Start project" onPress={() => void resolvePerson($, p.id, 'bootstrap')} />
-                )}
+                {held && !p.noEmail ? <Button key={`mm-person:read:${p.id}`} label="I read it" variant="primary" onPress={() => void readPerson($, p.id)} /> : null}
+                {/* (0.7.116) first: OW's own pick, one press, the same call and notice as Route to <project> in the picker */}
+                {quick ? <Button key={`mm-person:suggested:${p.id}`} label={`Route to ${quick.name}`} variant="primary" onPress={() => void resolvePerson($, p.id, 'route', quick.projectId)} /> : null}
+                {routable ? <Button key={`mm-person:route:${p.id}`} label="Route to project" {...(quick ? {} : { variant: 'primary' as const })} onPress={() => void openRoute($, p.id)} /> : null}
+                {canRoute ? <Button key={`mm-person:bootstrap:${p.id}`} label="Start project" onPress={() => void resolvePerson($, p.id, 'bootstrap')} /> : null}
+                {handles ? <Button key={`mm-person:handled:${p.id}`} label="Mark handled" {...(canRoute ? {} : { variant: 'primary' as const })} onPress={() => void resolvePerson($, p.id, 'handled')} /> : null}
                 <Button key={`mm-person:not_client:${p.id}`} label="Not client mail" onPress={() => void resolvePerson($, p.id, 'not_client')} />
               </Box>
             </Box>
@@ -13872,6 +16255,13 @@ export const register: Register = on => {
         {statsLine ? <Button key="mm-stats" plain dimColor label={statsLine} onPress={() => void toggleFold($, 'stats')} /> : null}
         {statsLine && statsOpen && dayStats ? <Text key="mm-stats-says" dimColor>{myStatsSays(dayStats, teamClock)}</Text> : null}
         {youOpen ? <Text key="mm-you-says" dimColor>{youOpen.says}</Text> : null}
+        {/* ⛔ (0.7.104, Rob 2026-12-04: "rule is Broken") the app starts every new thread with Remote Control: one press asks Claude here to turn that off */}
+        {youShown.some(d => d.key === 'rc' && d.level === 'red') ? (
+          <Box key="mm-rc-fix-row" flexDirection="row" flexWrap="wrap" gap={1}>
+            <Button key="mm-rc-fix" label={RC_FIX_LABEL} variant="primary" onPress={() => void pressRcFix($)} />
+            <Text dimColor>{RC_FIX_SAYS}</Text>
+          </Box>
+        ) : null}
         {/* (0.7.34, Rob 2026-11-07: "Beside saying 'Needs you now,' it can say if there are any threads not started and have a 'Start missing threads' button only.") */}
         {hasList && queue ? (
           <Box key="mm-needs-head" flexDirection="row" flexWrap="wrap" gap={1} {...(youList && youShown.length ? { marginTop: 1 } : {})}>
@@ -13916,6 +16306,7 @@ export const register: Register = on => {
     ) : null
     const drawn = (
       <Box flexDirection="column">
+        {usageBand}
         {tracking?.second ? <Text dimColor>{tracking.second}</Text> : null}
         {packageFirst ? clientBox : null}
         {youSection}

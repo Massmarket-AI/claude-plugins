@@ -158,7 +158,10 @@ export type MmPerson = {
   name: string
   /** `Isaac Gonzalez · True North Interiors`, and ` · via HighLevel Directory` for a Directory lead. */
   title: string
-  /** `Subject: RFP for the Plano office`, or `(no subject)`. */
+  /**
+   * `Subject: RFP for the Plano office`, or `(no subject)`. (0.7.116) On a HighLevel sub-account row (`inbound`) what they said,
+   * by channel: `Text from +1 617-763-9692: “...”`, `Call from +1 617-763-9692, 42 s: “...”`, or the subject then `: “...”`.
+   */
   subject: string
   /** `Received Fri Oct 16, 9:12 AM ET · 4 business days waiting`. */
   when: string
@@ -175,6 +178,16 @@ export type MmPerson = {
    */
   directory?: true
   /**
+   * (0.7.116) Someone who wrote to, texted or called our HighLevel sub-account (`source` `hl_inbound`): the row offers Mark
+   * handled (`handled`, as a Directory lead's does) besides what its email allows. Absent on any other row.
+   */
+  inbound?: true
+  /**
+   * (0.7.116) A row (not a Directory lead's) whose feed row gives no email: OW answers 409 to `route` and `bootstrap` for it,
+   * so it offers neither Route to project nor Start project. Absent on a row with an email, and on a Directory lead's.
+   */
+  noEmail?: true
+  /**
    * (0.7.66) OW's guess at the project they wrote about (the feed's `project_guess`), one cleaned line: the picker
    * pre-picks the one route project it matches, and draws it as text. ⛔ Read from a stranger's email: never handed to
    * Claude. Absent when OW gives none, and on a Directory lead's row.
@@ -186,6 +199,13 @@ export type MmPerson = {
    * none, and on a Directory lead's row.
    */
   suggested?: { projectId: string; reason: string }
+  /**
+   * ⛔ (0.7.131, OW #1191) An email OW held because it reads like instructions to an AI (the `planted_instruction` warning). The
+   * row is the sender's address and the label alone: no subject, no name, no company, no excerpt, no guess, and nothing of it
+   * goes to Claude. Route to project and Start project come only after the person presses I read it (`MmPeople.read`), and
+   * then send `planted_read: true`. Absent on any other row.
+   */
+  planted?: true
 }
 
 /**
@@ -208,6 +228,8 @@ export type MmPeople = {
   query?: string
   busy?: Record<string, number>
   errors?: Record<string, string>
+  /** (0.7.131) The held rows (`planted`) the person said, in this thread, they opened and read themselves: since when, by alert id. */
+  read?: Record<string, number>
 }
 
 /** Which of the groups under the list the person has opened. ((0.7.12) No `older`: that group is gone.) */
@@ -286,6 +308,32 @@ export type MmDayStats = { at: number; day: string; me: MmStatsPerson | null; te
 /** (0.7.85) The pane's stats, from the store (`drawStats`): OW's last read and when it was read. */
 export type MmStats = { stats?: MmDayStats; got?: number }
 
+/** (0.7.103) A lane of the usage portions, as OW's `GET /api/ext/usage-portions` names it. */
+export type MmUsageLane = 'on' | 'low' | 'off'
+/**
+ * (0.7.103) OW's usage portions, checked (usage.ts `portionsFrom`): the person's share of the Claude API credits this month and
+ * of the shared GPT plan this week, or, for a plan-only member, the team's totals. A piece OW could not read is null.
+ */
+export type MmUsagePortions = {
+  planOnly: boolean
+  credits: { lane: MmUsageLane | null; shareUsd: number | null; leftUsd: number | null; resetsOn: string | null } | null
+  gpt: { lane: MmUsageLane | null; leftPctOfShare: number | null; weekResetsAt: string | null; limitReached: boolean; planUsedPct: number | null } | null
+  team: { poolUsd: number | null; poolUsedUsd: number | null; gptPlanUsedPct: number | null } | null
+}
+/** (0.7.110) One of the owner's Claude accounts as the usage alerter last read it (plans.ts `alerterAccounts`); times in ms. */
+export type MmPlanAccount = { key: string; weekPct: number | null; weekResetsAt: number | null; fivePct: number | null; fiveResetsAt: number | null; checkedAt: number | null }
+/** (0.7.110) The app's own usage card (`get_usage`), checked (plans.ts `liveFrom`): the signed-in account's windows; times in ms. */
+export type MmPlanLive = { weekPct: number | null; weekResetsAt: number | null; fivePct: number | null; fiveResetsAt: number | null; fablePct: number | null; fableResetsAt: number | null }
+/** (0.7.110) The last Fable reading the card showed for an account, and when (ms). */
+export type MmPlanFable = { pct: number; resetsAt: number | null; at: number }
+/** (0.7.110) The plans strip, from the store: the alerter's accounts, the card, which account it is, and Fable as last seen. */
+export type MmPlans = { accounts: MmPlanAccount[]; here: string | null; live: MmPlanLive | null; fable: Record<string, MmPlanFable> }
+/**
+ * (0.7.103) The pane's usage band, from the store (`drawUsage`): the last read's portions (none when it failed) and when it ended.
+ * (0.7.110) And the owner's plans strip, where this computer has the usage alerter's record.
+ */
+export type MmUsage = { portions?: MmUsagePortions; plans?: MmPlans; at?: number }
+
 /**
  * (0.7.80) The one press a failed Open thread offers under its line: Update for that client's row, into the thread the row
  * showed, sent even though the thread already had it. Drawn only while that row still reads Open thread for `target`.
@@ -319,6 +367,12 @@ export type MmNotice = { text: string; at: number; offer?: NoticeOffer }
  * `closed`): anywhere else the pane opens by itself, and the band offers no way to it (Rob, 2026-11-11: "We don't need to have
  * something cluttering up that space telling us to open the side panel").
  */
+/**
+ * (0.7.117, OW ticket 5ca6ac05) The threads whose bridge stopped while the app still runs them (stopped.ts): each by its app id
+ * and its name as the band gives it. Drawn from the store by every thread on its tick, less itself.
+ */
+export type MmStopped = { threads: Array<{ sid: string; title: string }> }
+
 export type MmBand = { text: string; drafts?: boolean; at?: number; missing?: number; why?: string; waiting?: string }
 
 /**
@@ -615,6 +669,10 @@ declare module 'claude-code' {
       you: MmYou
       /** (0.7.85) Today's numbers: the person's line under the You section's dots, and the team's at the top of Team now. */
       stats: MmStats
+      /** (0.7.103) The usage band at the very top of the pane: the person's GPT and Claude credit portions. */
+      usage: MmUsage
+      /** (0.7.117) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
+      stopped: MmStopped
     }
   }
 }

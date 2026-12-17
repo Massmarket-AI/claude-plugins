@@ -18,7 +18,7 @@ import type { Feed } from './queue'
 import { ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, ANSWER_REFUSED, ANSWER_TOOL_TEXT, ASK_MAX, answerArgs, answerNoted, cutAsk, declaredOf, pinReport } from './threads'
 import type { PinReport } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
-import { NOW, HOUR, LONG, ACME, SELF, thread, feed, world, tool, person, tickOnce, bandLines, minutesOn } from './register-world.test-helper'
+import { NOW, HOUR, LONG, ACME, PKG, SELF, thread, feed, world, tool, person, tickOnce, bandLines, minutesOn } from './register-world.test-helper'
 
 const ACME_NAME = 'Acme Roofing'
 /** Nothing on OW's feed for anyone: every client is clear. The member's projects still name Acme. */
@@ -71,7 +71,7 @@ describe('0.7.68: the question, as the bridge keeps it', () => {
     expect(answerTitle(ACME_NAME)).toBe('🟡 Acme Roofing · waiting on you')
   })
 
-  test('the pin report: kind `waiting`, no due time, and only the ids go in', () => {
+  test('the pin report: kind `waiting`, no due time; (0.7.124) with no declaration given, no `waiting` key', () => {
     const report: PinReport = pinReport({
       now: NOW,
       listed: [],
@@ -275,21 +275,47 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
     expect((pinRecord(w) as { waiting?: unknown }).waiting).toBeUndefined()
   })
 
-  test('⛔ the question and its kind never reach the pin report OW gets: the thread is an item of kind `waiting`, no due time', LONG, async ($, on) => {
+  // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") Until 0.7.124 the question
+  // and its kind never left this computer. Now they go to OW in the pin report, on the client's item, for the person's own
+  // morning email and DM alone (OW strips the question from every other reader); nowhere else.
+  test('(0.7.124) the question and its kind go to OW in the pin report, on the `waiting` item, and nowhere else', LONG, async ($, on) => {
     const SECRET = 'Approve the ZQXJ discount for the board call?'
     const w = acmeWorld(on, { bridgePins: () => ({ status: 200, body: { ok: true } }) })
     await tickOnce($, w)
+    expect(JSON.stringify(w.pinPosts.map(p => p.body))).not.toContain('ZQXJ')
     await tool($, `waiting only-you -- ${SECRET}`)
     await settle(w)
     expect(pinnedHere(w)).toBe(true)
     const body = w.pinPosts.at(-1)?.body as PinReport
-    expect(body.items).toEqual([{ project_id: ACME, client: ACME_NAME, kind: 'waiting', tone: 'yellow', due_at: null, pinned: true, why_not: null, clock: 'internal' }])
-    const sent = JSON.stringify(w.pinPosts.map(p => p.body))
-    expect(sent).not.toContain('ZQXJ')
-    expect(sent).not.toContain('only-you')
-    expect(sent).not.toContain('only you can do this')
-    // nor does any other fetch carry it
+    expect(body.items).toEqual([{ project_id: ACME, client: ACME_NAME, kind: 'waiting', tone: 'yellow', due_at: null, pinned: true, why_not: null, clock: 'internal', waiting: { kind: 'only-you', question: SECRET } }])
+    // the kind as the declaration names it, never the pin sentence's label
+    expect(JSON.stringify(w.pinPosts.map(p => p.body))).not.toContain('only you can do this')
+    // no other fetch carries it, and the bridge keeps only the report's hash
     expect(w.fetched.join('\n')).not.toContain('ZQXJ')
+    expect(JSON.stringify(w.stored['mm.pinReport'])).not.toContain('ZQXJ')
+    // answered: the next report has no `waiting`
+    await person($, 'Yes.')
+    await settle(w)
+    expect(JSON.stringify(w.pinPosts.at(-1)?.body)).not.toContain('ZQXJ')
+  })
+
+  test('(0.7.124) a client the feed pins: its own item carries the declaration standing on its thread, beside its package', LONG, async ($, on) => {
+    // the default feed: Acme's reply drafts are ready, due within 24 business hours
+    const w = world(on, { store: linked, bridgePins: () => ({ status: 200, body: { ok: true } }) })
+    await tickOnce($, w)
+    const acmeItem = () => (w.pinPosts.at(-1)?.body as PinReport | undefined)?.items.find(i => i.project_id === ACME)
+    expect(acmeItem()).toMatchObject({ kind: 'ready', pinned: true, package_id: PKG })
+    expect(acmeItem()?.waiting).toBeUndefined()
+    await tool($, `waiting send -- ${ASK}`)
+    await settle(w)
+    expect(pinnedHere(w)).toBe(true)
+    // the feed's item, not a second `waiting` one
+    expect((w.pinPosts.at(-1)?.body as PinReport).items.filter(i => i.project_id === ACME)).toHaveLength(1)
+    expect(acmeItem()).toMatchObject({ kind: 'ready', pinned: true, package_id: PKG, waiting: { kind: 'send', question: ASK } })
+    await person($, 'Yes.')
+    await settle(w)
+    expect(acmeItem()).toMatchObject({ kind: 'ready', package_id: PKG })
+    expect(acmeItem()?.waiting).toBeUndefined()
   })
 
   test('the mm tool\'s own description carries the four kinds and the never-list, verbatim', async ($, on) => {

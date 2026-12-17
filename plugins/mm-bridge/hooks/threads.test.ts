@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { HANDOFF_TICKETS_MAX, askHandoff, buildLists, buildQueue, handoffOf, openAsks, threadTitleShort, titleFor } from './queue'
+import { HANDOFF_TICKETS_MAX, askHandoff, askViaOf, buildLists, buildQueue, handoffOf, openAsks, pinsFor, threadTitleShort, titleFor } from './queue'
 import type { AskRef, Feed, FeedAsk, FeedQueueTicket, FeedThread, QueueItem } from './queue'
 import {
   AUTO_NO_DRAFTS_MS, AUTO_QUIET_MS, LABEL, NEW_MARK, OPENERS, THREAD_ID,
   asksForPrep, autoUpdatable, autoUpdateDue, autoUpdateTarget, draftsComing, newPackageFor, ownPackage, prepDue, seenNow, selfUpdateAt, selfUpdateText,
-  FRESH_SAVING, freshParagraph, freshReading, freshSaving,
+  FRESH_SAVING, FRESH_TOKENS, freshParagraph, freshReading, freshSaving,
   autoLinkFate, autoLinkFor, bandWords, clientThreads, declaredOther, dueText, foldGroups, handoverText, hasWaiting, isNewRow, kickoffText, onlyClients, openCommand, ownerOf, paneText, platformOf, recommend, rowButtons, rowDetail,
   rowFor, rowGroups, sharedThreads, signatureOf, soleClient, threadLink, titleLooksLike, titleSuggestion, waitingText,
   newerThreadFor, threadStart, markedThreads, ownThreads, replacedBy, AWAY_REASON,
@@ -14,7 +14,9 @@ import {
   LABEL_MAX, buttonLabel, cardReady, needsCard,
   askParagraph, queueParagraph,
   HANDOFF_TOLD_MAX, askParagraphOf, asksLead, handoffAskParagraph, handoffNoteFor, handoffPromptNote, isHandoffAsk,
+  dmAskParagraph, isDmAsk,
   DETACH_SELF_NOTE, TOP_LEVEL_STEP, carryKickoff, isChildThread, kickoffsAnswer, recordLooksFinished, switchPromptLine, withTopLevelStep, withoutTopLevelStep,
+  USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   pinReportForOlderOw, refusedPinCount, refusedPinsText, rowPinWords,
 } from './threads'
 import type { AppThread, ClientThread, Pairs, Platform } from './threads'
@@ -848,40 +850,65 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
 
   test('(0.7.78) what a fresh thread would save: little for a large thread being worked on, a lot for one that has sat past its cache\'s hour', async () => {
     expect(FRESH_SAVING).toBe(0.4)
-    // warm: switching forfeits the cache, so the card waits until 488K (past a 500K compaction)
+    // (0.7.109) a fresh thread for a client's job: its start, the client's project skill and client-reply-prep
+    expect(FRESH_TOKENS).toBe(215_000)
+    // warm: switching forfeits the cache, so a thread being worked on never gets the card before Rob's 500K compaction
     expect(freshSaving(300_000, false)).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(480_000, false)).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(490_000, false)).toBeGreaterThanOrEqual(FRESH_SAVING)
-    // cold: 1 - 150K / tokens, so from 250K
-    expect(Math.round(freshSaving(320_000, true) * 1000)).toBe(531)
-    expect(freshSaving(240_000, true)).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(250_000, true)).toBeGreaterThanOrEqual(FRESH_SAVING)
-    expect(Math.round(freshSaving(320_000, true, '5m') * 1000)).toBe(531)
+    expect(freshSaving(490_000, false)).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(500_000, false, '5m')).toBeLessThan(FRESH_SAVING)
+    // cold: 1 - 215K / tokens, so from 359K
+    expect(Math.round(freshSaving(320_000, true) * 1000)).toBe(328)
+    expect(Math.round(freshSaving(450_000, true) * 1000)).toBe(522)
+    expect(freshSaving(350_000, true)).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(450_000, true)).toBeGreaterThanOrEqual(FRESH_SAVING)
+    expect(Math.round(freshSaving(450_000, true, '5m') * 1000)).toBe(522)
   })
 
-  test('(0.7.78) the rule, exactly: 1 - 150K x (W + 1.9) / (T x ((cold ? W : 0.1) + 1.9)), W 2 for an hour\'s cache and 1.25 for five minutes\'', async () => {
-    const rule = (t: number, cold: boolean, w: number) => 1 - (150_000 * (w + 1.9)) / (t * ((cold ? w : 0.1) + 1.9))
+  // (0.7.109) WSi Healthcare Personnel's thread, 2026-12-05: started at 134K, loaded its project skill (+13K) and
+  // client-reply-prep (+79K), closed one package, sat 22 hours at 258K, and was told a fresh thread would save about 42%
+  // (weighed against 150K, a fresh thread without either skill). A fresh one doing its job lands near 215K to 226K.
+  test('(0.7.109) a quiet client thread that sat 22 hours at 258K gets no card; a long one that sat as long at 450K does', async () => {
+    const at = NOW - 22 * 3_600_000
+    const quiet = freshReading({ at, life: '1h', tokens: 258_000 }, undefined, NOW)
+    expect(quiet?.isCold).toBe(true)
+    expect(quiet!.saving).toBeLessThan(FRESH_SAVING)
+    expect(Math.round(quiet!.saving * 100)).toBe(17)
+    // against its own start and skills (226K) the saving is smaller still
+    expect(Math.round(freshSaving(258_000, true, '1h', 134_000 + 13_000 + 79_000) * 100)).toBe(12)
+    // what it was told before 0.7.109
+    expect(Math.round(freshSaving(258_000, true, '1h', 150_000) * 100)).toBe(42)
+    const long = freshReading({ at, life: '1h', tokens: 450_000 }, undefined, NOW)
+    expect(long?.isCold).toBe(true)
+    expect(long!.saving).toBeGreaterThanOrEqual(FRESH_SAVING)
+    expect(Math.round(long!.saving * 100)).toBe(52)
+  })
+
+  test('(0.7.78) the rule, exactly: 1 - F x (W + 1.9) / (T x ((cold ? W : 0.1) + 1.9)), W 2 for an hour\'s cache and 1.25 for five minutes\', F FRESH_TOKENS unless named', async () => {
+    const rule = (t: number, cold: boolean, w: number, f = FRESH_TOKENS) => 1 - (f * (w + 1.9)) / (t * ((cold ? w : 0.1) + 1.9))
     for (const t of [150_000, 250_000, 320_000, 488_000, 900_000]) {
       for (const cold of [false, true]) {
         expect(Math.abs(freshSaving(t, cold, '1h') - Math.max(0, rule(t, cold, 2)))).toBeLessThan(1e-12)
         expect(Math.abs(freshSaving(t, cold, '5m') - Math.max(0, rule(t, cold, 1.25)))).toBeLessThan(1e-12)
+        expect(Math.abs(freshSaving(t, cold, '1h', 150_000) - Math.max(0, rule(t, cold, 2, 150_000)))).toBeLessThan(1e-12)
       }
     }
     // a thread no larger than a fresh one saves nothing, warm or cold
+    expect(freshSaving(215_000, true)).toBe(0)
+    expect(freshSaving(200_000, true)).toBe(0)
     expect(freshSaving(100_000, true)).toBe(0)
     expect(freshSaving(0, true)).toBe(0)
   })
 
-  test('(0.7.78) the thresholds: warm on an hour\'s cache from 488K, warm on five minutes\' from 394K, cold on either from 250K', async () => {
-    expect(freshSaving(487_000, false, '1h')).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(488_000, false, '1h')).toBeGreaterThanOrEqual(FRESH_SAVING)
-    // a five-minute cache is cheaper to write again, so starting over costs less and a warm thread gets the card sooner
-    expect(freshSaving(393_000, false, '5m')).toBeLessThan(FRESH_SAVING)
-    expect(freshSaving(394_000, false, '5m')).toBeGreaterThanOrEqual(FRESH_SAVING)
-    // cold, the write is paid either way: 1 - 150K / T, whatever the cache's life
+  test('(0.7.109) the thresholds: cold on either cache life from 359K; warm from 699K on an hour\'s cache and 565K on five minutes\', both past compaction', async () => {
+    expect(freshSaving(698_000, false, '1h')).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(699_000, false, '1h')).toBeGreaterThanOrEqual(FRESH_SAVING)
+    // a five-minute cache is cheaper to write again, so starting over costs less and a warm thread would get the card sooner
+    expect(freshSaving(564_000, false, '5m')).toBeLessThan(FRESH_SAVING)
+    expect(freshSaving(565_000, false, '5m')).toBeGreaterThanOrEqual(FRESH_SAVING)
+    // cold, the write is paid either way: 1 - 215K / T, whatever the cache's life
     for (const life of ['1h', '5m'] as const) {
-      expect(freshSaving(249_000, true, life)).toBeLessThan(FRESH_SAVING)
-      expect(freshSaving(250_000, true, life)).toBeGreaterThanOrEqual(FRESH_SAVING)
+      expect(freshSaving(358_000, true, life)).toBeLessThan(FRESH_SAVING)
+      expect(freshSaving(359_000, true, life)).toBeGreaterThanOrEqual(FRESH_SAVING)
     }
   })
 
@@ -911,10 +938,21 @@ describe('(0.5.23, Rob 10-21: "change auto-starts to update the older thread") w
   })
 
   test('(0.7.14; 0.7.78 says why) the paragraph: the context and how long it sat, kickoffs by the client\'s name, a card that waits (own_initiative), never a second one', async () => {
-    const r = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 320_000 }, undefined, NOW)!
-    expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 320K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread would save about 53% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt, background and cwd it gives, but with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above.')
+    const r = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 450_000 }, undefined, NOW)!
+    // (0.7.109) it says what the fresh thread is weighed at, so the number can be checked
+    expect(freshParagraph('Acme Roofing Pat', r)).toBe('This thread re-reads 450K tokens on every step and has sat 3 hours since it last worked, longer than its cache keeps (an hour), so a fresh thread (about 215K once it has loaded the client\'s project skill and client-reply-prep) would save about 52% of what comes next. Unless this thread already shows a card for one, call mm with "kickoffs Acme Roofing Pat" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread\'s hand-over and takes over the client\'s link and pin. Then carry on with the update above until that thread is started: once it is, it has this client, so do nothing more for them here (send, book, draft, approve or file nothing for them, and stop any watcher this thread started for them).')
+    const warm = { tokens: 700_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(700_000, false) }
+    expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 700K tokens on every step, so a fresh thread (about 215K once it has loaded the client\'s project skill and client-reply-prep) would save about 40% of what comes next. Unless')).toBe(true)
+  })
+
+  test('⛔ (0.7.98, 2026-12-02: 19 proposals allowed that put up no card) the paragraph never asks for the cwd kickoffs gives: the app refuses a proposal card that carries a folder', async () => {
+    const cold = freshReading({ at: NOW - 3 * HOUR_MS, life: '1h', tokens: 320_000 }, undefined, NOW)!
     const warm = { tokens: 500_000, idleMs: 0, isCold: false, life: '1h' as const, saving: freshSaving(500_000, false) }
-    expect(freshParagraph('Acme Roofing Pat', warm).startsWith('This thread re-reads 500K tokens on every step, so a fresh thread would save about 42% of what comes next. Unless')).toBe(true)
+    for (const r of [cold, warm]) {
+      const p = freshParagraph('Acme Roofing Pat', r)
+      expect(p).not.toContain('background and cwd')
+      expect(p).toContain('leaving out its cwd (the app refuses a proposal card that carries a folder)')
+    }
   })
 
   test('no thread yet: none ((0.7.6) and nothing is started by itself: the row waits for the person\'s Start)', async () => {
@@ -2136,8 +2174,8 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
   const old = { sid: 'local_old', title: 'Roof quote' }
 
   test('the words, verbatim', async () => {
-    expect(TOP_LEVEL_STEP).toBe('Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this client\'s thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that\'s its child into the pinned section too"). Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.')
-    expect(DETACH_SELF_NOTE).toBe('[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it\'s top level. It can automatically do that every time.")')
+    expect(TOP_LEVEL_STEP).toBe('Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this client\'s thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that\'s its child into the pinned section too"). If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.')
+    expect(DETACH_SELF_NOTE).toBe('[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it\'s top level. It can automatically do that every time.")')
     // ⛔ the housekeeping note has no [mm-link] marker: no bridge reads it as a kickoff or an update
     expect(DETACH_SELF_NOTE).not.toContain('[mm-link')
   })
@@ -2231,6 +2269,46 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     expect(isChildThread({ detached: false })).toBe(false)
     expect(isChildThread(null)).toBe(false)
     expect(isChildThread(undefined)).toBe(false)
+  })
+
+  // ⛔ (0.7.108) The app's refusal of a detach for a thread the person placed under its parent: Law Office of Gilda McDowell's
+  // thread was asked four times (11-11 to 12-04) and refused each time in these words, verbatim.
+  const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
+
+  test('userPlacedRefusal: the app\'s words for a thread the person placed, as text or as the tool\'s record; never another refusal or an answer', async () => {
+    expect(userPlacedRefusal(PLACED)).toBe(true)
+    expect(userPlacedRefusal({ content: [{ type: 'text', text: PLACED }], isError: true })).toBe(true)
+    expect(userPlacedRefusal([{ type: 'text', text: PLACED }])).toBe(true)
+    expect(userPlacedRefusal(PLACED.toUpperCase())).toBe(true)
+    // the app's other refusal: this thread did not start that one (nothing about the person)
+    expect(userPlacedRefusal('Refusing to detach session local_x ("Roof quote"): detach_session only moves a session this session started, or this session itself.')).toBe(false)
+    expect(userPlacedRefusal('Session local_x detached; it is now a top-level session.')).toBe(false)
+    expect(userPlacedRefusal('')).toBe(false)
+    expect(userPlacedRefusal(undefined)).toBe(false)
+    expect(userPlacedRefusal(null)).toBe(false)
+  })
+
+  test('userPlacedHits: the threads whose transcript holds that refusal, from the app\'s search answer; never an archived one, a malformed id, or a snippet without the words', async () => {
+    expect(USER_PLACED_SEARCH).toBe('Refusing to detach this session: the user placed it under its parent')
+    expect(PLACED.startsWith(USER_PLACED_SEARCH)).toBe(true)
+    const hit = (sessionId: unknown, snippet: unknown, over: Record<string, unknown> = {}) => ({ sessionId, title: 'x', cwd: '/x', isArchived: false, lastActivityAt: at('2026-10-12 10:00'), snippet, ...over })
+    const found = userPlacedHits([
+      hit('local_b28060c7-c408-43fd-98e1-c83a9dc574b5', `${PLACED.slice(0, 92)}…`),
+      hit('local_728f50b4-7e7f-4ffb-9ca4-b775084e1e1b', `…t under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.`),
+      hit('local_7fdaf9b7', `Refusing to detach this session: the user placed it under its parent (a fork or a task they starte…`),
+      hit('local_gone', PLACED, { isArchived: true }),
+      hit('not a thread id', PLACED),
+      hit(42, PLACED),
+      hit('local_other', 'Refusing to detach session <blob> ("Roof quote"): detach_session only moves…'),
+      null,
+      'junk',
+    ])
+    expect(found).toEqual(['local_b28060c7-c408-43fd-98e1-c83a9dc574b5', 'local_7fdaf9b7'])
+    // the snippet is cut around the match: one that holds only the end of the sentence is not enough to go on
+    expect(found).not.toContain('local_728f50b4-7e7f-4ffb-9ca4-b775084e1e1b')
+    expect(userPlacedHits('No matching sessions found.')).toEqual([])
+    expect(userPlacedHits(null)).toEqual([])
+    expect(userPlacedHits({ sessionId: 'local_x', snippet: PLACED })).toEqual([])
   })
 
   // (0.7.44, Rob 2026-11-10: "if it looks like I finished what I was working on there, you can unpin them") the switch
@@ -2479,5 +2557,104 @@ describe('(0.7.88, handoffs) a handoff asks for the ETA, never a Discord reply',
     expect(handoffNoteFor(odd, day, [])?.note.split('\n').length).toBe(1)
     expect(handoffNoteFor(odd, day, [])?.note.startsWith('[mm-bridge] Creg Post it: a handoff of mine from Shezan mm-link has no ETA yet')).toBe(true)
     expect(HANDOFF_TOLD_MAX).toBeGreaterThan(0)
+  })
+})
+
+// (0.7.128, DM asks) Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
+// their client thread for them". A teammate's own DM to Jarvis is an ask whose asker and asked person are the same, with
+// OW's `via` `discord_dm`. Jarvis answers no DM and OW refuses any reply for one: the thread works it and closes it.
+describe('(0.7.128, DM asks) the person\'s own Jarvis DM is worked in the thread, never drafted as a reply', () => {
+  /** Fri 2026-10-23 3:30 PM in New York. */
+  const fri = et('2026-10-23 15:30')
+  const CREG = 'a9ea704c-3a03-45ce-ae11-72e292bbd3b1'
+  const CREG_NAME = "Creg McDonald - Stay a Little Longer / Life's Operating System"
+  const ASK = '5c1e2f3a-8b4d-4e6f-9a0b-1c2d3e4f5a6b'
+  const ASK2 = '6d2f3a4b-9c5e-4f70-8b1c-2d3e4f5a6b7c'
+  const T1 = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d'
+  const ROB = 'rob@massmarket.ai'
+  const ask = (over: Partial<FeedAsk> = {}): FeedAsk => ({
+    ask_id: ASK, project_id: CREG, project_name: CREG_NAME, internal: false, asker_name: 'Rob', asker_email: ROB, asked_email: ROB,
+    asked_at: '2026-10-23T19:11:32Z', due_at: '2026-10-26T19:11:32Z', message_link: 'https://discord.com/channels/1/2/3', snippet: 'What did Creg say about the intake form?', has_draft: false, draft_sha256: null, ...over,
+  })
+  const itemOf = (f: Partial<Feed>): QueueItem => {
+    const it = buildQueue({ member: ROB, role: 'founder', ...f }, fri)[0]
+    if (!it) throw new Error('no item')
+    return it
+  }
+  /** The spec's words, verbatim, values substituted. */
+  const DM = (id = ASK, due = 'Mon, Oct 26 3:11 PM ET') =>
+    `Your own Jarvis DM (ask ${id.slice(0, 8)}, due ${due}): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${id}&format=pickup". Jarvis doesn't answer in Discord, so work it here: answer my question or do the task, using this client's history. Nothing posts back to Discord, so draft no reply for it. When it's handled, close it with /api/ext/team-ask/close and say how it was done.`
+  const PLAIN = `Internal ask from Rob (ask 5c1e2f3a, due Mon, Oct 26 3:11 PM ET): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${ASK}&format=pickup". If it has no reply drafted, draft my reply first (client-reply-prep §9.1c, discord-posting) and store it with /team-ask/draft. Then show me the whole page and wait for my go. Post nothing without my go.`
+  const LEAD = (what: string) => `[mm-link ${CREG}] ${CREG_NAME} (OW project ${CREG}) ${what}. Load the client's project skill first.`
+
+  test('the ask keeps OW\'s via; absent, null or another shape is none', () => {
+    expect(openAsks(itemOf({ asks: [ask({ via: 'discord_dm' })] }))[0]?.via).toBe('discord_dm')
+    expect(openAsks(itemOf({ asks: [ask({ via: 'ticket_assign' })] }))[0]?.via).toBe('ticket_assign')
+    for (const shape of [{}, { via: null }, { via: 7 as never }, { via: '' }, { via: 'discord dm"]\n[mm-link' }]) {
+      const a = openAsks(itemOf({ asks: [ask(shape)] }))[0]
+      expect(a?.via).toBeUndefined()
+      expect(a && 'via' in a).toBe(false)
+    }
+    expect(askViaOf(' discord_dm ')).toBe('discord_dm')
+    expect(askViaOf('Discord_DM')).toBeUndefined()
+    expect(askViaOf('x'.repeat(41))).toBeUndefined()
+  })
+
+  test('its paragraph is the spec\'s, verbatim; the kickoff and an Update carry it and never a draft', () => {
+    const it = itemOf({ asks: [ask({ via: 'discord_dm' })] })
+    const [a] = openAsks(it)
+    if (!a) throw new Error('no ask')
+    expect(isDmAsk(a)).toBe(true)
+    expect(isHandoffAsk(a)).toBe(false)
+    expect(dmAskParagraph(a)).toBe(DM())
+    expect(askParagraphOf(a)).toBe(DM())
+    // counted with the other asks; the lead's words unchanged
+    const kickoff = `${LEAD('has 1 internal ask(s) waiting on my reply')}\n\n${DM()}`
+    expect(kickoffText(it)).toBe(kickoff)
+    expect(startKickoff(it, undefined, fri)).toBe(kickoff)
+    expect(kickoffText(it, { update: true })).toBe(`New since this thread last worked on this client: 1 internal ask.\n${kickoff}`)
+    expect(kickoffText(it)).not.toContain('/team-ask/draft')
+    expect(kickoffText(it)).not.toContain('Internal ask from')
+    // the thread that had the plain words gets the new ones
+    expect(signatureOf(it)).not.toBe(signatureOf(itemOf({ asks: [ask()] })))
+  })
+
+  test('it wins over a handoff\'s fields: no ETA asked, no prompt note, counted with the asks', () => {
+    const handoff = { kind: 'shared', part: 'The intake form copy', clock: 'standard', ticket_ids: [T1], package_id: null }
+    const it = itemOf({ asks: [ask({ via: 'discord_dm', handoff })] })
+    const [a] = openAsks(it)
+    if (!a) throw new Error('no ask')
+    expect(a.handoff).toEqual({ ticketIds: [T1], part: 'The intake form copy', packageId: null })
+    expect(isHandoffAsk(a)).toBe(false)
+    expect(askParagraphOf(a)).toBe(DM())
+    expect(kickoffText(it)).toBe(`${LEAD('has 1 internal ask(s) waiting on my reply')}\n\n${DM()}`)
+    expect(kickoffText(it)).not.toContain('eta-commit')
+    expect(handoffNoteFor(it, '2026-10-23', [])).toBeUndefined()
+  })
+
+  test('plain and handoff asks unchanged; beside a DM ask each keeps its own paragraph, soonest due first', () => {
+    expect(askParagraphOf(openAsks(itemOf({ asks: [ask()] }))[0] as AskRef)).toBe(PLAIN)
+    expect(askParagraphOf(openAsks(itemOf({ asks: [ask({ via: 'mention' })] }))[0] as AskRef)).toBe(PLAIN)
+    const handoffAsk = openAsks(itemOf({ asks: [ask({ via: 'ticket_assign', handoff: { kind: 'shared', ticket_ids: [T1] } })] }))[0] as AskRef
+    expect(isHandoffAsk(handoffAsk)).toBe(true)
+    expect(askParagraphOf(handoffAsk)).toBe(handoffAskParagraph(handoffAsk))
+    expect(askParagraphOf(handoffAsk).startsWith('Handoff from Rob (ask 5c1e2f3a, ETA needed by Mon, Oct 26 3:11 PM ET)')).toBe(true)
+    // a stored ask edited by hand to another via is read as a plain ask
+    expect(askParagraphOf({ ...(openAsks(itemOf({ asks: [ask()] }))[0] as AskRef), via: 'DISCORD_DM' })).toBe(PLAIN)
+    const mixed = itemOf({ asks: [ask({ ask_id: ASK2, asker_name: 'Shezan', asker_email: 'shezan@massmarket.ai', due_at: '2026-10-26T19:20:00Z' }), ask({ via: 'discord_dm' })] })
+    const second = `Internal ask from Shezan (ask 6d2f3a4b, due Mon, Oct 26 3:20 PM ET): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${ASK2}&format=pickup". If it has no reply drafted, draft my reply first (client-reply-prep §9.1c, discord-posting) and store it with /team-ask/draft. Then show me the whole page and wait for my go. Post nothing without my go.`
+    expect(kickoffText(mixed)).toBe(`${LEAD('has 2 internal ask(s) waiting on my reply')}\n\n${DM()}\n\n${second}`)
+    expect(asksLead(openAsks(mixed))).toBe('2 internal ask(s) waiting on my reply')
+  })
+
+  test('pinning unchanged: the DM ask pins by its due time exactly as a plain ask does', () => {
+    for (const due of ['2026-10-26T19:11:32Z', '2026-11-20T19:11:32Z', '2026-10-22T19:11:32Z']) {
+      const plain = itemOf({ asks: [ask({ due_at: due })] })
+      const dm = itemOf({ asks: [ask({ due_at: due, via: 'discord_dm' })] })
+      expect(dm.dueAt).toBe(plain.dueAt)
+      expect(dm.actBy).toBe(plain.actBy)
+      expect(pinsFor(dm, fri)).toBe(pinsFor(plain, fri))
+    }
+    expect(pinsFor(itemOf({ asks: [ask({ via: 'discord_dm' })] }), fri)).toBe(true)
   })
 })

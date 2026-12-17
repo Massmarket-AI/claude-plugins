@@ -67,8 +67,8 @@ describe('0.7.81: Needs you is the pin report', () => {
 
 describe('0.7.81: the Coming up line', () => {
   test('the dated clients that do not pin, soonest first; a held one says its run, as its thread name does', () => {
-    const text = comingUpText([friday, today, waitsOnRun, undated], new Set([P(1)]), { [P(3)]: 'waits on a run 4:15 PM' }, NOW)
-    expect(text).toBe('Coming up, not pinned yet: Cedar Dental · waits on a run 4:15 PM; Bolt Staffing · due Fri 5 PM')
+    const text = comingUpText([friday, today, waitsOnRun, undated], new Set([P(1)]), { [P(3)]: 'queued, reports 4:15 PM' }, NOW)
+    expect(text).toBe('Coming up, not pinned yet: Cedar Dental · queued, reports 4:15 PM; Bolt Staffing · due Fri 5 PM')
   })
 
   test('a client with nothing dated (a message with no reply due) is last, with no due date', () => {

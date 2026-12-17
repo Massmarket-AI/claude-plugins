@@ -474,3 +474,20 @@ test("REAL codex app-server: the self-heal keeps its trust when a release adds e
   assert.ok(after.every((x) => x.trustStatus === "trusted"), JSON.stringify(after.map((x) => [x.key, x.trustStatus])));
   t.diagnostic(`healed in ${h.ms} ms (detached)`);
 });
+
+test("a heal's detached run always asks sync-codex.js for the full check (MM_CODEX_SYNC_FULL=1)", () => {
+  const home = fs.mkdtempSync(path.join(require("os").tmpdir(), "mm-heal-env-"));
+  fs.mkdirSync(path.join(home, ".claude", "mm-hooks", "codex"), { recursive: true });
+  const root = path.join(home, "root");
+  fs.mkdirSync(path.join(root, "scripts"), { recursive: true });
+  fs.mkdirSync(path.join(root, ".claude-plugin"));
+  fs.writeFileSync(path.join(root, ".claude-plugin", "plugin.json"), JSON.stringify({ version: "9.9.9" }));
+  const seen = path.join(home, "seen.txt");
+  // A stand-in sync-codex.js that registers the self-heal (so the run uses it) and notes the switch it was given.
+  fs.writeFileSync(path.join(root, "scripts", "sync-codex.js"), `// codex-heal.js\nrequire("fs").writeFileSync(${JSON.stringify(seen)}, String(process.env.MM_CODEX_SYNC_FULL));\n`);
+  const env = Object.assign({}, process.env, { MM_HOOK_HOME: home, HOME: home, CODEX_HOME: path.join(home, ".codex") });
+  delete env.MM_CODEX_SYNC_FULL;
+  const r = spawnSync(process.execPath, [path.join(__dirname, "codex-heal.js"), "--run", root, "recheck"], { encoding: "utf8", env, timeout: 30000 });
+  assert.equal(r.status, 0);
+  assert.equal(fs.readFileSync(seen, "utf8"), "1");
+});

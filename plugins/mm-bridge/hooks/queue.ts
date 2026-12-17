@@ -19,7 +19,8 @@
 //     OK (R2) and a package he picks up himself are his.)
 //   - (0.5.28, internal asks) an internal ask of the viewer's: a teammate's Discord message that asks them for
 //     something, on the item of the client it is about (or of the internal-ops project), due 24 business hours after
-//     it was asked, internal or not (kind `ask` when nothing else lists the client)
+//     it was asked, internal or not (kind `ask` when nothing else lists the client); (0.7.138) none asked more than 21
+//     days ago (CUTOFF_WINDOW_MS), whatever its reply time
 //   - (0.7.3, internal queue) the viewer's own internal-ops tickets with no committed date, in rank order, on the
 //     internal-ops project's item, with no due time and no clock (kind `queue` when nothing else lists it)
 //   - (0.7.24, follow-ups that need a go) proposed follow-up steps on a follow-ups-only package (an ask we sent by hand)
@@ -39,6 +40,8 @@
 import type { MmPerson, MmProject } from '../types'
 
 import { businessDaysBetween, businessDeadline, businessMsBetween, isBusinessTime, subtractBusinessMs } from './business-time'
+import { BUILD_DOT, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildWhy, buildWords, buildWorking, clientVerdict, raisedFresh, runVerdict } from './build-runs'
+import type { BuildDot, BuildVerdict, FeedBuildRun } from './build-runs'
 
 export type FeedMail = {
   message_id_key: string
@@ -108,7 +111,7 @@ export type FeedDraft = {
    */
   building?: boolean
   /**
-   * ⛔ (0.7.102, OW `picked_time`; Claude's recommendation, approved by Rob 2026-12-03: "Yes to all seven", "Approve all
+   * ⛔ (0.7.145, OW `picked_time`; Claude's recommendation, approved by Rob 2026-12-03: "Yes to all seven", "Approve all
    * nine") The time the client picked for a call, ISO, while the package holds a picked time that is not booked yet
    * (client-reply-prep playbooks/scheduling.md section 8 item 2). Such a client is listed first (`byDue`). LDO Consulting's
    * slot passed on 12/1 while its package waited on a go. Absent otherwise, and on a server that does not send it yet.
@@ -176,7 +179,8 @@ export type FeedTicket = {
    * is the client's, set by a reply package's `waiting` outcome and cleared by the next one. Such a ticket is skipped
    * (`waitingOnClient`). Absent on a server that does not send it yet: read as before. (0.7.32) Since every undated
    * ticket lists undated and never pins, `owner_when_ready` (0.7.31) needs no reading of its own: it reads as any other value.
-   * (0.7.95) `third_party` too, when `waiting_on_note` says who (`parkedWait`).
+   * (0.7.95) `third_party` too, when `waiting_on_note` says who (`parkedWait`). (0.7.138) `prospect` as `client`, and `rob`
+   * for every viewer but the founder (`waitingOnProspect`, `waitingOnRob`).
    */
   waiting_on?: string | null
   /**
@@ -184,6 +188,12 @@ export type FeedTicket = {
    * and for what, a teammate's note; null on any other ticket. Absent on a server that does not send it yet.
    */
   waiting_on_note?: string | null
+  /**
+   * ⛔ (0.7.135) OW's `details.booking_prep.intake.state` of a booked call's ticket (OW closeout.ts `intakeStateOf`), present
+   * only when the pre-call intake is under way: `packaged` (its email waits in a reply package) or `sent`. Absent on every
+   * other ticket, and on a server that does not send it yet: read as before (`intakeUnderWay`).
+   */
+  intake_state?: 'packaged' | 'sent' | null
 }
 
 /**
@@ -205,9 +215,33 @@ export const waitingOnClient = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
 export const waitingOnThirdParty = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>): boolean =>
   tk.waiting_on === 'third_party' && typeof tk.waiting_on_note === 'string' && tk.waiting_on_note.trim() !== ''
 
-/** (0.7.95) The client's move or a third party's: no row, no pin, no late count, for anyone. */
-export const parkedWait = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>): boolean =>
-  waitingOnClient(tk) || waitingOnThirdParty(tk)
+/**
+ * ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation, after reading Team now: "I thought we just made a rule so that
+ * the side panel follows the pinning rules. Why is there something showing 24 days late and 48 days late?" then "I agree with
+ * all your recommendations") A ticket waiting on a prospect (`waiting_on`, trimmed and lower-cased, `prospect`) is the client
+ * side's move, parked exactly as {@link waitingOnClient}. OW's Team now reads it the same way (pin-report-parts.ts
+ * `ticketCounts`, OW PR #1222), so a pin and its Team now row agree.
+ */
+export const waitingOnProspect = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
+  typeof tk.waiting_on === 'string' && tk.waiting_on.trim().toLowerCase() === 'prospect'
+
+/**
+ * ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation, as {@link waitingOnProspect}) A ticket waiting on Rob
+ * (`waiting_on`, trimmed and lower-cased, `rob`: OW stores `rob` and `Rob`) is his move. It never lists, pins or reads late
+ * for anyone else, whoever it is assigned to; for the founder (`feed.role === 'founder'`) it is not parked, so it lists and
+ * pins as any ticket of his does (`parkedWait`). OW's Team now: pin-report-parts.ts `ticketCounts`, OW PR #1222.
+ * ⛔ (0.7.139) A teammate's ticket waiting on Rob is parked on the founder's feed too: never in his Team · late.
+ */
+export const waitingOnRob = (tk: Pick<FeedTicket, 'waiting_on'>): boolean =>
+  typeof tk.waiting_on === 'string' && tk.waiting_on.trim().toLowerCase() === 'rob'
+
+/**
+ * (0.7.95) The client's move or a third party's: no row, no pin, no late count, for anyone. (0.7.138) A prospect's too, and
+ * Rob's for every viewer but the founder (`founder`: the viewer's feed says `role` `founder`). A bare `third_party` with no
+ * note is still ours, as before.
+ */
+export const parkedWait = (tk: Pick<FeedTicket, 'waiting_on' | 'waiting_on_note'>, founder = false): boolean =>
+  waitingOnClient(tk) || waitingOnProspect(tk) || waitingOnThirdParty(tk) || (!founder && waitingOnRob(tk))
 
 /**
  * One of the caller's own Claude Code sessions that declared a client: the feed's `threads` field. The
@@ -225,7 +259,8 @@ export type FeedThread = { project_id: string; session_id: string; last_activity
 /**
  * (New people, OW ticket 549944b0, spec A7) Someone who wrote to us and whom no project matched: an open row of
  * OW's `inbound_person_alerts`. OW sends these to the founder and the PMs only. `source` is `gmail_unmatched`
- * (an email) or `hl_directory` (a HighLevel Directory lead: no address). Every field but `id` and `received_at`
+ * (an email) or `hl_directory` (a HighLevel Directory lead: no address); (0.7.116) or `hl_inbound`, someone who emailed,
+ * texted or called our own HighLevel sub-account (OW, 2026-11-24). Every field but `id` and `received_at`
  * may be missing or null. Absent on a server that does not send them yet.
  */
 export type FeedPersonAlert = {
@@ -233,6 +268,18 @@ export type FeedPersonAlert = {
   source?: string | null
   sender_name?: string | null
   sender_email?: string | null
+  /** (0.7.116) An `hl_inbound` row's phone, as OW has it (`+16177639692`), or null. Absent on every other source. */
+  sender_phone?: string | null
+  /**
+   * (0.7.116, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") How an `hl_inbound` row reached
+   * us (`sms`, `call`, `email` or `other`), what they wrote (`message_excerpt`), how long a call ran (`call_duration_sec`) and what
+   * was said on it (`call_transcript_excerpt`). ⛔ A stranger's words: drawn on the row through `shownText`, never handed to
+   * Claude. Absent or null on an OW that does not send them yet and on any other source: the row is drawn as before.
+   */
+  channel?: string | null
+  message_excerpt?: string | null
+  call_duration_sec?: number | null
+  call_transcript_excerpt?: string | null
   company?: string | null
   subject?: string | null
   received_at: string
@@ -285,7 +332,8 @@ export type FeedAsk = {
   updated_at?: string | null
   /**
    * (0.7.88) How OW made the ask (`detection.via`): a Discord path (`mention`, `reply`, ...), `filed`, or a handoff path
-   * (`team_post`, `ticket_assign`, `team_ask_answer`). Read for nothing yet: `handoff` says what a handoff is.
+   * (`team_post`, `ticket_assign`, `team_ask_answer`). `handoff` says what a handoff is. (0.7.128) `discord_dm`: the
+   * teammate's own DM to Jarvis (asker and asked the same person), worked in the thread, never answered in Discord.
    */
   via?: string | null
   /** (0.7.88) A handoff's details (OW `team-asks/feed.ts` `feedHandoff`), or null or absent for a plain ask. */
@@ -321,8 +369,10 @@ export type AskHandoff = { ticketIds: string[]; part: string | null; packageId: 
  * (0.7.88, handoffs) `projectId`: the ask's project (a lower-case uuid; absent otherwise, and on an ask an older version
  * stored). `handoff`: what a handoff hands over (`handoffOf`); absent for a plain ask and on an ask an older version stored,
  * which is read as a plain ask.
+ * (0.7.128, DM asks) `via`: how OW made the ask (the feed's `via`, checked by `askViaOf`); absent when the feed sends none
+ * or another shape, and on an ask an older version stored. `discord_dm` is the person's own Jarvis DM (`dmAskParagraph`).
  */
-export type AskRef = { id: string; asker: string; askedAt: number; dueAt: number; snippet: string; hasDraft: boolean; link: string; draftSha: string | null; projectId?: string; handoff?: AskHandoff }
+export type AskRef = { id: string; asker: string; askedAt: number; dueAt: number; snippet: string; hasDraft: boolean; link: string; draftSha: string | null; projectId?: string; handoff?: AskHandoff; via?: string }
 
 /**
  * (0.7.3, internal queue; Rob, 2026-10-27: "I should be assigned all those tickets. They should just be in a queue... for
@@ -480,13 +530,31 @@ export type Feed = {
    * founder's feed alone sends it; (0.7.32) nothing here reads it as the founder's.
    * (0.7.56) `internal_queue_older`: the internal queue's tickets with no activity in 3 weeks, in OW's order, at most 500.
    */
-  tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[] }
+  tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[]; build_runs?: FeedBuildRun[] }
+  /**
+   * ⛔ (0.7.130, build runs) Not OW's: the bridge stamps it on the feed it read (`fetchFeed`), the latest 9 AM raise at or before
+   * the read (`raiseMoment`, the person's `/mm build-raise` setting). A build run still open past it is raised again. Absent
+   * (a test's feed, a feed stored by an older version): no raise.
+   */
+  build_raise_at?: number
   /**
    * (0.7.3, internal queue) The feed's counts: `internal_queue_total`, how many tickets the caller's internal queue holds in all.
    * (0.7.56) `internal_queue_active_total` and `internal_queue_older_total`: the two parts of it.
    */
   summary?: { internal_queue_total?: number | null; internal_queue_active_total?: number | null; internal_queue_older_total?: number | null }
   threads?: FeedThread[]
+  /**
+   * (0.7.140) OW's word that its read of the caller's sessions came back full (`closeout_claude_sessions` answered its limit of
+   * rows), so no session's `sole` can be proven and every one says false. An OW that does not send it yet: the bridge tells a full
+   * read by its rows alone (`withSoleKnown`).
+   */
+  threads_full?: boolean
+  /**
+   * (0.7.143, chip routing) The server's room (mm-hel1), as a timer there writes it to OW every minute: when read, free memory,
+   * the 5-minute load, and the caller's own account's use there. Absent from an OW that does not send it: no thread is routed to
+   * the server (`routeFor`).
+   */
+  server_room?: { at: string | number; free_bytes: number; load5: number; mine_bytes?: number }
   /** The feed's projects: what Route offers when the feed gives no `route_projects` (an OW before them). */
   projects?: FeedProject[]
   /** (New people) Exactly the projects OW's resolve route accepts for `route`, uncapped: what Route offers when present. */
@@ -648,6 +716,12 @@ export type QueueItem = {
   /** (0.7.4) The titles of the tasks nobody dated (R17 and `tickets.undated`): the pane lists them apart from `taskTitles`, the committed ones. */
   undatedTitles?: string[]
   /**
+   * ⛔ (0.7.135) Set when a booked call's committed task of the client (`BOOKING_PREFIX`) carries OW's `intake_state` `packaged`
+   * or `sent`: the prospect's pre-call intake is under way, and the thread reads `reply` where it would read `prep`
+   * (`taskWhat`). Absent otherwise, and on an item an older version stored.
+   */
+  intakeUnderWay?: true
+  /**
    * (0.7.70) The ids of the viewer's own tickets the item counts (`tasks`), lower case: what a scheduled wait's baseline
    * (`baselineOf`) remembers, so a ticket that opens or reopens for the viewer after the wait began ends it. Every read is
    * `it.taskIds ?? []`: an item an older version stored has none.
@@ -687,7 +761,7 @@ export type QueueItem = {
    */
   building?: true
   /**
-   * ⛔ (0.7.102) The time, in ms, the client picked for a call that is not booked yet, on the package the viewer is to work
+   * ⛔ (0.7.145) The time, in ms, the client picked for a call that is not booked yet, on the package the viewer is to work
    * (the feed's `picked_time`). The client is listed first, the soonest slot first (`byDue`). Absent otherwise, and on an
    * item an older version stored.
    */
@@ -717,6 +791,16 @@ export type QueueItem = {
    * Absent on every other item, and on an item an older version stored: read `replyDueOf(it)`.
    */
   replyDue?: number
+  /**
+   * ⛔ (0.7.130, build runs; Rob 2026-12-14) What the viewer's automatic build runs on this client mean now, all of them in one
+   * (`clientVerdict`): blocked (an ask only a person can do), stopped (a passing failure past its retries), delivered (the
+   * delivery packet is the viewer's), which pin, or building, which never does. It names the thread (`titleFor`: 🚧, 📦, 🔨),
+   * gives the band its sentence with the whole stacked list (`pinReason`) and the pane its row. Absent with none, and on an item
+   * an older version stored.
+   */
+  buildRun?: BuildVerdict
+  /** (0.7.130) Listed only for a build run that is working (🔨): never pinned, no clock, no task. */
+  buildOnly?: true
 }
 
 /**
@@ -768,8 +852,11 @@ export const ASSIGN_BY_BASIS = 'assign_by'
  * `behind` (yellow), with no `Nh late` / `Nd late` count (Rob 2026-11-19: "i dont want it to stop showbin behind").
  * ⛔ OW keeps the same list in src/lib/team-ops/clock-basis.ts (INTERNAL_CLOCK_BASES): the plugin cannot import OW, so the
  * two are changed together.
+ * ⛔ (0.7.119, 12-03 switch fix 7) `seat_watch`: the daily LinkedIn seat check OW makes for the person (Leader Transcend `5a820529`,
+ * Massmarket AI `b16b8b7f`, F&I `7bf4ca1d` on 12-03). They carried `team_move` and read "3h late" in red at 5 PM, though no client
+ * was given that date. OW stamps them `seat_watch` since the same fix.
  */
-export const INTERNAL_CLOCK_BASES: readonly string[] = ['eta_owed', 'assign_by', 'assigned_by_rob']
+export const INTERNAL_CLOCK_BASES: readonly string[] = ['eta_owed', 'assign_by', 'assigned_by_rob', 'seat_watch']
 
 /** (0.7.60) Whether a ticket's `commitment_basis` is one of our own clocks (INTERNAL_CLOCK_BASES); anything else, or none, is a client's. */
 export const isInternalClockBasis = (basis: unknown): boolean => typeof basis === 'string' && INTERNAL_CLOCK_BASES.includes(basis)
@@ -817,6 +904,67 @@ export const matesOf = (it: Pick<QueueItem, 'mates'>): MateRef[] => (Array.isArr
  * 0.7.32 that feed was the founder's alone; a client with none of them reads exactly as it did.
  */
 export const tasksBesidesUndated = (it: Pick<QueueItem, 'tasks' | 'undatedTasks'>): number => it.tasks - (it.undatedTasks ?? 0)
+
+/**
+ * ⛔ (0.7.123) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: first
+ * meeting with <name> (<how they found us>)` and is due at the call's start, so it pins 24 business hours before the call. Rob,
+ * 2026-12-10, looking at the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead of 'task,' it should
+ * say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe, is what it should say. I'm talking about the title of the
+ * thread." Then: "I think meeting, or just prep, maybe is easier to show." And: "Yeah, prep." A client whose every committed
+ * task is such a ticket reads `prep` (`bookingsOnly`); one with any other task keeps `task`. The pin and its clock are unchanged.
+ */
+export const BOOKING_PREFIX = 'Upcoming booking: '
+export const PREP_WHAT = 'prep'
+
+/**
+ * ⛔ (0.7.135) Rob, 2026-12-15: a prospect in the pre-call intake should read "Reply" after they book. A booked call's ticket
+ * whose intake OW reports `packaged` or `sent` (`FeedTicket.intake_state`) is an intake under way, and a client whose only due
+ * work is booked calls, any one of them so, reads `reply` where it would read `prep` (`taskWhat`). Only that word changes: the
+ * blue dot, the `until call` clock, `prepOnly`'s quiet pin and every other label stay as they are. A feed without the field
+ * reads `prep` as before.
+ */
+export const INTAKE_STATES: ReadonlySet<string> = new Set(['packaged', 'sent'])
+export const intakeUnderWay = (it: Pick<QueueItem, 'intakeUnderWay'>): boolean => it.intakeUnderWay === true
+
+/**
+ * ⛔ (0.7.123) The dot of a client whose only due work is booked calls (`prepOnly`). Rob, 2026-12-10: "It should be a different
+ * color so it doesn't draw my attention the same way. Just, it is nice for it to be there and updated when I'm ready to look at it
+ * before the meeting." Blue, and its pin raises no notification and no sound (the colour and the quiet pin: Claude's
+ * recommendation). Anything else due on the client brings back the usual dot, word and alert.
+ */
+export const PREP_DOT = '🔵'
+
+/**
+ * ⛔ (0.7.123) The clock of a client whose only due work is booked calls (`prepOnly`): how long until the call, in REAL time (a call
+ * is not a client's wait, so business days do not apply), in clockLead's units: `21h until call`, `3d until call`, `<1h until
+ * call`; once the call has started and its ticket is still open, `1h since call`. Rob, 2026-12-10: "I think the label could also
+ * say '20 hours before meeting.' That actually might be more clear, or 'before call.' ... it should be the shortest version
+ * possible. until call" and "Still do the prep at the end too, but sometimes it's hard to see the whole thing if it's a long
+ * company name." So the clock leads and `prep` stays last: `🔵 21h until call · Alaska Law & Mediation · prep`.
+ */
+export function callClock(start: number, now: number): string {
+  const span = Math.abs(start - now)
+  const n = span < HOUR ? '<1h' : span < DAY ? `${Math.min(23, Math.round(span / HOUR))}h` : `${Math.floor(span / DAY)}d`
+  return `${n} ${start < now ? 'since' : 'until'} call`
+}
+
+/** (0.7.123) Every committed task of the client is a booked call's ticket (`BOOKING_PREFIX`), and there is at least one. */
+export const bookingsOnly = (it: Pick<QueueItem, 'tasks' | 'etaAsks' | 'assignAsks' | 'undatedTitles' | 'taskTitles'>): boolean => {
+  const n = committedCount(it)
+  const titles = Array.isArray(it.taskTitles) ? it.taskTitles : []
+  return n > 0 && titles.length === n && titles.every(t => typeof t === 'string' && t.startsWith(BOOKING_PREFIX))
+}
+
+/**
+ * (0.7.123) Booked calls are the only thing due on the client for the viewer: no client message, package, ask, queue, go, pace,
+ * ETA or owner to give, nothing of a teammate's, and every committed task a booked call's (`bookingsOnly`). Undated tickets have
+ * no clock and do not count. Such a client's name and row open with PREP_DOT, and its pin is quiet.
+ */
+export function prepOnly(it: QueueItem): boolean {
+  return it.kind === 'task' && bookingsOnly(it) && it.noReply !== true && it.messages === 0 && !it.packageId && !(it.open ?? null) && !it.flagged &&
+    openAsks(it).length === 0 && queuedOf(it).length === 0 && goOf(it) === null && paceOf(it) === null &&
+    etaAsksOf(it).length === 0 && assignAsksOf(it).length === 0 && matesOf(it).length === 0 && !withTeammate(it)
+}
 
 /** (0.7.4, ETA asks) A client listed by tickets that owe an ETA and nothing else: no client message, no package, no ask. */
 export const etaOnly = (it: QueueItem): boolean =>
@@ -996,7 +1144,7 @@ export function soonerPartOf(it: QueueItem): SoonerPart | null {
   if (client < reply) {
     if (openAsks(it).some(a => a.dueAt === client)) return { kind: 'ask', what: 'internal ask', due: client, internal: false }
     if (goOf(it)?.firstAt === client) return { kind: 'go', what: 'follow-ups go', due: client, internal: false }
-    return { kind: 'task', what: 'task', due: client, internal: false }
+    return { kind: 'task', what: bookingsOnly(it) ? PREP_WHAT : 'task', due: client, internal: false }
   }
   const inner = typeof it.internalDue === 'number' && Number.isFinite(it.internalDue) ? it.internalDue : Infinity
   if (!(inner < reply)) return null
@@ -1153,13 +1301,13 @@ export function mayStart(it: QueueItem, lastFrom: number | undefined, now: numbe
 /** (0.7.11) A time inside the active window (a time ahead of now counts: a clock a little off is no reason to drop a client). */
 export const isRecent = (at: number | undefined, now: number): boolean => typeof at === 'number' && Number.isFinite(at) && at > 0 && now - at <= ACTIVE_WINDOW_MS
 
-/** (0.7.102) The picked slot of a client whose package holds a time not booked yet (`pickedAt`), or Infinity. */
+/** (0.7.145) The picked slot of a client whose package holds a time not booked yet (`pickedAt`), or Infinity. */
 export function pickedOf(it: Pick<QueueItem, 'pickedAt'>): number {
   return typeof it.pickedAt === 'number' && Number.isFinite(it.pickedAt) ? it.pickedAt : Infinity
 }
 
 /**
- * Soonest due first; a client with no due time last (R17). ⛔ (0.7.102; approved by Rob 2026-12-03, client-reply-prep
+ * Soonest due first; a client with no due time last (R17). ⛔ (0.7.145; approved by Rob 2026-12-03, client-reply-prep
  * playbooks/scheduling.md section 8 item 2) Before that, a client whose package holds a picked time that is not booked yet
  * (`pickedAt`), the soonest slot first: a slot that passes while the package waits is lost.
  */
@@ -1349,8 +1497,9 @@ export const withTeammate = (it: QueueItem): boolean =>
 /**
  * (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") The clients in none of the lists
  * only because of the cut: the feed still holds something of theirs that the lists would show if nothing were cut, and all
- * of it was due before the cut. Such a client is clear (its thread is named `✓ <client> · clear` and the bridge takes its
- * OWN pin off), but a pin the person put on its thread stays. Never used to list, count, pin or start anything.
+ * of it was due before the cut ((0.7.138) or is an ask asked more than 21 days ago). Such a client is clear (its thread is
+ * named `✓ <client> · clear` and the bridge takes its OWN pin off), but a pin the person put on its thread stays. Never used
+ * to list, count, pin or start anything.
  */
 export function pastCutClients(feed: Feed, now: number): Set<string> {
   const kept = new Set(build(feed, now).map(i => i.projectId))
@@ -1524,7 +1673,7 @@ export function pinTitle(it: QueueItem, now: number, again = false): string {
  */
 const RANK = { late: 0, overbooked: 1, dueToday: 2, behind: 3, dueSoon: 4, onTrack: 5, hoursDone: 6 } as const
 
-export type StatusDot = '🔴' | '🟡' | '🟢'
+export type StatusDot = '🔴' | '🟡' | '🟢' | BuildDot
 
 /**
  * (0.7.27) A status that names a client: `kind` as the pin report says it (`hours_done` never pins, so it is never reported),
@@ -1532,7 +1681,8 @@ export type StatusDot = '🔴' | '🟡' | '🟢'
  * ('' for one whose sentence `pinReason` already has).
  */
 export type ClientStatus = {
-  kind: 'late' | 'overbooked' | 'behind' | 'on_track' | 'hours_done'
+  /** (0.7.130) `waiting`: a build run that needs the viewer, as the pin report already names a thread that waits on them. */
+  kind: 'late' | 'overbooked' | 'behind' | 'on_track' | 'hours_done' | 'waiting'
   dot: StatusDot
   rank: number
   words: string
@@ -1647,6 +1797,13 @@ function namedRank(it: QueueItem, now: number): number {
  * ⛔ `pinReason` reads this too, so the sentence and the name never disagree.
  */
 export function statusOf(it: QueueItem, now: number): ClientStatus | null {
+  // ⛔ (0.7.130, Rob 2026-12-14: "these should always be critical") a build run that needs the viewer names the client before
+  // anything else, in its own mark (🚧, 📦), with its timer (`titleFor`) and its sentence; one only working names a client listed
+  // for nothing else (🔨), never pinned
+  const b = it.buildRun
+  // (0.7.133) a plan run's scope ready to review (📐) pins the same way; one planning names a client listed for nothing else (📐)
+  if (buildPins(b)) return { kind: 'waiting', dot: BUILD_DOT[b.kind], rank: -1, words: buildWords(b), at: b.since, why: buildWhy(b, it.client, now, t => clockText(t, now)), internal: true }
+  if (buildWorking(b) && it.buildOnly === true) return { kind: 'on_track', dot: BUILD_DOT[b.kind], rank: RANK.hoursDone + 1, words: buildWords(b), at: NaN, why: '' }
   const found: ClientStatus[] = []
   const p = paceOf(it)
   if (p) found.push(paceStatus(p, now))
@@ -1732,9 +1889,18 @@ function ownReason(it: QueueItem): string {
   const owners = assignAsksOf(it).length
   if (owners) return `${several(owners, 'ticket')} ${owners === 1 ? 'needs' : 'need'} an owner from you`
   const committed = committedCount(it)
+  const meetings = meetingsReason(it, committed)
+  if (meetings) return meetings
   if (committed === 1 && it.taskTitles[0]) return `your task "${cleanText(it.taskTitles[0], 60)}"`
   if (committed > 0) return `${several(committed, 'task')} of yours`
   return whatOf(it)
+}
+
+/** (0.7.123) A client whose committed tasks are all booked calls: `the prep for your first meeting with Tayva Taylor`, else null. */
+function meetingsReason(it: QueueItem, committed: number): string | null {
+  if (!bookingsOnly(it)) return null
+  const one = committed === 1 ? cleanText(String(it.taskTitles[0] ?? '').slice(BOOKING_PREFIX.length), 80) : ''
+  return one ? `the prep for your ${one}` : `${several(committed, 'upcoming meeting')} to prep`
 }
 
 /** (0.7.82) What of a reply row's client is due before its reply (`soonerPartOf`), in plain words: what a pinned thread's reason names. */
@@ -1749,6 +1915,8 @@ function partReason(it: QueueItem, p: SoonerPart): string {
   const owners = assignAsksOf(it).length
   if (p.what === 'assign an owner' && owners) return `${several(owners, 'ticket')} ${owners === 1 ? 'needs' : 'need'} an owner from you`
   const committed = committedCount(it)
+  const meetings = meetingsReason(it, committed)
+  if (meetings) return meetings
   if (committed === 1 && it.taskTitles[0]) return `your task "${cleanText(it.taskTitles[0], 60)}"`
   if (committed > 0) return `${several(committed, 'task')} of yours`
   return 'a task of yours'
@@ -1826,6 +1994,8 @@ export function pinReason(it: QueueItem, now: number): string {
   }
   if (it.kind === 'ok' && it.theirs) return `No pin needed: ${it.theirs} decides whether the reply to ${it.client} needs your OK.`
   if (it.kind === 'queue') return 'No pin needed: the internal queue has no due dates.'
+  // (0.7.130) a client listed only for a build run that is working
+  if (it.buildOnly === true && it.buildRun) return buildWhy(it.buildRun, it.client, now, t => clockText(t, now))
   const own = ownActBy(it)
   if (!Number.isFinite(own)) return 'No pin needed: nothing of yours here has a due date.'
   return `No pin needed: the next thing of yours is due ${clockText(shownDue(own), now)}, more than 24 business hours away.`
@@ -1925,6 +2095,10 @@ export function whoseLate(refs: readonly Pick<MateRef, 'by'>[]): string {
  * rate, and in 58 of the 106 the person never typed in that thread afterwards.
  */
 export const quietNews = (it: QueueItem): boolean => {
+  // ⛔ (0.7.123) booked calls alone are never quiet news: the update with the call prep goes into the thread when it pins, cold or
+  // not. Rob, 2026-12-10: "It's important that the thread is updated when it's pinned and everything, so that the call prep is done
+  // ahead of time."
+  if (prepOnly(it)) return false
   if (it.open || it.packageId || it.noReply === true || it.kind === 'ok' || it.messages > 0 || it.flagged || it.theirs || it.okLate || it.check) return false
   if (goOf(it) || openAsks(it).length || etaAsksOf(it).length || assignAsksOf(it).length || matesOf(it).length) return false
   return committedCount(it) + undatedCount(it) + queuedOf(it).length > 0 || paceOf(it) !== null
@@ -2314,7 +2488,9 @@ export function queueHome(feed: Feed): { projectId: string; projectName: string 
 // Someone wrote to us and no project matched (a real RFP sat unseen for four business days, 2026-10-16). OW lists
 // each open one in the feed's `person_alerts`, for the founder and the PMs; the pane shows them under `New
 // people`, newest first, each with Route to project, Start project and Not client mail; a HighLevel Directory lead with
-// Mark handled and Not client mail (register.tsx).
+// Mark handled and Not client mail (register.tsx). (0.7.116) Someone who wrote to, texted or called our HighLevel
+// sub-account (`hl_inbound`) has Mark handled too; a row with no email has no Route and no Start project (OW refuses both
+// for one); and a row whose OW pick is a route project opens with `Route to <project>`, one press.
 // ⛔ The pane alone shows them: nothing of theirs goes into a thread's name, a kickoff, a note, the band or an
 //    answer to the `mm` tool. Their text is a stranger's, so it is drawn as text and never handed to Claude.
 
@@ -2328,7 +2504,12 @@ export const WARNING_LABELS: Readonly<Record<string, string>> = {
   attachment_only: 'attachment only',
   spam_label: 'Gmail marked a copy spam',
   dmarc_fail: 'sender authentication failed',
+  // ⛔ (0.7.131, OW #1191) an email held at the planted-instruction check: the row shows this and the sender, nothing else of it
+  planted_instruction: 'held: reads like instructions to an AI, open it yourself',
 }
+
+/** (0.7.131) OW's warning on an email it held because it reads like instructions to an AI (OW #1191). */
+export const PLANTED_WARNING = 'planted_instruction'
 
 /**
  * Text of a stranger's as the pane draws it: control and format characters (line breaks, bidirectional
@@ -2384,6 +2565,45 @@ export function waitedText(receivedAt: number, now: number): string {
   return n < 1 ? 'under 1 business day waiting' : `${n} business day${n === 1 ? '' : 's'} waiting`
 }
 
+/** (0.7.116) The most characters of what an `hl_inbound` row's person wrote or said that its line draws (OW sends up to 4,000). */
+export const EXCERPT_MAX = 300
+
+/** (0.7.116) The channels an `hl_inbound` row may name. Any other value, or one that is not a string, is no channel. */
+const INBOUND_CHANNELS: ReadonlySet<string> = new Set(['sms', 'call', 'email', 'other'])
+
+/**
+ * (0.7.116) A phone as the row draws it: `+1 617-763-9692` for a +1 number (spaces, dots, dashes and brackets in it are
+ * read past), as given otherwise, one line, cut. '' when there is none.
+ */
+export function phoneText(phone: unknown): string {
+  const shown = shownText(phone, 40)
+  const bare = shown.replace(/[\s().-]/g, '')
+  return /^\+1\d{10}$/.test(bare) ? `+1 ${bare.slice(2, 5)}-${bare.slice(5, 8)}-${bare.slice(8)}` : shown
+}
+
+/**
+ * (0.7.116, Rob 2026-12-06, his yes to "New people: faster bridge panel, less HighLevel noise") An `hl_inbound` row's line
+ * under its name: what they said, by the channel OW names, in place of OW's fixed `Text to Massmarket AI`, `Call to
+ * Massmarket AI` or `Message to Massmarket AI`. `asBefore` is the line the row drew before (`Subject: ...`). A text:
+ * `Text from +1 617-763-9692: “...”`; a call: `Call from +1 617-763-9692, 42 s: “...”`, or `..., no transcript`; an
+ * email: its subject line, then `: “...”`. Any other channel, none, or a text or call with no phone: `asBefore`.
+ * ⛔ Every part of it is a stranger's: cleaned and cut by `shownText`, and drawn, never handed to Claude.
+ */
+export function inboundLine(a: FeedPersonAlert, asBefore: string): string {
+  const channel = typeof a.channel === 'string' && INBOUND_CHANNELS.has(a.channel) ? a.channel : ''
+  const quoted = (text: unknown): string => {
+    const said = shownText(text, EXCERPT_MAX)
+    return said ? `: “${said}”` : ''
+  }
+  if (channel === 'email') return `${asBefore}${quoted(a.message_excerpt)}`
+  const phone = phoneText(a.sender_phone)
+  if (!phone) return asBefore
+  if (channel === 'sms') return `Text from ${phone}${quoted(a.message_excerpt)}`
+  if (channel !== 'call') return asBefore
+  const secs = typeof a.call_duration_sec === 'number' && Number.isFinite(a.call_duration_sec) && a.call_duration_sec >= 0 ? `, ${Math.round(a.call_duration_sec)} s` : ''
+  return `Call from ${phone}${secs}${quoted(a.call_transcript_excerpt) || ', no transcript'}`
+}
+
 /**
  * (New people) The feed's open alerts as the pane's rows, newest first: for the founder and a PM only, and none
  * from a feed that has no `person_alerts` (an OW that does not send them yet). An alert whose id is not a
@@ -2399,21 +2619,33 @@ export function peopleRows(feed: Feed, now: number): MmPerson[] {
     seen.add(a.id)
     const at = ms(a.received_at)
     const directory = a.source === 'hl_directory'
-    const name = shownText(a.sender_name, 80) || shownText(a.sender_email, 120) || 'Unknown sender'
-    const company = shownText(a.company, 80)
+    // ⛔ (0.7.131, OW #1191) an email held because it reads like instructions to an AI: the sender's address and the label, and
+    // nothing else of it, whatever else the feed carries (OW sends no subject, name or guess for one; a feed that did is not trusted)
+    const planted = !directory && Array.isArray(a.warnings) && a.warnings.includes(PLANTED_WARNING)
+    const name = planted ? shownText(a.sender_email, 120) || 'Unknown sender' : shownText(a.sender_name, 80) || shownText(a.sender_email, 120) || 'Unknown sender'
+    const company = planted ? '' : shownText(a.company, 80)
     const title = [name, company, directory ? 'via HighLevel Directory' : ''].filter(Boolean).join(' · ')
-    const subject = shownText(a.subject, 160)
+    const subject = planted ? '' : shownText(a.subject, 160)
     const warnings = (Array.isArray(a.warnings) ? a.warnings : []).map(w => (typeof w === 'string' ? WARNING_LABELS[w] : undefined)).filter((w, i, all): w is string => Boolean(w) && all.indexOf(w) === i)
-    const known = shownText(a.relationship_summary, 160)
+    if (planted) warnings.sort((x, y) => Number(y === WARNING_LABELS[PLANTED_WARNING]) - Number(x === WARNING_LABELS[PLANTED_WARNING]))
+    const known = planted ? '' : shownText(a.relationship_summary, 160)
     const when = Number.isFinite(at) ? `Received ${dateText(at)} ET · ${waitedText(at, now)}` : 'Received at a time the feed did not give'
+    // (0.7.116) someone who wrote to, texted or called our HighLevel sub-account: their line says what they said, and the row offers Mark handled
+    const inbound = a.source === 'hl_inbound'
+    const asBefore = subject ? `Subject: ${subject}` : '(no subject)'
+    // (0.7.116) no email (a wrong type is none): OW answers 409 to route and bootstrap for one, so the row offers neither
+    const noEmail = !directory && !shownText(a.sender_email, 120)
     const row: MmPerson = {
-      id: a.id, name, title, subject: subject ? `Subject: ${subject}` : '(no subject)', when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),
+      id: a.id, name, title, subject: planted ? '' : inbound ? inboundLine(a, asBefore) : asBefore, when, warnings, known: known ? `We know them: ${known}` : '', link: sourceLink(a.source_link),
+      ...(planted ? { planted: true as const } : {}),
       // (a Directory lead has no email: OW refuses route and bootstrap for it, so its row offers Mark handled and Not client mail only)
       ...(directory ? { directory: true as const } : {}),
+      ...(!directory && inbound ? { inbound: true as const } : {}),
+      ...(noEmail ? { noEmail: true as const } : {}),
       // (0.7.66) OW's guess at the project, one cleaned line: what the picker pre-picks from (never for a Directory lead, which is not routed)
-      ...(!directory && shownText(a.project_guess, 80) ? { guess: shownText(a.project_guess, 80) } : {}),
+      ...(!directory && !planted && shownText(a.project_guess, 80) ? { guess: shownText(a.project_guess, 80) } : {}),
       // (0.7.66) and OW's own pick, by id, with its reason as one cleaned line: picked first when it is a route project
-      ...(!directory && a.suggested_project && isUuid(a.suggested_project.id) ? { suggested: { projectId: a.suggested_project.id, reason: shownText(a.suggested_project.reason, 120) } } : {}),
+      ...(!directory && !planted && a.suggested_project && isUuid(a.suggested_project.id) ? { suggested: { projectId: a.suggested_project.id, reason: shownText(a.suggested_project.reason, 120) } } : {}),
     }
     rows.push({ at: Number.isFinite(at) ? at : -Infinity, row })
   }
@@ -2669,10 +2901,23 @@ export function askHandoff(a: Pick<AskRef, 'handoff'> | null | undefined): AskHa
   return handoffParts(o.ticketIds, o.part, o.packageId)
 }
 
+/**
+ * (0.7.128, DM asks) The feed's `via` as an ask keeps it: OW's words (`discord_dm`, `ticket_assign`, `mention`, ...) are
+ * lower-case letters, digits and underscores, at most 40; anything else (not a string, empty, another shape) is none.
+ * `cleanText` is not used: it would turn the underscore into a space.
+ */
+export function askViaOf(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const v = raw.trim()
+  return /^[a-z][a-z0-9_]{0,39}$/.test(v) ? v : undefined
+}
+
 /** (0.5.28, internal asks) An ask of the feed's as its client's item keeps it (AskRef): every text cleaned or checked. */
 function askRefOf(a: FeedAsk, askedAt: number, dueAt: number): AskRef {
   // (0.7.88, handoffs) its project (a lower-case uuid) and, for a handoff, what it hands over
   const handoff = handoffOf(a.handoff)
+  // (0.7.128, DM asks) how OW made it, checked; none when absent or of another shape
+  const via = askViaOf(a.via)
   return {
     id: a.ask_id,
     asker: askerName(a.asker_name, a.asker_email),
@@ -2684,6 +2929,7 @@ function askRefOf(a: FeedAsk, askedAt: number, dueAt: number): AskRef {
     draftSha: typeof a.draft_sha256 === 'string' && SHA256.test(a.draft_sha256) ? a.draft_sha256 : null,
     ...(isUuid(a.project_id) ? { projectId: a.project_id } : {}),
     ...(handoff ? { handoff } : {}),
+    ...(via ? { via } : {}),
   }
 }
 
@@ -2909,7 +3155,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // (0.7.76) the build helper may still rewrite its drafts: an update by itself waits for it (`updatePace`)
       if (d.building === true) it.building = true
       else delete it.building
-      // ⛔ (0.7.102) a picked time not booked yet: the client is listed first (`byDue`)
+      // ⛔ (0.7.145) a picked time not booked yet: the client is listed first (`byDue`)
       const picked = typeof d.picked_time === 'string' ? ms(d.picked_time) : NaN
       if (Number.isFinite(picked)) it.pickedAt = picked
       else delete it.pickedAt
@@ -2995,8 +3241,10 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
   for (const [list, k] of lists) {
     for (const tk of list ?? []) {
       // (0.7.25) the client's move, not ours: no row, no pin, no late count, for the viewer, the PM or the founder.
-      // (0.7.95) A third party's move, with its note, the same.
-      if (!tk || parkedWait(tk)) continue
+      // (0.7.95) A third party's move, with its note, the same. ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation)
+      // A prospect's move the same; Rob's move for every viewer but the founder, for whom it lists and pins as any of his do.
+      // (0.7.139) His own only: a teammate's is parked below, before Team · late.
+      if (!tk || parkedWait(tk, founder)) continue
       // (R17) a ticket with no due time (internal work nobody dated) has no due source either: it lists, undated
       const undatedRow = tk.due_at === null
       if (tk.due_source !== 'commitment' && !(undatedRow && (tk.due_source === null || tk.due_source === undefined))) continue
@@ -3012,6 +3260,10 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
         // ticket that is late reaches him: past its ETA, or past when the ETA was needed with none given. On his feed OW
         // lists every teammate's internal ticket (an ETA ask, or a commitment item on an internal project). It counts
         // nothing of his and goes in no kickoff: the client's row and pane say whose it is.
+        // ⛔ (0.7.139) Waiting on Rob is not late anywhere, his Team · late list included (Rob's brief, 2026-12-15). A
+        // teammate's ticket is judged by the teammate's own `parkedWait(tk, false)`, never the founder's flag, so whatever it
+        // parks for them (`rob`, `prospect`, `client`, `third_party` with a note) is off Team · late and its counts too.
+        if (parkedWait(tk, false)) continue
         const due = etaAsk ? neededBy : ms(tk.due_at)
         const internalRow = etaAsk || INTERNAL_TICKET_PROJECTS.has(tk.project_id) || tk.internal === true
         if (!founder || assignee === '' || !internalRow || !isUuid(tk.ticket_id) || !(due < now) || !inWindow(due)) continue
@@ -3019,7 +3271,7 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
         if (!title) continue
         const late = lateMates.get(tk.project_id) ?? { name: tk.project_name, refs: [] }
         // (0.7.60) on an internal clock (an owed ETA, or INTERNAL_CLOCK_BASES): its line reads `behind`, never `late`
-        const internalRef = etaAsk || isInternalClockBasis(tk.commitment_basis)
+        const internalRef = etaAsk || isInternalClockBasis(tk.commitment_basis) || tk.internal === true
         if (!late.refs.some(r => r.id === tk.ticket_id)) late.refs.push({ by: holderName(assignee), id: tk.ticket_id, title, lateSince: due, eta: etaAsk, ...(internalRef ? { internal: true as const } : {}) })
         lateMates.set(tk.project_id, late)
         continue
@@ -3044,7 +3296,9 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // ⛔ (0.7.60, Rob approved 2026-11-19 ('Yes, all five'): "Only a client date turns a thread red") a ticket on an
       // internal clock (an owed ETA, or INTERNAL_CLOCK_BASES): listed and pinned exactly as before, but its time is kept
       // apart from the client's (`clientDue`, `clientOwn`), so it is never red and past it reads `behind`, never `late`
-      const internalClock = etaAsk || (!undatedRow && isInternalClockBasis(tk.commitment_basis))
+      // ⛔ (0.7.119, 12-03 switch fix 7) and a ticket the feed marks internal (`internal: true`: its project is ours, as Massmarket AI's
+      // `b16b8b7f` was, which still read late): our own clock whatever its basis
+      const internalClock = etaAsk || (!undatedRow && (isInternalClockBasis(tk.commitment_basis) || tk.internal === true))
       if (internalClock) soonest(internalDue, it, due)
       else it.dueAt = Math.min(it.dueAt, due)
       // R1: a task acts by its start-by time when the feed gives one (OW's `start_by_at`, from the ticket's
@@ -3064,9 +3318,42 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       // the pane lists each task under what it is: a committed date, an ETA owed (`etaAsks`), an owner to give
       // (`assignAsks`), or no date at all
       if (undatedRow && !etaAsk) it.undatedTitles = [...(it.undatedTitles ?? []), tk.title]
-      else if (!etaAsk && !assignAsk) it.taskTitles.push(tk.title)
+      else if (!etaAsk && !assignAsk) {
+        it.taskTitles.push(tk.title)
+        // ⛔ (0.7.135) a booked call's task whose pre-call intake is under way (`intakeUnderWay`)
+        if (typeof tk.title === 'string' && tk.title.startsWith(BOOKING_PREFIX) && INTAKE_STATES.has(String(tk.intake_state))) it.intakeUnderWay = true
+      }
       seen(it, 'task', Number.isFinite(ms(tk.created_at)) ? ms(tk.created_at) : due)
     }
+  }
+
+  // ⛔ (0.7.130, build runs; Rob 2026-12-14: "As soon as there's something that can be provided by a team member or that needs
+  // to be asked of a client, it should be pinned, even while the thread continues to work.") The viewer's own automatic build
+  // runs (`tickets.build_runs`, theirs alone: `buildRunsOf`). A run that needs a person, has stopped past its retries, or has
+  // delivered its packet lists on its client's item as a task of the viewer's on our own clock (never red, never `late`), due
+  // since it began waiting, so it pins at once. Its newest ask, or the morning raise past it (`raisedFresh`), is something new:
+  // a new ask, or 9 AM with it still open, pins the thread again over the person's unpin. A run that is working only names the
+  // thread (🔨, below); a done one is nothing.
+  const buildVerdicts = new Map<string, { name: string; vs: BuildVerdict[] }>()
+  const raiseAt = typeof feed.build_raise_at === 'number' ? feed.build_raise_at : NaN
+  // ⛔ (0.7.133, plan prep) plan runs come through the same list: a scope ready to review pins at once (📐), due 4 business hours
+  // after it was ready (its internal clock); one planning only names the thread. (0.7.134) Its ticket's assignee's, as a build's.
+  for (const run of buildRunsOf(t.build_runs, viewer)) {
+    if (!usable(run.projectId, run.projectName)) continue
+    const v = runVerdict(run, now)
+    if (v.kind === 'clear') continue
+    const had = buildVerdicts.get(run.projectId) ?? { name: run.projectName, vs: [] }
+    had.vs.push(v)
+    buildVerdicts.set(run.projectId, had)
+    if (!buildPins(v)) continue
+    const fresh = raisedFresh(v, raiseAt)
+    const it = item(run.projectId, run.projectName)
+    it.tasks += 1
+    it.taskIds = [...new Set([...(it.taskIds ?? []), run.ticketId])]
+    soonest(internalDue, it, v.kind === 'scope_ready' ? v.due : v.since)
+    mine(it, fresh, true)
+    seen(it, 'task', fresh)
+    it.taskTitles.push(buildTaskTitle(v))
   }
 
   // (0.5.28, internal asks; Rob, 2026-10-23: "it should route to whatever client bridge thread the question relates to,
@@ -3088,9 +3375,19 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     const asked = ms(a.asked_at)
     const due = Number.isFinite(ms(a.due_at)) ? ms(a.due_at as string) : Number.isFinite(asked) ? businessDeadline(asked, DAY) : NaN
     // ⛔ (0.7.62, Rob 2026-11-19: "I don't want to miss something from a teammate when they need something for a client,
-    // so they can keep working on time.") An open ask has no age: never cut by `listCutoff`, however far past its reply
-    // time. OW serves it until it is answered or closed (OW #785); only the 3-week ticket close lines up with the cut.
+    // so they can keep working on time.") An open ask is never cut by `listCutoff` for its reply time, however far past it.
+    // OW serves it until it is answered or closed (OW #785); only the 3-week ticket close lines up with the cut.
     if (!Number.isFinite(due)) continue
+    // ⛔ (0.7.138, Rob 2026-12-15, his yes to our recommendation: "I agree with all your recommendations") But an ask asked
+    // more than 21 days ago (CUTOFF_WINDOW_MS) is not considered anywhere: no row, no clock, no pin, no count and no
+    // pin-report item, as anything past `listCutoff`. Rob's rule of 2026-12-14: "No ticket, open item, owed work or reply
+    // from a source older than 21 days unless the client raised it in the last 21 days, it is money we owe, or an open
+    // security exposure." An ask has none of those exceptions. Why: Rob's 11-10 ask to Nayan ("whats status on ow app
+    // publishing?", due 11-11) read "24d late" in Team now on 12-15. OW's Team now drops it the same way (pin-report-parts.ts
+    // `askCounts`, OW PR #1222). An ask asked inside 21 days keeps the 0.7.62 exemption above; one whose `asked_at` does not
+    // parse is read as before. `cut` is -Infinity only for `pastCutClients`: a client this alone cleared is one the cut
+    // cleared, so the person's own pin on its thread stays.
+    if (Number.isFinite(asked) && asked < Math.min(cut, now - CUTOFF_WINDOW_MS)) continue
     askIds.add(a.ask_id)
     if (typeof a.asker_email === 'string' && a.asker_email) askers.set(a.project_id, (askers.get(a.project_id) ?? new Set<string>()).add(a.asker_email.toLowerCase()))
     const it = item(a.project_id, a.project_name)
@@ -3321,6 +3618,23 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     }
   }
 
+  // (0.7.130) each client's runs in one verdict, on its item; a client with nothing but a working run is listed, undated, only to
+  // be named 🔨 (never pinned, no clock, no task)
+  for (const [pid, { name, vs }] of buildVerdicts) {
+    const v = clientVerdict(vs)
+    if (!v) continue
+    const had = byProject.get(pid)
+    if (had) {
+      had.buildRun = v
+      continue
+    }
+    if (buildPins(v)) continue
+    const it = item(pid, name)
+    undated(it)
+    it.buildRun = v
+    it.buildOnly = true
+  }
+
   // (0.7.18, Rob 2026-11-03: "The pinned is for when action is needed from you, not when something has a timer left for a
   // teammate to answer") Whose each part is, now that the pass knows: the client's messages are a teammate's to answer when
   // a teammate holds the drafts (or, for the founder, R1's stale package is theirs), and a package that waits for his OK is
@@ -3499,6 +3813,9 @@ function taskWhat(it: QueueItem): string {
   if (owners > 0 && owners === tasksBesidesUndated(it)) return 'assign an owner'
   const mates = matesOf(it)
   if (it.tasks === 0 && mates.length) return mates.some(m => m.eta) ? 'no ETA' : 'past ETA'
+  // (0.7.123) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep."); ⛔ (0.7.135) `reply` once one's intake is under way
+  // (Rob, 2026-12-15: "Reply" after they book)
+  if (bookingsOnly(it)) return intakeUnderWay(it) ? 'reply' : PREP_WHAT
   return 'task'
 }
 
@@ -3569,6 +3886,10 @@ export const THREAD_TITLE_MAX = 60
  * THREAD_TITLE_MAX drops its `N new` count; the clock and the client always stay.
  */
 export function titleFor(it: QueueItem, now: number): string {
+  // ⛔ (0.7.130, Rob 2026-12-14) a build run that needs the viewer: its own mark and its timer first, `🚧 1h waiting · Acme Legal ·
+  // build blocked · needs a login`; a client listed only for a working run: `🔨 Acme Legal · building`
+  const b = it.buildRun
+  if (buildPins(b) || (buildWorking(b) && it.buildOnly === true)) return buildTitle(b, it.client, now)
   // A client whose drafts a teammate holds, and that is not the viewer's to act on: who has it stands where
   // the clock would (`🟡 with J Smith · Acme Legal · reply`), and nothing about it reads as late.
   const theirs = withTeammate(it)
@@ -3579,7 +3900,9 @@ export function titleFor(it: QueueItem, now: number): string {
   // ⛔ (0.7.82, Rob 2026-11-25) a reply row's clock is the reply's own (`shownDueOf`), and what is due before it follows with its
   // own clock: `🔴 1d left · Remver · reply ready · task 15d late, due Nov 9`. The dot is still the client's (`isRed`).
   const leadDue = shownDueOf(it, now)
-  const lead = theirs ? `🟡 with ${it.theirs ?? it.open?.by ?? ''}` : Number.isFinite(leadDue) ? `${isRed(it, now) ? '🔴' : '🟡'} ${clockAndDue(leadDue, now)}` : ''
+  // ⛔ (0.7.123) only booked calls due: blue, never red or yellow (`prepOnly`, PREP_DOT)
+  const prep = prepOnly(it)
+  const lead = theirs ? `🟡 with ${it.theirs ?? it.open?.by ?? ''}` : Number.isFinite(leadDue) ? (prep ? `${PREP_DOT} ${callClock(leadDue, now)}` : `${isRed(it, now) ? '🔴' : '🟡'} ${clockAndDue(leadDue, now)}`) : ''
   // (0.7.27) the worst status names it, when it is more urgent than what is due: `🟡 Acme Legal · behind · needs 2.4 h/day, paid 1.5 · due Mon Nov 30`
   const status = theirs ? null : statusOf(it, now)
   const parts = status ? [`${status.dot} ${it.client}`, status.words] : lead ? [lead, it.client, whatOf(it)] : [`🟡 ${it.client}`, whatOf(it), ...(saysNoDue(it, theirs) ? [NO_DUE_DATE] : [])]
@@ -3604,6 +3927,10 @@ export function titleFor(it: QueueItem, now: number): string {
  * last), red when it pins now (R4).
  */
 export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pins?: boolean } = {}): string {
+  // (0.7.130) a build run that needs the viewer, or a client listed only for a working one: `🚧 Acme Legal · build blocked · needs a
+  // login · 1h waiting`
+  const b = it.buildRun
+  if (buildPins(b) || (buildWorking(b) && it.buildOnly === true)) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
   const theirs = withTeammate(it)
   // (0.7.60) the clock from the client's own due time once an internal one has passed (`leadDueOf`). ⛔ (0.7.82) a reply row's
   // clock is the reply's own (`shownDueOf`), and what is due before it follows with its own clock (`partClock`)
@@ -3618,9 +3945,10 @@ export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pin
   // (0.7.27) the worst status names it, when it is more urgent than what is due (`statusOf`)
   const status = check || theirs ? null : statusOf(it, now)
   const named = check ? [`${checkDot(check, now)} ${it.client}`, checkWords(check, now)] : status ? [`${status.dot} ${it.client}`, status.words] : null
-  const parts = named ?? [`${red ? '🔴' : '🟡'} ${it.client}`, what === 'needs your OK' ? 'your OK' : what]
+  // ⛔ (0.7.123) only booked calls due: blue (`prepOnly`)
+  const parts = named ?? [`${prepOnly(it) ? PREP_DOT : red ? '🔴' : '🟡'} ${it.client}`, what === 'needs your OK' ? 'your OK' : what]
   // (0.7.12) once late, when it was due as well (`6h late, due Mon 3 PM`); nothing dated, `no due date`
-  if (!named && due) parts.push(clockAndDue(leadDue, now))
+  if (!named && due) parts.push(prepOnly(it) ? callClock(leadDue, now) : clockAndDue(leadDue, now))
   else if (!named && saysNoDue(it, theirs)) parts.push(NO_DUE_DATE)
   if (it.messages > 1) parts.push(`${it.messages} new`)
   // (0.7.27, the PM) from the teammate's pin report: `pinned for Asif` or `not pinned for Asif`; neither with no report to read
@@ -3715,7 +4043,8 @@ export const ANSWER_LABEL: Readonly<Record<AnswerType, string>> = {
 
 /**
  * (0.7.68) Why a thread is pinned when its own declaration alone pins it: the kind and the thread's question, as the thread
- * gave it (`cutAsk`). ⛔ Shown in that thread's band only: the question never leaves this computer.
+ * gave it (`cutAsk`). ⛔ Shown here in that thread's band only. (0.7.124) The question also goes to OW in the pin report, used only
+ * in the person's own morning email and DM; OW strips it from every other reader.
  */
 export const answerWhy = (type: AnswerType, ask: string): string => `Pinned for you: this thread needs your answer (${ANSWER_LABEL[type]}): "${ask}".`
 
@@ -3730,12 +4059,17 @@ export const answerTitle = (client: string): string => `🟡 ${client} · waitin
  * two-digit rank in front. For any other title, what stands before its first ` · `.
  */
 export function clientInTitle(title: string): string {
-  const marked = /^[🔴🟡🟢✓]\s/u.test(title.replace(/^\d{2}\s+/, ''))
-  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢✓]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
+  // (0.7.123) 🔵: a client whose only due work is booked calls (PREP_DOT)
+  // (0.7.130) 🚧 📦 🔨: a build run's (`buildTitle`)
+  // (0.7.133) 📐: a plan run's
+  const marked = /^[🔴🟡🟢🔵✓🚧📦🔨📐]\s/u.test(title.replace(/^\d{2}\s+/, ''))
+  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓🚧📦🔨📐]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
   const first = parts[0]?.trim() ?? ''
   // what leads the name: the clock ((0.7.12) once late, with when it was due: `3h late, due Mon 3 PM`), or (in a name
   // of the bridge's only) who holds the drafts, or (0.5.2) that the client has no thread
-  const lead = /^(?:<1h|\d+[hd]) (?:late|left)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD')
+  // (0.7.123) and a booked call's: `21h until call`, `1h since call` (`callClock`)
+  // (0.7.130) and a build run's timer: `waiting`, `1h waiting`, `2d waiting` (`waitClock`)
+  const lead = /^(?:<1h|\d+[hd]) (?:late|left|until call|since call)(?:, due \S.*)?$/.test(first) || (marked && parts.length > 2 && /^with \S/.test(first)) || (marked && first === 'NO THREAD') || (marked && parts.length > 2 && /^(?:\d+[hd] )?waiting$/.test(first))
   return lead ? (parts[1]?.trim() ?? '') : first
 }
 
@@ -3766,7 +4100,7 @@ const SHORT_TITLE_MAX = 40
 export function threadTitleShort(title: unknown): string {
   const raw = typeof title === 'string' ? title : ''
   // (our marks, read before the name is cleaned: cleaning takes them off)
-  if (/^(?:\d{2}\s+)?[🔴🟡🟢✓]\s/u.test(raw)) {
+  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓🚧📦🔨📐]\s/u.test(raw)) {
     const client = cleanName(clientInTitle(raw))
     if (client) return client
   }

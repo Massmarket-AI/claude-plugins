@@ -25,7 +25,8 @@ import {
   TEAM_BEHIND, TEAM_LATE, lateOnly, teamLate, teamLateCount, teamLateLine, teamLateSplit,
   goOf, goOnly, goWithMail, stepWord,
   NO_REPLY_WHAT, afterPackage, checkDot, noReplyNow, owesNoReply, paceOf, paceOnly, paceStatus, paceWord, statusOf,
-  askHandoff,
+  askHandoff, dateText,
+  BOOKING_PREFIX, pinsNow, prepOnly,
 } from './queue'
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
@@ -69,6 +70,12 @@ export type AppThread = {
    * and delivered when the turn ends, however long that takes and whatever has changed by then.
    */
   running?: boolean
+  /**
+   * (0.7.117) The app's list says it holds a running Claude Code process for the thread (`live`), and which (`pid`): a thread
+   * whose bridge has not ticked for a while in that same process lost the bridge there (stopped.ts). `get_session` gives neither.
+   */
+  live?: true
+  pid?: number
   /**
    * (0.7.90) The app's list names a pull request of the thread that is not merged or closed (`prNumber` with a `prState` other
    * than MERGED or CLOSED, or none): such a thread is never archived by itself (`archivePass`).
@@ -248,6 +255,68 @@ function matchedThreads(
 }
 
 /**
+ * (0.7.118, OW ticket 5ca6ac05) One sync's pairs and feed, read into two tables once (`threadIndex`) so the link pass asks
+ * each thread's start and each thread's feed rows as a lookup. Before 0.7.118, `newerThreadFor` scanned every pair and every
+ * feed row for every listed thread, once for each link the bridge made by itself (on the founder's store about 90 links ×
+ * 300 threads × 1,260 pairs and 400 rows): 140-200 ms at rest, about 1 s under heavy load, the longest stretch the bridge
+ * held the hooks worker without yielding (`budget.test.ts`).
+ * ⛔ Built from one `feedThreads` and one `pairs`, and used only with those very two: a helper given an index built from
+ * others reads the records themselves, as it always did (`indexed`). The caller builds it once neither will change again in
+ * its pass (`reconcile` never writes the pairs or the feed it read). What each helper answers does not change by the index.
+ * The links are not in it: the link pass changes them as it goes (R1b's moves), so a helper reads them as they are now.
+ */
+export type ThreadIndex = {
+  /** The feed's rows it was built from. */
+  readonly feed: readonly FeedThread[]
+  /** The pairs it was built from. */
+  readonly pairs: Pairs
+  /** Thread → its start, as `threadStart` reads it: no entry when no pair names it; `undefined` when its start is unknown. */
+  readonly starts: ReadonlyMap<unknown, number | undefined>
+  /** Thread → the feed's rows of its sessions (`pairs[row.session_id].app`), in the feed's order. */
+  readonly rows: ReadonlyMap<unknown, readonly FeedThread[]>
+}
+
+/** (0.7.118) The tables of `ThreadIndex`, built from one sync's feed rows and pairs: one pass over each. */
+export function threadIndex(feedThreads: readonly FeedThread[], pairs: Pairs): ThreadIndex {
+  const starts = new Map<unknown, number | undefined>()
+  /** Threads with a pair that has no `since`: their start is unknown, whatever their other pairs say. */
+  const unknown = new Set<unknown>()
+  for (const p of Object.values(pairs)) {
+    if (!p) continue
+    const sid = p.app
+    if (unknown.has(sid)) continue
+    if (typeof p.since !== 'number' || !Number.isFinite(p.since)) {
+      unknown.add(sid)
+      starts.set(sid, undefined)
+      continue
+    }
+    const was = starts.get(sid)
+    if (was === undefined || p.since < was) starts.set(sid, p.since)
+  }
+  const rows = new Map<unknown, FeedThread[]>()
+  for (const t of feedThreads) {
+    const app = pairs[t.session_id]?.app
+    if (app === undefined) continue
+    const of = rows.get(app)
+    if (of) of.push(t)
+    else rows.set(app, [t])
+  }
+  return { feed: feedThreads, pairs, starts, rows }
+}
+
+/** (0.7.118) The index, when it was built from these very records; else undefined, and the caller reads the records. */
+const indexed = (at: ThreadIndex | undefined, feedThreads: readonly FeedThread[], pairs: Pairs): ThreadIndex | undefined =>
+  at !== undefined && at.feed === feedThreads && at.pairs === pairs ? at : undefined
+
+const NO_ROWS: readonly FeedThread[] = []
+
+/** (0.7.118) The feed's rows of the sessions that run in a thread, in the feed's order: from the index when it fits. */
+export function feedRowsOf(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, at?: ThreadIndex): readonly FeedThread[] {
+  const ix = indexed(at, feedThreads, pairs)
+  return ix ? (ix.rows.get(sid) ?? NO_ROWS) : feedThreads.filter(t => pairs[t.session_id]?.app === sid)
+}
+
+/**
  * The app threads reached by sessions of more than one client: one thread that ran a session for one
  * client and, after a /clear or a resume, a session for another. ⛔ Such a thread is nobody's by itself: it
  * is never linked automatically, to either, and neither client's row offers it (`clientThreads`). The person
@@ -273,10 +342,9 @@ export function sharedThreads(feedThreads: readonly FeedThread[], pairs: Pairs):
  * 2026-10-13: a pipeline thread that loaded one client's skill for reference was linked to that client,
  * pinned and named as its thread, so that client's Update would have sent into it.
  */
-export function soleClient(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs): string | undefined {
+export function soleClient(sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, at?: ThreadIndex): string | undefined {
   let only: string | undefined
-  for (const t of feedThreads) {
-    if (pairs[t.session_id]?.app !== sid) continue
+  for (const t of feedRowsOf(sid, feedThreads, pairs, at)) {
     if (t.sole === false) return undefined
     if (only !== undefined && only !== t.project_id) return undefined
     only = t.project_id
@@ -290,9 +358,9 @@ export function soleClient(sid: string, feedThreads: readonly FeedThread[], pair
  * (`sole: false`), or the thread opened with an [mm-link] marker for another client (`marked`: the project
  * each thread's marker named). A row with no `sole` (an older OW) is read as it always was.
  */
-export function declaredOther(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}): boolean {
+export function declaredOther(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}, at?: ThreadIndex): boolean {
   if (marked[sid] !== undefined && marked[sid] !== projectId) return true
-  return feedThreads.some(t => pairs[t.session_id]?.app === sid && (t.project_id !== projectId || t.sole === false))
+  return feedRowsOf(sid, feedThreads, pairs, at).some(t => t.project_id !== projectId || t.sole === false)
 }
 
 /**
@@ -301,8 +369,33 @@ export function declaredOther(projectId: string, sid: string, feedThreads: reado
  * makes it another's (`declaredOther`). A thread the feed lists for nobody is not; whether a link the
  * bridge made to such a thread is undone is not decided by the feed (0.5.23: only by its thread's archive or deletion, or B3).
  */
-export function onlyClients(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}): boolean {
-  return !declaredOther(projectId, sid, feedThreads, pairs, marked) && soleClient(sid, feedThreads, pairs) === projectId
+export function onlyClients(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}, at?: ThreadIndex): boolean {
+  return !declaredOther(projectId, sid, feedThreads, pairs, marked, at) && soleClient(sid, feedThreads, pairs, at) === projectId
+}
+
+/**
+ * ⛔ (0.7.140, measured on Rob's computer 2026-12-15) OW'S `sole` SAYS NOTHING WHEN ITS READ CAME BACK FULL. OW reads the caller's
+ * sessions in one call (`closeout_claude_sessions`, at most 1,000 rows of a session and a project), and a read that answers all
+ * 1,000 may have cut a session's older declarations, so OW sends `sole: false` on EVERY row (`closeout-threads.ts`, `readFull`).
+ * Rob's 14 days crossed 1,000 rows at about 22:15Z on 12-15, as the profile switch opened its threads, and from then on every
+ * link the bridge had made by itself to a thread the feed lists was undone at the next sync (B3 reads `sole: false` as "this
+ * thread worked for another project too"), and every marked thread the feed lists went on record as shared for good
+ * (`mm.shared`). Roman Stone's, General Energy's and Cyris's threads, linked at 22:19:18, were let go that way within minutes,
+ * each having declared its own client alone. So a feed whose `sole` cannot be proven is read as an OW before `sole` was:
+ * every row's `sole` is taken out, and B3 and the shared record go by the rows' projects and the markers, as they did then.
+ * Unproven: OW says so (`threads_full`), or (an OW that does not say) at least SOLE_UNPROVEN_MIN rows and not one says true
+ * (one person's sessions where none declared one project alone is the full read, not a fact). A feed with a row that says
+ * true is read as it is. Pure.
+ */
+export const SOLE_UNPROVEN_MIN = 10
+export function withSoleKnown(rows: readonly FeedThread[], full?: unknown): FeedThread[] {
+  const unproven = full === true || (rows.length >= SOLE_UNPROVEN_MIN && !rows.some(t => t.sole === true))
+  if (!unproven) return [...rows]
+  return rows.map(t => {
+    if (t.sole === undefined) return t
+    const { sole: _unproven, ...rest } = t
+    return rest
+  })
 }
 
 /**
@@ -316,9 +409,9 @@ export function onlyClients(projectId: string, sid: string, feedThreads: readonl
  * (0.5.9) A thread that opened with this client's marker said so itself, and that does not age out of the
  * feed's window: a link R1b moved to such a thread is not undone by misses and then taken again (a loop).
  */
-export function autoLinkFate(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}): 'stays' | 'goes' | 'unlisted' {
-  if (declaredOther(projectId, sid, feedThreads, pairs, marked)) return 'goes'
-  if (feedThreads.some(t => pairs[t.session_id]?.app === sid)) return 'stays'
+export function autoLinkFate(projectId: string, sid: string, feedThreads: readonly FeedThread[], pairs: Pairs, marked: Readonly<Record<string, string>> = {}, at?: ThreadIndex): 'stays' | 'goes' | 'unlisted' {
+  if (declaredOther(projectId, sid, feedThreads, pairs, marked, at)) return 'goes'
+  if (feedRowsOf(sid, feedThreads, pairs, at).length > 0) return 'stays'
   return marked[sid] === projectId ? 'stays' : 'unlisted'
 }
 
@@ -329,7 +422,9 @@ export function autoLinkFate(projectId: string, sid: string, feedThreads: readon
  * daily rewrite, and one the app's records gave late carries the day it was found; neither is when the thread
  * started). ⛔ Never its last activity: typing in a thread later does not make it newer.
  */
-export function threadStart(sid: string, pairs: Pairs): number | undefined {
+export function threadStart(sid: string, pairs: Pairs, at?: ThreadIndex): number | undefined {
+  // (0.7.118) one lookup, from an index built from these very pairs
+  if (at !== undefined && at.pairs === pairs) return at.starts.get(sid)
   let start: number | undefined
   for (const p of Object.values(pairs)) {
     if (!p || p.app !== sid) continue
@@ -370,30 +465,36 @@ export function newerThreadFor(
     /** (0.5.10) When each thread's marker was recorded, where that is known. */
     markedAt?: Readonly<Record<string, number>>
     shared?: ReadonlySet<string>
+    /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`); built here when not given. */
+    index?: ThreadIndex
   } = {},
 ): string | undefined {
   const marked = skip.marked ?? {}
   const unlinked = skip.unlinked ?? {}
   const released = skip.released ?? []
   const shared = skip.shared ?? sharedThreads(feedThreads, pairs)
-  const known = [threadStart(linked, pairs), ms(live.get(linked)?.lastActivityAt)].filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
+  // (0.7.118) each thread's start and feed rows as a lookup: once per pass when the caller gives the index, else once per call
+  const at = indexed(skip.index, feedThreads, pairs) ?? threadIndex(feedThreads, pairs)
+  // (0.7.118) the threads linked to any client NOW (`ownerOf` for each, read once): the links change as the pass moves them
+  const taken = new Set(Object.values(links))
+  const known = [threadStart(linked, pairs, at), ms(live.get(linked)?.lastActivityAt)].filter((t): t is number => typeof t === 'number' && Number.isFinite(t))
   if (!known.length) return undefined
   const from = Math.max(...known)
   let best: { sid: string; start: number } | undefined
   for (const s of live.values()) {
     const sid = s.sessionId
-    if (s.isArchived || sid === linked || ownerOf(sid, links) !== undefined) continue
+    if (s.isArchived || sid === linked || taken.has(sid)) continue
     if (sid in unlinked || released.includes(sid) || shared.has(sid)) continue
     // ⛔ a thread whose marker names another client, or that the feed gives to another, never qualifies
-    if (declaredOther(projectId, sid, feedThreads, pairs, marked)) continue
-    const start = threadStart(sid, pairs)
+    if (declaredOther(projectId, sid, feedThreads, pairs, marked, at)) continue
+    const start = threadStart(sid, pairs, at)
     if (start === undefined || start <= from) continue
     // (0.5.10) this client's, on evidence dated at or after the thread's start
     const markedAt = skip.markedAt?.[sid]
     const byMarker = marked[sid] === projectId && typeof markedAt === 'number' && Number.isFinite(markedAt) && markedAt >= start
     const byFeed =
-      soleClient(sid, feedThreads, pairs) === projectId &&
-      feedThreads.some(t => t.project_id === projectId && pairs[t.session_id]?.app === sid && ms(t.last_activity_at) >= start)
+      soleClient(sid, feedThreads, pairs, at) === projectId &&
+      feedRowsOf(sid, feedThreads, pairs, at).some(t => t.project_id === projectId && ms(t.last_activity_at) >= start)
     if (!byMarker && !byFeed) continue
     if (!best || start > best.start) best = { sid, start }
   }
@@ -460,6 +561,8 @@ type OwnSkip = {
   marked?: Readonly<Record<string, string>>
   markedAt?: Readonly<Record<string, number>>
   shared?: ReadonlySet<string>
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  index?: ThreadIndex
 }
 
 /** (0.7.6) Newest first; a tie by id, so every session orders them alike. */
@@ -470,7 +573,7 @@ const byNewest = (list: Array<{ sid: string; at: number }>): Array<{ sid: string
 function mayTakeBack(projectId: string, sid: string, links: Readonly<Record<string, string>>, feedThreads: readonly FeedThread[], pairs: Pairs, skip: OwnSkip, shared: ReadonlySet<string>): boolean {
   if (!THREAD_ID.test(sid)) return false
   if (ownerOf(sid, links) !== undefined || sid in (skip.unlinked ?? {}) || (skip.released ?? []).includes(sid) || shared.has(sid)) return false
-  return !declaredOther(projectId, sid, feedThreads, pairs, skip.marked ?? {})
+  return !declaredOther(projectId, sid, feedThreads, pairs, skip.marked ?? {}, skip.index)
 }
 
 /** The threads `markedThreads` gives, each with when its marker was recorded (else when its thread started). */
@@ -481,7 +584,7 @@ function markedOf(projectId: string, links: Readonly<Record<string, string>>, fe
   for (const [sid, pid] of Object.entries(marked)) {
     if (pid !== projectId || !mayTakeBack(projectId, sid, links, feedThreads, pairs, skip, shared)) continue
     const at = skip.markedAt?.[sid]
-    out.push({ sid, at: typeof at === 'number' && Number.isFinite(at) ? at : (threadStart(sid, pairs) ?? -Infinity) })
+    out.push({ sid, at: typeof at === 'number' && Number.isFinite(at) ? at : (threadStart(sid, pairs, skip.index) ?? -Infinity) })
   }
   return out
 }
@@ -534,10 +637,12 @@ export function autoLinkFor(
   live: ReadonlyMap<string, AppThread>,
   unlinked: Readonly<Record<string, unknown>> = {},
   marked: Readonly<Record<string, string>> = {},
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  at?: ThreadIndex,
 ): string | undefined {
   if (links[projectId]) return undefined
   const taken = new Set(Object.values(links))
-  return matchedThreads(projectId, links, feedThreads, pairs, live).find(t => !taken.has(t.sid) && !(t.sid in unlinked) && onlyClients(projectId, t.sid, feedThreads, pairs, marked))?.sid
+  return matchedThreads(projectId, links, feedThreads, pairs, live).find(t => !taken.has(t.sid) && !(t.sid in unlinked) && onlyClients(projectId, t.sid, feedThreads, pairs, marked, at))?.sid
 }
 
 /**
@@ -555,8 +660,10 @@ export function clientThreads(
   pairs: Pairs,
   live: ReadonlyMap<string, AppThread>,
   marked: Readonly<Record<string, string>> = {},
+  /** (0.7.118) This sync's tables of the pairs and the feed (`threadIndex`), when the caller built them. */
+  at?: ThreadIndex,
 ): ClientThread[] {
-  const out = matchedThreads(projectId, links, feedThreads, pairs, live).filter(t => onlyClients(projectId, t.sid, feedThreads, pairs, marked))
+  const out = matchedThreads(projectId, links, feedThreads, pairs, live).filter(t => onlyClients(projectId, t.sid, feedThreads, pairs, marked, at))
   const linked = links[projectId] ? live.get(links[projectId] as string) : undefined
   if (linked && !linked.isArchived && ownerOf(linked.sessionId, links) === projectId) {
     const same = out.find(t => t.sid === linked.sessionId)
@@ -689,6 +796,9 @@ export function autoUpdatable(it: QueueItem, now: number): boolean {
   const o = it.open ?? null
   // (0.7.4) never for the viewer's undated client tickets alone (`undatedOnly`): they ride along with what does update it
   // (0.7.27) nor for its pace row alone: quoted work left is nothing new for its thread
+  // ⛔ (0.7.123) booked calls alone: only once the client pins (24 business hours before the call), when the call-prep job has
+  // written the run book (two business hours before the pin), never earlier, so the thread never preps by hand days ahead
+  if (prepOnly(it) && !pinsNow(it, now)) return false
   return !heldInternal(it) && !it.theirs && !withTeammate(it) && !(o && withHolder(o)) && fastState(it, now) === null && !undatedOnly(it) && !paceOnly(it)
 }
 
@@ -846,13 +956,29 @@ export function selfUpdateText(at: number, now: number): string {
  * Every call re-reads the whole thread: a tenth of the full price while its prompt cache is warm, a full write again once
  * the thread has sat longer than the cache keeps (an hour; five minutes on some plans). A fresh thread writes its own
  * start once and then re-reads less on every call. So a large thread being worked on never gets the card (its warm cache
- * is the point: 488K tokens before it would, past Rob's 500K compaction), and one that has sat over an hour gets it from
- * 250K. It replaces 0.7.14's 12 MiB transcript (`FRESH_THREAD_BYTES`), which kept counting what compaction had cleared.
+ * is the point: 699K tokens before it would, past Rob's 500K compaction), and one that has sat over an hour gets it from
+ * 359K. It replaces 0.7.14's 12 MiB transcript (`FRESH_THREAD_BYTES`), which kept counting what compaction had cleared.
  *
- * FRESH_TOKENS: the context a fresh thread carries once it is going. On Rob's Mac (1,569 threads, the 14 days to
- * 2026-11-25) the median thread answered its first message over 111K tokens, its 10th call over 146K, its 30th over 190K.
+ * FRESH_TOKENS: what a fresh thread doing this client's job carries before it starts the work, which is not what any
+ * fresh thread carries. A client's thread is updated to pick up mail or a package, so the fresh one it would be swapped
+ * for has to load the client's project skill and then `client-reply-prep` (the `reply.ow_route` hook forces it before any
+ * reply-package route). (0.7.109) Until 0.7.109 this was 150K, any thread's size once going (11-25: the median thread
+ * answered its first message over 111K, its 10th call over 146K); that left out both skills, so a quiet client thread
+ * got the card at 258K cold ("about 42%") when a fresh one would have saved about 12% (WSi Healthcare Personnel,
+ * 2026-12-05: 134K before any work, +13K project skill, +79K client-reply-prep, so 226K before the work began).
+ * Measured on Rob's Mac, the 3 days to 2026-12-05, threads that loaded a client's project skill and client-reply-prep
+ * (main loop only, no sub-agents):
+ *   first call, before any work: median 124K (p10 113K, p90 137K; 119 threads)
+ *   the project skill loading: median 7K (p90 12K; 356 loads); client-reply-prep loading: median 74K (p90 80K; 119)
+ *   the call right after client-reply-prep loaded, in the 83 threads that loaded it within their first 16 calls:
+ *   median 213K (p25 201K, p75 230K); 7 days: 211K (114 threads)
+ * So 215K: the direct measurement, rounded up. A constant, not the thread's own first call: the bridge's note
+ * (`mm.cost`) holds a thread's context at its turns' ends only, after its first turn has already loaded the skills and
+ * worked, and the spread between client threads' starts (113K to 137K) moves the saving by a few points at most.
+ * Re-measure when a thread's start or client-reply-prep grows: the number to take is a client thread's context on the
+ * call after client-reply-prep loads.
  */
-export const FRESH_TOKENS = 150_000
+export const FRESH_TOKENS = 215_000
 export const FRESH_HORIZON = 20
 export const FRESH_SAVING = 0.4
 export type CacheLife = '1h' | '5m'
@@ -862,13 +988,14 @@ const CACHE_WRITE: Record<CacheLife, number> = { '1h': 2, '5m': 1.25 }
 
 /**
  * (0.7.78) The share of the next FRESH_HORIZON calls' input cost a fresh thread would save, 0 to 1: massmarket-theme's
- * `savingFor`, copied as it is there (fresh-theme-parity.test.ts holds the two equal). Cold, that is 1 - FRESH_TOKENS /
- * tokens on either cache life; warm, 1 - FRESH_TOKENS x (write + 1.9) / (tokens x 2).
+ * `savingFor`, copied as it is there (fresh-theme-parity.test.ts holds the two equal). Cold, that is 1 - fresh / tokens on
+ * either cache life; warm, 1 - fresh x (write + 1.9) / (tokens x 2). (0.7.109) `fresh` is what the fresh thread carries:
+ * a client's job's FRESH_TOKENS here, any thread's 150K in the theme, whose glow cannot tell a client's thread.
  */
-export function freshSaving(tokens: number, isCold: boolean, life: CacheLife = '1h'): number {
+export function freshSaving(tokens: number, isCold: boolean, life: CacheLife = '1h', freshTokens: number = FRESH_TOKENS): number {
   const rest = (FRESH_HORIZON - 1) * CACHE_READ
   const here = tokens * ((isCold ? CACHE_WRITE[life] : CACHE_READ) + rest)
-  const fresh = FRESH_TOKENS * (CACHE_WRITE[life] + rest)
+  const fresh = freshTokens * (CACHE_WRITE[life] + rest)
   return here > 0 ? Math.max(0, 1 - fresh / here) : 0
 }
 
@@ -910,10 +1037,12 @@ function sat(ms: number): string {
 export function freshParagraph(name: string, r: FreshReading): string {
   const k = `${Math.round(r.tokens / 1000)}K`
   const pct = Math.round(r.saving * 100)
+  // (0.7.109) what the fresh thread is weighed at, so the number can be checked
+  const fresh = `a fresh thread (about ${Math.round(FRESH_TOKENS / 1000)}K once it has loaded the client's project skill and client-reply-prep)`
   const why = r.isCold
-    ? `This thread re-reads ${k} tokens on every step and has sat ${sat(r.idleMs)} since it last worked, longer than its cache keeps (${r.life === '1h' ? 'an hour' : 'five minutes'}), so a fresh thread would save about ${pct}% of what comes next.`
-    : `This thread re-reads ${k} tokens on every step, so a fresh thread would save about ${pct}% of what comes next.`
-  return `${why} Unless this thread already shows a card for one, call mm with "kickoffs ${name}" and propose that thread with start_session using exactly the title, prompt, background and cwd it gives, but with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread's hand-over and takes over the client's link and pin. Then carry on with the update above.`
+    ? `This thread re-reads ${k} tokens on every step and has sat ${sat(r.idleMs)} since it last worked, longer than its cache keeps (${r.life === '1h' ? 'an hour' : 'five minutes'}), so ${fresh} would save about ${pct}% of what comes next.`
+    : `This thread re-reads ${k} tokens on every step, so ${fresh} would save about ${pct}% of what comes next.`
+  return `${why} Unless this thread already shows a card for one, call mm with "kickoffs ${name}" and propose that thread with start_session using exactly the title, prompt and background it gives, leaving out its cwd (the app refuses a proposal card that carries a folder), with initiation "own_initiative", so the card waits here for my click. If kickoffs says it is pending, a card is up already: propose nothing. Started, the new thread gets this thread's hand-over and takes over the client's link and pin. Then carry on with the update above until that thread is started: once it is, it has this client, so do nothing more for them here (send, book, draft, approve or file nothing for them, and stop any watcher this thread started for them).`
 }
 
 /**
@@ -976,7 +1105,8 @@ export function waitingText(it: QueueItem): string {
   const nodate = undatedCount(it)
   const dated = committedCount(it)
   const tasks = [
-    dated > 0 ? `${dated} task${dated > 1 ? 's' : ''} due` : '',
+    // (0.7.123) booked calls alone: `1 booked call to prep`
+    dated > 0 ? (prepOnly(it) ? `${dated} booked call${dated > 1 ? 's' : ''} to prep` : `${dated} task${dated > 1 ? 's' : ''} due`) : '',
     eta > 0 ? `${eta} need${eta > 1 ? '' : 's'} an ETA` : '',
     owners > 0 ? `${owners} need${owners > 1 ? '' : 's'} an owner` : '',
     nodate > 0 ? `${nodate} task${nodate > 1 ? 's' : ''} with no date` : '',
@@ -1131,8 +1261,26 @@ function etaTarget(a: Pick<AskRef, 'projectId' | 'handoff'>): string {
   return isUuid(a.projectId) ? `task_fingerprint "client:${a.projectId}" and project_id "${a.projectId}"` : ''
 }
 
-/** (0.7.88, handoffs) Whether a kickoff asks for this ask's ETA (`handoffAskParagraph`) rather than a reply (`askParagraph`). */
-export const isHandoffAsk = (a: Pick<AskRef, 'projectId' | 'handoff'>): boolean => etaTarget(a) !== ''
+/**
+ * (0.7.88, handoffs) Whether a kickoff asks for this ask's ETA (`handoffAskParagraph`) rather than a reply (`askParagraph`).
+ * (0.7.128, DM asks) Never for the person's own Jarvis DM (`isDmAsk`): it is worked in the thread, with no ETA asked.
+ */
+export const isHandoffAsk = (a: Pick<AskRef, 'projectId' | 'handoff' | 'via'>): boolean => !isDmAsk(a) && etaTarget(a) !== ''
+
+/**
+ * (0.7.128, DM asks; Rob, 2026-12-13: "we should also triage their DMs and reply to them in their client thread and pin
+ * their client thread for them") Whether an open ask is the person's own DM to Jarvis (OW's `via`, `discord_dm`).
+ */
+export const isDmAsk = (a: Pick<AskRef, 'via'> | null | undefined): boolean => a?.via === 'discord_dm'
+
+/**
+ * (0.7.128, DM asks; spec 2026-12-13, verbatim, values substituted) The paragraph a kickoff and an Update carry for the
+ * person's own Jarvis DM, in place of any other: its short id and due time, how to print its page, to work it in the
+ * thread, to draft no reply (OW refuses one, and Jarvis answers no DM), and to close it with how it was done.
+ */
+export function dmAskParagraph(a: Pick<AskRef, 'id' | 'dueAt'>): string {
+  return `Your own Jarvis DM (ask ${a.id.slice(0, 8)}, due ${dueText(a.dueAt)}): print it with node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext GET "/team-ask?id=${a.id}&format=pickup". Jarvis doesn't answer in Discord, so work it here: answer my question or do the task, using this client's history. Nothing posts back to Discord, so draft no reply for it. When it's handled, close it with /api/ext/team-ask/close and say how it was done.`
+}
 
 /**
  * (0.7.88, handoffs; Rob, 2026-11-27: "i dont see why we shouldnt have a team members thread ask them for eta when they
@@ -1153,8 +1301,11 @@ export function handoffAskParagraph(a: Pick<AskRef, 'id' | 'asker' | 'dueAt' | '
   return h.part && h.packageId ? `${said} My part ("${h.part}") also goes into reply package ${h.packageId.slice(0, 8)} with /reply-package/contribute when it is ready.` : said
 }
 
-/** (0.7.88, handoffs) An open ask's paragraph: a handoff's (`handoffAskParagraph`), or a plain ask's (`askParagraph`), as before. */
-export const askParagraphOf = (a: AskRef): string => (isHandoffAsk(a) ? handoffAskParagraph(a) : askParagraph(a))
+/**
+ * (0.7.88, handoffs) An open ask's paragraph: a handoff's (`handoffAskParagraph`), or a plain ask's (`askParagraph`), as before.
+ * (0.7.128, DM asks) The person's own Jarvis DM's (`dmAskParagraph`) before either.
+ */
+export const askParagraphOf = (a: AskRef): string => (isDmAsk(a) ? dmAskParagraph(a) : isHandoffAsk(a) ? handoffAskParagraph(a) : askParagraph(a))
 
 /**
  * (0.7.88, handoffs) What a kickoff's first line says of the asks that list a client: `2 internal ask(s) waiting on my
@@ -1363,7 +1514,10 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
                       : assignOnly(it)
                         ? // (0.7.15, owner asks) listed by tickets to give an owner alone: a first line that names them, then their paragraph
                           `[mm-link ${id}] ${who} has ${assignAsksOf(it).length} ticket(s) of mine that need an owner${due ? `, the first by ${due}` : ''}. Load ${skillFor(it)} first, then ask me who should own each ticket below and wait for me. Send nothing without my go.`
-                        : tasksLead(it, who, tasksDue)
+                        : prepOnly(it)
+                          ? // (0.7.123) booked calls alone: show the call prep (`prepKickoff`)
+                            prepKickoff(it, who, due)
+                          : tasksLead(it, who, tasksDue)
   // (0.5.28, internal asks) once per open ask, after the body and before any hand-over: `askParagraph`, verbatim;
   // (0.7.4, ETA asks) then the tickets that owe an ETA (`etaParagraph`); (0.7.15, owner asks) then the tickets to give an
   // owner (`assignParagraph`); (0.7.3, internal queue) then the queue, in rank order (`queueParagraph`). (0.7.88, handoffs) A
@@ -1387,6 +1541,26 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
  * the need for a new reply"). (0.7.15) Tickets that need an owner have their own paragraph and are never called
  * committed: with no committed or undated task beside them, the first line names them (and any that owe an ETA).
  */
+/**
+ * ⛔ (0.7.123) The update for a client whose only due work is booked calls (`prepOnly`), sent into its thread when it pins. Rob,
+ * 2026-12-10: "When the thread pins, it could also tell me what the meeting is about and should really be doing whatever needs to
+ * be done before the meeting (without me even having to ask), just so that it's there for me to approve." And: "It's important that
+ * the thread is updated when it's pinned and everything, so that the call prep is done ahead of time." The call-prep job (control
+ * tower, com.massmarket.call-prep) writes the run book before the pin and puts it on the ticket; this asks the thread to show it,
+ * or to prep the call now when there is none (meeting-prep). The meetings come from the tickets' titles, cleaned (`cleanText`).
+ */
+function prepKickoff(it: QueueItem, who: string, due: string): string {
+  const calls = (Array.isArray(it.taskTitles) ? it.taskTitles : [])
+    .filter((t): t is string => typeof t === 'string' && t.startsWith(BOOKING_PREFIX))
+    .map(t => cleanText(t.slice(BOOKING_PREFIX.length), 80))
+    .filter(Boolean)
+  const n = Math.max(calls.length, committedCount(it))
+  const list = calls.length ? ` (${calls.slice(0, 3).join('; ')}${calls.length > 3 ? `; +${calls.length - 3} more` : ''})` : ''
+  const nodate = undatedCount(it)
+  const open = nodate ? ` I also have ${nodate} open ticket(s) here with no due date.` : ''
+  return `[mm-link ${it.projectId}] ${who} has ${n === 1 ? 'a booked call' : `${n} booked calls`} to prep${list}${due ? `, the first at ${due}` : ''}.${open} Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), what needs me before the call and the run book's path, and ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go.`
+}
+
 function tasksLead(it: QueueItem, who: string, tasksDue: string): string {
   const id = it.projectId
   const nodate = undatedCount(it)
@@ -1636,7 +1810,7 @@ export function startFillSaid(words: string, all: boolean, how: 'filled' | 'draf
  * client thread the app shows as a child (`isChildThread`). The bridge cannot detach another thread (the app lets only the
  * thread that started it, or the thread itself, do it), so the thread detaches itself. Verbatim.
  */
-export const TOP_LEVEL_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this client's thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
+export const TOP_LEVEL_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this client's thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
 
 /**
  * (0.7.44) The prompt with TOP_LEVEL_STEP as its own paragraph right after its first (the text up to the first blank line,
@@ -1648,6 +1822,27 @@ export function withTopLevelStep(text: string): string {
   if (text.includes(TOP_LEVEL_STEP)) return text
   const cut = text.indexOf('\n\n')
   return cut < 0 ? `${text}\n\n${TOP_LEVEL_STEP}` : `${text.slice(0, cut)}\n\n${TOP_LEVEL_STEP}${text.slice(cut)}`
+}
+
+/**
+ * ⛔ (0.7.141; Rob, 2026-12-15: "Yes to both", his yes to Claude's recommendation that the bridge start a missing client thread by
+ * itself when that client has something due now, opened pinned and idle, within each machine's thread cap; ops.decision_log
+ * 704f14d8) The paragraph a thread the bridge started by itself carries right after TOP_LEVEL_STEP: it moves itself to the top
+ * level and waits for the person. The bridge pins it once it links. Verbatim.
+ */
+export function autoStartStep(client: string): string {
+  return `The bridge opened this thread by itself: ${client} has something due now and had no thread here. On this turn do only the step above. Then end the turn with one line saying what waits for ${client}, and stop. Everything else in this message, its first paragraph included, waits until the person writes in this thread.`
+}
+
+/**
+ * (0.7.141) The prompt of a thread the bridge starts by itself: the client's kickoff with TOP_LEVEL_STEP after its first paragraph
+ * (`withTopLevelStep`), and `autoStartStep` right after that, so the [mm-link] marker stays the first characters. ⛔ Recorded as it
+ * is sent (`handOut`), so the thread that opens with it is known by it (`handedFor`).
+ */
+export function autoStartPrompt(kickoff: string, client: string): string {
+  const withStep = withTopLevelStep(kickoff)
+  const at = withStep.indexOf(TOP_LEVEL_STEP) + TOP_LEVEL_STEP.length
+  return `${withStep.slice(0, at)}\n\n${autoStartStep(client)}${withStep.slice(at)}`
 }
 
 /** (0.7.44) The prompt without the paragraph `withTopLevelStep` put in: what the bridge compares with a kickoff. */
@@ -1663,7 +1858,55 @@ export function withoutTopLevelStep(text: string): string {
  * client's own work (`topLevelPass`). No [mm-link] marker: it is never a kickoff or an update, and it writes no record of what
  * the thread has. Verbatim.
  */
-export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level. It can automatically do that every time.")`
+export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self". If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Do nothing else on this turn and answer in one line. (Rob, 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level. It can automatically do that every time.")`
+
+// ---------------------------------------------------------------- (0.7.108) a thread the person placed under a parent stays there
+
+/**
+ * ⛔ (0.7.108) The words the app refuses `detach_session` in for a thread the person placed under its parent themselves (a fork,
+ * or a task they started there), measured 2026-12-05 in Law Office of Gilda McDowell's thread, which the bridge had asked to
+ * detach itself four times (11-11, 11-18, 11-27, 12-04): "Refusing to detach this session: the user placed it under its parent
+ * (a fork or a task they started there), so moving it is theirs to do from the sidebar." Nothing in `get_session` or the list
+ * tells such a thread apart from one a session started (both name a parent, `detached` false): this refusal is the only word
+ * of it, so the bridge learns it from the refusal and never asks that thread again. The person nesting a thread is their choice.
+ */
+export const USER_PLACED_REFUSAL = 'the user placed it under its parent'
+
+/**
+ * (0.7.108) What the bridge searches the app's transcripts for (`search_session_transcripts`): the refusal as the thread that
+ * asked to detach ITSELF gets it, so the thread whose transcript holds it is the thread the person placed.
+ */
+export const USER_PLACED_SEARCH = 'Refusing to detach this session: the user placed it under its parent'
+
+/** (0.7.108) The text of an app answer: a string, an MCP answer's text blocks, or a list of them. */
+function answerText(said: unknown): string {
+  if (typeof said === 'string') return said
+  const blocks = Array.isArray(said) ? said : said && typeof said === 'object' ? (said as { content?: unknown }).content : undefined
+  if (!Array.isArray(blocks)) return ''
+  return blocks.map(b => (b && typeof b === 'object' && typeof (b as { text?: unknown }).text === 'string' ? (b as { text: string }).text : '')).join('\n')
+}
+
+/** (0.7.108) Whether an answer to `detach_session` (its text, or the tool's record) is the app's refusal for a thread the person placed. */
+export function userPlacedRefusal(said: unknown): boolean {
+  return answerText(said).toLowerCase().includes(USER_PLACED_REFUSAL)
+}
+
+/**
+ * (0.7.108) The threads `search_session_transcripts` (for USER_PLACED_SEARCH) found the refusal in: each hit's `sessionId`
+ * where it is a thread id, the thread is open, and the hit's snippet holds the refusal's words. Anything else, nothing.
+ */
+export function userPlacedHits(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const h of raw) {
+    if (!h || typeof h !== 'object') continue
+    const { sessionId, snippet, isArchived } = h as { sessionId?: unknown; snippet?: unknown; isArchived?: unknown }
+    if (typeof sessionId !== 'string' || !THREAD_ID.test(sessionId) || isArchived === true) continue
+    if (typeof snippet !== 'string' || !userPlacedRefusal(snippet) || out.includes(sessionId)) continue
+    out.push(sessionId)
+  }
+  return out
+}
 
 /**
  * (0.7.44) The profile-switch routine's test of a finished thread (control tower `skills/profile-switch/switch-plan.py`,
@@ -1715,8 +1958,10 @@ export function recordLooksFinished(record: unknown): boolean {
  * recommended four kinds: "Yes, build it".) What a client's thread declared through `mm waiting <type> -- <question>`, by
  * thread (`mm.waiting`): the kind (`ANSWER_TYPES`), the question as the thread put it (`cutAsk`), and when. It stands until the
  * first of: the person's own prompt in that thread at or after `at`; `mm waiting clear` there; a newer declaration there; the
- * thread archived, gone or unlinked. ⛔ LOCAL ONLY: the question and the kind never leave this computer (the pin report sends
- * kind `waiting`, never either).
+ * thread archived, gone or unlinked. ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the
+ * recommendations") Until 0.7.124 the question and the kind never left this computer. Now both go to OW in the pin report, on
+ * the client's items (`waiting`), used only in the person's own morning email and DM; OW strips the question from every other
+ * reader. Nothing else of it leaves this computer.
  */
 export type Declared = { type: AnswerType; ask: string; at: number }
 
@@ -1790,7 +2035,8 @@ export function answerArgs(arg: string): { clear: true } | { type: AnswerType; a
  * What a linked thread declared through `mm waiting scheduled <when>[, <when>] ticket <id> -- <what>`, by thread
  * (`mm.runwait`): what the runs check (`what`, cut as a question is), the OW ticket every run notes its result on (`ticket`),
  * when it was declared (`at`), each run's due time and, once the bridge found it, when its report was stamped (`seen`), and
- * what the client had for the viewer then (`base`). ⛔ LOCAL ONLY, as a declaration is: the pin report sends no part of it.
+ * what the client had for the viewer then (`base`). ⛔ LOCAL ONLY: the pin report sends no part of it (a declaration's kind and
+ * question go since 0.7.124; a scheduled wait's words, ticket and runs do not).
  */
 export type RunWait = {
   what: string; ticket: string; at: number; runs: WaitRun[]; base?: RunBaseline; project?: string; repinned?: number
@@ -1996,44 +2242,56 @@ export function runWaitsOf(raw: unknown): Record<string, RunWait> {
   return out
 }
 
-/** (0.7.70) The mm tool's words for a scheduled wait, after the four kinds. (0.7.84) The note words, the fail words, and the end. */
-export const RUN_WAIT_TOOL_TEXT = `"waiting scheduled <when>[, <when>] ticket <ticket id> note "<words>" [fail "<word>"] -- <what the run checks>" says this thread waits only on scheduled runs that are already set up (a launchd one-shot, a runner's check), each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset) within 14 days, every run noting its result on that OW ticket in a note that carries <words> (4 to 80 characters that every run's own note has and no other note does, such as "check ("; every thread's note is written under the same sign-in, so the words are what tell the run's note from the rest): the bridge takes its own pin off and keeps it off, whatever is due for the client then, until a run's result needs the person (anything new for the client: a ticket, a message, a package, a teammate's ask), a run's note says SHORT or a fail word given (whole words, capitals as written), or a run has not noted the ticket within 2 hours of its time, and then pins it again. Once every run has reported, the wait is over and the usual pin rules act. Never for a run that is not set up yet, or while anything else in the thread still needs the person.`
+// ⛔ (0.7.115, Rob 2026-12-06: his yes to Claude's recommendation to name the scheduled wait the Queued state, on his principle of
+// 2026-12-04: "any wait on automation unpins ... re-pins only when the last retry fails".) The wait is called Queued in every word a
+// person or a thread sees, and `waiting queued ...` declares it; `waiting scheduled ...` is the older word and still works. Nothing
+// else changed: the same parsing, the same `mm.runwait` record, the same unpin and re-pin. ⛔ Not the build queue (`queuedOf`, "Your
+// build queue"): that is another thing, and keeps its words.
 
-/** (0.7.70) What it answers for words it cannot read. */
-export const RUN_WAIT_REFUSED = 'Not recorded: say "waiting scheduled <when>[, <when>] ticket <ticket id> note "<words>" -- <what the run checks>", each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset), no earlier than 2 hours ago and within 14 days, at most 6 runs, the full id of the OW ticket the runs note their results on, and in quotes the words (4 to 80 characters) every run\'s own note on it carries. Add fail "<word>" for each word besides SHORT that means a run failed, at most 4.'
+/**
+ * (0.7.70) The mm tool's words for a scheduled wait, after the four kinds. (0.7.84) The note words, the fail words, and the end.
+ * (0.7.115) The Queued state: `waiting queued`, and the older word at the end.
+ */
+export const RUN_WAIT_TOOL_TEXT = `"waiting queued <when>[, <when>] ticket <ticket id> note "<words>" [fail "<word>"] -- <what the automation does>" says this thread is Queued: what is left in it is held only by automation that is already armed (a launchd one-shot, a runner's check, a send queued because a seat is busy, scheduled follow-ups, a retrying write), each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset) within 14 days, every run noting its result on that OW ticket in a note that carries <words> (4 to 80 characters that every run's own note has and no other note does, such as "check ("; every thread's note is written under the same sign-in, so the words are what tell the run's note from the rest): the bridge takes its own pin off and keeps it off, whatever is due for the client then, until a run's result needs the person (anything new for the client: a ticket, a message, a package, a teammate's ask), a run's note says SHORT or a fail word given (whole words, capitals as written), or a run has not noted the ticket within 2 hours of its time, and then pins it again. Once every run has reported, the wait is over and the usual pin rules act. Never for a run that is not set up yet, or while anything else in the thread still needs the person. "waiting scheduled ..." is the older word for the same thing and still works.`
+
+/** (0.7.70) What it answers for words it cannot read. (0.7.115) It names `waiting queued`. */
+export const RUN_WAIT_REFUSED = 'Not recorded: say "waiting queued <when>[, <when>] ticket <ticket id> note "<words>" -- <what the run checks>", each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset), no earlier than 2 hours ago and within 14 days, at most 6 runs, the full id of the OW ticket the runs note their results on, and in quotes the words (4 to 80 characters) every run\'s own note on it carries. Add fail "<word>" for each word besides SHORT that means a run failed, at most 4.'
 
 /** (0.7.84) The fail words a wait is read for, for its answers: `SHORT`, or `SHORT or FAILED`. */
 const failWordsText = (w: Pick<RunWait, 'fails'>): string => failWordsOf(w).join(' or ')
 
-/** (0.7.70) What it answers once the wait is on record. */
+/** (0.7.70) What it answers once the wait is on record. (0.7.115) As Queued. */
 export function runWaitNoted(w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string {
   const times = w.runs.map(r => dueText(r.at)).join(', ')
   const n = w.runs.length
   const carrying = w.tag ? ` in a note that carries "${w.tag}"` : ''
-  return `Recorded: this thread waits on ${n === 1 ? 'a scheduled run' : `${n} scheduled runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. The bridge takes its own pin off at its next sync and keeps it off until a run's result needs the person (anything new for this client), a run's note says ${failWordsText(w)}, or a run has not noted the ticket within 2 hours of its time; then it pins the thread again. Once every run has reported, the wait is over and the usual pin rules act. "waiting clear" takes it back.`
+  return `Recorded as Queued: this thread waits on ${n === 1 ? 'one armed run' : `${n} armed runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. The bridge takes its own pin off at its next sync and keeps it off until a run's result needs the person (anything new for this client), a run's note says ${failWordsText(w)}, or a run has not noted the ticket within 2 hours of its time; then it pins the thread again. Once every run has reported, the wait is over and the usual pin rules act. "waiting clear" takes it back.`
 }
 
-/** (0.7.70) What `mm waiting scheduled` answers in a thread that is no linked thread here: nothing is stored. */
+/** (0.7.70) What `mm waiting queued` (or `scheduled`, 0.7.115) answers in a thread that is no linked thread here: nothing is stored. */
 export const RUN_WAIT_NO_THREAD = 'Not recorded: the bridge could not tell which thread this is.'
 
 /**
  * (0.7.70) What it answers in a thread linked to no project here (an internal thread of the person's own): the bridge has no pin
- * of its own on it to take off, so the thread unpins itself; the bridge pins it again only for a missed run, or (0.7.84) a run
- * whose note says a fail word.
+ * of its own on it to take off; the bridge pins it again only for a missed run, or (0.7.84) a run whose note says a fail word.
+ * (0.7.115) As Queued. ⛔ (0.7.140, Rob 2026-12-15: "I manage the non-client threads") It no longer tells the thread to unpin
+ * itself (until 0.7.139: "unpin it yourself now"), and a run's pin stays once its note lands: a non-client thread's pin is the
+ * person's to take off. Said too in a thread linked to an internal project.
  */
 export function runWaitNotedUnlinked(w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string {
   const times = w.runs.map(r => dueText(r.at)).join(', ')
   const n = w.runs.length
   const carrying = w.tag ? ` in a note that carries "${w.tag}"` : ''
-  return `Recorded: this thread waits on ${n === 1 ? 'a scheduled run' : `${n} scheduled runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. It is linked to no project here, so unpin it yourself now (mcp__ccd_sidebar__set_pinned with pinned false). The bridge pins it again if a run's note says ${failWordsText(w)} or a run has not noted the ticket within 2 hours of its time, and takes a missed run's pin off once the note lands. "waiting clear" takes it back.`
+  return `Recorded as Queued: this thread waits on ${n === 1 ? 'one armed run' : `${n} armed runs`} (${times}), each noting ticket ${w.ticket.slice(0, 8)}${carrying}. It is not a client's thread, so its pin stays as it is: a non-client thread is unpinned by the person alone (Rob, 2026-12-15: "I manage the non-client threads"). The bridge pins it if a run's note says ${failWordsText(w)} or a run has not noted the ticket within 2 hours of its time, and leaves that pin on. "waiting clear" takes it back.`
 }
 
 /**
  * (0.7.70) The end of a thread's name while it waits on a run: ` · waits on a run Wed 4:15 PM`, and once one is missed ` · run missed`.
- * (0.7.84) A run whose note says a fail word: ` · run reported SHORT`.
+ * (0.7.84) A run whose note says a fail word: ` · run reported SHORT`. (0.7.115) As Queued: ` · queued, reports Wed 4:15 PM`,
+ * ` · queued run missed`, ` · queued run reported SHORT`, and ` · queued runs reported`.
  */
 export const runWaitSuffix = (s: RunState, now: number): string =>
-  s.kind === 'missed' ? 'run missed' : s.kind === 'failed' ? `run reported ${s.word}` : s.kind === 'waiting' ? `waits on a run ${runWhen(s.due, now)}` : 'runs reported'
+  s.kind === 'missed' ? 'queued run missed' : s.kind === 'failed' ? `queued run reported ${s.word}` : s.kind === 'waiting' ? `queued, reports ${runWhen(s.due, now)}` : 'queued runs reported'
 
 /** (0.7.70) When a run is due, short: `4:15 PM` today, `Fri 4:15 PM` within the week, else `Nov 30 4:15 PM`. New York time. */
 export function runWhen(t: number, now: number): string {
@@ -2043,16 +2301,22 @@ export function runWhen(t: number, now: number): string {
   return t - now < 6 * 24 * 60 * 60_000 && t > now ? `${fmt(t, { weekday: 'short' })} ${time}` : `${monthDay(t)} ${time}`
 }
 
-/** (0.7.70) The band's sentence while a wait holds the pin off, once a run is missed, and once every run reported. (0.7.84) And once a run's note says a fail word. */
+/**
+ * (0.7.70) The band's sentence while a wait holds the pin off, once a run is missed, and once every run reported. (0.7.84) And once
+ * a run's note says a fail word. (0.7.115) In the Queued state's words.
+ */
 export function runWaitWhy(w: Pick<RunWait, 'what' | 'ticket'>, s: RunState): string {
-  if (s.kind === 'missed') return `Pinned for you: a scheduled run (${w.what}) was due ${dueText(s.due)} and has not noted ticket ${w.ticket.slice(0, 8)} since. Check that it ran.`
-  if (s.kind === 'failed') return `Pinned for you: a scheduled run (${w.what}) noted ticket ${w.ticket.slice(0, 8)} ${dueText(s.at)}, and its note says ${s.word}. Read what it found.`
-  if (s.kind === 'waiting') return `No pin needed until a scheduled run reports: ${w.what}, due ${dueText(s.due)}. It is pinned again if its result needs you or it has not noted ticket ${w.ticket.slice(0, 8)} by ${dueText(s.due + RUN_GRACE_MS)}.`
-  return `No pin needed: the scheduled runs (${w.what}) reported on ticket ${w.ticket.slice(0, 8)} and nothing new for you came of them.`
+  if (s.kind === 'missed') return `Pinned for you: queued automation (${w.what}) was due ${dueText(s.due)} and has not noted ticket ${w.ticket.slice(0, 8)} since. Check that it ran.`
+  if (s.kind === 'failed') return `Pinned for you: queued automation (${w.what}) noted ticket ${w.ticket.slice(0, 8)} ${dueText(s.at)}, and its note says ${s.word}. Read what it found.`
+  if (s.kind === 'waiting') return `Queued, so no pin: ${w.what}, due ${dueText(s.due)}. It is pinned again if its result needs you or it has not noted ticket ${w.ticket.slice(0, 8)} by ${dueText(s.due + RUN_GRACE_MS)}.`
+  return `No pin needed: the queued automation (${w.what}) reported on ticket ${w.ticket.slice(0, 8)} and nothing new for you came of it.`
 }
 
-/** (0.7.70) The name of a thread a missed run pins while its client is on none of the lists. (0.7.84) Or a failed run (`what`, the name's end). */
-export const runMissedTitle = (client: string, what = 'run missed'): string => `🔴 ${client} · ${what}`
+/**
+ * (0.7.70) The name of a thread a missed run pins while its client is on none of the lists. (0.7.84) Or a failed run (`what`, the
+ * name's end). (0.7.115) `queued run missed` by default.
+ */
+export const runMissedTitle = (client: string, what = 'queued run missed'): string => `🔴 ${client} · ${what}`
 
 /** (0.7.84) The words inside `note "..."` or `fail "..."`, straight or curly quotes. */
 const RUN_OPTION = /\s*(note|fail)\s+["\u201c]([^"\u201c\u201d]*)["\u201d]/gi
@@ -2061,9 +2325,10 @@ const RUN_OPTION = /\s*(note|fail)\s+["\u201c]([^"\u201c\u201d]*)["\u201d]/gi
  * (0.7.70) `mm waiting scheduled ...`: the runs (ms, in order), the ticket and what they check, or RUN_WAIT_REFUSED. (0.7.84) And
  * the words every run's own note carries (`note "..."`, required: 4 to 80 characters), and the fail words besides
  * RUN_FAIL_WORDS (`fail "..."`, each 2 to 40 characters with a letter or digit, commas between several, at most RUN_FAILS_MAX).
+ * (0.7.115) `queued ...` is read exactly as `scheduled ...` (the older word), to the same wait.
  */
 export function runWaitArgs(arg: string, now: number): { runs: number[]; ticket: string; what: string; tag: string; fails: string[] } | string {
-  const m = /^scheduled\s+([\s\S]+?)\s+ticket\s+(\S+)((?:\s*(?:note|fail)\s+["\u201c][^"\u201c\u201d]*["\u201d])*)\s*--\s*([\s\S]*)$/i.exec(arg.trim())
+  const m = /^(?:queued|scheduled)\s+([\s\S]+?)\s+ticket\s+(\S+)((?:\s*(?:note|fail)\s+["\u201c][^"\u201c\u201d]*["\u201d])*)\s*--\s*([\s\S]*)$/i.exec(arg.trim())
   if (!m) return RUN_WAIT_REFUSED
   const ticket = (m[2] as string).toLowerCase()
   const what = cutAsk(m[4])
@@ -2122,7 +2387,8 @@ export function kickoffsAnswer(
   kicks: readonly Kickoff[],
   skipped: ReadonlyArray<{ client: string; why: string }>,
   left: number,
-  held: { pending?: readonly string[]; restore?: readonly string[]; here?: readonly string[] } = {},
+  held: { pending?: readonly string[]; restore?: readonly string[]; here?: readonly string[]; carded?: readonly string[] } = {},
+  full?: { cap: number; busy: number; why: string; starting?: number },
 ): string {
   const out: string[] = []
   if (kicks.length) {
@@ -2153,8 +2419,30 @@ export function kickoffsAnswer(
       `Already has a thread in this profile, now linked: ${here.join(', ')}. Never start a new thread for ${here.length === 1 ? 'it' : 'them'}: its work goes on in that thread.`,
     )
   }
-  if (left > 0) out.push(`${left} more need${left === 1 ? 's' : ''} a thread: once these have started, call mm with "kickoffs" again.`)
+  // ⛔ (0.7.119, the 12-03 switch: six of the seven clients the late away line named already had the routine's card up) a client
+  // whose switch card is up (`mm cards`, on record in `mm.cardsUp`) is never handed out again: the person presses that card
+  const carded = held.carded ?? []
+  if (carded.length) {
+    out.push(
+      `The switch routine's card is already up for ${carded.join(', ')}. Do not start or propose another thread for ${carded.length === 1 ? 'it' : 'them'}: the person presses that card.`,
+    )
+  }
+  // ⛔ (0.7.136, Rob 2026-12-15) the rest wait for room on this computer: how many threads it runs at once, why, and how many work now
+  if (left > 0 && full) out.push(kickoffsWaitText(left, full, kicks.length + (full.starting ?? 0)))
+  else if (left > 0) out.push(`${left} more need${left === 1 ? 's' : ''} a thread: once these have started, call mm with "kickoffs" again.`)
   return out.join('\n') || 'No client needs a new thread now.'
+}
+
+/**
+ * ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
+ * crash.") What `kickoffs` says of the clients it holds back for room on this computer: how many wait, the cap and why, how many
+ * threads count against it now (`busy` mid-turn; `started` set going and not yet running: this batch, a kickoff handed out before
+ * and not linked yet, an update just sent), and what to do. Claude's words.
+ */
+export function kickoffsWaitText(left: number, full: { cap: number; busy: number; why: string }, started: number): string {
+  const who = left === 1 ? '1 client waits' : `${left} clients wait`
+  const busy = `${full.busy} ${full.busy === 1 ? 'is' : 'are'} working now${started ? ` and ${started} ${started === 1 ? 'is' : 'are'} starting` : ''}`
+  return `${who} for room on this computer: it runs ${full.cap} thread${full.cap === 1 ? '' : 's'} at once (${full.why}), and ${busy}. Start no more now, and tell the person so in one line. Once a thread here has finished its turn, call mm with "kickoffs" again: the next ones go then, soonest due first, and none is dropped.`
 }
 
 /** `local_<id>`: the app's id for a thread, which is what the session tools take. */
@@ -2223,9 +2511,22 @@ function awayNames(list: readonly AwayClient[], now: number): string {
  * person by the pin rule is away now (`pinsNow`), and the band says its thread is there, not missing: `You switched
  * Claude profiles. 1 client that needs you has its thread in the other one: Roman Seges (reply due Mon 3:06 PM ET).`
  */
-export function awayBandText(list: readonly AwayClient[], now: number): string {
+export function awayBandText(list: readonly AwayClient[], now: number, since = 0): string {
   const n = list.length
-  return `You switched Claude profiles. ${n} client${n === 1 ? ' that needs you has its' : 's that need you have their'} thread in the other one: ${awayNames(list, now)}.`
+  // ⛔ (0.7.121, the 12-08 coordinator's hand-over: two days after the 12-06 switch the line still opened "You switched Claude
+  // profiles" as if it were news) the switch's date and time, when the sync has it on record (`mm.profile.since`)
+  const when = Number.isFinite(since) && since > 0 && since <= now + 60_000 ? ` on ${dateText(since)} ET` : ''
+  return `You switched Claude profiles${when}. ${n} client${n === 1 ? ' that needs you has its' : 's that need you have their'} thread in the other one: ${awayNames(list, now)}.`
+}
+
+/**
+ * ⛔ (0.7.129, Roman Stone 2026-12-14: the client's old thread proposed a fresh one as `freshParagraph` asked, Rob started it at
+ * 10:52 AM ET, and the old thread kept working the same client: its watcher's news led it on while the new thread asked Rob for
+ * a go on the same booking) The one line the next message of any kind into a thread the client's newer thread replaced carries
+ * for Claude (`replacedNote`): the newer thread has the client, so this one does nothing more for them.
+ */
+export function replacedLine(client: string, by: string): string {
+  return `[mm-bridge] ${client}'s newer thread (${by}) has this client now: it replaced this thread and holds the client's link and pin. Do nothing more for ${client} here: send, book, draft, approve or file nothing for them, and stop any watcher or background job this thread started for them. If this message is about ${client}, say in one line that ${by} has it, and leave it there. Work for anyone else goes on as before.`
 }
 
 /** (0.7.11) The band's one button: it puts START_ALL_WORDS in the prompt box, as Start missing threads does. */
@@ -2235,9 +2536,36 @@ export const awayButton = (n: number): string => (n === 1 ? 'Start it here' : 'S
  * (0.7.11) The one line the first prompt the person types after a switch carries for Claude: the band's words, then to
  * offer one button that sends START_ALL_WORDS, and to start nothing itself. ⛔ It never asks Claude to start a thread:
  * the person's own words do that, on a turn of their own.
+ * ⛔ (0.7.119, the 12-03 switch: its "7 clients ... Do not start any thread on this turn" came after the routine's cards for six of
+ * them were up, and told the routine to start nothing) `routine`: the switch routine's line was told for this switch. Since
+ * 2026-12-02 the routine's cards are how a switch brings a client back, so the line then asks for a card for each client the
+ * cards miss (the caller leaves out a client whose card is up), and still starts none directly.
+ * (0.7.121) `since`: when the switch was, so the line says its date (`awayBandText`).
  */
-export function awayPromptLine(list: readonly AwayClient[], now: number): string {
-  return `[mm-bridge] ${awayBandText(list, now)} Do not start any thread on this turn. At the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+export function awayPromptLine(list: readonly AwayClient[], now: number, routine = false, since = 0): string {
+  if (routine) {
+    return `[mm-bridge] ${awayBandText(list, now, since)} The switch routine's cards bring these back, and a client whose card is already up is not in this list. Start none of them directly: if this thread ran the switch routine, call mm with "kickoffs <client>" for each, add each to its cards file (title, prompt, and "client": the project id) and run mm cards on that file again, which puts up only the new entries. Otherwise, at the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+  }
+  return `[mm-bridge] ${awayBandText(list, now, since)} Do not start any thread on this turn. At the end of your reply, offer the person one button that sends "${START_ALL_WORDS}" (with no buttons, ask them to send those words).`
+}
+
+/** (0.7.119) The record `mm cards` keeps of each card it put up (`mm.cardsUp`): what `cardedClients` reads. */
+export type CardUpRecord = { taskId?: unknown; title?: unknown; at?: unknown; by?: unknown; pin?: unknown; client?: unknown }
+
+/**
+ * ⛔ (0.7.119) The clients whose switch card is up: every `mm.cardsUp` entry with a client (a project id) put up less than `keepMs`
+ * before `now` and not before `since`, by any thread. The away line and `kickoffs` leave these out (12-03 switch fix 5).
+ */
+export function cardedClients(record: unknown, now: number, keepMs: number, since = 0): Set<string> {
+  const out = new Set<string>()
+  if (!record || typeof record !== 'object') return out
+  for (const c of Object.values(record as Record<string, CardUpRecord | null>)) {
+    if (!c || typeof c !== 'object' || typeof c.client !== 'string' || !isUuid(c.client)) continue
+    const at = Number(c.at)
+    // (`since`: the switch this profile came from; a card put up before it is in the other profile's thread, where nobody here sees it)
+    if (Number.isFinite(at) && at >= since && now - at < keepMs && at <= now + 60_000) out.add(c.client.toLowerCase())
+  }
+  return out
 }
 
 /**
@@ -2306,7 +2634,7 @@ export const CARD_NO_FOLDER = 'a card carries no folder (the app refuses a propo
  * the app lets only the thread itself detach it ("Refusing to detach session ...: detach_session only moves a session this session
  * started"). A client's card carries TOP_LEVEL_STEP instead, as every client thread the bridge opens does. Verbatim.
  */
-export const CARD_SELF_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). Only this thread can do that: the thread that put up its card cannot. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
+export const CARD_SELF_STEP = `Before anything else on this turn: call mcp__ccd_session_mgmt__get_session with "self". If it shows a parentSessionId and detached is false, call mcp__ccd_session_mgmt__detach_session with "self", so this thread is a top-level thread (Rob, 2026-11-10: "when I pin a thread, it pins everything that's its child into the pinned section too"). If get_session showed pinned true, call mcp__ccd_sidebar__set_pinned with "self", true right after the detach: the detach drops the pin. Only this thread can do that: the thread that put up its card cannot. Detach only this thread, never a thread it starts: those stay under it. If the app refuses, go on without a word about it.`
 
 /** (0.7.100) And a lane the routine pins: who pins it, and when. Verbatim. */
 export const CARD_PIN_NOTE = `The thread that put up this card pins this thread when the app tells it you started (its note "The user started your proposal"). Leave that pin as it is: your brief says when it comes off.`
@@ -2384,6 +2712,8 @@ export function cardsAnswer(results: readonly CardResult[], now: number): string
   const lines = results.map(r => {
     const t = `"${cardTitleLine(r.title)}"`
     if (r.state === 'up') return `- ${r.taskId || '(no task id given)'} ${t}: ${kind(r)}`
+    // (0.7.127) a client whose card the bridge itself put up: that card is the one the person presses
+    if (r.state === 'already' && r.why) return `- ${r.taskId || '(no task id given)'} ${t}: ${r.why}, so no second card was put up (${kind(r)}). Add " again" after the file only if that card is gone.`
     if (r.state === 'already') return `- ${r.taskId || '(no task id given)'} ${t}: already up from this thread since ${clockText(r.at ?? now, now)} ET, not put up again (${kind(r)}). Add " again" after the file only if the person dismissed it.`
     if (r.state === 'waiting') return `- ${t}: the app has not answered yet, so its card may still show; ${kind(r)}`
     if (r.state === 'refused') return `- ${t}: the app refused it: ${r.why ?? 'no reason given'}`
@@ -3111,6 +3441,23 @@ export type PinReportItem = {
    * `client` for every other. OW before it ignores the key.
    */
   clock: 'client' | 'internal'
+  /**
+   * ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation to build the morning "Your day" email from each person's pin
+   * report: "I agree on all the recommendations") WHY the item is pinned, for that email and the person's DM. Each key is left
+   * out when it has nothing (never an empty array, never null), and OW before it ignores keys it does not list.
+   * `package_id`: the reply package the item counts (`packageId`), a lower-case uuid.
+   */
+  package_id?: string
+  /** (0.7.124) The viewer's own tickets the item counts (`taskIds`): lower-case uuids, at most PIN_REPORT_IDS_MAX. */
+  ticket_ids?: string[]
+  /** (0.7.124) The viewer's open internal asks on the client (`openAsks`): ids of PIN_REPORT_ASK_ID's shape, at most PIN_REPORT_IDS_MAX. */
+  ask_ids?: string[]
+  /**
+   * ⛔ (0.7.124) The `mm waiting` declaration standing on the client's linked thread (`Declared`): its kind and its question
+   * (`cutAsk`, at most ASK_MAX characters). It goes to OW for the person's own morning email and DM alone; OW strips the
+   * question from every other reader.
+   */
+  waiting?: { kind: AnswerType; question: string }
 }
 
 /** (0.7.23) A client thread that is pinned though its client is not in the report's items: who pinned it. */
@@ -3127,12 +3474,72 @@ export type PinReport = { at: string; items: PinReportItem[]; extra: PinReportEx
 /** (0.7.23) The most items and extra rows a report carries: past that it is trimmed, never refused. */
 export const PIN_REPORT_ITEMS_MAX = 200
 export const PIN_REPORT_EXTRA_MAX = 100
+/** (0.7.124) The most ticket ids, and the most ask ids, one item carries (`ticket_ids`, `ask_ids`). */
+export const PIN_REPORT_IDS_MAX = 10
+/** (0.7.124) The shape of an internal ask's id that may go in an item's `ask_ids`. */
+export const PIN_REPORT_ASK_ID = /^[A-Za-z0-9_-]{1,64}$/
+/**
+ * (0.7.124) The most bytes the report's JSON may take: OW refuses a body over 64 KB. Past it, `fitPinReport` takes `ticket_ids`
+ * and `ask_ids` off items, the last item first, until it fits; it never drops an item for this.
+ */
+export const PIN_REPORT_BYTES_MAX = 60_000
 
 /** (0.7.27) A status's colour as the pin report says it. */
-const REPORT_TONE: Record<StatusDot, PinReportItem['tone']> = { '🔴': 'red', '🟡': 'yellow', '🟢': 'green' }
+// (0.7.130) a build run's marks: never red (Rob: red is taken); a working run (🔨) is never pinned
+// (0.7.133) 📐 a plan run: yellow while its scope waits for review (pinned); planning is never pinned
+const REPORT_TONE: Record<StatusDot, PinReportItem['tone']> = { '🔴': 'red', '🟡': 'yellow', '🟢': 'green', '🚧': 'yellow', '📦': 'yellow', '🔨': 'green', '📐': 'yellow' }
 
 /** (0.7.23) A text cut to `max` characters (by code point), as the report's contract caps its strings. */
 const capText = (text: string, max: number): string => [...text].slice(0, max).join('')
+
+/** (0.7.124) How many bytes a text takes in UTF-8, as the report goes to OW. */
+function utf8Bytes(text: string): number {
+  let n = 0
+  for (const ch of text) {
+    const c = ch.codePointAt(0) ?? 0
+    n += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4
+  }
+  return n
+}
+
+/** (0.7.124) The ids that pass `ok`, each once, in their order, at most PIN_REPORT_IDS_MAX. */
+const reportIds = (raw: readonly unknown[], ok: (id: unknown) => id is string): string[] => [...new Set(raw.filter(ok))].slice(0, PIN_REPORT_IDS_MAX)
+const isAskId = (id: unknown): id is string => typeof id === 'string' && PIN_REPORT_ASK_ID.test(id)
+
+/** (0.7.124) The reply package an item counts, as the report names it (`package_id`): none when it has none. */
+const packageRef = (it: QueueItem): Pick<PinReportItem, 'package_id'> => (isUuid(it.packageId) ? { package_id: it.packageId } : {})
+
+/** (0.7.124) The viewer's own tickets and open internal asks an item counts, as the report names them: each key only with ids. */
+function partRefs(it: QueueItem): Pick<PinReportItem, 'ticket_ids' | 'ask_ids'> {
+  const tickets = reportIds(Array.isArray(it.taskIds) ? it.taskIds : [], isUuid)
+  const asks = reportIds(openAsks(it).map(a => (a && typeof a === 'object' ? a.id : undefined)), isAskId)
+  return { ...(tickets.length ? { ticket_ids: tickets } : {}), ...(asks.length ? { ask_ids: asks } : {}) }
+}
+
+/** (0.7.124) The declaration standing on a client's linked thread, as the report names it (`waiting`): none without one. */
+function waitingRef(d: Declared | undefined): Pick<PinReportItem, 'waiting'> {
+  if (!d || typeof d !== 'object' || !isAnswerType(d.type)) return {}
+  const question = capText(cutAsk(d.ask), ASK_MAX)
+  return question ? { waiting: { kind: d.type, question } } : {}
+}
+
+/**
+ * (0.7.124) The report as OW takes it in size: past PIN_REPORT_BYTES_MAX bytes of JSON, `ticket_ids` and `ask_ids` come off the
+ * items, the last item first, until it fits. ⛔ Never an item, and never any other key: what is left is sent as it is.
+ */
+export function fitPinReport<R extends PinReport>(report: R, max: number = PIN_REPORT_BYTES_MAX): R {
+  let size = utf8Bytes(JSON.stringify(report))
+  if (size <= max) return report
+  const items = [...report.items]
+  for (let i = items.length - 1; i >= 0 && size > max; i--) {
+    const item = items[i]
+    if (!item || (item.ticket_ids === undefined && item.ask_ids === undefined)) continue
+    const { ticket_ids: _ticketIds, ask_ids: _askIds, ...rest } = item
+    size -= utf8Bytes(JSON.stringify(item)) - utf8Bytes(JSON.stringify(rest))
+    items[i] = rest
+  }
+  return { ...report, items }
+}
 
 /**
  * (0.7.23, Rob 2026-11-05, for the team's daily "Pins by person" image: "it should be everything that should be pinned, and
@@ -3148,7 +3555,12 @@ const capText = (text: string, max: number): string => [...text].slice(0, max).j
  * it is given. (0.7.23, coordinator 2026-11-05) A client whose thread the pass named through the checking loop
  * (`checkedOff`: R8, a newer send being checked, its thread unpinned whoever pinned it) is not in `items`: it is off the
  * person's plate, so it is not one that should be pinned. One the loop did not name that way stays in, as the pass treats
- * it; its thread, if still pinned, may be in `extra`.
+ * it; its thread, if still pinned, may be in `extra`. ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation to build the
+ * morning "Your day" email from this report: "I agree on all the recommendations") Each item also says WHY it is pinned, each
+ * key only when it has something: `package_id`, `ticket_ids`, `ask_ids` (a 0.7.82 split puts the package on the reply's item
+ * and the tickets and asks on the sooner part's) and `waiting`, the declaration standing on the client's linked thread
+ * (`declared`; on the first of a split's two items). A `waiting`-kind item carries `waiting` alone. Past PIN_REPORT_BYTES_MAX
+ * the ids come off (`fitPinReport`).
  */
 export function pinReport(o: {
   now: number
@@ -3166,10 +3578,17 @@ export function pinReport(o: {
   checkedOff?: ReadonlySet<string>
   /**
    * ⛔ (0.7.68) The client threads whose own declaration (`mm waiting`) should pin them this pass, the feed not pinning them:
-   * project id → thread. Each is an item of kind `waiting`, with no due time. ⛔ Only the ids go in: the thread's question and
-   * its kind never reach the report.
+   * project id → thread. Each is an item of kind `waiting`, with no due time. (0.7.124) Its kind and question go on the item as
+   * `waiting` through `declared`, never through this map.
    */
   waiting?: ReadonlyMap<string, string>
+  /**
+   * ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") The declaration
+   * (`mm waiting`) standing on a thread, by thread id: its kind and question go on every item of the client whose linked thread
+   * it is (`waiting`), a `waiting`-kind item or one the feed listed. Until 0.7.124 they never left this computer; now they go to
+   * OW in this report, used only in the person's own morning email and DM, and OW strips the question from every other reader.
+   */
+  declared?: (sid: string) => Declared | undefined
   byUs: (sid: string) => boolean
   client: (projectId: string, sid: string) => string | undefined
 }): PinReport {
@@ -3208,15 +3627,20 @@ export function pinReport(o: {
     // 0.7.82 one item said `ready` at the ticket's date (Remver: `reply ready · 15d late`). Both carry the thread's one pin.
     const part = c === null && !status ? soonerPartOf(it) : null
     const reply = part ? replyDueOf(it) : NaN
+    // ⛔ (0.7.124) why it is pinned: its package, tickets and asks, and the declaration standing on its linked thread
+    const waits = waitingRef(sid ? o.declared?.(sid) : undefined)
     if (part && Number.isFinite(reply)) {
       const one = { project_id: it.projectId, client: capText(cleanText(it.client, 80), 80), pinned, why_not: whyNot, ...(whyText ? { why_text: whyText } : {}) }
-      items.push({ ...one, kind: capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client' })
+      // (0.7.124) the reply's item carries the package (and the declaration, on the first of the two); the sooner part's, the
+      // tickets and asks
+      items.push({ ...one, kind: capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client', ...packageRef(it), ...waits })
       items.push({
         ...one,
         kind: part.internal && part.due < o.now ? 'behind' : part.kind,
         tone: !part.internal && part.due <= o.now ? 'red' : 'yellow',
         due_at: new Date(part.due).toISOString(),
         clock: part.internal ? 'internal' : 'client',
+        ...partRefs(it),
       })
       continue
     }
@@ -3238,6 +3662,9 @@ export function pinReport(o: {
       why_not: whyNot,
       ...(whyText ? { why_text: whyText } : {}),
       clock: internal ? 'internal' : 'client',
+      ...packageRef(it),
+      ...partRefs(it),
+      ...waits,
     })
   }
   // ⛔ (0.7.68, Rob 2026-11-23) a thread that waits on the person's answer by its own declaration, the feed not pinning it: kind
@@ -3274,6 +3701,8 @@ export function pinReport(o: {
       why_not: whyNot,
       ...(whyText ? { why_text: whyText } : {}),
       clock: 'internal',
+      // ⛔ (0.7.124) the declaration it is pinned for (a missed or failed scheduled run's pin has none: nothing goes)
+      ...waitingRef(o.declared?.(sid)),
     })
   }
   const inItems = new Set(items.map(i => i.project_id))
@@ -3283,5 +3712,6 @@ export function pinReport(o: {
     const name = cleanText(o.client(pid, sid) ?? '', 80)
     extra.push({ project_id: isUuid(pid) ? pid : null, client: name ? capText(name, 80) : null, by: o.byUs(sid) ? 'bridge' : 'person' })
   }
-  return { at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX) }
+  // (0.7.124) and never more bytes than OW takes: ids come off before anything else (`fitPinReport`)
+  return fitPinReport({ at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX) })
 }

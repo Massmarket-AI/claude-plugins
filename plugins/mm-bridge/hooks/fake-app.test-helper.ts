@@ -52,7 +52,7 @@ export const meminfoFor = (gb: number, n: number): string => {
  * `every`: the clock's repeating timers run too (a session's minute tick and its 15-second chips pass); left
  * out, only its one-off timers do, as before.
  */
-export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessionId: string }>, unlisted: readonly string[] = [], opts: { every?: boolean; tools?: 'spawn' | 'start' | 'both'; now?: number; rowsAsBefore?: boolean } = {}) {
+export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessionId: string }>, unlisted: readonly string[] = [], opts: { every?: boolean; tools?: 'spawn' | 'start' | 'both'; now?: number; rowsAsBefore?: boolean; startMissing?: boolean } = {}) {
   /**
    * ⛔ (0.7.77, Rob 2026-11-25: no Update, Open or Drafts in Needs you) `rowsAsBefore`: the list as an older version stored it, with no You
    * rows, so the clients' rows are drawn as the rows under the list are, buttons and all: how a test of a press itself presses it (the
@@ -117,7 +117,17 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
    * default a 16 GB computer with room for exactly 10 threads (15% reserve, 520 MiB a thread, a little over), so a test of something
    * else sees the ten Remote Control threads Rob first asked for.
    */
-  const memory: { meminfo?: string } = { meminfo: meminfoFor(16, 10) }
+  // (0.7.111) a 48 GB computer, so the app's ceiling (10) is not what stops it
+  const memory: { meminfo?: string } = { meminfo: meminfoFor(48, 10) }
+  /**
+   * (0.7.104) The desktop app's claude_desktop_config.json (the fake is a Linux computer: ~/.config/Claude): `rcDefault` is its
+   * `preferences.ccRemoteControlDefaultEnabled` (undefined: left out of the file); `none`, no such file. `refuse`, set_setting
+   * answers with this error instead of changing it. (0.7.132) `raw`, the file reads as these words instead (one that is not JSON:
+   * unreadable).
+   */
+  const appConfig: { rcDefault?: boolean | null; none?: boolean; refuse?: string; raw?: string } = {}
+  /** (0.7.104) Every prompt a thread submitted, as the person's or not. */
+  const submits: Array<{ thread: string; text: string; asUser?: boolean }> = []
   /** (0.7.87) When `touches` is set, the app counts a Remote Control switch as the thread's activity (not measured: a case the bridge guards against). */
   const rcActivity = { touches: false }
   /**
@@ -134,7 +144,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
     views.set(self, state)
     return {
       store: {
-        get: async (key: string) => (stored[key] === undefined ? undefined : JSON.parse(stored[key] as string)),
+        // (0.7.141) the bridge's own start of a missing thread is off here unless asked for
+        get: async (key: string) => (key === 'mm.startMissing' && stored[key] === undefined && opts.startMissing !== true ? { on: false } : stored[key] === undefined ? undefined : JSON.parse(stored[key] as string)),
         set: async (key: string, value: unknown) => {
           if (refusing.key === key && refusing.skip > 0) refusing.skip--
           else if (refusing.key === key && refusing.times > 0) {
@@ -193,6 +204,12 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
             return text({ sessionId: id, remoteControlState: state })
           }
           if (tool === 'get_usage') return text({ context: { status: 'unavailable' } })
+          // (0.7.104) as the app answers set_setting for its Remote Control default: the change, or its refusal
+          if (tool === 'set_setting') {
+            if (appConfig.refuse) return { content: [{ type: 'text', text: appConfig.refuse }], isError: true }
+            if (args.key === 'connect_new_sessions_to_remote_control') appConfig.rcDefault = Boolean(args.value)
+            return text(`Connect new sessions to Remote Control is now ${args.value ? 'On' : 'Off'}.`)
+          }
           // (0.5.7) a tool this session does not have, as the engine answers for one
           if ((opts.tools === 'start' && tool === 'spawn_task') || (opts.tools === 'spawn' && tool === 'start_session')) {
             throw new Error(`mm-bridge: $.mcp.call: no connected MCP tool "${tool}" on a server named "ccd_session"`)
@@ -215,6 +232,11 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
           if (path.endsWith('/.claude/mm-hooks/token')) return 'fixture-token-not-a-real-one'
           // (0.7.87) the computer's memory, where a test gives it
           if (path === '/proc/meminfo' && memory.meminfo !== undefined) return memory.meminfo
+          // (0.7.104) the app's own settings file, with its Remote Control default where a test gives one
+          if (path === '/home/someone/.config/Claude/claude_desktop_config.json' && !appConfig.none) {
+            if (appConfig.raw !== undefined) return appConfig.raw
+            return JSON.stringify({ mcpServers: {}, preferences: { sidebarMode: 'code', ...(appConfig.rcDefault !== undefined ? { ccRemoteControlDefaultEnabled: appConfig.rcDefault } : {}) } })
+          }
           // (0.5.11, review of PR #15, F4) a time-tracking hook that counts the bridge's turns as automatic (0.11.7's rule)
           if (path.endsWith('/.claude/mm-hooks/worklog-hook.js')) return 'const HOOK_VERSION = "0.11.7";\nconst TURN_ORIGIN_MARKER_RE = /^\\[mm-link [0-9a-f-]{36}\\]/;\n'
           throw new Error(`ENOENT: no such file or directory, open '${path}'`)
@@ -297,7 +319,10 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
       tool: { register: async () => ({ tool: 'mcp__mm-bridge__mm' }), list: async () => toolNames.map(name => ({ name, description: name, mcp: true })) },
       // (0.5.25) the person's prompt box, empty, as a Start press finds it; what it is given is kept
       prompt: {
-        submit: async () => ({}),
+        submit: async (input?: { text?: string; asUser?: boolean }) => {
+          submits.push({ thread: self, text: String(input?.text ?? ''), ...(input?.asUser !== undefined ? { asUser: input.asUser } : {}) })
+          return {}
+        },
         read: async () => ({ text: '', cursor: 0 }),
         fill: async (input: { text: string }) => {
           fills.push({ thread: self, text: input.text })
@@ -327,6 +352,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
     rcStates,
     wordsRc,
     memory,
+    appConfig,
+    submits,
     rcActivity,
     unarchiving,
     session,
