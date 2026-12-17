@@ -109,6 +109,14 @@
  * team machine must not have. Names only: never a URL, command, header, env
  * value, path or file content. See WHAT IS TURNED ON.
  *
+ * The compaction window (0.16.9, 2026-12-17): before a setup report, the hook
+ * applies the installer's compaction rule to <home>/.claude/settings.json
+ * itself (CLAUDE_CODE_AUTO_COMPACT_WINDOW "500000", "200000" or not set
+ * becomes "300000"; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "60" goes), because a hook
+ * that updates itself never runs the installer's settings step, and the report
+ * says what it changed (`hook_changes`). See THE COMPACTION WINDOW IN
+ * settings.json.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -238,7 +246,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.8";
+const HOOK_VERSION = "0.16.9";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -10058,6 +10066,10 @@ async function syncRegistrySkills(budgetMs) {
 //   by a detached child of this hook (event MMSkillRepair on its stdin, so it
 //   passes the same consent gate as every event) that runs the Stop-time
 //   top-up without its hourly slot; this session start is not held.
+//   ⛔ The compaction window (0.16.9): before the report is built, the
+//   installer's compaction rule is applied to <home>/.claude/settings.json
+//   (fixCompactWindowSetting, THE COMPACTION WINDOW IN settings.json), and the
+//   report's `hook_changes` says what it changed.
 //   Nothing else is changed on the machine.
 //
 // ── THE REQUIRED-SKILL CHECK (PreToolUse) ──────────────────────────────────
@@ -10389,6 +10401,325 @@ function compactWindowValue(env) {
   if (raw === undefined || raw === null || raw === "") return "unset";
   const s = String(raw).trim();
   return /^\d{1,9}$/.test(s) ? s : "other";
+}
+
+// ── THE COMPACTION WINDOW IN settings.json (0.16.9, 2026-12-17) ────────────
+// Rob decided every teammate's Claude Code compacts a long thread at 300000
+// tokens (token fix 3, OW 14849fe8, 2026-12-16). OW PR #1243 made the
+// installer's settings step write it (hook-setup-source.ts, "AND
+// env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "300000" IN THE SAME FILE"), but that
+// step runs only on an install, --upgrade, --repair or --plugins, and a hook
+// that updates itself (the mm-hooks plugin's sync-hook.js) never runs it: on
+// 2026-12-17 no team machine had changed. So this hook applies the same rule
+// itself, once per setup report (at most hourly, sendSetupReport), before the
+// report is built. The installer's own code cannot be imported here (this
+// file is downloaded and run alone), so the rule is ported from it, value for
+// value:
+//   · CLAUDE_CODE_AUTO_COMPACT_WINDOW: exactly the string "500000" (what the
+//     installer wrote 2026-10-15 to 2026-12-16) or "200000" (it thrashes)
+//     becomes "300000", in place; missing, null or "" becomes "300000"; any
+//     other value is the person's own and is left as it is.
+//   · CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is removed only when it is exactly "60".
+// Where, and when not:
+//   · <home>/.claude/settings.json only, the installer's USER_SETTINGS_FILE.
+//     The installer does not read CLAUDE_CONFIG_DIR, so neither does this: a
+//     profile's own folder is never written. Never a project-scope file.
+//   · Only when that file already holds an entry of ours for SessionStart,
+//     PostToolUse or Stop that is live by the installer's rule (its script is
+//     on this computer, or is built from a variable that cannot be judged
+//     here). A --folder install promises the user-level file is left alone,
+//     and the installer's settings step skips such a machine
+//     (pluginsStepFor); a machine with no entry of ours there is one.
+//   · A file that does not parse as strict JSON (after a leading BOM) is
+//     never written (the installer's --repair rewrites those, with a backup);
+//     a file that is not an object, or whose "env" is not an object, is
+//     refused; "env" is created when missing; every other key is kept.
+//   · Rob's machine is not special: the installer has no case for it either.
+// The write: the parsed object in the file's own indentation (the installer's
+// detectIndent), line endings and final newline, the same JSON.stringify the
+// installer's saveSettings uses, so a file in Claude Code's own layout keeps
+// every other byte. Through a link to the file it points at; to a temp file
+// beside it with the same mode, renamed into place; never when the file
+// changed while it was read (the app saving at the same moment). Never
+// throws: a failure changes nothing and says nothing. What it changed is
+// kept in state/compact-settings.json and goes in every setup report
+// (`hook_changes`, in these words) until one is accepted from a session
+// that reads 300000. It takes effect in the person's next new session: a
+// running session keeps the environment it started with, so its hourly
+// reports still say the old window, and the line tells OW that nothing is
+// the member's to do. The line is dropped once the file no longer says
+// 300000 (the person's own value) or a week after the change.
+// ───────────────────────────────────────────────────────────────────────────
+
+const COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const COMPACT_WINDOW = "300000";
+const OLD_COMPACT_WINDOW_THRASHES = "200000";
+const OLD_COMPACT_WINDOW_OURS = "500000";
+const OLD_COMPACT_PCT_ENV = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE";
+const OLD_COMPACT_PCT_OURS = "60";
+/** What the next setup report says when this hook set the window. */
+const COMPACT_WINDOW_SET_LINE = "context compaction: set to 300000 by the hook";
+/** ...and when it removed the old percentage override. */
+const COMPACT_PCT_REMOVED_LINE = "context compaction: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 60 removed by the hook";
+/** A settings.json larger than this is not read. */
+const COMPACT_SETTINGS_MAX_BYTES = 2 * 1024 * 1024;
+/** How long a change is reported while no session that reads it has reported. */
+const COMPACT_CHANGE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** The hook events the installer registers (HOOK_EVENTS in hook-setup-source.ts). */
+const COMPACT_OUR_EVENTS = ["SessionStart", "PostToolUse", "Stop"];
+/** The installer's test for one of its commands (OUR_COMMAND_RE in hook-setup-source.ts). */
+const COMPACT_OUR_COMMAND_RE = /^(?:"(?:[^"]*[\\/])?node(?:\.exe)?"|'(?:[^']*[\\/])?node(?:\.exe)?'|(?:[^\s"']*[\\/])?node(?:\.exe)?)\s+(?:"((?:[^"]*[\\/])?worklog-hook\.js)"|'((?:[^']*[\\/])?worklog-hook\.js)'|((?:[^\s"']*[\\/])?worklog-hook\.js))\s*$/i;
+/** Set once the step has run in this process: at most once per run. */
+let COMPACT_SETTINGS_RAN = false;
+/** The lines this run's step changed, for a report built when no state file could be written. */
+let COMPACT_CHANGES_THIS_RUN = [];
+
+function compactIsObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The installer's envSetting: env[key], or null when not set (no env, not an object, no key, null or ""). */
+function compactEnvSetting(settings, key) {
+  const env = settings && settings.env;
+  if (!compactIsObject(env)) return null;
+  const v = env[key];
+  if (v === undefined || v === null || v === "") return null;
+  return v;
+}
+
+/**
+ * The compaction part of the installer's applyPluginSettings, on a parsed
+ * settings object whose "env" is missing or an object, in place. Returns the
+ * report lines for what changed ([] when nothing did). Pure but for `settings`.
+ */
+function applyCompactSettings(settings) {
+  const lines = [];
+  if (compactIsObject(settings.env) && settings.env[OLD_COMPACT_PCT_ENV] === OLD_COMPACT_PCT_OURS) {
+    delete settings.env[OLD_COMPACT_PCT_ENV];
+    lines.push(COMPACT_PCT_REMOVED_LINE);
+  }
+  let windowSet = false;
+  if (
+    compactIsObject(settings.env) &&
+    (settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_THRASHES ||
+      settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_OURS)
+  ) {
+    settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
+    windowSet = true;
+  }
+  if (compactEnvSetting(settings, COMPACT_WINDOW_ENV) === null) {
+    if (!settings.env) settings.env = {};
+    settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
+    windowSet = true;
+  }
+  if (windowSet) lines.unshift(COMPACT_WINDOW_SET_LINE);
+  return lines;
+}
+
+/**
+ * Is a script path of ours live, by the installer's rule (resolveScriptPath at
+ * user level, then `live`)? A path in the other operating system's shape is
+ * dead; ~, $HOME and %USERPROFILE% are expanded; one still built from another
+ * variable ($CLAUDE_PROJECT_DIR among them) cannot be judged here and counts as
+ * live; otherwise the file must exist.
+ */
+function compactScriptLive(word, home) {
+  const raw = String(word == null ? "" : word);
+  const otherOs =
+    process.platform === "win32" ? /^\/(Users|home)\//.test(raw) : raw.indexOf("\\") !== -1 || /^[A-Za-z]:[\\/]/.test(raw);
+  if (otherOs) return false;
+  const p = raw
+    .replace(/^~(?=[\\/]|$)/, () => home)
+    .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, () => home)
+    .replace(/%USERPROFILE%/gi, () => home);
+  if (/\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/.test(p)) return true;
+  try {
+    return fs.existsSync(path.resolve(home, p));
+  } catch {
+    return false;
+  }
+}
+
+/** Does a parsed user-level settings object hold a live entry of ours for one of the installer's events? */
+function userSettingsRunHook(settings, home) {
+  const hooks = settings && settings.hooks;
+  if (!compactIsObject(hooks)) return false;
+  for (const event of COMPACT_OUR_EVENTS) {
+    const list = hooks[event];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      for (const h of entry.hooks) {
+        if (!h || typeof h.command !== "string") continue;
+        const m = COMPACT_OUR_COMMAND_RE.exec(h.command.trim());
+        if (m && compactScriptLive(m[1] || m[2] || m[3], home)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The installer's detectIndent: a tab, four spaces, or two spaces. */
+function compactIndentOf(raw) {
+  const m = /\n([ \t]+)\S/.exec(String(raw == null ? "" : raw));
+  if (!m) return "  ";
+  if (m[1].charAt(0) === "\t") return "\t";
+  if (m[1] === "    ") return "    ";
+  return "  ";
+}
+
+/** `state/compact-settings.json`: what the step changed, until a report carrying it is accepted. */
+function compactSettingsStateFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, "compact-settings.json") : null;
+}
+
+/**
+ * Apply the compaction rule to <home>/.claude/settings.json (see the block
+ * comment). At most once per run. Returns the report lines for what changed,
+ * [] when nothing did or anything stopped it. Never throws.
+ */
+function fixCompactWindowSetting(nowMs) {
+  if (COMPACT_SETTINGS_RAN) return [];
+  COMPACT_SETTINGS_RAN = true;
+  let tmp = null;
+  try {
+    const claude = homeClaudeDir();
+    if (!claude) return [];
+    const home = path.dirname(claude);
+    const file = path.join(claude, "settings.json");
+    // Through a link, to the file it points at: the link itself stays.
+    let real;
+    try {
+      real = fs.realpathSync(file);
+    } catch {
+      return [];
+    }
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > COMPACT_SETTINGS_MAX_BYTES) return [];
+    // A file the person made read-only is not written (the installer's write would fail on it too).
+    fs.accessSync(real, fs.constants.W_OK);
+    const raw = fs.readFileSync(real, "utf8");
+    const bom = raw.charCodeAt(0) === 0xfeff ? "\uFEFF" : "";
+    let settings;
+    try {
+      settings = JSON.parse(bom ? raw.slice(1) : raw);
+    } catch {
+      return []; // does not parse: never written
+    }
+    if (!compactIsObject(settings)) return [];
+    if (settings.env !== undefined && !compactIsObject(settings.env)) return []; // refused, like the installer
+    if (!userSettingsRunHook(settings, home)) return []; // a folder-scoped machine: the user-level file is not ours
+    const lines = applyCompactSettings(settings);
+    if (!lines.length) return [];
+    const eol = raw.indexOf("\r\n") !== -1 ? "\r\n" : "\n";
+    let body = JSON.stringify(settings, null, compactIndentOf(raw));
+    if (/\r?\n$/.test(raw)) body += "\n";
+    if (eol === "\r\n") body = body.replace(/\n/g, "\r\n");
+    tmp = path.join(
+      path.dirname(real),
+      `.settings.json.mm-hook-${process.pid}-${require("crypto").randomBytes(6).toString("hex")}.tmp`,
+    );
+    fs.writeFileSync(tmp, bom + body, { encoding: "utf8", flag: "wx", mode: st.mode & 0o777 });
+    try {
+      fs.chmodSync(tmp, st.mode & 0o777);
+    } catch {
+      /* the mode the file was created with stands */
+    }
+    // The app saving at the same moment wins: the next report tries again.
+    if (fs.readFileSync(real, "utf8") !== raw) {
+      fs.unlinkSync(tmp);
+      tmp = null;
+      return [];
+    }
+    fs.renameSync(tmp, real);
+    tmp = null;
+    COMPACT_CHANGES_THIS_RUN = lines.slice();
+    const stateFile = compactSettingsStateFile();
+    if (stateFile) {
+      try {
+        const prev = readJsonObject(stateFile);
+        const pending = prev && !prev.reported_at && Array.isArray(prev.lines) ? prev.lines : [];
+        const all = Array.from(new Set([...pending, ...lines]));
+        fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+        writeFileAtomic(
+          stateFile,
+          `${JSON.stringify({ v: 1, changed_at: new Date(nowMs).toISOString(), lines: all })}\n`,
+          path.dirname(stateFile),
+        );
+      } catch {
+        /* this run's report still says it (COMPACT_CHANGES_THIS_RUN) */
+      }
+    }
+    return lines;
+  } catch (err) {
+    debugLog(`compaction setting not changed: ${err && err.code}`);
+    if (tmp) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* never written */
+      }
+    }
+    return [];
+  }
+}
+
+/** CLAUDE_CODE_AUTO_COMPACT_WINDOW in <home>/.claude/settings.json now, or null. Never throws. */
+function compactFileWindow() {
+  try {
+    const claude = homeClaudeDir();
+    if (!claude) return null;
+    const raw = fs.readFileSync(path.join(claude, "settings.json"), "utf8");
+    return compactEnvSetting(JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw), COMPACT_WINDOW_ENV);
+  } catch {
+    return null;
+  }
+}
+
+/** The lines the report's `hook_changes` carries: kept and not yet settled, and this run's. Never throws. */
+function pendingHookChanges() {
+  const allowed = [COMPACT_WINDOW_SET_LINE, COMPACT_PCT_REMOVED_LINE];
+  const out = new Set();
+  try {
+    const file = compactSettingsStateFile();
+    const prev = file ? readJsonObject(file) : null;
+    const at = prev ? Date.parse(prev.changed_at) : NaN;
+    if (prev && !prev.reported_at && Array.isArray(prev.lines) && Number.isFinite(at) && Date.now() - at < COMPACT_CHANGE_KEEP_MS) {
+      prev.lines.forEach((l) => out.add(l));
+    }
+  } catch {
+    /* none kept */
+  }
+  COMPACT_CHANGES_THIS_RUN.forEach((l) => out.add(l));
+  // The person has since put their own value there: the difference is theirs again.
+  if (out.has(COMPACT_WINDOW_SET_LINE) && compactFileWindow() !== COMPACT_WINDOW) out.delete(COMPACT_WINDOW_SET_LINE);
+  const lines = allowed.filter((l) => out.has(l));
+  return lines.length ? lines : null;
+}
+
+/**
+ * A report carrying `hook_changes` was accepted. Once it came from a session
+ * that reads the new window, the lines are not sent again; a session that
+ * started before the change sends them again with its next report. Never throws.
+ */
+function markHookChangesReported(report, nowMs) {
+  try {
+    const lines = report && report.hook_changes;
+    if (!Array.isArray(lines) || !lines.length) return;
+    if (lines.indexOf(COMPACT_WINDOW_SET_LINE) !== -1 && report.compact_window !== COMPACT_WINDOW) return;
+    COMPACT_CHANGES_THIS_RUN = [];
+    const file = compactSettingsStateFile();
+    const prev = file ? readJsonObject(file) : null;
+    if (!prev || prev.reported_at) return;
+    writeFileAtomic(
+      file,
+      `${JSON.stringify(Object.assign({}, prev, { reported_at: new Date(nowMs).toISOString() }))}\n`,
+      path.dirname(file),
+    );
+  } catch {
+    /* sent again with the next report */
+  }
 }
 
 /** `{installed, latest}` for mm-hooks and mm-bridge, from Claude Code's own plugin files. */
@@ -10922,6 +11253,7 @@ function buildSetupReport(payload, deadlineAt) {
     }
   };
   const commands = safe(settingsHookCommands) || {};
+  const hookChanges = safe(pendingHookChanges);
   const tracker = { registered: [] };
   Object.keys(commands).forEach((event) => {
     if (commands[event].some((c) => c.indexOf("worklog-hook.js") !== -1)) tracker.registered.push(event);
@@ -10948,6 +11280,8 @@ function buildSetupReport(payload, deadlineAt) {
     skills: safe(() => localSkillShas(deadlineAt)),
     codex: safe(codexSetupState),
     inventory: safe(() => setupInventory(process.env, process.platform)),
+    // What this hook changed in settings.json since the last accepted report (0.16.9). Absent when nothing.
+    ...(hookChanges ? { hook_changes: hookChanges } : {}),
   };
 }
 
@@ -11480,6 +11814,8 @@ async function sendSetupReport(payload) {
     const deadlineAt = Math.min(nowMs + SETUP_REPORT_BUDGET_MS, hardExitAt - POST_TOOL_USE_SAVE_MARGIN_MS);
     // Claimed before the request, so a slow OW is asked at most once an hour too.
     rememberSetupReport(nowMs, "sending");
+    // The compaction window in settings.json (0.16.9): before the report, so it says what changed.
+    fixCompactWindowSetting(nowMs);
     const report = buildSetupReport(payload, deadlineAt - 2000);
     const res = await skillsApiRequest(
       SETUP_REPORT_URL,
@@ -11498,6 +11834,7 @@ async function sendSetupReport(payload) {
       return;
     }
     const body = res.body || {};
+    markHookChangesReported(report, nowMs);
     if (body.skill_check) saveSkillCheckConfig(body.skill_check);
     if (body.work_skills) saveWorkSkillsConfig(body.work_skills);
     let repaired = false;
