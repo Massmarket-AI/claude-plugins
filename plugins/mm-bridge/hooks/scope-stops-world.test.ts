@@ -274,7 +274,7 @@ describe('0.7.141: answers from the thread (spec B4, addendum B4a, B4b)', () => 
   test('help names it', async ($, on) => {
     world(on, {})
     expect(await tool($, 'help')).toContain('"stop ours [<id8>] -- <why>"')
-    expect(await tool($, 'help stop')).toContain('mm stop ours -- <why> (10 to 300 characters)')
+    expect(await tool($, 'help stop')).toContain('The why is one line, 10 to 300 characters. With two or more such stops on the client, name one: "stop ours <id8> -- <why>".')
   })
 })
 
