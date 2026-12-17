@@ -111,6 +111,8 @@ function world(opts: WorldOptions) {
       store: {
         get: async (key: string) => {
           await turns(4)
+          // (0.7.141) the bridge's own start of a missing thread is off here
+          if (key === 'mm.startMissing' && stored[key] === undefined) return { on: false }
           const v = stored[key]
           await turns(2)
           return v === undefined ? undefined : JSON.parse(v)

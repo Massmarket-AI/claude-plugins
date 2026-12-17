@@ -27,7 +27,7 @@ import {
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
   fitPinReport, lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
   awayHandoverText, awayPromptLine, awaySorted, cardedClients, carryKickoff, replacedLine, switchPromptLine, transcriptPath,
-  DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep,
+  DETACH_SELF_NOTE, isChildThread, recordLooksFinished, recordPrs, rowPrOpen, withTopLevelStep, withoutTopLevelStep, autoStartPrompt,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, answerArgs, answerNoted, declaredOf,
   RUN_WAIT_NO_THREAD, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitWhy, runWaitsOf,
@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.140'
+export const VERSION = '0.7.141'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -8264,6 +8264,214 @@ function proposeCall($: EngineInterface, tools: { start: boolean; spawn: boolean
   ) as Promise<Mcp>
 }
 
+// ---------------------------------------------------------------- (0.7.141) the bridge starts a missing client thread itself
+
+// ⛔ (0.7.141; Rob, 2026-12-15: "Yes to both", his yes to Claude's recommendation; ops.decision_log 704f14d8) When a client has
+// something due now and no thread here, the bridge starts that thread itself, within this computer's thread cap (`roomNow`, load.ts),
+// and the thread opens idle (`autoStartStep`: it moves itself to the top level and waits for the person) and is pinned once it links.
+// ⛔ Rob, 2026-12-15, on the same change: "if it doesn't start automatically, it's important that it still shows as a chip because I
+// wonder if some of their devices or Claude apps will have an issue with the auto start. We're not trying to get rid of the way it
+// functions for me now. We're just trying to improve it." So the start is tried BEFORE the client's Start card, never instead of it:
+// a start the app refuses, one that fails or throws, one it does not answer within APP_WAIT_MS, a session with no start_session, no
+// room under the cap, no client folder, or the switch off (`/mm autostart off`), and the card goes up exactly as before, for the
+// same client and item. One try per client and item (`mm.autoStarts`): a thread that has not linked KICKOFF_PENDING_MS after its start
+// gets the card too. A refusal, a failure or no answer turns the starts off on this computer for AUTO_START_PAUSE_MS
+// (`mm.autoStartPause`), so a device whose app cannot start one shows cards with no try in between.
+// ⛔ The bridge's own start is the only one: a Claude turn still never starts a client thread on its own (the mm tool's text).
+// Measured 2026-12-15 23:17Z on Claude.app 19.30245.0: a start_session `user_asked` made by a plugin started a session, from a tool
+// call inside a turn and from a timer between turns (the app lets installed code start one: `turnMayStart`).
+
+/** (0.7.141) The switch, per computer: on unless the person typed /mm autostart off. */
+const START_MISSING_KEY = 'mm.startMissing'
+/** (0.7.141) The starts the bridge made itself, by project id: one try per client and item. */
+const AUTO_STARTS_KEY = 'mm.autoStarts'
+/** (0.7.141) After a start the app refused, failed or did not answer: no start on this computer until then, cards only. */
+const AUTO_START_PAUSE_KEY = 'mm.autoStartPause'
+export const AUTO_START_PAUSE_MS = 6 * 3_600_000
+/** (0.7.141) The most threads one tick starts: the rest are tried on the next tick (no card meanwhile). */
+export const AUTO_STARTS_PER_TICK = 2
+/** (0.7.141) How long a start stays on record. */
+const AUTO_START_KEEP_MS = 7 * DAY_MS
+
+/** (0.7.141) One start the bridge made itself: when, for which item (`sig`, its signature's hash), from which thread, and how it went. */
+type AutoStart = { at: number; sig: string; by: string; ok: boolean; sid?: string; why?: string }
+
+function autoStartsOf(v: unknown): Record<string, AutoStart> {
+  const out: Record<string, AutoStart> = {}
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  for (const [pid, r] of Object.entries(v as Record<string, Partial<AutoStart> | null>)) {
+    if (!isUuid(pid) || !r || typeof r !== 'object' || typeof r.at !== 'number' || typeof r.sig !== 'string' || typeof r.ok !== 'boolean') continue
+    out[pid] = { at: r.at, sig: r.sig, by: typeof r.by === 'string' ? r.by : '', ok: r.ok, ...(typeof r.sid === 'string' ? { sid: r.sid } : {}), ...(typeof r.why === 'string' ? { why: r.why } : {}) }
+  }
+  return out
+}
+
+/** (0.7.141) Whether the bridge starts missing client threads on this computer: on unless turned off. */
+async function startMissingOn($: EngineInterface): Promise<boolean> {
+  return (await storeGet<{ on?: unknown } | null>($, START_MISSING_KEY, null))?.on !== false
+}
+
+/** (0.7.141) The switch in words, for `/mm autostart` and `/mm status`: on, off, or on with starts paused after one that did not work. */
+async function autoStartLine($: EngineInterface): Promise<string> {
+  if (!(await startMissingOn($))) return 'Autostart of missing client threads is off on this computer (Start cards only)'
+  const pause = await storeGet<{ until?: unknown; why?: unknown } | null>($, AUTO_START_PAUSE_KEY, null)
+  const now = await $.clock.now()
+  if (Number(pause?.until) > now) return `Autostart of missing client threads is on, but paused until ${new Date(Number(pause?.until)).toISOString()} after a start that did not work (${String(pause?.why ?? '').slice(0, 160)}): Start cards meanwhile`
+  return 'Autostart of missing client threads is on on this computer'
+}
+
+/** (0.7.141) The person's computers OW saw lately, as last read (`computersSeen`): `{ at, member, n }`, n null when not known. */
+const COMPUTERS_KEY = 'mm.computers'
+/** (0.7.141) How long one read of OW's setup reports stands; a read with no answer, COMPUTERS_RETRY_MS. */
+const COMPUTERS_READ_MS = 30 * 60_000
+const COMPUTERS_RETRY_MS = 5 * 60_000
+/** (0.7.141) OW's 4-day rule (onboarding-wizard PR 1242, `IDLE_MACHINE_AFTER_MS`): a computer with no report in 96 hours is idle. */
+const COMPUTER_IDLE_MS = 96 * 3_600_000
+
+/**
+ * ⛔ (0.7.141) How many computers `member` used in the last 4 days, from OW's setup reports (`GET /setup-report`: one row for each
+ * computer the hook reported from), or null when the answer is not one. A server (platform linux: mm-hel1) does not count: its
+ * bridge is a satellite (0.7.142) that never starts or links a thread, and a thread there that the person started from their computer
+ * is in that computer's list. Rows OW marks idle, and rows with no report in COMPUTER_IDLE_MS, do not count (the same answer before
+ * and after OW's PR 1242). Another member's rows never count. Pure.
+ */
+export function computersIn(body: unknown, member: string, now: number): number | null {
+  if (!body || typeof body !== 'object') return null
+  const rows = (body as { machines?: unknown }).machines
+  if (!Array.isArray(rows)) return null
+  const ids = new Set<string>()
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue
+    const m = r as Record<string, unknown>
+    if (typeof m.member_email === 'string' && m.member_email.trim().toLowerCase() !== member) continue
+    if (m.idle === true || String(m.platform ?? '').toLowerCase() === 'linux') continue
+    const at = Date.parse(String(m.received_at ?? m.reported_at ?? ''))
+    if (!Number.isFinite(at) || now - at >= COMPUTER_IDLE_MS) continue
+    ids.add(String(m.machine_id ?? ''))
+  }
+  return ids.size
+}
+
+/**
+ * ⛔ (0.7.141, the parent thread's condition of 12-16: OW keeps one pin report per person, from whichever computer synced last, so
+ * "no thread" from a person on two computers may be wrong) The person's computers in the last 4 days (`computersIn`), read from OW at
+ * most every COMPUTERS_READ_MS, or null with no member, no answer or no readable answer. Never throws.
+ */
+async function computersSeen($: EngineInterface, now: number): Promise<number | null> {
+  const member = await currentMember($)
+  if (!member) return null
+  const had = await storeGet<{ at?: unknown; member?: unknown; n?: unknown } | null>($, COMPUTERS_KEY, null)
+  const age = now - Number(had?.at)
+  const known = typeof had?.n === 'number'
+  if (had && had.member === member && age >= 0 && age < (known ? COMPUTERS_READ_MS : COMPUTERS_RETRY_MS)) return known ? (had.n as number) : null
+  let n: number | null = null
+  try {
+    const r = await $.http.fetch(`${EXT}/setup-report?member=${encodeURIComponent(member)}`, { headers: await authHeaders($), timeoutMs: 15_000 })
+    if (r.ok) n = computersIn(JSON.parse(r.text), member, now)
+  } catch {
+    n = null
+  }
+  await $.store.set(COMPUTERS_KEY, { at: now, member, n })
+  return n
+}
+
+/** (0.7.141) What became of the bridge's own start for one need: a thread started, one still starting, or the card as before. */
+type AutoStarted = 'started' | 'starting' | 'card'
+
+/** (0.7.141) A kickoff on record (`handOut`) taken back: the start it was for did not happen. */
+async function dropHanded($: EngineInterface, projectId: string, prompt: string): Promise<void> {
+  await patchStore<unknown[]>($, 'mm.kickoffs', [], raw => {
+    const kept = (raw as Array<Partial<Handed> | null>).filter(k => !(k && k.projectId === projectId && k.prompt === prompt))
+    if (kept.length === raw.length) return false
+    raw.splice(0, raw.length, ...kept)
+  })
+}
+
+/**
+ * ⛔ (0.7.141) THE BRIDGE'S OWN START of a no-thread client's thread, tried right before its Start card (`chipsTick`), under the
+ * thread's claim to that client (`claimCards`). 'card' whenever no thread was started: the caller then puts the card up as before.
+ * Never throws.
+ */
+async function autoStart($: EngineInterface, n: Need, me: string, now: number, tools: { start: boolean; spawn: boolean }): Promise<AutoStarted> {
+  if (n.kind !== 'nothread' || n.need !== 'start' || !tools.start || !pinsFor(n.it, now)) return 'card'
+  const pid = n.it.projectId
+  const client = cleanName(n.it.client)
+  const sig = sigHash(n.signature)
+  try {
+    const had = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
+    // a thread the bridge started for this client less than KICKOFF_PENDING_MS ago, for this item or an older one: still starting,
+    // so no second thread and no card yet (a new message meanwhile changes the item, never the thread that is opening)
+    if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return 'starting'
+    // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card
+    if (had && had.sig === sig) return 'card'
+    if (!(await startMissingOn($))) return 'card'
+    if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
+    const room = await roomNow($, now)
+    if (room.room <= 0) return 'card'
+    // ⛔ (0.7.141, 12-16) a client's thread on another of the person's computers is not in this computer's list, so 'no thread' may
+    // be wrong: the bridge starts one only where OW sees the person on this one computer in the last 4 days (`computersSeen`)
+    if ((await computersSeen($, now)) !== 1) return 'card'
+    // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
+    // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
+    const folder = await pickFolder($)
+    if (folder.shared && !folder.dir) return 'card'
+    // a start the person asked for, in flight in another thread (`kickoffs`): the card as before
+    const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+    if ((await pendingKickoffs($, links, now)).has(pid)) return 'card'
+    const prompt = autoStartPrompt(n.prompt, client)
+    const record = (r: AutoStart): Promise<void> =>
+      patchStore<Record<string, AutoStart>>($, AUTO_STARTS_KEY, {}, fresh => {
+        for (const [k, v] of Object.entries(fresh)) if (!v || typeof v !== 'object' || !(now - Number((v as AutoStart).at) < AUTO_START_KEEP_MS)) delete fresh[k]
+        fresh[pid] = r
+      })
+    const stop = async (why: string, keepHanded: boolean): Promise<void> => {
+      if (!keepHanded) await dropHanded($, pid, prompt).catch(() => {})
+      await record({ at: now, sig, by: me, ok: false, why: why.slice(0, 300) }).catch(() => {})
+      await $.store.set(AUTO_START_PAUSE_KEY, { at: now, until: now + AUTO_START_PAUSE_MS, why: why.slice(0, 300) }).catch(() => {})
+      await logAuto($, `auto start for ${client} (${pid}) sig ${sig}: ${why}; its card instead, and cards only on this computer for ${AUTO_START_PAUSE_MS / 3_600_000} hours`)
+    }
+    // on record before the call: the thread can open, and read its prompt, before the app answers (`handedFor`)
+    await handOut($, { projectId: pid, signature: n.signature, prompt, threadId: me, at: now })
+    await record({ at: now, sig, by: me, ok: true })
+    let call: Promise<Mcp>
+    let answered: { ok: true; value: Mcp } | { ok: false }
+    try {
+      call = $.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked', title: n.title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(folder.dir ? { cwd: folder.dir } : {}) }) as Promise<Mcp>
+      answered = await within($, call)
+    } catch (err) {
+      await stop(`the app refused the start (${errorText(err).slice(0, 200)})`, false)
+      return 'card'
+    }
+    if (!answered.ok) {
+      // its answer may still come: a thread it started then links by its prompt, and its card is withdrawn then
+      void call
+        .then(
+          async r => {
+            if (r.isError) return
+            const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(r))?.[1]
+            await record({ at: now, sig, by: me, ok: true, ...(sid ? { sid } : {}), why: 'answered late' })
+            await logAuto($, `auto start for ${client} (${pid}) sig ${sig}: the app answered late, started ${sid ?? 'a thread'}`)
+          },
+          () => undefined,
+        )
+        .catch(() => undefined)
+      await stop(`the app did not answer the start in ${APP_WAIT_MS / 1000} s`, true)
+      return 'card'
+    }
+    if (answered.value.isError) {
+      await stop(`the app refused the start (${textOf(answered.value).slice(0, 200)})`, false)
+      return 'card'
+    }
+    const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(answered.value))?.[1]
+    await record({ at: now, sig, by: me, ok: true, ...(sid ? { sid } : {}) })
+    await logAuto($, `auto start for ${client} (${pid}) sig ${sig}: started ${sid ?? 'a thread (the app gave no id)'}${folder.dir ? ` in ${folder.dir}` : ''}, idle until the person writes there`)
+    return 'started'
+  } catch (err) {
+    await noteFailure($, 'auto start', err).catch(() => {})
+    return 'card'
+  }
+}
+
 /** (0.7.100) The task id in the app's answer to a card: what withdraws it, and what its "started" note names. '' when none. */
 const taskIdIn = (answer: string): string => /\btask_id:\s*(task_[A-Za-z0-9]{1,40})/.exec(answer)?.[1] ?? /\b(task_[0-9a-f]{6,40})\b/.exec(answer)?.[1] ?? ''
 
@@ -10572,8 +10780,17 @@ async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
     const granted = await claimCards($, me, cardIds, now)
     /** (C3) this thread's own name, as the band gives it, asked for once and only when a no-thread client's chip is to be minted here */
     let place: string | undefined
+    // (0.7.141) the bridge's own starts this tick (`autoStart`), at most AUTO_STARTS_PER_TICK
+    let startedNow = 0
     for (const n of todo) {
       if (n.kind === 'nothread' && !granted.has(n.it.projectId)) continue
+      // ⛔ (0.7.141) a no-thread client's thread is started by the bridge first; whenever none was started, its card goes up as before
+      if (n.kind === 'nothread') {
+        if (startedNow >= AUTO_STARTS_PER_TICK) continue
+        const how = await autoStart($, n, me, now, tools)
+        if (how === 'started') startedNow++
+        if (how !== 'card') continue
+      }
       if (n.place === undefined && place === undefined) place = await ownPlace($)
       const made = await mintChip($, { ...n, auto: true, me, now, place: n.place ?? place })
       if (made.made) continue
@@ -12228,6 +12445,16 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
     return arg === 'on'
       ? 'Auto-update is on: a client\'s thread is updated by itself when something new arrives, an old thread too. A client with no thread gets a card to start it.'
       : 'Auto-update is off: a client\'s thread waits for you to type /mm update <client>. A client with no thread gets a card to start it.'
+  }
+  // (0.7.141) whether the bridge starts a missing client thread by itself on this computer (on unless turned off); off, or when a
+  // start fails, the client's Start card goes up as before
+  if (verb === 'autostart') {
+    if (arg !== 'on' && arg !== 'off') return `${await autoStartLine($)}. Type /mm autostart off or /mm autostart on.`
+    await $.store.set(START_MISSING_KEY, { on: arg === 'on' })
+    if (arg === 'on') await $.store.set(AUTO_START_PAUSE_KEY, { until: 0 }).catch(() => {})
+    return arg === 'on'
+      ? 'Autostart is on: a client with something due now and no thread gets its thread started by the bridge, within this computer\'s thread cap, and pinned once it opens. When a start does not work, its Start card goes up instead.'
+      : 'Autostart is off: a client with no thread gets a Start card, as before.'
   }
   // (0.5.19, Rob 10-20) whether Remote Control follows the pin on this computer (off unless turned on)
   if (verb === 'rc') {

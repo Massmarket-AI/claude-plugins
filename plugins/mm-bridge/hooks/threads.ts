@@ -1824,6 +1824,27 @@ export function withTopLevelStep(text: string): string {
   return cut < 0 ? `${text}\n\n${TOP_LEVEL_STEP}` : `${text.slice(0, cut)}\n\n${TOP_LEVEL_STEP}${text.slice(cut)}`
 }
 
+/**
+ * ⛔ (0.7.141; Rob, 2026-12-15: "Yes to both", his yes to Claude's recommendation that the bridge start a missing client thread by
+ * itself when that client has something due now, opened pinned and idle, within each machine's thread cap; ops.decision_log
+ * 704f14d8) The paragraph a thread the bridge started by itself carries right after TOP_LEVEL_STEP: it moves itself to the top
+ * level and waits for the person. The bridge pins it once it links. Verbatim.
+ */
+export function autoStartStep(client: string): string {
+  return `The bridge opened this thread by itself: ${client} has something due now and had no thread here. On this turn do only the step above. Then end the turn with one line saying what waits for ${client}, and stop. Everything else in this message, its first paragraph included, waits until the person writes in this thread.`
+}
+
+/**
+ * (0.7.141) The prompt of a thread the bridge starts by itself: the client's kickoff with TOP_LEVEL_STEP after its first paragraph
+ * (`withTopLevelStep`), and `autoStartStep` right after that, so the [mm-link] marker stays the first characters. ⛔ Recorded as it
+ * is sent (`handOut`), so the thread that opens with it is known by it (`handedFor`).
+ */
+export function autoStartPrompt(kickoff: string, client: string): string {
+  const withStep = withTopLevelStep(kickoff)
+  const at = withStep.indexOf(TOP_LEVEL_STEP) + TOP_LEVEL_STEP.length
+  return `${withStep.slice(0, at)}\n\n${autoStartStep(client)}${withStep.slice(at)}`
+}
+
 /** (0.7.44) The prompt without the paragraph `withTopLevelStep` put in: what the bridge compares with a kickoff. */
 export function withoutTopLevelStep(text: string): string {
   const at = text.indexOf(`\n\n${TOP_LEVEL_STEP}`)

@@ -52,7 +52,7 @@ export const meminfoFor = (gb: number, n: number): string => {
  * `every`: the clock's repeating timers run too (a session's minute tick and its 15-second chips pass); left
  * out, only its one-off timers do, as before.
  */
-export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessionId: string }>, unlisted: readonly string[] = [], opts: { every?: boolean; tools?: 'spawn' | 'start' | 'both'; now?: number; rowsAsBefore?: boolean } = {}) {
+export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessionId: string }>, unlisted: readonly string[] = [], opts: { every?: boolean; tools?: 'spawn' | 'start' | 'both'; now?: number; rowsAsBefore?: boolean; startMissing?: boolean } = {}) {
   /**
    * ⛔ (0.7.77, Rob 2026-11-25: no Update, Open or Drafts in Needs you) `rowsAsBefore`: the list as an older version stored it, with no You
    * rows, so the clients' rows are drawn as the rows under the list are, buttons and all: how a test of a press itself presses it (the
@@ -144,7 +144,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
     views.set(self, state)
     return {
       store: {
-        get: async (key: string) => (stored[key] === undefined ? undefined : JSON.parse(stored[key] as string)),
+        // (0.7.141) the bridge's own start of a missing thread is off here unless asked for
+        get: async (key: string) => (key === 'mm.startMissing' && stored[key] === undefined && opts.startMissing !== true ? { on: false } : stored[key] === undefined ? undefined : JSON.parse(stored[key] as string)),
         set: async (key: string, value: unknown) => {
           if (refusing.key === key && refusing.skip > 0) refusing.skip--
           else if (refusing.key === key && refusing.times > 0) {
