@@ -678,6 +678,8 @@ type Last = {
   held?: Record<string, string>
   /** The clients that need the person now: what pins, and what the header and the band count. */
   items: QueueItem[]
+  /** (0.7.145) Internal items routed to a department thread, one part each (departments.ts). Absent: none. */
+  depts?: DeptPart[]
   /** (0.7.71) What this computer has alerted for, or recorded quietly (alerts.ts `Alerted`): kept on the sync record, read as data. */
   alerted?: unknown
   /** Clients whose reply drafts a teammate holds: listed, never pinned, never counted. ((0.7.12) No `older` any more: a record an older version stored with one is read without it.) */
@@ -2195,7 +2197,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // listed under the list, closed. ⛔ (0.7.12, Rob 2026-10-30: "We shouldn't be considering anything that's older than
   // the cutoff date") A client whose only items were due before the cut (`listCutoff`) is in none of them: as a client
   // with nothing, its thread clears. Until 0.7.12 it was listed under Older, its thread named with how late it was.
-  const lists = buildLists(feed, now)
+  // ⛔ (0.7.145, token fix 6) the thread list first: internal items go to their department's thread (departments.ts)
+  const listed = await sessions($)
+  const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
+  const { lists, depts } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[] } : routeSync(feed, now, live.values())
   // ⛔ (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") the clients the cut alone
   // cleared: their threads clear as any other's, but a pin the person put there stays. Used for that and nothing else.
   const pastCut = pastCutClients(feed, now)
@@ -2215,8 +2220,6 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (New people) Who wrote to us and matched no project (the founder's and a PM's feed only), and where Route can send them: kept only while there is somebody. */
   const people = peopleRows(feed, now)
   const newPeople = people.length ? { people, routeTo: routeChoices(feed) } : {}
-  const listed = await sessions($)
-  const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
   const feedThreads = feedThreadsOf(feed)
   const before = await storeGet<Last | null>($, 'mm.last', null)
   /**
@@ -3899,7 +3902,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.11, 10-30: the status said 3 pinned while the sidebar showed 8) the client threads this profile's app shows
   // pinned once the pass is done: what the sidebar shows, never a pin record, and never a thread of another profile
   const pinnedHere = new Set(Object.values(links).filter(sid => live.get(sid)?.pinned === true && !gone.has(sid))).size
-  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
+  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
   // (0.7.23, Rob 2026-11-05: "it should be everything that should be pinned, and there should be another indicator, like a
   // green light beside it, to show if it is or not.") What should be pinned and whether it is, once the pass is done: sent to
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
@@ -4437,6 +4440,8 @@ import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindow
 import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
+import { departmentUpdates, routeSync, routedLists, threadsOf } from './departments'
+import type { DeptPart, DeptSent } from './departments'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
 import type { StoppedKept } from './stopped'
@@ -8795,6 +8800,21 @@ async function capNotice($: EngineInterface, pid: string, line: string): Promise
   })
 }
 
+/** (0.7.145) The department threads of the sync this session last chose from: a send's fresh feed is split by them. */
+let routedNow: ReturnType<typeof threadsOf> = {}
+
+/** (0.7.145) What a department send needs (departments.ts): `mm.deptSent`, the send Update uses, the notice log, the cap on threads at once. */
+const deptDeps = ($: EngineInterface, me: string, now: number) => ({
+  now,
+  me,
+  get: () => storeGet<Record<string, DeptSent>>($, 'mm.deptSent', {}),
+  patch: (f: (all: Record<string, DeptSent>) => boolean | void) => patchStore<Record<string, DeptSent>>($, 'mm.deptSent', {}, f),
+  send: (dept: string, sid: string, text: string) => sendInto($, dept, `dept:${dept}`, false, sid, text, true),
+  later: (key: string, f: () => Promise<void>) => settleLater($, key, f),
+  log: (line: string) => logAuto($, line),
+  room: async () => (await roomNow($, now)).room,
+})
+
 /** (0.5.11) The updates on record (every session's). */
 async function autoUpdatesOf($: EngineInterface): Promise<AutoUpdate[]> {
   const list = await storeGet<AutoUpdate[]>($, 'mm.autoupdates', [])
@@ -9046,6 +9066,9 @@ async function autoUpdates($: EngineInterface): Promise<void> {
   const id = await instanceId($)
   if ((autoChosen.get(id) ?? -Infinity) >= last.at) return
   autoChosen.set(id, last.at)
+  // ⛔ (0.7.145, token fix 6) internal items go to their department's thread, at most once an hour each (departments.ts)
+  routedNow = threadsOf(last.depts)
+  if (last.depts?.length && (await hookCountsAuto($, now)).ok) await departmentUpdates(last.depts, deptDeps($, me, now)).catch(err => noteFailure($, 'department update', err))
   const seen = await recordSeen($, last)
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   const sent = await storeGet<Record<string, Sent>>($, 'mm.sent', {})
@@ -9284,7 +9307,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     } catch {
       return
     }
-    const cur = buildLists(read, now).queue.find(i => i.projectId === pid)
+    const cur = routedLists(read, now, routedNow).queue.find(i => i.projectId === pid)
     if (!cur || !autoUpdatable(cur, now) || signatureOf(cur) !== signature) return
     // ⛔ (0.7.101, the speed pass) tasks and tickets alone (`quietNews`) go only into a thread used within WARM_MS, whose prompt
     // cache still holds: into a colder one they cost a rewrite of its whole context. Nothing is on record, so each sync asks again:
@@ -11493,6 +11516,8 @@ async function stillTheClients(
 async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem, pass: Pass, how: { typed: true } | { typed: false; shown: string | undefined; again?: true }): Promise<Answer> {
   // With no thread list there is nothing to act on: a thread remembered from an earlier sync may be gone.
   if (!pass.listed) return { said: NO_THREAD_LIST }
+  // (0.7.145) pressed or typed: each department part with something new goes now, never held for the hour (departments.ts)
+  const flushed = it.projectId === INTERNAL_OPS && pass.last.depts?.length ? await departmentUpdates(pass.last.depts, deptDeps($, (await selfId($)) ?? '', await $.clock.now()), true).catch(() => 0) : 0
   const target = pass.last.recs[it.projectId]?.target
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   // The same for a client whose linked thread the app's list left out and the app did not answer for.
@@ -11542,7 +11567,7 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
       return { said: `Couldn't reach the list to check ${it.client}. Nothing was sent; try again in a minute.`, after: undefined }
     }
     guard = read
-    const lists = buildLists(read, await $.clock.now())
+    const lists = routedLists(read, await $.clock.now(), threadsOf(pass.last.depts))
     const fresh = [...lists.queue, ...lists.teammate].find(i => i.projectId === it.projectId)
     if (!fresh) return { said: `${it.client} has nothing waiting now. The list has been refreshed.`, after: async () => void (await reconcile($, read)) }
     cur = fresh
@@ -11560,7 +11585,7 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
   // opened for them. Every other guard above and below still holds.
   const again = !how.typed && how.again === true
   if (!again && ((!pass.stored && pass.last.recs[it.projectId]?.state === 'current') || has)) {
-    return { said: `${it.client}'s thread already has this. Open "${cleanTitle(pass.live.get(target.sid)?.title ?? target.title)}" under Pinned.` }
+    return { said: `${flushed ? `Sent to ${flushed} department thread(s). ` : ''}${it.client}'s thread already has this. Open "${cleanTitle(pass.live.get(target.sid)?.title ?? target.title)}" under Pinned.` }
   }
   const here = target.sid === (await selfId($))
   // (0.7.77) its row in Needs you has no Update: the thread's right-click menu has it
@@ -11772,7 +11797,7 @@ async function claimThread($: EngineInterface, feed: Feed | null, it: QueueItem,
       return { said: `Couldn't reach the list to check ${it.client}. Nothing was sent; try again in a minute.`, after: undefined }
     }
     guard = read
-    const fresh = buildLists(read, await $.clock.now()).queue.find(i => i.projectId === it.projectId)
+    const fresh = routedLists(read, await $.clock.now(), threadsOf(pass.last.depts)).queue.find(i => i.projectId === it.projectId)
     if (!fresh) return { said: `${it.client} has nothing waiting now. The list has been refreshed.`, after: async () => void (await reconcile($, read)) }
     cur = fresh
     // (fix round 1, F2) Update's guard, on the same feed: B3 and a newer thread of the client's
