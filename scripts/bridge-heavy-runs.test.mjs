@@ -43,9 +43,25 @@ test('no module starts Claude, Codex, a run\'s or a runner\'s script', () => {
   ]
   for (const [m, c] of Object.entries(code)) {
     for (const f of forbidden) {
-      const hit = f.exec(c)
+      const hit = f.exec(sshTargetsOut(c))
       assert.equal(hit ? `${m}: ${hit[0]}` : null, null)
     }
+  }
+})
+
+/**
+ * (0.7.142) The one "ssh" a module may name: a start_session `target`, the app's own place for a thread on a saved SSH connection
+ * (a satellite reads it; a Start card pressed on the person's typed turn carries it, 0.7.143). The app opens that thread, not the
+ * bridge, and it runs on the server, so it is no heavy run here. Taken out before the scan; any other "ssh" (a program's name, a
+ * list an argv is built from) still fails.
+ */
+const sshTargetsOut = text => text.replace(/\btarget\s*(?::|[!=]==?)\s*['"`]ssh['"`]/g, 'target: SSH_TARGET')
+
+test('the scan still fails ssh as a program; only a start_session target is let through', () => {
+  const ssh = /['"`]ssh['"`]/
+  for (const ok of [`{ target: 'ssh', host }`, `a.target !== 'ssh'`, `e.target === "ssh"`]) assert.equal(ssh.test(sshTargetsOut(ok)), false, ok)
+  for (const bad of [`$.process.run(['ssh', host, 'claude'])`, `const argv = ["ssh", host]`, `run(\`ssh\`)`, `{ program: 'ssh' }`, `{ target: 'ssh' + x, cmd: 'ssh' }`]) {
+    assert.equal(ssh.test(sshTargetsOut(bad)), true, bad)
   }
 })
 

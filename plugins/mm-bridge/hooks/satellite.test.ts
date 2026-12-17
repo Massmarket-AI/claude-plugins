@@ -1,0 +1,75 @@
+// The bridge against a pretend desktop app (register-world.test-helper.ts): satellite mode (0.7.142).
+//
+// Rob, 2026-12-15: "start satellite mode". A thread the desktop app runs over SSH (on mm-hel1) runs the bridge there, with a store
+// of its own; measured 12-15 in test thread local_f897347a, it took the poller lease with no links. On a computer that is not the
+// person's own the bridge acts on nothing, and the bridge on the person's computer links a thread it starts there itself.
+//
+// Every client and thread below is made up.
+
+import { describe, expect, test } from 'claude-code/testing'
+import { SATELLITE_TEXT } from './register'
+import { ACME, BOLT, CEDAR, LONG, SELF, mm, thread, tickOnce, world } from './register-world.test-helper'
+
+const START = 'mcp__ccd_session__start_session'
+const SERVER_SID = 'local_5e7e0000-0000-4000-8000-000000000001'
+const answered = (text: string) => ({ result: text, text })
+const startedText = (sid: string) => `Started session "Cedar Dental: work the task" (session_id: ${sid}, name: cedar). It runs on its own; you get a note here when its turn ends.`
+const kickoff = `[mm-link ${CEDAR}] Cedar Dental (OW project ${CEDAR}) has 1 committed task(s) due today. Load the client's project skill first.`
+const onServer = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: '/home/robeason', CLAUDE_SSH_CHILD: '1' }
+
+describe('0.7.142: on a server (a thread over SSH) the bridge is a satellite and acts on nothing', () => {
+  test('its ticks take no poller lease, pin, rename, update or card anything, and its commands say where the record is', LONG, async ($, on) => {
+    const w = world(on, { env: onServer, tools: 'start', threads: [thread('local_c1', 'Acme notes', 2)], store: { 'mm.links': { [ACME]: 'local_c1' } } })
+    await tickOnce($, w)
+    for (let i = 0; i < 6; i++) await w.clock.advance(60_000)
+    expect(w.stored['mm.lease']).toBeUndefined()
+    expect(w.writes()).toEqual([])
+    expect(w.calls.filter(c => c.tool === 'start_session' || c.tool === 'spawn_task' || c.tool === 'send_message')).toEqual([])
+    expect(await mm($, '')).toBe(SATELLITE_TEXT)
+    expect(await mm($, 'link Bolt Staffing')).toBe(SATELLITE_TEXT)
+    expect(await mm($, 'kickoffs')).toBe(SATELLITE_TEXT)
+    expect(await mm($, 'resume')).toBe(SATELLITE_TEXT)
+    expect(w.stored['mm.links']).toEqual({ [ACME]: 'local_c1' })
+    expect(await mm($, 'help')).toContain('mm commands')
+    expect(await mm($, 'status')).toContain('satellite: yes')
+  })
+
+  test('CLAUDE_CODE_OFF_PERSONS_MACHINE alone makes it a satellite too; on the person\'s computer it is not', LONG, async ($, on) => {
+    world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: '/home/robeason', CLAUDE_CODE_OFF_PERSONS_MACHINE: '1' } })
+    expect(await mm($, 'link Bolt Staffing')).toBe(SATELLITE_TEXT)
+  })
+
+  test('on the person\'s computer nothing changes: no satellite line, commands as before', LONG, async ($, on) => {
+    world(on)
+    expect(await mm($, 'status')).not.toContain('satellite')
+    expect(await mm($, 'view')).not.toBe(SATELLITE_TEXT)
+  })
+})
+
+describe('0.7.142: a thread this computer starts on a server is linked here at once', () => {
+  test('start_session with target ssh: the thread is the client\'s, marked for it, and pinned by the next sync', LONG, async ($, on) => {
+    const w = world(on, { threads: [thread(SERVER_SID, 'Cedar Dental: work the task', 0)] })
+    on('tool.call', { tool: START }, () => answered(startedText(SERVER_SID)) as never)
+    await $.tool.call({ tool: START, initiation: 'user_asked', target: 'ssh', host: 'mm-hel1-rob', cwd: '/home/robeason/Projects', title: 'Cedar Dental: work the task', prompt: kickoff, context: 'fresh', background: 'x'.repeat(90) } as never)
+    expect(w.stored['mm.links']).toMatchObject({ [CEDAR]: SERVER_SID })
+    expect(w.stored['mm.marked']).toMatchObject({ [SERVER_SID]: CEDAR })
+  })
+
+  test('a client another thread the person linked holds keeps that thread; only the mark is made', LONG, async ($, on) => {
+    const w = world(on, { threads: [thread('local_c3', 'Cedar notes', 1), thread(SERVER_SID, 'Cedar Dental: work the task', 0)], store: { 'mm.links': { [CEDAR]: 'local_c3' } } })
+    on('tool.call', { tool: START }, () => answered(startedText(SERVER_SID)) as never)
+    await $.tool.call({ tool: START, initiation: 'user_asked', target: 'ssh', host: 'mm-hel1-rob', title: 'Cedar', prompt: kickoff, context: 'fresh', background: 'x'.repeat(90) } as never)
+    expect(w.stored['mm.links']).toEqual({ [CEDAR]: 'local_c3' })
+    expect(w.stored['mm.marked']).toMatchObject({ [SERVER_SID]: CEDAR })
+  })
+
+  test('a local start, a refused one, a card, or one with no marker links nothing by this hook', LONG, async ($, on) => {
+    const w = world(on)
+    on('tool.call', { tool: START }, e => ((e as { prompt?: string }).prompt === 'refuse' ? { isError: true, result: 'no', text: 'no' } : answered(startedText(SERVER_SID))) as never)
+    await $.tool.call({ tool: START, initiation: 'user_asked', title: 'Cedar', prompt: kickoff, context: 'fresh', background: 'x'.repeat(90) } as never)
+    await $.tool.call({ tool: START, initiation: 'own_initiative', target: 'ssh', host: 'mm-hel1-rob', title: 'Cedar', prompt: kickoff } as never)
+    await $.tool.call({ tool: START, initiation: 'user_asked', target: 'ssh', host: 'mm-hel1-rob', title: 'Bolt', prompt: `Work on ${BOLT}`, context: 'fresh', background: 'x'.repeat(90) } as never)
+    expect(w.stored['mm.links'] ?? {}).toEqual({})
+    expect(w.stored['mm.marked'] ?? {}).toEqual({})
+  })
+})
