@@ -18,8 +18,8 @@ export const ME = 'owner@example.com'
 /** A made-up project id: `0000000n-0000-4000-8000-00000000000n`. */
 export const pid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
 
-/** (0.7.87) `isRunning`: a turn is going in it, as the app's list says (left out: not running). */
-export type FakeThread = { sessionId: string; title: string; pinned: boolean; isArchived: boolean; lastActivityAt: string; remoteControlActive: boolean; isRunning?: boolean }
+/** (0.7.87) `isRunning`: a turn is going in it, as the app's list says (left out: not running). (0.7.141) `cwd`: its folder, as the app's list says (left out: none said). */
+export type FakeThread = { sessionId: string; title: string; pinned: boolean; isArchived: boolean; lastActivityAt: string; remoteControlActive: boolean; isRunning?: boolean; cwd?: string }
 type Hook = ($: unknown, e: Record<string, unknown>, next: (e: unknown) => unknown) => Promise<unknown>
 type Mcp = { content: Array<{ type: 'text'; text: string }>; isError: boolean }
 
@@ -126,6 +126,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
    * unreadable).
    */
   const appConfig: { rcDefault?: boolean | null; none?: boolean; refuse?: string; raw?: string } = {}
+  /** (0.7.141) The time-tracking hook's consent file: the folders it tracks (`allowlist`), where a test gives them; left out, there is no file. */
+  const tracked: { allowlist?: string[] } = {}
   /** (0.7.104) Every prompt a thread submitted, as the person's or not. */
   const submits: Array<{ thread: string; text: string; asUser?: boolean }> = []
   /** (0.7.87) When `touches` is set, the app counts a Remote Control switch as the thread's activity (not measured: a case the bridge guards against). */
@@ -229,6 +231,8 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
       fs: {
         read: async (path: string) => {
           if (path.endsWith('/.claude/mm-hooks/token')) return 'fixture-token-not-a-real-one'
+          // (0.7.141) the folders the hook tracks, where a test gives them
+          if (path === '/home/someone/.claude/mm-hooks/consent.json' && tracked.allowlist) return JSON.stringify({ v: 2, allowlist: tracked.allowlist })
           // (0.7.87) the computer's memory, where a test gives it
           if (path === '/proc/meminfo' && memory.meminfo !== undefined) return memory.meminfo
           // (0.7.104) the app's own settings file, with its Remote Control default where a test gives one
@@ -352,6 +356,7 @@ export function fakeApp(feed: Feed, threads: Array<Partial<FakeThread> & { sessi
     wordsRc,
     memory,
     appConfig,
+    tracked,
     submits,
     rcActivity,
     unarchiving,

@@ -94,9 +94,12 @@ describe('0.7.136 Remote Control on a teammate\'s computer: only the threads tha
   const rcCalls = (w: W) => w.calls.filter(c => c.tool === 'set_remote_control').map(c => [String(c.args.session_id), c.args.enabled])
   const rcOf = (w: W, sid: string) => (w.app.get(sid) as FakeThread).remoteControlActive
 
-  async function teammate(feed: Feed, threads: Array<Partial<FakeThread> & { sessionId: string }>, links: Record<string, string>, opts: { rc?: 'on' | 'off'; appDefault?: boolean } = {}) {
+  async function teammate(feed: Feed, threads: Array<Partial<FakeThread> & { sessionId: string }>, links: Record<string, string>, opts: { rc?: 'on' | 'off'; appDefault?: boolean; work?: string[]; workOnly?: boolean } = {}) {
     const w = fakeApp(feed, [{ sessionId: HUB, lastActivityAt: ago(48) }, ...threads], [], { every: true })
     w.appConfig.rcDefault = opts.appDefault ?? true
+    // (0.7.141) the folders the time-tracking hook tracks (left out: there is no consent file, no work folder known), and /mm rc work on
+    if (opts.work) w.tracked.allowlist = opts.work
+    if (opts.workOnly) w.put('mm.rcwork', { on: true })
     if (opts.rc) w.put('mm.rcpin', { on: opts.rc === 'on' })
     w.put('mm.links', links)
     const hub = w.session(HUB)
@@ -179,6 +182,98 @@ describe('0.7.136 Remote Control on a teammate\'s computer: only the threads tha
     const { w } = await teammate(feed, [{ sessionId: 'local_lane', pinned: true, lastActivityAt: ago(1) }], {}, { rc: 'on' })
     await tick(w, 2)
     expect(rcOf(w, 'local_lane')).toBe(true)
+  })
+
+  // ⛔ (0.7.141, a teammate, 2026-12-17: "if I open a chat in another directory in another project ... that rule shouldn't apply there",
+  // and "if it's possible that this rule applies to only my PC even though Rob updates the bridge, that would be ideal") The bridge is
+  // enabled only in the work folder, but its pass read every thread the app lists: a personal thread's Remote Control, which the app's
+  // default gave it, went off as soon as its turn ended. /mm rc work on keeps the pass to the folders the hook tracks, on that computer
+  // alone; off by default, so every other computer works as before.
+  const WORK = '/home/someone/Massmarket'
+  const PERSONAL = '/home/someone/personal'
+
+  test('0.7.141 off by default: with work folders known and /mm rc work never typed, a personal thread\'s Remote Control still goes off, as before', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [] }
+    const { w, hub } = await teammate(feed, [{ sessionId: 'local_personal', remoteControlActive: true, lastActivityAt: ago(0.5), cwd: PERSONAL }], {}, { work: [WORK] })
+    await tick(w, 2)
+    expect(rcOf(w, 'local_personal')).toBe(false)
+    expect(w.stored('mm.rcwork')).toBeUndefined()
+    expect(await mm(hub, 'rc work')).toBe('Remote Control in the work folders only: off on this computer. Type /mm rc work on or /mm rc work off.')
+    expect(await mm(hub, 'status')).not.toContain('remote control in the work folders only')
+  })
+
+  test('0.7.141 with /mm rc work on: a teammate\'s thread outside the work folders keeps the Remote Control it has; inside them the rule is as before', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [mail(93, 'Client Nine Three', 2)] }
+    const { w, hub } = await teammate(
+      feed,
+      [
+        { sessionId: 'local_t93', lastActivityAt: ago(2), cwd: `${WORK}/clients` },
+        { sessionId: 'local_new', remoteControlActive: true, lastActivityAt: ago(0.5), cwd: WORK },
+        { sessionId: 'local_personal', remoteControlActive: true, lastActivityAt: ago(0.4), cwd: PERSONAL },
+        // a folder whose name only starts like the work folder's is outside it
+        { sessionId: 'local_lookalike', remoteControlActive: true, lastActivityAt: ago(0.3), cwd: `${WORK}-old` },
+      ],
+      { [pid(93)]: 'local_t93' },
+      { work: [WORK], workOnly: true },
+    )
+    await tick(w, 3)
+    // inside: the client who needs them gets it, what the app turned on elsewhere goes off, as in 0.7.136
+    expect(rcOf(w, 'local_t93')).toBe(true)
+    expect(rcOf(w, 'local_new')).toBe(false)
+    // outside: never asked, never on record
+    expect(rcOf(w, 'local_personal')).toBe(true)
+    expect(rcOf(w, 'local_lookalike')).toBe(true)
+    expect(rcCalls(w).filter(([sid]) => sid === 'local_personal' || sid === 'local_lookalike')).toEqual([])
+    const record = (w.stored('mm.rc') ?? {}) as Record<string, unknown>
+    expect(Object.keys(record).filter(sid => sid === 'local_personal' || sid === 'local_lookalike')).toEqual([])
+    expect(await mm(hub, 'status')).toContain(`\nremote control in the work folders only: on · ${WORK} · a thread in any other folder is left as it is`)
+  })
+
+  test('0.7.141 /mm rc work on, typed after the bridge put a personal thread on record: it comes off the record and is left alone from then on; off again reads every thread', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [] }
+    const { w, hub } = await teammate(feed, [{ sessionId: 'local_personal', remoteControlActive: true, lastActivityAt: ago(0.5), cwd: PERSONAL }], {}, { work: [WORK] })
+    await tick(w, 2)
+    expect(rcOf(w, 'local_personal')).toBe(false)
+    expect(await mm(hub, 'rc work on')).toBe('Remote Control in the work folders only: on. On this computer the bridge switches Remote Control on or off only on threads in the folders the time tracker tracks; a thread in any other folder keeps whatever Remote Control it has, and does not count against the number this computer allows.')
+    expect(w.stored('mm.rcwork')).toEqual({ on: true })
+    expect(await mm(hub, 'rc work')).toBe('Remote Control in the work folders only: on on this computer. Type /mm rc work on or /mm rc work off.')
+    // the person turns Remote Control on there again
+    ;(w.app.get('local_personal') as FakeThread).remoteControlActive = true
+    const before = rcCalls(w).length
+    await tick(w, 3)
+    expect(rcOf(w, 'local_personal')).toBe(true)
+    expect(rcCalls(w).slice(before)).toEqual([])
+    expect(Object.keys((w.stored('mm.rc') ?? {}) as Record<string, unknown>)).not.toContain('local_personal')
+    // off again: the pass reads every thread, as before
+    expect(await mm(hub, 'rc work off')).toBe('Remote Control in the work folders only: off. The bridge reads every thread on this computer again, wherever it runs.')
+    expect(w.stored('mm.rcwork')).toEqual({ on: false })
+    await tick(w, 2)
+    expect(rcOf(w, 'local_personal')).toBe(false)
+  })
+
+  test('0.7.141 /mm rc work on with no work folder known: every thread counts, and status says why', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [] }
+    const { w, hub } = await teammate(feed, [{ sessionId: 'local_personal', remoteControlActive: true, lastActivityAt: ago(0.5), cwd: PERSONAL }], {}, { workOnly: true })
+    await tick(w, 2)
+    expect(rcOf(w, 'local_personal')).toBe(false)
+    expect(await mm(hub, 'status')).toContain('\nremote control in the work folders only: on · no work folder is known on this computer (the time tracker lists none), so every thread counts')
+  })
+
+  test('0.7.141 the founder\'s computer with /mm rc work on: a thread he pinned outside the work folders gets no Remote Control from the bridge; one inside does', LONG, async () => {
+    const feed: Feed = { member: ME, role: 'founder', tickets: {}, threads: [], drafts: [], mail: [] }
+    const { w } = await teammate(
+      feed,
+      [
+        { sessionId: 'local_lane', pinned: true, lastActivityAt: ago(1), cwd: WORK },
+        { sessionId: 'local_personal', pinned: true, lastActivityAt: ago(0.5), cwd: PERSONAL },
+      ],
+      {},
+      { rc: 'on', work: [WORK], workOnly: true },
+    )
+    await tick(w, 2)
+    expect(rcOf(w, 'local_lane')).toBe(true)
+    expect(rcOf(w, 'local_personal')).toBe(false)
+    expect(rcCalls(w).filter(([sid]) => sid === 'local_personal')).toEqual([])
   })
 })
 

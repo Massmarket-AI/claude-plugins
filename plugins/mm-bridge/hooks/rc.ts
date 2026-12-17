@@ -322,3 +322,26 @@ export function rcNeeded(pins: Readonly<Record<string, unknown>>, needs: Readonl
 export function rcForNeeded<T extends RcView>(threads: readonly T[], needed: ReadonlySet<string>): T[] {
   return threads.map(t => (t.pinned && !needed.has(t.sid) ? { ...t, pinned: false } : t))
 }
+
+/**
+ * ⛔ (0.7.141, a teammate, 2026-12-17: "if I open a chat in another directory in another project ... that rule shouldn't apply there.
+ * This rule should be only applied to mass market") Remote Control is the bridge's to switch only on a thread that runs in one of this
+ * computer's work folders: the folders the person let the time tracker track (`work`, the hook's consent file, `trackedFolders`). The
+ * bridge itself is enabled only there, but its pass reads every thread the app lists, so until 0.7.141 a teammate's personal threads
+ * (another folder, another project) had the Remote Control the app's default gave them switched off as soon as each turn ended.
+ * Only on a computer where the person typed /mm rc work on (`mm.rcwork`, off by default: no other computer changes; the teammate
+ * asked for it on theirs alone, so as not to change anyone's setup as it was meant to work).
+ * The threads returned here leave the pass altogether: never switched on or off, never adopted as the app's, never ranked, never
+ * counted against the cap (their memory still counts, through the reading `rcNumber` takes), and whatever the record held for them
+ * comes off. `inFolder` says whether a folder is a work folder or inside one. With no work folder known (no consent file, an empty
+ * list), or a thread whose folder the app does not say, nothing is left out: as before 0.7.141.
+ */
+export function rcOutside(threads: readonly { sid: string; cwd?: string }[], work: readonly string[], inFolder: (dir: string, root: string) => boolean): Set<string> {
+  const out = new Set<string>()
+  if (!work.length) return out
+  for (const t of threads) {
+    const cwd = typeof t.cwd === 'string' ? t.cwd : ''
+    if (cwd && !work.some(root => inFolder(cwd, root))) out.add(t.sid)
+  }
+  return out
+}

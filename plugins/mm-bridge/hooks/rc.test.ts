@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
+  RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcOutside, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
 import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
 
@@ -318,5 +318,30 @@ describe('0.7.119 a 17-pin tray keeps the Claude build kit lane on Remote Contro
     expect(plan.off).not.toContain('robs-own')
     expect(plan.held).toBe(1)
     expect(plan.top).toHaveLength(9)
+  })
+})
+
+describe('0.7.141 (a teammate, 2026-12-17: "This rule should be only applied to mass market") the threads outside the work folders', () => {
+  const inFolder = (dir: string, root: string) => dir === root || dir.startsWith(`${root}/`)
+  const WORK = '/home/someone/Massmarket'
+
+  test('a thread outside every work folder is left out; one in a work folder or inside one, or whose folder the app does not say, stays', () => {
+    const threads = [
+      { sid: 'local_w', cwd: WORK },
+      { sid: 'local_w2', cwd: `${WORK}/clients/one` },
+      { sid: 'local_p', cwd: '/home/someone/personal' },
+      { sid: 'local_none' },
+      { sid: 'local_empty', cwd: '' },
+    ]
+    expect([...rcOutside(threads, [WORK], inFolder)]).toEqual(['local_p'])
+  })
+
+  test('any of several work folders counts', () => {
+    const threads = [{ sid: 'local_a', cwd: '/a/x' }, { sid: 'local_b', cwd: '/b' }, { sid: 'local_c', cwd: '/c' }]
+    expect([...rcOutside(threads, ['/a', '/b'], inFolder)]).toEqual(['local_c'])
+  })
+
+  test('no work folder known (no consent file, an empty list): nothing is left out, as before 0.7.141', () => {
+    expect(rcOutside([{ sid: 'local_p', cwd: '/home/someone/personal' }], [], inFolder).size).toBe(0)
   })
 })

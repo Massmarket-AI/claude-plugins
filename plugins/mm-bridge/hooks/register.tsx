@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.140'
+export const VERSION = '0.7.141'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -4431,7 +4431,7 @@ import type { Overdue, RateWindow } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
+import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcOutside, rcPlan, rcSettle, rcStale } from './rc'
 import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, founderWhy, loadOfLinux, loadOfMac, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
@@ -6304,8 +6304,11 @@ const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most re
  * switch-off.
  */
 type RcWait = Record<string, { until: number; activity: string; why?: string; title?: string; box?: true; unset?: true }>
-/** (0.5.19) A thread as the pass reads it: these fields of the app's answer and nothing else. (0.7.87) `running` (`isRunning`) and `title` too. */
-type RcThread = RcView & { title: string }
+/**
+ * (0.5.19) A thread as the pass reads it: these fields of the app's answer and nothing else. (0.7.87) `running` (`isRunning`) and `title` too.
+ * ⛔ (0.7.141) `cwd`, the folder the app says it runs in ('' when it says none): a thread outside every work folder leaves the pass (`rcOutside`).
+ */
+type RcThread = RcView & { title: string; cwd: string }
 /** (0.5.19) The sessions whose pass is waiting on the app: a second pass is not started in that session meanwhile. */
 const rcPassing = new Set<string>()
 /** (0.7.87) The most get_session calls one pass makes for threads the app's list of 60 leaves out. */
@@ -6436,6 +6439,21 @@ async function rcPinOn($: EngineInterface): Promise<boolean> {
 }
 
 /**
+ * ⛔ (0.7.141, a teammate, 2026-12-17: "if it's possible that this rule applies to only my PC even though Rob updates the bridge, that
+ * would be ideal because my this update might break someone's functionality as they intended") Whether the pass touches only the
+ * threads in this computer's work folders (`rcOutside`): off unless the person typed /mm rc work on (`mm.rcwork`). A switch per
+ * computer, off by default, so no other computer's Remote Control changes.
+ */
+async function rcWorkOnly($: EngineInterface): Promise<boolean> {
+  const v = await storeGet<{ on?: unknown } | null>($, 'mm.rcwork', null)
+  return v?.on === true
+}
+
+/** ⛔ (0.7.141) What /mm rc work on and off say. */
+const RC_WORK_ON_SAID = 'Remote Control in the work folders only: on. On this computer the bridge switches Remote Control on or off only on threads in the folders the time tracker tracks; a thread in any other folder keeps whatever Remote Control it has, and does not count against the number this computer allows.'
+const RC_WORK_OFF_SAID = 'Remote Control in the work folders only: off. The bridge reads every thread on this computer again, wherever it runs.'
+
+/**
  * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
  * that thread.") How Remote Control works on this computer:
  *   - the founder's (the last sync's feed says `founder`): as before, his 12-14 rule. The pass runs only where he typed /mm rc on,
@@ -6472,7 +6490,7 @@ async function rcNeededNow($: EngineInterface): Promise<Set<string>> {
  * for a thread it never recorded a pin for: not pinned.
  */
 function rcThread(raw: unknown): RcThread | null {
-  const t = raw as { sessionId?: unknown; pinned?: unknown; remoteControlActive?: unknown; lastActivityAt?: unknown; isArchived?: unknown; isRunning?: unknown; title?: unknown } | null | undefined
+  const t = raw as { sessionId?: unknown; pinned?: unknown; remoteControlActive?: unknown; lastActivityAt?: unknown; isArchived?: unknown; isRunning?: unknown; title?: unknown; cwd?: unknown } | null | undefined
   if (!t || typeof t !== 'object' || typeof t.sessionId !== 'string' || !SESSION_ID.test(t.sessionId) || t.isArchived) return null
   if (typeof t.remoteControlActive !== 'boolean') return null
   return {
@@ -6482,6 +6500,7 @@ function rcThread(raw: unknown): RcThread | null {
     activity: typeof t.lastActivityAt === 'string' ? t.lastActivityAt : '',
     running: t.isRunning === true,
     title: typeof t.title === 'string' ? t.title : '',
+    cwd: typeof t.cwd === 'string' ? t.cwd : '',
   }
 }
 
@@ -6914,6 +6933,39 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
     }
     const cap = await rcCapNow($, now)
     const gone = await rcLookUp($, id, threads, record, cap, now)
+    // ⛔ (0.7.141) on a computer where /mm rc work is on (`rcWorkOnly`), a thread outside every work folder (a personal project) is not
+    // the bridge's: it leaves the pass here, before anything is adopted, ranked or switched, and whatever the record and the waits held
+    // for it comes off (`rcOutside`). Off (the default), every thread is read, as before
+    const outside = (await rcWorkOnly($)) ? rcOutside(threads, await trackedFolders($), inFolder) : new Set<string>()
+    if (outside.size) {
+      for (let i = threads.length - 1; i >= 0; i--) if (outside.has(threads[i].sid)) threads.splice(i, 1)
+      const recordOff = Object.keys(record).filter(sid => outside.has(sid))
+      const waitsOff = Object.keys(waits).filter(sid => outside.has(sid))
+      for (const sid of recordOff) delete record[sid]
+      for (const sid of waitsOff) delete waits[sid]
+      if (recordOff.length) {
+        await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
+          let changed = false
+          for (const sid of recordOff) {
+            if (!Object.hasOwn(fresh, sid)) continue
+            delete fresh[sid]
+            changed = true
+          }
+          return changed
+        })
+      }
+      if (waitsOff.length) {
+        await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
+          let changed = false
+          for (const sid of waitsOff) {
+            if (!Object.hasOwn(fresh, sid)) continue
+            delete fresh[sid]
+            changed = true
+          }
+          return changed
+        })
+      }
+    }
     const byId = new Map(threads.map(t => [t.sid, t]))
     // (0.7.104) an entry whose thread the pass cannot see comes off the record once the app answers it archived, or once the
     // bridge has not heard of it for RC_STALE_MS (`rcStale`)
@@ -7204,6 +7256,11 @@ async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const which = mode.team ? `thread${held?.n === 1 ? '' : 's'} that need you` : `pinned thread${held?.n === 1 ? '' : 's'}`
   const lines = [!held ? `${head} · memory not checked yet · ${own.length} on the bridge's record` : `${head} · ${liveCount} · the ${held.n} most recently used ${which} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
   if (mode.team && !mode.ons && mode.appDefault === true) lines.push(RC_TEAM_NO_ONS_SAID)
+  // ⛔ (0.7.141) /mm rc work on: which folders count, or that none is known (then every thread counts, as `rcOutside` reads it)
+  if (await rcWorkOnly($)) {
+    const work = await trackedFolders($)
+    lines.push(`remote control in the work folders only: on · ${work.length ? `${work.join(', ')} · a thread in any other folder is left as it is` : 'no work folder is known on this computer (the time tracker lists none), so every thread counts'}`)
+  }
   // ⛔ (0.7.132) E: the app's default not on (off, left out, or its file unreadable): the bridge switches no thread on
   if ((await appRcDefault($)) !== true) lines.push(RC_SETTING_OFF_SAID)
   // (0.7.92) a kept switch-on is not on yet: its thread is under "remote control waiting"
@@ -12231,6 +12288,13 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   }
   // (0.5.19, Rob 10-20) whether Remote Control follows the pin on this computer (off unless turned on)
   if (verb === 'rc') {
+    // ⛔ (0.7.141) /mm rc work on|off: whether the pass touches only the threads in this computer's work folders (off unless turned on)
+    if (rest[0] === 'work') {
+      const sub = rest[1]
+      if (rest.length !== 2 || (sub !== 'on' && sub !== 'off')) return `Remote Control in the work folders only: ${(await rcWorkOnly($)) ? 'on' : 'off'} on this computer. Type /mm rc work on or /mm rc work off.`
+      await $.store.set('mm.rcwork', { on: sub === 'on' })
+      return sub === 'on' ? RC_WORK_ON_SAID : RC_WORK_OFF_SAID
+    }
     if (arg !== 'on' && arg !== 'off') {
       // ⛔ (0.7.136) a teammate's computer: what the pass does there, which the app's setting decides as much as /mm rc (`rcModeOf`)
       const mode = await rcModeOf($)
