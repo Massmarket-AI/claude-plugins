@@ -10,7 +10,8 @@ import type { EngineInterface } from 'claude-code'
  * This computer's id to OW, worked out exactly as the tracking hook works out the one its setup report carries (worklog-hook.js
  * `setupMachineId`: sha256 of the host name, a NUL and the home folder, its first 12 hex). node is on every computer the hook
  * runs on. One run, kept in the store a day; a run that fails is tried again after MACHINE_RETRY_MS, and until then OW is asked
- * without the header, as before 0.7.144.
+ * without the header, as before 0.7.144. ⛔ A failed run is kept in memory only: a command that writes nothing still writes nothing,
+ * and no OW request reads the store again for it.
  */
 export const MACHINE_ID = ['node', '-e', 'const c=require("crypto"),o=require("os");process.stdout.write(c.createHash("sha256").update(o.hostname()+"\\u0000"+o.homedir()).digest("hex").slice(0,12))']
 const MACHINE_KEY = 'mm.machine'
@@ -20,6 +21,8 @@ const MACHINE_ID_RE = /^[0-9a-f]{12}$/
 /** The id as this load read it, and the one read in flight: every OW request of a sync shares one run. */
 let machineNow: { id: string; at: number } | null = null
 let machineAsking: Promise<string | null> | null = null
+/** The last failed run: when, and the id the store kept from before (a day old or more), used meanwhile. */
+let machineFailed: { at: number; id: string | null } | null = null
 
 const objectOf = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {})
 const idOf = (v: unknown): string | null => (typeof v === 'string' && MACHINE_ID_RE.test(v) ? v : null)
@@ -29,6 +32,7 @@ export async function machineIdOf($: EngineInterface): Promise<string | null> {
   try {
     const now = await $.clock.now()
     if (machineNow && now - machineNow.at < MACHINE_KEEP_MS) return machineNow.id
+    if (machineFailed && now - machineFailed.at >= 0 && now - machineFailed.at < MACHINE_RETRY_MS) return machineFailed.id
     machineAsking ??= (async (): Promise<string | null> => {
       const kept = objectOf(await $.store.get(MACHINE_KEY))
       const had = idOf(kept.id)
@@ -36,19 +40,19 @@ export async function machineIdOf($: EngineInterface): Promise<string | null> {
         machineNow = { id: had, at: Number(kept.at) }
         return had
       }
-      if (now - (Number(kept.failedAt) || 0) < MACHINE_RETRY_MS) return had
       try {
         const r = await $.process.run(MACHINE_ID, { timeoutMs: 10_000 })
         const id = idOf(String(r.stdout ?? '').trim())
         if (r.exitCode === 0 && id) {
           await $.store.set(MACHINE_KEY, { id, at: now })
           machineNow = { id, at: now }
+          machineFailed = null
           return id
         }
       } catch {
         // no node here: OW is asked as before 0.7.144
       }
-      await $.store.set(MACHINE_KEY, { ...(had ? { id: had, at: kept.at } : {}), failedAt: now }).catch(() => {})
+      machineFailed = { at: now, id: had }
       return had
     })().finally(() => {
       machineAsking = null
@@ -74,10 +78,26 @@ export async function machineHeaderOf($: EngineInterface): Promise<Record<string
 export type MachineIdle = { since: number; lastActive?: string | null; checked?: number }
 export const IDLE_KEY = 'mm.machineIdle'
 export const IDLE_CHECK_MS = 5 * 60_000
+/**
+ * ⛔ The idle mark as this thread last read it, for IDLE_MEMO_MS: `pausedHere` asks on every tick and chips pass, and an idle
+ * thread's store reads have a ceiling (store-traffic.test.ts). Another thread's change is seen within 5 minutes, as often as
+ * `idleCheckOf` asks OW: plenty for a mark OW sets after 96 hours.
+ */
+const IDLE_MEMO_MS = IDLE_CHECK_MS
+let idleMemo: { value: MachineIdle | null; at: number } | null = null
 
 export async function idleKeptOf($: EngineInterface): Promise<MachineIdle | null> {
+  const now = await $.clock.now()
+  if (idleMemo && now - idleMemo.at >= 0 && now - idleMemo.at < IDLE_MEMO_MS) return idleMemo.value
   const k = objectOf(await $.store.get(IDLE_KEY))
-  return Number(k.since) > 0 ? (k as unknown as MachineIdle) : null
+  const value = Number(k.since) > 0 ? (k as unknown as MachineIdle) : null
+  idleMemo = { value, at: now }
+  return value
+}
+
+async function setIdle($: EngineInterface, value: MachineIdle | null): Promise<void> {
+  await $.store.set(IDLE_KEY, value)
+  idleMemo = { value, at: await $.clock.now() }
 }
 
 export async function idleHereOf($: EngineInterface): Promise<boolean> {
@@ -85,7 +105,7 @@ export async function idleHereOf($: EngineInterface): Promise<boolean> {
 }
 
 async function leaveIdle($: EngineInterface, why: string, log: (line: string) => Promise<void>): Promise<void> {
-  await $.store.set(IDLE_KEY, null)
+  await setIdle($, null)
   await log(`this computer is in use again on OW (${why}): the bridge acts here again`).catch(() => {})
 }
 
@@ -100,7 +120,7 @@ export async function notePinAnswerOf($: EngineInterface, text: string, now: num
   if (said.machine_idle === true) {
     if (!(await idleKeptOf($))) {
       const lastActive = typeof said.last_active_at === 'string' ? said.last_active_at : null
-      await $.store.set(IDLE_KEY, { since: now, lastActive, checked: now } satisfies MachineIdle)
+      await setIdle($, { since: now, lastActive, checked: now })
       await log(`this computer is idle on OW (no setup report since ${lastActive ?? 'it began'}): the bridge acts on nothing here until it reports again`).catch(() => {})
     }
     return true
@@ -123,7 +143,7 @@ export async function idleCheckOf(
     if (!kept || (await d.quiet())) return
     const now = await $.clock.now()
     if (now - (Number(kept.checked) || 0) < IDLE_CHECK_MS) return
-    await $.store.set(IDLE_KEY, { ...kept, checked: now } satisfies MachineIdle)
+    await setIdle($, { ...kept, checked: now })
     const id = await machineIdOf($)
     const member = (await d.member()).toLowerCase()
     if (!id || !member) return
