@@ -3118,7 +3118,8 @@ describe('0.7.12: a pin needs a clock, late says when it was due, undated says s
     expect(queueOf(w).rows.map(r => r.title)).toEqual([`🔴 ${ACME} · reply · 19h late, due Fri 3 PM`])
   })
 
-  test('the Massmarket AI internal-queue thread pins exactly as in 0.7.10: never by the bridge; a person\'s pin stays; its name has no clock', async () => {
+  // 0.7.140 (Rob, 2026-12-15: "I manage the non-client threads"): a pin on record as the bridge's stays too
+  test('the Massmarket AI internal-queue thread: never pinned by the bridge; a person\'s pin stays, and so does one on record as the bridge\'s; its name has no clock', async () => {
     const OPS = 'e6deffc3-2713-4def-a11d-b75a1efba9c1'
     const qt = (n: number) => ({ ticket_id: `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`, project_id: OPS, project_name: 'Massmarket AI', title: `Ticket ${n}`, severity: 'high', internal: true, assignee_email: ME, queue_tier: 'now', queue_rank: n, queue_reason: `reason ${n}` })
     const founder = { member: ME, role: 'founder', mail: [], drafts: [], tickets: { internal_queue: [qt(1), qt(2)] }, summary: { internal_queue_total: 2 }, threads: [] } as unknown as Feed
@@ -3136,7 +3137,7 @@ describe('0.7.12: a pin needs a clock, late says when it was due, undated says s
     expect(seen).toEqual([
       ['🟡 Massmarket AI · internal queue', false, []],
       ['🟡 Massmarket AI · internal queue', true, []],
-      ['🟡 Massmarket AI · internal queue', false, [false]],
+      ['🟡 Massmarket AI · internal queue', true, []],
     ])
   })
 

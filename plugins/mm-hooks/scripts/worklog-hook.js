@@ -102,6 +102,13 @@
  * plugin-sync.json), as states and counts only, so OW can see which machines
  * have GPT tracked and gated. See GPT (CODEX) IN THE SETUP REPORT.
  *
+ * What is turned on (0.16.8, 2026-12-16): the setup report also carries the
+ * NAMES of the plugins, MCP servers and Claude desktop app extensions turned on
+ * on this machine, and two desktop app preferences as booleans (`inventory`),
+ * so OW can name the plugins nobody at work uses and a HighLevel MCP server a
+ * team machine must not have. Names only: never a URL, command, header, env
+ * value, path or file content. See WHAT IS TURNED ON.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -231,7 +238,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.7";
+const HOOK_VERSION = "0.16.8";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -10426,6 +10433,226 @@ function pluginVersions() {
   return out;
 }
 
+// ── WHAT IS TURNED ON (0.16.8, 2026-12-16) ─────────────────────────────────
+// Rob, 2026-12-16: "Yeah, let's do the team-wide fixes." Team machines carry
+// plugins and MCP servers nobody uses (every step of every session carries
+// their skills and tool lists), and some carry a HighLevel MCP server, which a
+// team machine must not use: it reaches HighLevel only through the team
+// gateway. The report's `plugins` names only mm-hooks and mm-bridge, so OW
+// could see none of it. `inventory` names what is turned on:
+//
+//   plugins             user-scope plugins: enabledPlugins[id] === true in
+//                       <config>/settings.json, and the user-scope ids in
+//                       <config>/plugins/installed_plugins.json whose
+//                       enabledPlugins entry is not false
+//   mcp_user            the keys of `mcpServers` at the top of .claude.json
+//   mcp_local           the keys of every projects[*].mcpServers in .claude.json
+//   desktop_extensions  the Claude desktop app's extensions that are on: the
+//                       file names (less .json) in "Claude Extensions Settings"
+//                       whose JSON has isEnabled === true
+//   desktop_mcp         the keys of `mcpServers` in claude_desktop_config.json
+//   desktop_prefs       preferences.launchEnabled and
+//                       preferences.claudeIosSimulatorAccessEnabled, as
+//                       booleans, null when absent
+//
+// <config> is CLAUDE_CONFIG_DIR when that is an absolute path, else
+// <home>/.claude; .claude.json is <CLAUDE_CONFIG_DIR>/.claude.json when it is
+// set, else <home>/.claude.json, where Claude Code reads it. The desktop app's
+// folder is <home>/Library/Application Support/Claude on macOS and
+// %APPDATA%\Claude on Windows; other platforms have none.
+//
+// ⛔ NAMES ONLY. Never a URL, command, argument, header, env value, path or
+// file content. .claude.json holds credentials (server headers and env): it is
+// parsed in memory, only keys are taken, and nothing else of it is kept,
+// logged or sent; a project's own key is a folder path and is never read
+// (Object.values). Each name is trimmed and kept only when it matches
+// INVENTORY_NAME_RE; at most INVENTORY_MAX_NAMES per list, sorted and unique.
+// A file that is missing, too big or does not parse gives [] (null for a
+// preference). Never throws.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** A name the inventory may carry: anything else is dropped. */
+const INVENTORY_NAME_RE = /^[A-Za-z0-9@._:+ -]{1,100}$/;
+/** At most this many names per list. */
+const INVENTORY_MAX_NAMES = 100;
+/** .claude.json is read whole up to this size (it keeps every project's history). */
+const INVENTORY_CLAUDE_JSON_MAX_BYTES = 16 * 1024 * 1024;
+/** Every other file the inventory reads, up to this size. */
+const INVENTORY_FILE_MAX_BYTES = 1024 * 1024;
+/** At most this many desktop extension settings files are read. */
+const INVENTORY_EXTENSION_FILES_MAX = 500;
+
+/** A plain JSON object (not null, not an array). */
+function inventoryIsObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The names that pass INVENTORY_NAME_RE, trimmed, unique, sorted, at most INVENTORY_MAX_NAMES. */
+function inventoryNames(names) {
+  const out = new Set();
+  for (const raw of names) {
+    if (typeof raw !== "string") continue;
+    const name = raw.trim();
+    if (INVENTORY_NAME_RE.test(name)) out.add(name);
+  }
+  return Array.from(out).sort().slice(0, INVENTORY_MAX_NAMES);
+}
+
+/** A file's JSON object, or null: missing, too big, unreadable or not an object. Never throws. */
+function inventoryJson(file, maxBytes) {
+  try {
+    const parsed = JSON.parse(readTextFollow(file, maxBytes));
+    return inventoryIsObject(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The keys of `v` when it is a plain object, else []. */
+function inventoryKeys(v) {
+  return inventoryIsObject(v) ? Object.keys(v) : [];
+}
+
+/** CLAUDE_CONFIG_DIR when it is an absolute path, else null. */
+function inventoryConfiguredDir(env) {
+  const configured = typeof env.CLAUDE_CONFIG_DIR === "string" ? env.CLAUDE_CONFIG_DIR.trim() : "";
+  return configured && path.isAbsolute(configured) ? path.resolve(configured) : null;
+}
+
+/** Claude Code's config folder: CLAUDE_CONFIG_DIR (absolute) or <home>/.claude, or null. */
+function inventoryConfigDir(env) {
+  return inventoryConfiguredDir(env) || homeClaudeDir();
+}
+
+/** Where Claude Code reads .claude.json: <CLAUDE_CONFIG_DIR>/.claude.json, else <home>/.claude.json, or null. */
+function inventoryClaudeJsonPath(env) {
+  const configured = inventoryConfiguredDir(env);
+  if (configured) return path.join(configured, ".claude.json");
+  try {
+    const home = os.homedir();
+    return typeof home === "string" && home && path.isAbsolute(home) ? path.join(home, ".claude.json") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The user-scope plugin ids that are on. Never throws. */
+function inventoryPlugins(configDir) {
+  if (!configDir) return [];
+  const settings = inventoryJson(path.join(configDir, "settings.json"), INVENTORY_FILE_MAX_BYTES);
+  const enabled = settings && inventoryIsObject(settings.enabledPlugins) ? settings.enabledPlugins : {};
+  const own = (id) => Object.prototype.hasOwnProperty.call(enabled, id);
+  const ids = Object.keys(enabled).filter((id) => enabled[id] === true);
+  const installed = inventoryJson(path.join(configDir, "plugins", "installed_plugins.json"), INVENTORY_FILE_MAX_BYTES);
+  const plugins = installed && inventoryIsObject(installed.plugins) ? installed.plugins : {};
+  Object.keys(plugins).forEach((id) => {
+    if (own(id) && enabled[id] === false) return;
+    const rows = plugins[id];
+    // Version 2 keeps a list of installs, each with its scope; version 1 kept one
+    // install with no scope, which was always the user's.
+    const user = Array.isArray(rows)
+      ? rows.some((r) => inventoryIsObject(r) && r.scope === "user")
+      : inventoryIsObject(rows) && (rows.scope === "user" || rows.scope === undefined);
+    if (user) ids.push(id);
+  });
+  return inventoryNames(ids);
+}
+
+/** The MCP server names in .claude.json: `user` (top level) and `local` (every project's). Never throws. */
+function inventoryClaudeJsonMcp(env) {
+  const out = { user: [], local: [] };
+  const file = inventoryClaudeJsonPath(env);
+  if (!file) return out;
+  // ⛔ Parsed here and dropped at the end of this function: only key names leave it.
+  const parsed = inventoryJson(file, INVENTORY_CLAUDE_JSON_MAX_BYTES);
+  if (!parsed) return out;
+  const local = [];
+  if (inventoryIsObject(parsed.projects)) {
+    // Object.values: a project's key is its folder path, which is never read.
+    Object.values(parsed.projects).forEach((project) => {
+      if (inventoryIsObject(project)) inventoryKeys(project.mcpServers).forEach((name) => local.push(name));
+    });
+  }
+  out.user = inventoryNames(inventoryKeys(parsed.mcpServers));
+  out.local = inventoryNames(local);
+  return out;
+}
+
+/** The Claude desktop app's own folder on this platform, or null. */
+function inventoryDesktopDir(env, platform) {
+  try {
+    if (platform === "darwin") {
+      const home = os.homedir();
+      return typeof home === "string" && home && path.isAbsolute(home)
+        ? path.join(home, "Library", "Application Support", "Claude")
+        : null;
+    }
+    if (platform === "win32") {
+      const appData = typeof env.APPDATA === "string" ? env.APPDATA.trim() : "";
+      return appData && path.isAbsolute(appData) ? path.join(appData, "Claude") : null;
+    }
+  } catch {
+    /* no usable folder */
+  }
+  return null;
+}
+
+/** The desktop app's extensions that are on: settings file names (less .json) with isEnabled === true. Never throws. */
+function inventoryDesktopExtensions(desktopDir) {
+  if (!desktopDir) return [];
+  const folder = path.join(desktopDir, "Claude Extensions Settings");
+  let files;
+  try {
+    files = fs.readdirSync(folder);
+  } catch {
+    return [];
+  }
+  const names = [];
+  files
+    .filter((f) => typeof f === "string" && f.toLowerCase().endsWith(".json"))
+    .sort()
+    .slice(0, INVENTORY_EXTENSION_FILES_MAX)
+    .forEach((f) => {
+      const name = f.slice(0, -".json".length).trim();
+      // A name the report would drop is not worth opening its file for.
+      if (!INVENTORY_NAME_RE.test(name)) return;
+      const settings = inventoryJson(path.join(folder, f), INVENTORY_FILE_MAX_BYTES);
+      if (settings && settings.isEnabled === true) names.push(name);
+    });
+  return inventoryNames(names);
+}
+
+/** What is turned on, by name (see WHAT IS TURNED ON). Never throws. */
+function setupInventory(env, platform) {
+  const e = env || process.env;
+  const p = platform || process.platform;
+  const part = (fn, fallback) => {
+    try {
+      return fn();
+    } catch {
+      return fallback;
+    }
+  };
+  const mcp = part(() => inventoryClaudeJsonMcp(e), { user: [], local: [] });
+  const desktopDir = part(() => inventoryDesktopDir(e, p), null);
+  const desktopConfig = desktopDir
+    ? part(() => inventoryJson(path.join(desktopDir, "claude_desktop_config.json"), INVENTORY_FILE_MAX_BYTES), null)
+    : null;
+  const prefs = desktopConfig && inventoryIsObject(desktopConfig.preferences) ? desktopConfig.preferences : {};
+  const flag = (v) => (typeof v === "boolean" ? v : null);
+  return {
+    plugins: part(() => inventoryPlugins(inventoryConfigDir(e)), []),
+    mcp_user: mcp.user,
+    mcp_local: mcp.local,
+    desktop_extensions: part(() => inventoryDesktopExtensions(desktopDir), []),
+    desktop_mcp: desktopConfig ? part(() => inventoryNames(inventoryKeys(desktopConfig.mcpServers)), []) : [],
+    desktop_prefs: {
+      browser_tools: flag(prefs.launchEnabled),
+      ios_simulator: flag(prefs.claudeIosSimulatorAccessEnabled),
+    },
+  };
+}
+
 /** Every hook command in user-level settings.json, by event. Never throws. */
 function settingsHookCommands() {
   const out = {};
@@ -10720,6 +10947,7 @@ function buildSetupReport(payload, deadlineAt) {
     control_tower: safe(controlTowerState),
     skills: safe(() => localSkillShas(deadlineAt)),
     codex: safe(codexSetupState),
+    inventory: safe(() => setupInventory(process.env, process.platform)),
   };
 }
 
