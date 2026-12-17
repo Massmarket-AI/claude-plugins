@@ -284,3 +284,57 @@ export function capLine(h: CapHeld | null, working: number | null, founder = fal
   const n = wakeCap(h)
   return `threads at once: ${n} on this computer (${capWhy(h)}) · ${now} · over it the bridge starts and wakes nothing; what waits goes in pin order, soonest due first, and none of it is dropped`
 }
+
+// ---------------------------------------------------------------- (0.7.143) chip routing: the person's computer or mm-hel1
+
+// ⛔ (0.7.143; Rob, 2026-12-15: "build the chip routing", the design's section 7: "the bridge should manage the load to start chips
+// that'll open up in the right place to let people move as fast as they need to" · "I wonder if it's going to end up slowing down the
+// server too much, having them all on it. They've got their machines too.") Where a new client thread opens:
+//   1. The person's own computer, by default.
+//   2. The server (mm-hel1) when the work is long-running (a build run) or the person's computer is short (memory at warning or
+//      worse, or no room under its cap), AND the server has room.
+//   3. ⛔ Never the server when it has under SERVER_MIN_FREE free, a 5-minute load over SERVER_MAX_LOAD, or the person's own account
+//      there is over SERVER_MINE_MAX (its MemoryHigh), nor when its reading is older than SERVER_FRESH_MS or missing: then the
+//      person's computer, saying "server full". These numbers are the design's (Claude's, approved by Rob's go to build it).
+//   4. Only with an SSH connection to it saved in the person's app (`sshConfigs`), and never from a satellite.
+// The reading reaches the bridge in the feed (`server_room`, written by a timer on mm-hel1 through OW): the bridge itself never
+// logs in to the server (no ssh among the programs it runs: bridge-heavy-runs.test.mjs). Pure.
+
+/** (0.7.143) The server's room, as the feed carries it: when read, free memory and the 5-minute load, and the person's own use. */
+export type ServerRoom = { at: number; free: number; load: number; mine?: number }
+export const SERVER_MIN_FREE = 8 * GIB
+export const SERVER_MAX_LOAD = 16
+export const SERVER_MINE_MAX = 6 * GIB
+/** (0.7.143) A reading older than this says nothing about the server now. */
+export const SERVER_FRESH_MS = 5 * 60_000
+
+/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes? }), or null when it is not one. */
+export function serverRoomOf(v: unknown): ServerRoom | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const r = v as { at?: unknown; free_bytes?: unknown; load5?: unknown; mine_bytes?: unknown }
+  const at = typeof r.at === 'number' ? r.at : typeof r.at === 'string' ? Date.parse(r.at) : NaN
+  if (!finite(at) || !finite(r.free_bytes) || r.free_bytes < 0 || !finite(r.load5) || r.load5 < 0) return null
+  return { at, free: r.free_bytes, load: r.load5, ...(finite(r.mine_bytes) && r.mine_bytes >= 0 ? { mine: r.mine_bytes } : {}) }
+}
+
+/** (0.7.143) Whether the server has room for one more thread now, and why not in words. */
+export function serverRoomNow(r: ServerRoom | null, now: number): { ok: boolean; why: string } {
+  if (!r) return { ok: false, why: 'server full: no reading of the server' }
+  if (!(now - r.at < SERVER_FRESH_MS) || r.at - now > SERVER_FRESH_MS) return { ok: false, why: 'server full: its last reading is too old' }
+  if (r.free < SERVER_MIN_FREE) return { ok: false, why: `server full: ${Math.round(r.free / GIB)} GB free, under ${SERVER_MIN_FREE / GIB}` }
+  if (r.load > SERVER_MAX_LOAD) return { ok: false, why: `server full: load ${r.load.toFixed(1)}, over ${SERVER_MAX_LOAD}` }
+  if (r.mine !== undefined && r.mine > SERVER_MINE_MAX) return { ok: false, why: `server full: your account uses ${(r.mine / GIB).toFixed(1)} GB there, over ${SERVER_MINE_MAX / GIB}` }
+  return { ok: true, why: `server has room: ${Math.round(r.free / GIB)} GB free, load ${r.load.toFixed(1)}` }
+}
+
+/** (0.7.143) Where a new client thread opens: `here` (the person's computer) or `server`, and why. `host`: the saved connection's name, or null. */
+export function routeFor(o: { long: boolean; short: boolean; server: ServerRoom | null; now: number; host: string | null }): { where: 'here' | 'server'; why: string } {
+  if (!o.long && !o.short) return { where: 'here', why: 'your computer has room' }
+  if (!o.host) return { where: 'here', why: 'no SSH connection to the server saved in your app' }
+  const room = serverRoomNow(o.server, o.now)
+  if (!room.ok) return { where: 'here', why: room.why }
+  return { where: 'server', why: `${o.long ? 'long-running work' : 'your computer is short'}; ${room.why}` }
+}
+
+/** (0.7.143) Whether this computer is short for one more thread: memory at warning or worse, or no room under its cap. */
+export const computerShort = (h: CapHeld | null, room: number): boolean => room <= 0 || (h !== null && (memoryLevel(h) === 'warning' || memoryLevel(h) === 'critical'))
