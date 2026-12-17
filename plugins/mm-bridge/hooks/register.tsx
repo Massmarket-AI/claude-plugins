@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.143'
+export const VERSION = '0.7.144'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -1400,7 +1400,7 @@ class FeedReadError extends Error {
 
 async function fetchFeed($: EngineInterface): Promise<Feed> {
   const held = await token($)
-  const init = { headers: { Authorization: `Bearer ${held}`, ...CLIENT_HEADER } }
+  const init = { headers: { Authorization: `Bearer ${held}`, ...CLIENT_HEADER, ...(await machineHeader($)) } }
   // Mail back to 24 business hours before the list's floor, at least 168 and at most 720 business hours
   // (mailLookbackHours, from this fetch's own now): it asks for 168 until Thu 2026-10-22 12:00 AM ET, and more
   // only after that, once OW takes up to 720 (an OW that still caps at 168 answers 400)
@@ -4436,6 +4436,7 @@ import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPi
 import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
 import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
+import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
 import type { StoppedKept } from './stopped'
@@ -4477,7 +4478,7 @@ async function readPickup($: EngineInterface, packageId: string): Promise<string
 async function readOwPage($: EngineInterface, packageId: string): Promise<PageRead> {
   try {
     const r = await $.http.fetch(`${EXT}/reply-package?package_id=${packageId}&format=pickup`, {
-      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
     })
     if (r.ok) {
       const j = JSON.parse(r.text) as { markdown?: unknown; package_sha256?: unknown; inbound_media?: unknown }
@@ -4548,7 +4549,7 @@ async function pressDeps($: EngineInterface): Promise<PressDeps> {
   return {
     home: await home($),
     ext: EXT,
-    headers: async () => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER }),
+    headers: async () => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) }),
     note: line => logAuto($, line),
   }
 }
@@ -5410,7 +5411,7 @@ async function askPages($: EngineInterface, it: QueueItem): Promise<Record<strin
   for (const a of openAsks(it).filter(x => isUuid(x?.id)).slice(0, ASK_PAGES_MAX)) {
     try {
       const r = await $.http.fetch(`${EXT}/team-ask?id=${a.id}&format=pickup`, {
-        headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+        headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
       })
       if (!r.ok) continue
       const j = JSON.parse(r.text) as { ok?: unknown; markdown?: unknown } | null
@@ -5822,7 +5823,7 @@ async function fetchMedia($: EngineInterface, packageId: string, doc: string, pa
   try {
     // (the contract, later on 2026-12-10) one file of a document that holds several (a HighLevel text's pictures) by its part
     const r = await $.http.fetch(`${EXT}/reply-package/media?package_id=${packageId}&doc=${doc}${part === null ? '' : `&part=${part}`}`, {
-      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
       timeoutMs: MEDIA_FETCH_MS,
     })
     let body: unknown = null
@@ -7874,6 +7875,8 @@ async function tick($: EngineInterface): Promise<void> {
     await recordSelf($)
     // (0.7.130) a build run's pin on this thread came off since: the person is told here, once
     await tellBuildUnpinned($).catch(() => {})
+    // (0.7.144) an idle computer asks OW, every 5 minutes, whether it reported again (`idleCheck`), and is quiet until then
+    await idleCheck($)
     if (await pausedHere($)) {
       await refreshBand($) // paused: the band goes with the pins
       return
@@ -12236,7 +12239,7 @@ async function resolvePerson($: EngineInterface, id: string, action: PersonActio
       const body = JSON.stringify({ alert_id: id, action, ...(project ? { project_id: project.projectId } : {}), ...(plantedRead ? { planted_read: true } : {}) })
       const r = await $.http.fetch(`${EXT}/person-alert/resolve`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER },
+        headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER, ...(await machineHeader($)) },
         body,
       })
       if (r.status !== 200) error = refusalText(r)
@@ -12457,7 +12460,7 @@ async function routeNow($: EngineInterface, it: QueueItem | undefined, now: numb
     if (await satelliteHere($)) return { where: 'here', why: 'this thread runs on the server' }
     const host = await serverHost($)
     const r = room ?? (await roomNow($, now))
-    const route = routeFor({ long: longWork(it), short: computerShort(r.held, r.room), server: serverRoomOfStored(await $.store.get(SERVER_ROOM_KEY)), now, host: host?.name ?? null })
+    const route = routeFor({ long: longWork(it), short: computerShort(r.held, r.room), server: (await idleHere($)) ? null : serverRoomOfStored(await $.store.get(SERVER_ROOM_KEY)), now, host: host?.name ?? null })
     return route.where === 'server' && host ? { ...route, host } : { where: 'here', why: route.why }
   } catch {
     return { where: 'here', why: 'the route could not be read' }
@@ -12495,8 +12498,17 @@ async function satelliteHere($: EngineInterface): Promise<boolean> {
 
 /** (0.7.142) Whether the bridge acts on nothing here: paused (/mm pause), or a satellite (`satelliteHere`). */
 async function pausedHere($: EngineInterface): Promise<boolean> {
-  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused'))
+  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')) || (await idleHere($))
 }
+
+
+/** (0.7.144) The idle-machine cutoff (machine.ts): register's own helpers, given to it. */
+const machineHeader = ($: EngineInterface) => machineHeaderOf($)
+const idleHere = ($: EngineInterface) => idleHereOf($)
+const idleLines = ($: EngineInterface) => idleLinesOf($)
+const notePinAnswer = ($: EngineInterface, text: string, now: number) => notePinAnswerOf($, text, now, line => logAuto($, line))
+const idleCheck = async ($: EngineInterface): Promise<void> =>
+  idleCheckOf($, { ext: EXT, quiet: async () => (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')), member: () => currentMember($), headers: () => authHeaders($), log: line => logAuto($, line) })
 
 /** (0.7.142) What a satellite answers to every command but help and status. */
 export const SATELLITE_TEXT =
@@ -12668,7 +12680,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)),
+      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)), ...(await idleLines($)),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
@@ -13296,7 +13308,7 @@ const KNOWN_SKILLS: Readonly<Record<string, Omit<SkillEntry, 'skill_key'>>> = {
   'massmarket-internal-ops': { project_id: INTERNAL_OPS, name: INTERNAL_NAME, kind: 'internal_ops' },
 }
 
-const authHeaders = async ($: EngineInterface): Promise<Record<string, string>> => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER })
+const authHeaders = async ($: EngineInterface): Promise<Record<string, string>> => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) })
 
 /** (0.7.23) What the bridge keeps of the pin reports it sent (`mm.pinReport`): the last one's hash and when, and how long OW said it has no such route. */
 type PinReportSent = { hash?: string; at?: number; missingUntil?: number }
@@ -13324,6 +13336,7 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
     const asked = await post(report)
     if (!asked.ok) return
     let status = asked.value.status
+    let text = asked.value.text
     // ⛔ (0.7.59) an OW from before `refused` answers 400 for it: the same report once more, each `refused` read as `unknown`
     // (`pinReportForOlderOw`), so the rest of the report still reaches the team. Its hash stays the report's own.
     const older = status === 400 ? pinReportForOlderOw(report) : null
@@ -13331,12 +13344,15 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
       const again = await post(older)
       if (!again.ok) return
       status = again.value.status
+      text = again.value.text
     }
     if (status === 404 || status === 405) {
       await $.store.set('mm.pinReport', { ...(was.hash ? { hash: was.hash, at: was.at } : {}), missingUntil: now + PIN_REPORT_MISSING_MS } satisfies PinReportSent)
       return
     }
     if (status < 200 || status >= 300) return
+    // ⛔ (0.7.144) an idle computer's report is not stored: its hash is not kept, and the bridge goes quiet here (`notePinAnswer`)
+    if (await notePinAnswer($, String(text ?? ''), now)) return
     await $.store.set('mm.pinReport', { hash, at: now } satisfies PinReportSent)
   } catch {
     // the next sync tries again; nothing of the report is kept or noted

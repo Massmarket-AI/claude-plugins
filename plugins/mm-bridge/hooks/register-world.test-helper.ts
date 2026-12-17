@@ -200,6 +200,8 @@ export type WorldOptions = {
   ticketStatus?: (url: string) => { status: number; body?: unknown } | 'network'
   /** (0.7.23) How OW answers the sync's pin report (`POST /bridge-pins`): a status, or no answer at all. Left out, 404: an OW without the route yet. */
   bridgePins?: (body: PinReport) => { status: number; body?: unknown } | 'network'
+  /** (0.7.144) What `MACHINE_ID` prints on this pretend computer. Left out, node cannot be started: OW is asked without X-MM-Machine. */
+  machineId?: string
   /** (0.7.59) Threads the app refuses to pin or unpin, with its words (as outside Bypass permissions mode). Read at each call. */
   refusePins?: Record<string, string>
   /**
@@ -565,6 +567,8 @@ export function world(on: On, opts: WorldOptions = {}) {
   const reads: string[] = []
   /** (0.7.136) Every memory and load reading the bridge made: the file read, or the program started (its arguments, joined). */
   const loadReads: string[] = []
+  /** (0.7.144) Each run of `MACHINE_ID`. */
+  const idRuns: string[] = []
   /** (0.7.78) Every path the bridge stat'ed. */
   const stats: string[] = []
   const hookReads: string[] = []
@@ -661,6 +665,12 @@ export function world(on: On, opts: WorldOptions = {}) {
       const said = await (opts.mediaPy ?? pythonHere)(argv.at(-1) as string, JSON.parse(stdin) as Record<string, unknown>, mediaDisk)
       if (said === 'missing') return { deny: `spawn ${argv[0]} ENOENT` }
       return { value: { exitCode: 0, stdout: `${JSON.stringify(said)}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // (0.7.144) this computer's id to OW (`MACHINE_ID`), kept apart from `ran`: none unless the test gives one
+    if (argv[0] === 'node' && argv[1] === '-e' && (argv[2] ?? '').includes('createHash("sha256")')) {
+      idRuns.push(argv.join(' '))
+      if (!opts.machineId) return { deny: 'spawn node ENOENT' }
+      return { value: { exitCode: 0, stdout: opts.machineId, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // (0.7.136) the memory and load readers, kept apart from `ran`: a quiet 48 GB computer unless the test says it cannot be read
     const said = machineRun(argv)
@@ -805,7 +815,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    mediaAsks, mediaDisk, mediaRuns, loadReads,
+    mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns,
     clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
