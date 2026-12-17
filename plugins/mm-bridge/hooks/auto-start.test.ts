@@ -10,13 +10,17 @@
 
 import { describe, expect, test } from 'claude-code/testing'
 import { MM_TOOL_TEXT, helpText } from './help'
-import { AUTO_START_PAUSE_MS } from './register'
+import { AUTO_START_PAUSE_MS, computersIn } from './register'
 import { TOP_LEVEL_STEP, autoStartPrompt, autoStartStep } from './threads'
-import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, SELF, cedarAlone, feed, mm, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
+import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, SELF, ago, cedarAlone, feed, mm, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
 
 const opened = (args: Record<string, unknown>) => `Background (from the session that started this one):\n${String(args.background)}\n\nTask:\n${String(args.prompt)}`
+type Row = { member_email?: string; machine_id?: string; platform?: string; received_at?: string; idle?: boolean }
+const mac = (over: Row = {}): Row => ({ member_email: ME, machine_id: 'mac000000001', platform: 'darwin', received_at: ago(1), ...over })
+const computers = (...machines: Row[]) => ({ status: 200, body: { ok: true, scope: ME, machines } })
+// (0.7.141) OW sees the person on this one computer, unless a test says otherwise
 const autoWorld = (on: Parameters<typeof world>[0], more: Parameters<typeof world>[1] = {}) =>
-  world(on, { tools: 'start', startMissing: true, feed: cedarAlone(), ...more, store: { 'mm.folder': { dir: '/work' }, ...(more.store ?? {}) } })
+  world(on, { tools: 'start', startMissing: true, feed: cedarAlone(), setupReport: () => computers(mac()), ...more, store: { 'mm.folder': { dir: '/work' }, ...(more.store ?? {}) } })
 const minutes = async (w: { clock: { advance: (ms: number) => Promise<void> } }, n: number) => {
   for (let i = 0; i < n; i++) await w.clock.advance(60_000)
 }
@@ -165,6 +169,60 @@ describe('0.7.141: the bridge starts a missing client thread itself; whenever it
 })
 
 describe('0.7.141: the words', () => {
+  describe('only where OW sees the person on this one computer (12-16)', () => {
+  test('⛔ the person used a second computer in the last 4 days: "no thread" here may be wrong, so the card, and no start', LONG, async ($, on) => {
+    const w = autoWorld(on, { setupReport: () => computers(mac(), mac({ machine_id: 'win000000002', platform: 'win32', received_at: ago(50) })) })
+    await tickOnce($, w)
+    await minutes(w, 3)
+    expect(starts(w)).toEqual([])
+    expect(proposals(w).length).toBe(1)
+  })
+
+  test('a server (linux, a satellite bridge) and a computer idle for 5 days do not count: the bridge starts the thread', LONG, async ($, on) => {
+    const w = autoWorld(on, { setupReport: () => computers(mac(), mac({ machine_id: 'hel100000003', platform: 'linux' }), mac({ machine_id: 'win000000002', platform: 'win32', received_at: ago(120) })) })
+    await tickOnce($, w)
+    await minutes(w, 3)
+    expect(starts(w).length).toBe(1)
+    expect(proposals(w)).toEqual([])
+  })
+
+  test('⛔ OW without the setup-report route: the person\'s computers are not known, so the card', LONG, async ($, on) => {
+    const w = autoWorld(on, { setupReport: () => ({ status: 404, body: { error: 'not_found' } }) })
+    await tickOnce($, w)
+    await minutes(w, 3)
+    expect(starts(w)).toEqual([])
+    expect(proposals(w).length).toBe(1)
+  })
+  test('⛔ OW does not answer the setup-report read: the person\'s computers are not known, so the card', LONG, async ($, on) => {
+    const w = autoWorld(on, { setupReport: () => 'network' as const })
+    await tickOnce($, w)
+    await minutes(w, 3)
+    expect(starts(w)).toEqual([])
+    expect(proposals(w).length).toBe(1)
+  })
+
+  test('the read asks for the person by their address (Rob\'s token sees everyone), and stands for 30 minutes', LONG, async ($, on) => {
+    const urls: string[] = []
+    const w = autoWorld(on, { setupReport: url => (urls.push(url), computers(mac())) })
+    await tickOnce($, w)
+    await minutes(w, 20)
+    expect(urls.length).toBe(1)
+    expect(urls[0]).toContain(`/api/ext/setup-report?member=${encodeURIComponent(ME)}`)
+  })
+
+  test('computersIn: idle rows, rows past 96 hours, servers and other people never count; one computer reported twice is one', () => {
+    const at = NOW
+    expect(computersIn({ machines: [mac(), mac()] }, ME, at)).toBe(1)
+    expect(computersIn({ machines: [mac(), mac({ machine_id: 'b', idle: true })] }, ME, at)).toBe(1)
+    expect(computersIn({ machines: [mac(), mac({ machine_id: 'b', received_at: ago(97) })] }, ME, at)).toBe(1)
+    expect(computersIn({ machines: [mac(), mac({ machine_id: 'b', member_email: 'builder-b@example.com' })] }, ME, at)).toBe(1)
+    expect(computersIn({ machines: [mac(), mac({ machine_id: 'b', received_at: ago(95) })] }, ME, at)).toBe(2)
+    expect(computersIn({ machines: [] }, ME, at)).toBe(0)
+    expect(computersIn({ error: 'x' }, ME, at)).toBe(null)
+  })
+
+  })
+
   test('the mm tool says the bridge starts a missing thread, never a Claude turn; help autostart says what falls back to the card', () => {
     expect(MM_TOOL_TEXT).toContain('Never start one because a client has no thread: the bridge does ("autostart").')
     expect(MM_TOOL_TEXT).toContain('Start client threads only when the person\'s own message on this turn asks for it')

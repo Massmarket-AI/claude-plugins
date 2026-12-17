@@ -76,7 +76,7 @@ const HELP_TOPICS: Record<string, string> = {
   build: buildHelpText(BUILD_RAISE_DEFAULT),
   // (0.7.133) plan runs: 📐, whose thread, the 4-business-hour due time, and the scope card's Proceed
   plan: planHelpText(BUILD_RAISE_DEFAULT),
-  autostart: '"autostart on|off": whether the bridge starts a missing client thread by itself on this computer (on unless turned off). When a client has something due now and no thread here, the bridge starts that thread, within this computer\'s thread cap, in the client folder; the thread opens idle, moves itself to the top level, and is pinned once it links. Each client and item is tried once. When the app refuses a start, fails or does not answer, or the session has no start_session, the client\'s Start card goes up exactly as before, and this computer shows cards only for 6 hours. "autostart" alone says which. Off: Start cards only.',
+  autostart: '"autostart on|off": whether the bridge starts a missing client thread by itself on this computer (on unless turned off). When a client has something due now and no thread here, the bridge starts that thread, within this computer\'s thread cap, in the client folder, when OW sees you on this computer alone in the last 4 days (a server does not count); the thread opens idle, moves itself to the top level, and is pinned once it links. Each client and item is tried once. When the app refuses a start, fails or does not answer, or the session has no start_session, the client\'s Start card goes up exactly as before, and this computer shows cards only for 6 hours. "autostart" alone says which. Off: Start cards only.',
   help: '"help" lists every command; "help <command>" gives one command\'s formats and detail.',
 }
 

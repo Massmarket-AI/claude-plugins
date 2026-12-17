@@ -181,6 +181,8 @@ export type WorldOptions = {
   scopeProposal?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /** (0.7.34) How OW answers `GET /team-now`. Left out, 404: an OW without the route yet. */
   teamNow?: () => { status: number; body?: unknown } | 'network'
+  /** (0.7.141) How OW answers `GET /setup-report` (the person's computers). Left out, 404: an OW without the route (autostart: the card). */
+  setupReport?: (url: string) => { status: number; body?: unknown } | 'network'
   /** (0.7.76) How OW answers `GET /drafts-pulse`. Left out, 404: an OW without the route yet. */
   draftsPulse?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.85) How OW answers `GET /day-stats`. Left out, 404: an OW without the route yet. */
@@ -495,6 +497,11 @@ export function world(on: On, opts: WorldOptions = {}) {
     }
     if (e.url.endsWith('/api/ext/day-stats')) {
       const answer = opts.dayStats ? opts.dayStats() : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
+    if (e.url.includes('/api/ext/setup-report')) {
+      const answer = opts.setupReport ? opts.setupReport(e.url) : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
