@@ -86,6 +86,9 @@ const clean = (text: unknown, max: number): string => {
   const kept = (typeof text === 'string' ? text : '').normalize('NFC').replace(/[^\p{L}\p{N} .,&'()/-]/gu, ' ')
   return kept.replace(/ +/g, ' ').trim().slice(0, max).trim()
 }
+/** Text as given, control and format characters out, spaces folded, at most `max` characters. */
+const plainText = (text: unknown, max: number): string =>
+  [...(typeof text === 'string' ? text : '').normalize('NFC').replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, max).join('').trim()
 /** An address as the feed gave it, kept to what an address is made of, lower case. */
 const addressOf = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '').replace(/[^a-z0-9._%+@-]/g, '').slice(0, 120)
 /** Hours as given: a finite number of at least 0, else null. */
@@ -117,8 +120,10 @@ export function scopeStopsOf(rows: unknown, viewer: string): ScopeStop[] {
   for (const row of rows as FeedScopeStop[]) {
     if (!isObject(row)) continue
     if (!isUuid(row.ticket_id) || !isUuid(row.project_id) || seen.has(row.ticket_id)) continue
-    const projectName = clean(row.project_name, 120)
-    if (!projectName) continue
+    // the name as given, control characters out (as build-runs.ts `textOf`): queue.ts cleans it and takes the client's short
+    // name from it (`Acme Roofing — Pat` reads `Acme Roofing`), which a name cleaned here would lose
+    const projectName = plainText(row.project_name, 120)
+    if (!clean(projectName, 120)) continue
     const s = row.scope_stop
     if (!isObject(s) || s.v !== 1) continue
     const assignee = addressOf(row.assignee_email ?? s.member_email)
@@ -283,6 +288,9 @@ export function stopTitle(s: ScopeStop, client: string, max: number): string {
   if (over() > 0) c = cut(c, Math.max(CLIENT_KEEP, len(c) - over()))
   return make(c, l)
 }
+
+/** A stop's words after the client in its name (`stopTitle`), uncut: `stop · 8.1 h on no quote line`, for `statusOf`. */
+export const stopWords = (s: ScopeStop): string => `${kindWords(s)} · ${tail(s, s.lineTitle ?? '')}`
 
 /** (spec B3) What an answer says, in the sentence of a stop that no longer pins. */
 export const STOP_ANSWER_WORDS: Readonly<Record<StopAnswer, string>> = {
