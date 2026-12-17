@@ -8320,6 +8320,61 @@ async function autoStartLine($: EngineInterface): Promise<string> {
   return 'Autostart of missing client threads is on on this computer'
 }
 
+/** (0.7.141) The person's computers OW saw lately, as last read (`computersSeen`): `{ at, member, n }`, n null when not known. */
+const COMPUTERS_KEY = 'mm.computers'
+/** (0.7.141) How long one read of OW's setup reports stands; a read with no answer, COMPUTERS_RETRY_MS. */
+const COMPUTERS_READ_MS = 30 * 60_000
+const COMPUTERS_RETRY_MS = 5 * 60_000
+/** (0.7.141) OW's 4-day rule (onboarding-wizard PR 1242, `IDLE_MACHINE_AFTER_MS`): a computer with no report in 96 hours is idle. */
+const COMPUTER_IDLE_MS = 96 * 3_600_000
+
+/**
+ * ⛔ (0.7.141) How many computers `member` used in the last 4 days, from OW's setup reports (`GET /setup-report`: one row for each
+ * computer the hook reported from), or null when the answer is not one. A server (platform linux: mm-hel1) does not count: its
+ * bridge is a satellite (0.7.142) that never starts or links a thread, and a thread there that the person started from their computer
+ * is in that computer's list. Rows OW marks idle, and rows with no report in COMPUTER_IDLE_MS, do not count (the same answer before
+ * and after OW's PR 1242). Another member's rows never count. Pure.
+ */
+export function computersIn(body: unknown, member: string, now: number): number | null {
+  if (!body || typeof body !== 'object') return null
+  const rows = (body as { machines?: unknown }).machines
+  if (!Array.isArray(rows)) return null
+  const ids = new Set<string>()
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue
+    const m = r as Record<string, unknown>
+    if (typeof m.member_email === 'string' && m.member_email.trim().toLowerCase() !== member) continue
+    if (m.idle === true || String(m.platform ?? '').toLowerCase() === 'linux') continue
+    const at = Date.parse(String(m.received_at ?? m.reported_at ?? ''))
+    if (!Number.isFinite(at) || now - at >= COMPUTER_IDLE_MS) continue
+    ids.add(String(m.machine_id ?? ''))
+  }
+  return ids.size
+}
+
+/**
+ * ⛔ (0.7.141, the parent thread's condition of 12-16: OW keeps one pin report per person, from whichever computer synced last, so
+ * "no thread" from a person on two computers may be wrong) The person's computers in the last 4 days (`computersIn`), read from OW at
+ * most every COMPUTERS_READ_MS, or null with no member, no answer or no readable answer. Never throws.
+ */
+async function computersSeen($: EngineInterface, now: number): Promise<number | null> {
+  const member = await currentMember($)
+  if (!member) return null
+  const had = await storeGet<{ at?: unknown; member?: unknown; n?: unknown } | null>($, COMPUTERS_KEY, null)
+  const age = now - Number(had?.at)
+  const known = typeof had?.n === 'number'
+  if (had && had.member === member && age >= 0 && age < (known ? COMPUTERS_READ_MS : COMPUTERS_RETRY_MS)) return known ? (had.n as number) : null
+  let n: number | null = null
+  try {
+    const r = await $.http.fetch(`${EXT}/setup-report?member=${encodeURIComponent(member)}`, { headers: await authHeaders($), timeoutMs: 15_000 })
+    if (r.ok) n = computersIn(JSON.parse(r.text), member, now)
+  } catch {
+    n = null
+  }
+  await $.store.set(COMPUTERS_KEY, { at: now, member, n })
+  return n
+}
+
 /** (0.7.141) What became of the bridge's own start for one need: a thread started, one still starting, or the card as before. */
 type AutoStarted = 'started' | 'starting' | 'card'
 
@@ -8353,6 +8408,9 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
     if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
     const room = await roomNow($, now)
     if (room.room <= 0) return 'card'
+    // ⛔ (0.7.141, 12-16) a client's thread on another of the person's computers is not in this computer's list, so 'no thread' may
+    // be wrong: the bridge starts one only where OW sees the person on this one computer in the last 4 days (`computersSeen`)
+    if ((await computersSeen($, now)) !== 1) return 'card'
     // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
     // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
     const folder = await pickFolder($)
