@@ -85,7 +85,7 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 const GIB = 2 ** 30
 const STATE_RANK: Readonly<Record<TeamDevice['state'], number>> = { in_use: 0, quiet: 1, idle: 2 }
 
-/** (0.7.147, §3c) A person's `devices` as OW sends them, checked, in use first, then quiet, then idle; null when OW sent none. */
+/** (0.7.148, §3c) A person's `devices` as OW sends them, checked, in use first, then quiet, then idle; null when OW sent none. */
 function devicesFrom(v: unknown): TeamDevice[] | null {
   if (!Array.isArray(v)) return null
   const out: TeamDevice[] = []
@@ -276,7 +276,7 @@ function taskLine(a: TeamTask, now: number): string {
 }
 
 /**
- * (0.7.147, BR-3 and BR-8) A device under its person, placed verbatim:
+ * (0.7.148, BR-3 and BR-8) A device under its person, placed verbatim:
  * `<label>[ (current)] · bridge <bridge_version or "none"> · tracker <hook_version or "none"> · last used <ago> · <pinned> of <should> pinned`
  * then, with a reading, ` · load <x>/<cores> · <n> GB free · disk <n> GB`. A part OW sent nothing for is left out.
  */
@@ -293,7 +293,7 @@ function deviceLine(d: TeamDevice, now: number): string {
   return parts.join(' · ')
 }
 
-/** (0.7.147, BR-3) A person's devices under their line: in use, then quiet, each with its ⚠ line when it has problems; idle ones folded. */
+/** (0.7.148, BR-3) A person's devices under their line: in use, then quiet, each with its ⚠ line when it has problems; idle ones folded. */
 export function deviceLines(devices: readonly TeamDevice[], now: number): TeamLine[] {
   const out: TeamLine[] = []
   for (const d of devices) {
@@ -308,7 +308,7 @@ export function deviceLines(devices: readonly TeamDevice[], now: number): TeamLi
 
 /**
  * The dropdown, top to bottom: each person's heading, what they are working on now, what just moved to them, then their pins as the
- * photo has them. (0.7.147) `devices`: each person's devices under their heading (`mm team`), when OW sent them.
+ * photo has them. (0.7.148) `devices`: each person's devices under their heading (`mm team`), when OW sent them.
  */
 export function teamLines(team: TeamNow, now: number, o: { devices?: boolean } = {}): TeamLine[] {
   const out: TeamLine[] = []

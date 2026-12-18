@@ -62,7 +62,7 @@ describe('0.7.136 heavy runs never start on a team member\'s computer', () => {
     // it did start programs: the memory and load readers, for the cap on threads at once
     expect(w.loadReads).toContain('/usr/sbin/sysctl kern.memorystatus_vm_pressure_level vm.loadavg hw.ncpu')
     expect(w.loadReads).toContain('/usr/bin/vm_stat')
-    // (0.7.147) and the disk, with the reading; and the orphaned shells' list (reap.ts), which found none to reap
+    // (0.7.148) and the disk, with the reading; and the orphaned shells' list (reap.ts), which found none to reap
     expect(w.loadReads).toContain('/bin/df -k /System/Volumes/Data')
     expect(w.reapRuns.map(a => a.join(' '))).toContain('/bin/ps -Ao pid=,ppid=,etime=,rss=,command=')
     // 2. every start_session the bridge itself called is a card the person presses

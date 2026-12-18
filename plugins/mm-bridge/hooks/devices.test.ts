@@ -1,4 +1,4 @@
-// 0.7.147: every device on its own, under its person (brief-per-device 2026-12-18, Part BRIDGE BR-1 to BR-3).
+// 0.7.148: every device on its own, under its person (brief-per-device 2026-12-18, Part BRIDGE BR-1 to BR-3).
 //
 // Rob, 2026-12-18: "Every device should be registered and tracked separately, but still underneath the worker who's using them."
 // and "Otherwise, the system can't know when to show them a chip or when not."
@@ -19,7 +19,7 @@ const WIN = '930fd0e20e88'
 const MAC2 = '0dc9693568ea'
 const HEL = 'bbbbbbbbbbb3'
 type Dev = Record<string, unknown>
-const dev = (over: Dev = {}): Dev => ({ name: 'Builder A', machine_id: MINE, label: `Mac ${MINE.slice(0, 6)}`, role: null, platform: 'darwin', state: 'in_use', current: true, reported_at: ago(0.1), last_active_at: ago(0.1), bridge_version: '0.7.147', items: [], extra: [], open_failure: null, ...over })
+const dev = (over: Dev = {}): Dev => ({ name: 'Builder A', machine_id: MINE, label: `Mac ${MINE.slice(0, 6)}`, role: null, platform: 'darwin', state: 'in_use', current: true, reported_at: ago(0.1), last_active_at: ago(0.1), bridge_version: '0.7.148', items: [], extra: [], open_failure: null, ...over })
 const win = (over: Dev = {}): Dev => dev({ machine_id: WIN, label: `Windows PC ${WIN.slice(0, 6)}`, platform: 'win32', current: false, ...over })
 const cedarItem = (over: Dev = {}): Dev => ({ project_id: CEDAR, client: 'Cedar Dental', kind: 'task', tone: 'yellow', due_at: null, pinned: true, why_not: null, ...over })
 const answer = (...devices: Dev[]) => ({ status: 200, body: { ok: true, reports: [], devices } })
@@ -33,7 +33,7 @@ const devWorld = (on: Parameters<typeof world>[0], more: Parameters<typeof world
 const LINE_THREAD = `The thread for Cedar Dental is on your Windows PC ${WIN.slice(0, 6)}.`
 const LINE_CURRENT = `You're working on your Windows PC ${WIN.slice(0, 6)} now, so the thread starts there.`
 
-describe('0.7.147 BR-1: the pin report says when this app was last used', () => {
+describe('0.7.148 BR-1: the pin report says when this app was last used', () => {
   test('lastActiveOf: the newest lastActivityAt of the non-archived sessions; null when none has one', () => {
     expect(lastActiveOf([{ lastActivityAt: ago(3) }, { lastActivityAt: ago(1) }, { lastActivityAt: ago(0), isArchived: true }, {}])).toBe(ago(1))
     expect(lastActiveOf([{ lastActivityAt: 'not a time' }, {}])).toBe(null)
@@ -58,15 +58,18 @@ describe('0.7.147 BR-1: the pin report says when this app was last used', () => 
   })
 })
 
-describe('0.7.147 BR-2: the device rule, pure', () => {
+describe('0.7.148 BR-2: the device rule, pure', () => {
   const pd = (over: Partial<PinDevice> = {}): PinDevice => ({ name: 'Builder A', id: MINE, label: 'Mac aaaaaa', server: false, current: true, reportedAt: NOW - HOUR, threads: [], ...over })
   const other = (over: Partial<PinDevice> = {}): PinDevice => pd({ id: WIN, label: 'Windows PC 930fd0', current: false, ...over })
 
-  test('§2: a server is role server, or no role on linux; a computer on linux says so', () => {
+  test('§2: a server is role server, or no role on linux; a computer (or workstation) on linux says so', () => {
     expect(isServer(roleOf('server'), 'darwin')).toBe(true)
     expect(isServer(roleOf(null), 'linux')).toBe(true)
     expect(isServer(roleOf(undefined), 'Linux')).toBe(true)
     expect(isServer(roleOf('computer'), 'linux')).toBe(false)
+    // resource feed v2: OW's typed column says workstation for a person's computer
+    expect(roleOf('workstation')).toBe('computer')
+    expect(isServer(roleOf('workstation'), 'linux')).toBe(false)
     expect(isServer(roleOf('something'), 'win32')).toBe(false)
   })
 
@@ -103,7 +106,7 @@ describe('0.7.147 BR-2: the device rule, pure', () => {
   })
 })
 
-describe('0.7.147 BR-2: the bridge starts a missing thread per device', () => {
+describe('0.7.148 BR-2: the bridge starts a missing thread per device', () => {
   test('the person on one device: the bridge starts the thread', LONG, async ($, on) => {
     const w = devWorld(on, { pinsRead: () => answer(dev()) })
     await tickOnce($, w)
@@ -197,7 +200,7 @@ describe('0.7.147 BR-2: the bridge starts a missing thread per device', () => {
   })
 })
 
-describe('0.7.147 BR-3 and BR-8: mm team shows each device under its person', () => {
+describe('0.7.148 BR-3 and BR-8: mm team shows each device under its person', () => {
   const read = (devices?: unknown[]) =>
     teamFrom({
       ok: true,
@@ -215,7 +218,7 @@ describe('0.7.147 BR-3 and BR-8: mm team shows each device under its person', ()
 
   test('in use, then quiet, each under the person\'s line; the ⚠ line with problems; idle ones folded', () => {
     const t = read([
-      tdev({ problems: [{ code: 'bridge_behind', text: 'Bridge 0.7.140; the team is on 0.7.147' }, { code: 'autoupdate_off', text: 'Plugin updates are off' }] }),
+      tdev({ problems: [{ code: 'bridge_behind', text: 'Bridge 0.7.140; the team is on 0.7.148' }, { code: 'autoupdate_off', text: 'Plugin updates are off' }] }),
       tdev({ machine_id: MAC2, label: 'Mac 0dc969', state: 'quiet', current: false, bridge_version: null, hook_version: null, last_seen_at: ago(3), pins: null }),
       tdev({ machine_id: 'eeeeeeeeeee1', label: 'Mac eeeeee', state: 'idle', current: false }),
       tdev({ machine_id: 'eeeeeeeeeee2', label: 'Mac eeeee2', state: 'idle', current: false }),
@@ -224,7 +227,7 @@ describe('0.7.147 BR-3 and BR-8: mm team shows each device under its person', ()
     expect(lines.slice(1, 6)).toEqual([
       'Builder A · Nothing to pin | as of 10:30 AM',
       '  Windows PC 930fd0 (current) · bridge 0.7.140 · tracker 0.14.2 · last used 1d ago · 3 of 5 pinned',
-      '  ⚠ Bridge 0.7.140; the team is on 0.7.147; Plugin updates are off',
+      '  ⚠ Bridge 0.7.140; the team is on 0.7.148; Plugin updates are off',
       '  Mac 0dc969 · bridge none · tracker none · last used 3h ago',
       '  2 retired device(s)',
     ])

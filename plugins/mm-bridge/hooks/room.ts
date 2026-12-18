@@ -1,4 +1,4 @@
-// ⛔ (0.7.147) This computer's room, to OW (brief-resource-feed 2026-12-18 BR-5; v2: `POST /api/ext/device-room`, one per-device
+// ⛔ (0.7.148) This computer's room, to OW (brief-resource-feed 2026-12-18 BR-5; v2: `POST /api/ext/device-room`, one per-device
 // record in `member_setup_reports`). Rob, 2026-12-18: "Resource management involves team availability, token availability, and
 // computer resources. I think a live table that knows all of that and that's kept up to date with code across the system is
 // something that'd be a benefit to not only us but our clients." Every LOAD_EVERY_MS, with the reading the bridge already takes
@@ -11,16 +11,16 @@ import type { CapHeld, LoadRead } from './load'
 import { LOAD_EVERY_MS, memoryLevel } from './load'
 import type { Platform } from './threads'
 
-/** (0.7.147) A Mac's disk: the data volume, else the root. */
+/** (0.7.148) A Mac's disk: the data volume, else the root. */
 export const DISK_MAC = ['/bin/df', '-k', '/System/Volumes/Data']
 export const DISK_MAC_ROOT = ['/bin/df', '-k', '/']
-/** (0.7.147) Linux's disk. Windows: no disk fields. */
+/** (0.7.148) Linux's disk. Windows: no disk fields. */
 export const DISK_LINUX = ['df', '-k', '/']
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
 /**
- * (0.7.147) `df -k`'s answer as bytes: the first line after the header with 1K-blocks, used, available and a percent (a long
+ * (0.7.148) `df -k`'s answer as bytes: the first line after the header with 1K-blocks, used, available and a percent (a long
  * filesystem name may push the numbers onto a line of their own). Null when it has none.
  */
 export function diskOfDf(text: string): Pick<LoadRead, 'diskTotal' | 'diskFree'> | null {
@@ -32,7 +32,7 @@ export function diskOfDf(text: string): Pick<LoadRead, 'diskTotal' | 'diskFree'>
   return total > 0 && free >= 0 ? { diskTotal: total, diskFree: free } : null
 }
 
-/** (0.7.147) This computer's disk, read with the rest of the reading: nothing on Windows, or when it cannot be read. Never throws. */
+/** (0.7.148) This computer's disk, read with the rest of the reading: nothing on Windows, or when it cannot be read. Never throws. */
 export async function readDisk($: EngineInterface, platform: Platform | undefined): Promise<Pick<LoadRead, 'diskTotal' | 'diskFree'>> {
   const df = async (which: 'data' | 'root' | 'linux') => {
     try {
@@ -48,7 +48,7 @@ export async function readDisk($: EngineInterface, platform: Platform | undefine
   return {}
 }
 
-/** (0.7.147) The body of `POST /api/ext/device-room`: v2's room, account and plan columns. The machine is the header's, the person the auth's. */
+/** (0.7.148) The body of `POST /api/ext/device-room`: v2's room, account and plan columns. The machine is the header's, the person the auth's. */
 export type DeviceRoom = {
   device_role: 'workstation'
   cores: number | null
@@ -67,7 +67,7 @@ export type DeviceRoom = {
 }
 
 /**
- * (0.7.147) The body from the reading held (`mm.load`), the app's thread counts and the account. A figure not read is null; the
+ * (0.7.148) The body from the reading held (`mm.load`), the app's thread counts and the account. A figure not read is null; the
  * disk fields are left out when the disk was not read (always on Windows). The plan: the tier and percentages the reading holds
  * (`$.session.usage()`), all null when it holds no percentage (the tier is then only the default, not a reading).
  */
@@ -76,7 +76,7 @@ export function roomBody(h: CapHeld, o: { working: number | null; live: number |
   const plan = finite(h.five) || finite(h.week)
   return {
     device_role: 'workstation',
-    cores: n(h.cores, true),
+    cores: finite(h.cores) && h.cores >= 1 ? Math.round(h.cores) : null,
     load5: n(h.load),
     mem_total_bytes: n(h.total, true),
     mem_free_bytes: n(h.available, true),
@@ -92,7 +92,7 @@ export function roomBody(h: CapHeld, o: { working: number | null; live: number |
 }
 
 /**
- * (0.7.147) The Claude account this app is signed in to, as the bridge holds it: the usage alerter's label for it (`mm.usage`'s
+ * (0.7.148) The Claude account this app is signed in to, as the bridge holds it: the usage alerter's label for it (`mm.usage`'s
  * plans strip, `hereOf`), on the founder's Mac only. The bridge holds no account email, and never a token: null elsewhere.
  */
 export function accountOf(usage: unknown): string | null {
@@ -101,7 +101,7 @@ export function accountOf(usage: unknown): string | null {
 }
 
 /**
- * (0.7.147) Each new reading of this computer (`loadNow`, every LOAD_EVERY_MS), once: marked sent on the reading (`sent`, in
+ * (0.7.148) Each new reading of this computer (`loadNow`, every LOAD_EVERY_MS), once: marked sent on the reading (`sent`, in
  * `mm.load`) first, so a failed POST waits for the next reading and is never tried sooner; then posted, then `after` (the reaper,
  * reap.ts). The caller is the poller's tick, which a satellite or paused bridge never reaches. The app's working and loaded threads
  * are its last list's (`mm.working`), null when that list is older than the reading interval. Never throws.
@@ -121,7 +121,7 @@ export async function roomPass($: EngineInterface, held: CapHeld, o: { now: numb
 }
 
 /**
- * (0.7.143, moved here in 0.7.147) The SSH connection to mm-hel1 saved in the person's app (`sshConfigs` in ~/.claude/settings.json,
+ * (0.7.143, moved here in 0.7.148) The SSH connection to mm-hel1 saved in the person's app (`sshConfigs` in ~/.claude/settings.json,
  * under `home`): its name, or null.
  */
 export async function serverHostOf($: EngineInterface, home: string): Promise<{ name: string; label: string } | null> {
@@ -140,21 +140,21 @@ export async function serverHostOf($: EngineInterface, home: string): Promise<{ 
   return null
 }
 
-// ⛔ (0.7.147) A client thread that ran on the server keeps its place there. Rob, 2026-12-18: "It should always be in one Claude
+// ⛔ (0.7.148) A client thread that ran on the server keeps its place there. Rob, 2026-12-18: "It should always be in one Claude
 // profile. Otherwise, you can't pin them here, even if it's on the server. The server should always be working on the same one
 // I'm in." A thread this computer's thread started on the server (start_session `target: "ssh"`, register.tsx `linkStartedThere`)
 // is kept on record here, in the store every Claude profile on this computer shares; after a profile switch, `mm kickoffs` hands
 // that client out with `target: "ssh"` and the saved connection again, so the thread that carries it opens on the server.
-// ⛔ What it cannot know: a server thread started before 0.7.147, or by another computer; those are placed by `routeFor` as before.
+// ⛔ What it cannot know: a server thread started before 0.7.148, or by another computer; those are placed by `routeFor` as before.
 // (The app's own record of a thread names its `sshConfig`, but the bridge takes only the thread id and `cliSessionId` from those
 // records, by its rule: readRecords in register.tsx.)
 
-/** (0.7.147) Threads started on the server from this computer: thread id → when. */
+/** (0.7.148) Threads started on the server from this computer: thread id → when. */
 export const ON_SERVER_KEY = 'mm.onServer'
-/** (0.7.147) The newest this many are kept. */
+/** (0.7.148) The newest this many are kept. */
 export const ON_SERVER_MAX = 200
 
-/** (0.7.147) Record a thread this computer started on the server. Never throws. */
+/** (0.7.148) Record a thread this computer started on the server. Never throws. */
 export async function noteOnServer($: EngineInterface, sid: string, now: number): Promise<void> {
   try {
     const had = ((await $.store.get(ON_SERVER_KEY)) ?? {}) as Record<string, unknown>
@@ -168,7 +168,7 @@ export async function noteOnServer($: EngineInterface, sid: string, now: number)
   }
 }
 
-/** (0.7.147) Whether `sid` is a thread this computer started on the server. */
+/** (0.7.148) Whether `sid` is a thread this computer started on the server. */
 export async function ranOnServer($: EngineInterface, sid: string): Promise<boolean> {
   try {
     const had = (await $.store.get(ON_SERVER_KEY)) as Record<string, unknown> | null

@@ -19,7 +19,7 @@ describe('0.7.143: the rule (load.ts)', () => {
     expect(routeFor({ long: true, short: true, server: room(), now: NOW, host: null })).toEqual({ where: 'here', why: 'no SSH connection to the server saved in your app' })
   })
 
-  test('⛔ never the server under 8 GB free, over load 16 (an OW that sends no cores; 0.7.147 room.test.ts has the load a core), over 6 GB of the person\'s own, or with an old or missing reading: "server full"', () => {
+  test('⛔ never the server under 8 GB free, over load 16 (an OW that sends no cores; 0.7.148 room.test.ts has the load a core), over 6 GB of the person\'s own, or with an old or missing reading: "server full"', () => {
     const full = (r: ReturnType<typeof room> | null) => routeFor({ long: true, short: true, server: r, now: NOW, host: HOST })
     expect(full(room({ free: SERVER_MIN_FREE - 1 })).where).toBe('here')
     expect(full(room({ free: SERVER_MIN_FREE })).where).toBe('server')

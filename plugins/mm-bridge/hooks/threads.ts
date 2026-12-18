@@ -3475,11 +3475,11 @@ export type PinReport = {
   extra: PinReportExtra[]
   open_failure?: OpenFailureReport
   /**
-   * (0.7.147, brief-per-device 2026-12-18 §3a) The newest `lastActivityAt` among this app's non-archived sessions, as an ISO time:
+   * (0.7.148, brief-per-device 2026-12-18 §3a) The newest `lastActivityAt` among this app's non-archived sessions, as an ISO time:
    * OW's "current device" of the person is the one with the newest. Left out when no session has one. OW before it ignores the key.
    */
   last_active_at?: string
-  /** (0.7.147, resource feed v2) This bridge's own version: OW keeps it on the device's row. OW before it ignores the key. */
+  /** (0.7.148, resource feed v2) This bridge's own version: OW keeps it on the device's row. OW before it ignores the key. */
   bridge_version?: string
 }
 
@@ -3604,9 +3604,9 @@ export function pinReport(o: {
   declared?: (sid: string) => Declared | undefined
   byUs: (sid: string) => boolean
   client: (projectId: string, sid: string) => string | undefined
-  /** (0.7.147) This app's sessions, for `last_active_at`: an archived one never counts. */
+  /** (0.7.148) This app's sessions, for `last_active_at`: an archived one never counts. */
   sessions?: Iterable<{ lastActivityAt?: string; isArchived?: boolean }>
-  /** (0.7.147) This bridge's version, for `bridge_version`. */
+  /** (0.7.148) This bridge's version, for `bridge_version`. */
   version?: string
 }): PinReport {
   const seen = new Set<string>()
@@ -3734,7 +3734,7 @@ export function pinReport(o: {
   return fitPinReport({ at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX), ...(active ? { last_active_at: active } : {}), ...(o.version ? { bridge_version: o.version } : {}) })
 }
 
-/** (0.7.147, §3a) The newest `lastActivityAt` among the non-archived sessions, as an ISO time, or null when none has one. Pure. */
+/** (0.7.148, §3a) The newest `lastActivityAt` among the non-archived sessions, as an ISO time, or null when none has one. Pure. */
 export function lastActiveOf(sessions: Iterable<{ lastActivityAt?: string; isArchived?: boolean }>): string | null {
   let best = NaN
   for (const s of sessions) {

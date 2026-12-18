@@ -204,20 +204,20 @@ export type WorldOptions = {
   ticketStatus?: (url: string) => { status: number; body?: unknown } | 'network'
   /** (0.7.23) How OW answers the sync's pin report (`POST /bridge-pins`): a status, or no answer at all. Left out, 404: an OW without the route yet. */
   bridgePins?: (body: PinReport) => { status: number; body?: unknown } | 'network'
-  /** (0.7.147) How OW answers `GET /bridge-pins` (the person's devices, `devices`). Left out, 404: the bridge falls back to 0.7.141's rule. */
+  /** (0.7.148) How OW answers `GET /bridge-pins` (the person's devices, `devices`). Left out, 404: the bridge falls back to 0.7.141's rule. */
   pinsRead?: (url: string) => { status: number; body?: unknown } | 'network'
   /**
-   * (0.7.147) How OW answers `POST /device-room` (this computer's room). Left out, 200 `{ ok: true }`. Every post is kept in
+   * (0.7.148) How OW answers `POST /device-room` (this computer's room). Left out, 200 `{ ok: true }`. Every post is kept in
    * `roomPosts`, apart from `pinPosts`.
    */
   deviceRoom?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /**
-   * (0.7.147) This computer's disk, as `df -k` reads it (kept in `loadReads` with the memory and load readers): its free and total
+   * (0.7.148) This computer's disk, as `df -k` reads it (kept in `loadReads` with the memory and load readers): its free and total
    * bytes, or `unread`. Left out, 400 GB free of 1 TB.
    */
   disk?: { free: number; total?: number } | 'unread'
   /**
-   * (0.7.147) What `ps` lists on this pretend computer (reap.ts), each time it is asked: its lines. Left out, nothing. Every ps and
+   * (0.7.148) What `ps` lists on this pretend computer (reap.ts), each time it is asked: its lines. Left out, nothing. Every ps and
    * kill run is kept in `reapRuns`, apart from `ran`.
    */
   procs?: (call: number) => string
@@ -533,7 +533,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
-    // (0.7.147) this computer's room
+    // (0.7.148) this computer's room
     if (e.url.endsWith('/api/ext/device-room')) {
       const body = JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>
       roomPosts.push({ headers: { ...(e.init?.headers ?? {}) }, body })
@@ -604,10 +604,10 @@ export function world(on: On, opts: WorldOptions = {}) {
   const loadReads: string[] = []
   /** (0.7.144) Each run of `MACHINE_ID`. */
   const idRuns: string[] = []
-  /** (0.7.147) Every ps and kill the reaper ran (reap.ts), apart from `ran`. */
+  /** (0.7.148) Every ps and kill the reaper ran (reap.ts), apart from `ran`. */
   const reapRuns: string[][] = []
   let psCalls = 0
-  /** (0.7.147) Every room this computer posted to OW (`POST /device-room`). */
+  /** (0.7.148) Every room this computer posted to OW (`POST /device-room`). */
   const roomPosts: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = []
   /** (0.7.78) Every path the bridge stat'ed. */
   const stats: string[] = []
@@ -712,7 +712,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (!opts.machineId) return { deny: 'spawn node ENOENT' }
       return { value: { exitCode: 0, stdout: opts.machineId, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // (0.7.147) the disk, with the memory and load readers: 400 GB free of 1 TB unless the test says otherwise
+    // (0.7.148) the disk, with the memory and load readers: 400 GB free of 1 TB unless the test says otherwise
     if ((argv[0] === '/bin/df' || argv[0] === 'df') && argv[1] === '-k') {
       loadReads.push(argv.join(' '))
       if (opts.disk === 'unread' || opts.machine === 'unread') return { deny: `spawn ${argv[0]} ENOENT` }
@@ -721,7 +721,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       const out = `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 ${total} ${total - free} ${free} ${Math.round(((total - free) / total) * 100)}% ${argv[2]}\n`
       return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
-    // (0.7.147) the reaper's process list and signals (reap.ts), kept apart from `ran`
+    // (0.7.148) the reaper's process list and signals (reap.ts), kept apart from `ran`
     if (argv[0] === '/bin/ps' || argv[0] === 'ps' || argv[0] === '/bin/kill' || argv[0] === 'kill') {
       reapRuns.push(argv)
       const out = argv[0].endsWith('ps') ? (opts.procs?.(++psCalls) ?? '') : ''
@@ -1338,8 +1338,9 @@ export const trackPart = (drawn: string[]): string[] => {
 // (0.7.53) and Working manually in browser (`/browser-now`): its read records a new stretch's question, never an answer
 // (0.7.76) and the drafts pulse (`/drafts-pulse`): a key, nothing else
 // (0.7.85) and today's numbers (`/day-stats`), read-only
+// (0.7.148) and this computer's reading (`/device-room`): like the pin report, its own state, never a pickup, a hold or a claim
 export const onlyReads = (w: { fetched: string[] }) =>
-  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|team-now$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
+  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|team-now$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
 export const skill = async ($: Engine, name: string, over: Record<string, unknown> = {}) => $.tool.call({ tool: 'Skill', skill: name, ...over } as never)
 export const person = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
 /** Everything a mounted drawing shows, in order: each Text, and each Button as `[label]`. */

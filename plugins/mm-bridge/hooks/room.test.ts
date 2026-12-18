@@ -1,4 +1,4 @@
-// 0.7.147: the live resource feed, the bridge's half (brief-resource-feed 2026-12-18 BR-5 to BR-7, and v2: `POST /device-room`).
+// 0.7.148: the live resource feed, the bridge's half (brief-resource-feed 2026-12-18 BR-5 to BR-7, and v2: `POST /device-room`).
 //
 // Rob, 2026-12-18: "Resource management involves team availability, token availability, and computer resources. I think a live
 // table that knows all of that and that's kept up to date with code across the system is something that'd be a benefit to not
@@ -24,7 +24,7 @@ const minutes = async (w: { clock: { advance: (ms: number) => Promise<void> } },
 const held = (over: Partial<CapHeld> = {}): CapHeld => ({ cap: 8, base: 8, level: 'normal', at: NOW, read: true, total: 48 * GIB, available: 32 * GIB, load: 1.2, cores: 16, diskTotal: 1024 * GIB, diskFree: 400 * GIB, tier: 'normal', ...over })
 const notices = (w: { written: Array<{ path: string; text: string }> }) => w.written.filter(f => f.path.endsWith('bridge-notices.log')).flatMap(f => f.text.split('\n'))
 
-describe('0.7.147 BR-5: this computer\'s reading to OW', () => {
+describe('0.7.148 BR-5: this computer\'s reading to OW', () => {
   test('df -k as bytes: a Mac\'s, Linux\'s with a long filesystem name on a line of its own; nothing from anything else', () => {
     const mac = 'Filesystem   1024-blocks      Used Available Capacity iused      ifree %iused  Mounted on\n/dev/disk3s5  971350180 512000000 419430400    55% 2000000 4194304000    0%   /System/Volumes/Data\n'
     expect(diskOfDf(mac)).toEqual({ diskTotal: 971350180 * 1024, diskFree: 419430400 * 1024 })
@@ -54,6 +54,8 @@ describe('0.7.147 BR-5: this computer\'s reading to OW', () => {
     const bare = roomBody(held({ diskTotal: undefined, diskFree: undefined, total: undefined, available: undefined }), { working: null, live: null, account: null })
     expect('disk_total_bytes' in bare || 'disk_free_bytes' in bare).toBe(false)
     expect([bare.mem_total_bytes, bare.mem_free_bytes, bare.threads_working, bare.plan_tier, bare.plan_five_hour_pct, bare.plan_weekly_pct]).toEqual([null, null, null, null, null, null])
+    // OW takes cores 1 to 512: none read is null, never 0
+    expect(roomBody(held({ cores: 0 }), { working: 0, live: 0, account: null }).cores).toBe(null)
   })
 
   test('the account: the alerter\'s label for the account the app is signed in to (the founder\'s plans strip), never anything else', () => {
@@ -111,7 +113,7 @@ describe('0.7.147 BR-5: this computer\'s reading to OW', () => {
   })
 })
 
-describe('0.7.147 BR-6: the founder\'s computer can be short', () => {
+describe('0.7.148 BR-6: the founder\'s computer can be short', () => {
   test('short by its reading: load or memory at warning or worse, or the disk under 20 GB; no room under the cap, as before', () => {
     const room = Number.POSITIVE_INFINITY
     expect(computerShort(held(), room)).toBe(false)
@@ -143,7 +145,7 @@ describe('0.7.147 BR-6: the founder\'s computer can be short', () => {
   })
 })
 
-describe('0.7.147: the server\'s room by its load a core', () => {
+describe('0.7.148: the server\'s room by its load a core', () => {
   const room = (o: Partial<{ at: number; free: number; load: number; mine: number; cores: number }> = {}) => ({ at: NOW, free: 45 * GIB, load: 6, ...o })
 
   test('⛔ with its cores (mm-hel1: 20, CI in bursts): room while the 5-minute load is under 2 a core', () => {
@@ -185,7 +187,7 @@ describe('0.7.147: the server\'s room by its load a core', () => {
   })
 })
 
-describe('0.7.147 BR-7: orphaned Claude shells are reaped', () => {
+describe('0.7.148 BR-7: orphaned Claude shells are reaped', () => {
   const HOME = '/Users/someone'
   const snap = (shell: string) => `${shell} -c source ${HOME}/.claude/shell-snapshots/snapshot-zsh-1797619584074-upy6mb.sh 2>/dev/null || true && eval 'npm run build' < /dev/null`
   const p = (pid: number, ppid: number, etime: string, rssKb: number, command: string) => `${String(pid).padStart(6)} ${String(ppid).padStart(6)} ${etime.padStart(11)} ${String(rssKb).padStart(8)} ${command}`
@@ -257,7 +259,7 @@ describe('0.7.147 BR-7: orphaned Claude shells are reaped', () => {
   })
 })
 
-describe('0.7.147: after a profile switch, kickoffs keeps a client\'s thread on the server', () => {
+describe('0.7.148: after a profile switch, kickoffs keeps a client\'s thread on the server', () => {
   // Acme's thread is in the other profile (the 0.5.23 world: "not found" here, its record open in the other profile's folder)
   const ROOT = '/home/someone/Library/Application Support/Claude/claude-code-sessions'
   const rec = (dir: string, sid: string) => ({ [`${dir}/${sid}.json`]: { text: JSON.stringify({ sessionId: sid, isArchived: false }), mtimeMs: NOW - HOUR } })

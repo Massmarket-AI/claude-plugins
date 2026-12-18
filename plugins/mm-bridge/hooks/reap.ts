@@ -1,4 +1,4 @@
-// ⛔ (0.7.147) Orphaned Claude shells, reaped (brief-resource-feed 2026-12-18 BR-7). A Bash tool call runs in a shell that sources
+// ⛔ (0.7.148) Orphaned Claude shells, reaped (brief-resource-feed 2026-12-18 BR-7). A Bash tool call runs in a shell that sources
 // the session's snapshot (`<shell> -c source <home>/.claude/shell-snapshots/...`); when its Claude ends first, the shell and what it
 // started live on under PID 1, holding memory nobody uses. Mac and Linux, never from a satellite (the poller's tick, which a
 // satellite or paused bridge never reaches), every LOAD_EVERY_MS:
@@ -16,24 +16,24 @@ import { nyDay } from './stats'
 import { platformOf } from './threads'
 import type { Platform } from './threads'
 
-/** (0.7.147) The process list: pid, parent, age, resident memory (KiB) and command. A Mac's age is `[[dd-]hh:]mm:ss`, Linux's seconds. */
+/** (0.7.148) The process list: pid, parent, age, resident memory (KiB) and command. A Mac's age is `[[dd-]hh:]mm:ss`, Linux's seconds. */
 export const REAP_PS_MAC = ['/bin/ps', '-Ao', 'pid=,ppid=,etime=,rss=,command=']
 export const REAP_PS_LINUX = ['ps', '-eo', 'pid=,ppid=,etimes=,rss=,args=']
-/** (0.7.147) The signal, sent to the tree's pids: the platform's own kill. */
+/** (0.7.148) The signal, sent to the tree's pids: the platform's own kill. */
 export const REAP_KILL_MAC = ['/bin/kill']
 export const REAP_KILL_LINUX = ['kill']
-/** (0.7.147) The wait between SIGTERM and SIGKILL: a process's wait, which costs the hook none of its own time. */
+/** (0.7.148) The wait between SIGTERM and SIGKILL: a process's wait, which costs the hook none of its own time. */
 export const REAP_WAIT = ['sleep', '10']
 export const REAP_KILL_AFTER_MS = 10_000
-/** (0.7.147) A root runs this long or more before it is reaped. */
+/** (0.7.148) A root runs this long or more before it is reaped. */
 export const REAP_MIN_AGE_S = 15 * 60
-/** (0.7.147) The count reaped today, `{ day, n }`: written only when a tree is reaped. */
+/** (0.7.148) The count reaped today, `{ day, n }`: written only when a tree is reaped. */
 export const REAPED_KEY = 'mm.reaped'
 
 export type Proc = { pid: number; ppid: number; age: number; rss: number; command: string }
 export type Tree = { root: Proc; procs: Proc[] }
 
-/** (0.7.147) An age in seconds: Linux's `etimes` (seconds), or a Mac's `etime` (`[[dd-]hh:]mm:ss`). Null when it is neither. */
+/** (0.7.148) An age in seconds: Linux's `etimes` (seconds), or a Mac's `etime` (`[[dd-]hh:]mm:ss`). Null when it is neither. */
 export function ageOf(t: string): number | null {
   if (/^\d+$/.test(t)) return Number(t)
   const m = /^(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)$/.exec(t)
@@ -41,7 +41,7 @@ export function ageOf(t: string): number | null {
   return Number(m[1] ?? 0) * 86_400 + Number(m[2] ?? 0) * 3_600 + Number(m[3]) * 60 + Number(m[4])
 }
 
-/** (0.7.147) The list `ps` printed: one process a line, rss in bytes. A line that does not read is skipped. */
+/** (0.7.148) The list `ps` printed: one process a line, rss in bytes. A line that does not read is skipped. */
 export function procsOf(text: string): Proc[] {
   const out: Proc[] = []
   for (const line of String(text ?? '').split('\n')) {
@@ -55,14 +55,14 @@ export function procsOf(text: string): Proc[] {
 
 const escRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-/** (0.7.147) Whether a process is a root: PPID 1, a snapshot shell of this home's Claude, REAP_MIN_AGE_S or older. */
+/** (0.7.148) Whether a process is a root: PPID 1, a snapshot shell of this home's Claude, REAP_MIN_AGE_S or older. */
 export function isRoot(p: Proc, home: string): boolean {
   const h = home.replace(/\/+$/, '')
   if (p.ppid !== 1 || p.age < REAP_MIN_AGE_S || !h.startsWith('/')) return false
   return new RegExp(`^(?:\\S*/)?(?:zsh|bash) -c source ${escRe(h)}/\\.claude/shell-snapshots/`).test(p.command)
 }
 
-/** (0.7.147) Every root's tree: the root and every descendant, each once. */
+/** (0.7.148) Every root's tree: the root and every descendant, each once. */
 export function orphanTrees(procs: readonly Proc[], home: string): Tree[] {
   const kids = new Map<number, Proc[]>()
   for (const p of procs) kids.set(p.ppid, [...(kids.get(p.ppid) ?? []), p])
@@ -86,7 +86,7 @@ export function orphanTrees(procs: readonly Proc[], home: string): Tree[] {
 
 const ageWords = (s: number): string => (s >= 86_400 ? `${Math.floor(s / 86_400)}d ${Math.floor((s % 86_400) / 3_600)}h` : s >= 3_600 ? `${Math.floor(s / 3_600)}h ${Math.floor((s % 3_600) / 60)}m` : `${Math.floor(s / 60)}m`)
 
-/** (0.7.147) The notice log's line for one tree. */
+/** (0.7.148) The notice log's line for one tree. */
 export function treeLine(t: Tree): string {
   const rss = t.procs.reduce((a, p) => a + p.rss, 0)
   const big = t.procs.reduce((a, p) => (p.rss > a.rss ? p : a), t.root)
@@ -108,7 +108,7 @@ async function signal($: EngineInterface, platform: Platform, sig: '-TERM' | '-K
 }
 
 /**
- * (0.7.147) Reap now: Mac and Linux only (`platformOf`), under this home (`HOME`). Its caller runs it with each new reading
+ * (0.7.148) Reap now: Mac and Linux only (`platformOf`), under this home (`HOME`). Its caller runs it with each new reading
  * (room.ts `roomPass`), so every LOAD_EVERY_MS. Returns how many trees it reaped. Never throws.
  */
 export async function reapPass($: EngineInterface, o: { now: number; log: (line: string) => Promise<void> }): Promise<number> {
@@ -138,7 +138,7 @@ export async function reapPass($: EngineInterface, o: { now: number; log: (line:
   }
 }
 
-/** (0.7.147) `mm status`'s line on a Mac or Linux: the count reaped today. */
+/** (0.7.148) `mm status`'s line on a Mac or Linux: the count reaped today. */
 export async function reapedLines($: EngineInterface, now: number): Promise<string[]> {
   try {
     const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })

@@ -128,10 +128,10 @@ export type CapHeld = {
   kernel?: number
   load?: number
   cores?: number
-  /** (0.7.147) The disk's size and what is free on it (room.ts `readDisk`): never on Windows. */
+  /** (0.7.148) The disk's size and what is free on it (room.ts `readDisk`): never on Windows. */
   diskTotal?: number
   diskFree?: number
-  /** (0.7.147) This reading's `at` once it went to OW and the reaper ran with it (room.ts `roomPass`): each reading once. */
+  /** (0.7.148) This reading's `at` once it went to OW and the reaper ran with it (room.ts `roomPass`): each reading once. */
   sent?: number
   cand?: number
   agree?: number
@@ -315,7 +315,7 @@ export type ServerRoom = { at: number; free: number; load: number; mine?: number
 export const SERVER_MIN_FREE = 8 * GIB
 export const SERVER_MAX_LOAD = 16
 /**
- * ⛔ (0.7.147) With the server's cores in the feed (`cores`, OW from 0.7.147's day): room while its 5-minute load is under this a
+ * ⛔ (0.7.148) With the server's cores in the feed (`cores`, OW from 0.7.148's day): room while its 5-minute load is under this a
  * core, in place of SERVER_MAX_LOAD. mm-hel1 has 20 cores and runs CI in bursts: on 2026-12-18 its load was 24 to 54 with 45 GB
  * free, and the fixed 16 would never pick it. An OW that sends no `cores`: SERVER_MAX_LOAD, as before. Claude's number, not Rob's words.
  */
@@ -324,7 +324,7 @@ export const SERVER_MINE_MAX = 6 * GIB
 /** (0.7.143) A reading older than this says nothing about the server now. */
 export const SERVER_FRESH_MS = 5 * 60_000
 
-/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes?, (0.7.147) cores? }), or null when it is not one. */
+/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes?, (0.7.148) cores? }), or null when it is not one. */
 export function serverRoomOf(v: unknown): ServerRoom | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
   const r = v as { at?: unknown; free_bytes?: unknown; load5?: unknown; mine_bytes?: unknown; cores?: unknown }
@@ -352,11 +352,11 @@ export function routeFor(o: { long: boolean; short: boolean; server: ServerRoom 
   return { where: 'server', why: `${o.long ? 'long-running work' : 'your computer is short'}; ${room.why}` }
 }
 
-/** (0.7.147) A disk with less free than this is short. Claude's number (brief-resource-feed 2026-12-18), not Rob's words. */
+/** (0.7.148) A disk with less free than this is short. Claude's number (brief-resource-feed 2026-12-18), not Rob's words. */
 export const DISK_LOW_BYTES = 20 * GIB
 
 /**
- * (0.7.143) Whether this computer is short for one more thread. ⛔ (0.7.147, BR-6) From its reading: the load level at warning or
+ * (0.7.143) Whether this computer is short for one more thread. ⛔ (0.7.148, BR-6) From its reading: the load level at warning or
  * worse, memory at warning or worse, or the disk under DISK_LOW_BYTES; and no room under its cap (`room <= 0`), which on the
  * founder's computer (no cap, `NO_CAP`) comes only with critical memory, so his computer is short by its reading alone. Rob,
  * 2026-12-15: "load to the server but show up in my Claude here when we're at a limit". His cap stays NO_CAP: only where a new

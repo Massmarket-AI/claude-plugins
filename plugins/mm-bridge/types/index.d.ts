@@ -296,9 +296,9 @@ export type MmTeamThread = { client: string | null; working: boolean; auto: bool
 export type MmTeamTask = { ref: string; client: string; title: string | null; at: number; from?: string }
 /** (0.7.34) One person on `Team now`. */
 /**
- * (0.7.147) One of a person's devices on `Team now` (OW's team-now `devices`, brief-per-device §3c, checked): its label, state, whether
+ * (0.7.148) One of a person's devices on `Team now` (OW's team-now `devices`, brief-per-device §3c, checked): its label, state, whether
  * it is the person's current one, when OW last had its setup report, its bridge and tracker versions, its pins, its problems' words
- * and (0.7.147, the resource feed's OW-4 addition) its last reading (`room`), each null when OW sent none.
+ * and (0.7.148, the resource feed's OW-4 addition) its last reading (`room`), each null when OW sent none.
  */
 export type MmTeamDevice = {
   label: string

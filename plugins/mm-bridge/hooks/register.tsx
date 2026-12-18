@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.147'
+export const VERSION = '0.7.148'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -3958,7 +3958,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       declared: sid => (Object.hasOwn(declared, sid) ? declared[sid] : undefined),
       byUs: sid => pins[sid]?.byUs === true,
       client: (pid, sid) => listedNow.find(i => i.projectId === pid)?.client ?? pins[sid]?.client ?? askNames.get(pid),
-      // (0.7.147) for `last_active_at`: the app's open sessions
+      // (0.7.148) for `last_active_at`: the app's open sessions
       sessions: live.values(),
       version: VERSION,
     })
@@ -6609,7 +6609,7 @@ function workingOf(v: unknown): Working | null {
 
 /** (0.7.136) What a list of the app's threads says is mid-turn, on record for every thread here (written when it changed, or every WORKING_REWRITE_MS). */
 async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: string; running: boolean; live?: boolean }>, now: number): Promise<Working> {
-  // (0.7.147) and how many the app holds loaded (`live`), for OW's room (room.ts)
+  // (0.7.148) and how many the app holds loaded (`live`), for OW's room (room.ts)
   const next: Working = { at: now, sids: threads.filter(t => t.running).map(t => t.sid).sort(), live: threads.filter(t => t.live).length }
   try {
     const had = workingOf(await $.store.get('mm.working'))
@@ -7854,7 +7854,7 @@ async function tick($: EngineInterface): Promise<void> {
       await rcFollowsPin($).catch(err => noteFailure($, 'remote control', err))
       // ⛔ (0.7.136) the cap on threads at once: this computer read again every few minutes, whatever is due (`loadNow`)
       const held = await loadNow($, now).catch(err => noteFailure($, 'threads at once', err).then(() => null))
-      // ⛔ (0.7.147) each new reading to OW (room.ts), then orphaned Claude shells reaped (reap.ts): never from a satellite, which stops above
+      // ⛔ (0.7.148) each new reading to OW (room.ts), then orphaned Claude shells reaped (reap.ts): never from a satellite, which stops above
       if (held) await roomPass($, held, { now, ext: EXT, headers: () => authHeaders($), after: () => reapPass($, { now, log: l => logAuto($, l) }) })
       // R15: the thread list's view, once on this machine
       await setViewOnce($).catch(() => {})
@@ -8271,7 +8271,7 @@ export function computersIn(body: unknown, member: string, now: number): number 
     if (!r || typeof r !== 'object') continue
     const m = r as Record<string, unknown>
     if (typeof m.member_email === 'string' && m.member_email.trim().toLowerCase() !== member) continue
-    // (0.7.147) a server by §2's rule: role server, or no role on linux (`serverRow`)
+    // (0.7.148) a server by §2's rule: role server, or no role on linux (`serverRow`)
     if (m.idle === true || serverRow(m)) continue
     const at = Date.parse(String(m.received_at ?? m.reported_at ?? ''))
     if (!Number.isFinite(at) || now - at >= COMPUTER_IDLE_MS) continue
@@ -8336,7 +8336,7 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
     if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
     const room = await roomNow($, now)
     if (room.room <= 0) return 'card'
-    // ⛔ (0.7.147) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
+    // ⛔ (0.7.148) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
     const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client)
     if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return 'card'
     // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
@@ -10229,7 +10229,7 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
     const title = it ? startTitle(it) : chipTitle(`${client}: from the other profile`)
     // ⛔ (0.7.143) where it opens: this computer, or the server by the routing rule (`routeNow`; asked for, it still needs room there)
     const route = await routeNow($, askedServer ? { ...(it ?? ({} as QueueItem)), buildOnly: true } : it, now, room ?? undefined)
-    // ⛔ (0.7.147) its thread ran on the server, started there from here (room.ts `ranOnServer`): it opens there again, after a switch too
+    // ⛔ (0.7.148) its thread ran on the server, started there from here (room.ts `ranOnServer`): it opens there again, after a switch too
     const kept = route.where === 'server' && route.host ? route.host : (await keptOnServer($, away?.sid ?? links[w.pid]))
     const there = kept ? { target: 'ssh', host: kept.name } : {}
     await handOut($, { projectId: w.pid, signature, prompt, threadId: me ?? '', at: now }).catch(err => noteFailure($, 'kickoffs: the record', err))
@@ -12381,7 +12381,7 @@ const SERVER_ROOM_KEY = 'mm.serverRoom'
 /** (0.7.143) The SSH connection to mm-hel1 saved in the person's app: its name, or null (room.ts). */
 const serverHost = async ($: EngineInterface) => serverHostOf($, await home($))
 
-/** ⛔ (0.7.147) The saved server connection, when `sid` is a thread this computer started there (room.ts `ranOnServer`). Never from a satellite. */
+/** ⛔ (0.7.148) The saved server connection, when `sid` is a thread this computer started there (room.ts `ranOnServer`). Never from a satellite. */
 const keptOnServer = async ($: EngineInterface, sid: string | undefined) => (sid && !(await satelliteHere($)) && (await ranOnServer($, sid)) ? serverHost($) : null)
 
 /** (0.7.143) Whether a client's work is long-running: a build run on it. */
