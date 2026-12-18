@@ -179,6 +179,10 @@ export type WorldOptions = {
   scopeLink?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /** (0.7.0) How OW answers `POST /scope-proposal`. Left out, 404. */
   scopeProposal?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
+  /** (0.7.141) How OW answers `POST /scope-stop/answer` (`mm stop ours`). Left out, 404. */
+  scopeStopAnswer?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
+  /** (0.7.141) How OW answers `POST /scope-line/not-now` (the line band's Not now). Left out, 404. */
+  notNow?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /** (0.7.34) How OW answers `GET /team-now`. Left out, 404: an OW without the route yet. */
   teamNow?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.141) How OW answers `GET /setup-report` (the person's computers). Left out, 404: an OW without the route (autostart: the card). */
@@ -542,10 +546,11 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
-    if (e.url.endsWith('/api/ext/scope-line/link') || e.url.endsWith('/api/ext/scope-proposal')) {
+    // (0.7.141) and the scope stop's answer and the line band's Not now
+    if (e.url.endsWith('/api/ext/scope-line/link') || e.url.endsWith('/api/ext/scope-proposal') || e.url.endsWith('/api/ext/scope-stop/answer') || e.url.endsWith('/api/ext/scope-line/not-now')) {
       const body = JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>
       scopePosts.push({ url: e.url, method: String(e.init?.method ?? 'GET'), headers: { ...(e.init?.headers ?? {}) }, body })
-      const route = e.url.endsWith('/scope-proposal') ? opts.scopeProposal : opts.scopeLink
+      const route = e.url.endsWith('/scope-proposal') ? opts.scopeProposal : e.url.endsWith('/scope-stop/answer') ? opts.scopeStopAnswer : e.url.endsWith('/not-now') ? opts.notNow : opts.scopeLink
       const answer = route ? route(body) : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body ?? {}) } }

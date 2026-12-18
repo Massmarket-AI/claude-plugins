@@ -923,12 +923,12 @@ const errorText = (err: unknown) => short(err instanceof Error ? err.message : S
 /** The member's address as the feed gave it, kept to what an address is made of. */
 const memberText = (member: unknown) => (typeof member === 'string' ? member : '').replace(/[^A-Za-z0-9._%+@-]/g, '').slice(0, 120)
 /** A thread name the bridge wrote itself: never anybody's original title. */
-const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐)\s/u.test(title)
+const isOurTitle = (title: string) => /^(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐|🛑)\s/u.test(title)
 /**
  * (0.7.20) A name of the bridge's when it is read as evidence of whose a thread is (`ownHere`): its marks, or an older
  * bridge's with a two-digit rank in front, as `clientInTitle` and `threadTitleShort` read them.
  */
-const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐)\s/u
+const OUR_NAME = /^(?:\d{2}\s+)?(?:🔴|🟡|🟢|🔵|✓|🚧|📦|🔨|📐|🛑)\s/u
 
 async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = (await $.mcp.call(server, tool, args)) as Mcp
@@ -1421,6 +1421,7 @@ async function fetchFeed($: EngineInterface): Promise<Feed> {
   const raised = raiseMoment(now, raiseSettingOf(await $.store.get(BUILD_RAISE_KEY)))
   if (Number.isFinite(raised)) feed.build_raise_at = raised
   await keepPace($, feed, now)
+  await keepStops($, feed, now)
   // (0.7.55) whose token it was read with, for the sync record made from it (`storeLast`)
   feedHolder.set(feed, sigHash(held))
   recent = { at: await $.clock.now(), feed, wrote: '' }
@@ -1435,6 +1436,29 @@ const feedHolder = new WeakMap<Feed, string>()
  * (`keptPace`), and a read leaves what the next miss keeps. An OW that has never sent the key, and the founder's feed, store
  * nothing and change nothing. A store that fails costs the memory alone, never the feed.
  */
+async function keepStops($: EngineInterface, feed: Feed, now: number): Promise<void> {
+  // ⛔ (0.7.141, scope stops; spec A3: "Absent means not known") a feed with no `tickets.scope_stops` key leaves every stop as the
+  // last feed that carried it left it, for the same member and up to 24 business hours (`keptStops`); `[]` is read, and none.
+  // A store that fails costs the memory alone, never the feed.
+  try {
+    const member = typeof feed.member === 'string' ? feed.member : ''
+    if (!member) return
+    const t = feed.tickets && typeof feed.tickets === 'object' ? feed.tickets : null
+    if (t && Array.isArray(t.scope_stops)) {
+      await $.store.set(STOPS_KEY, { at: now, member, rows: t.scope_stops })
+      return
+    }
+    // a feed with no `tickets` at all is absent too: the kept rows stand in
+    const kept = keptStops(await $.store.get(STOPS_KEY), member, now)
+    if (kept) feed.tickets = { ...(t ?? {}), scope_stops: kept as FeedScopeStop[] }
+  } catch {
+    // no memory of the stops this time
+  }
+}
+
+/** (0.7.141) Where the last feed's `tickets.scope_stops` rows are kept, for a feed that leaves the key out (`keepStops`). */
+const STOPS_KEY = 'mm.scopestops'
+
 async function keepPace($: EngineInterface, feed: Feed, now: number): Promise<void> {
   try {
     if (Array.isArray(feed.pace)) {
@@ -4432,6 +4456,8 @@ import { prepareViewer, readInboundMedia, showable, viewerSentence, type Inbound
 import { holderName } from './queue'
 import { buildPins, buildUnpinLine, buildWorking, raiseArgs, raiseMoment, raiseSettingOf, raiseText } from './build-runs'
 import type { BuildPin } from './build-runs'
+import { keptStops, proposeStop, stopAdds, stopList, stopNoteKey, stopNoteText, stopOursArgs, stopPins, storedStops, STOP_WHY_CHARS } from './scope-stops'
+import type { FeedScopeStop, ScopeStop } from './scope-stops'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
@@ -4439,7 +4465,7 @@ import type { Overdue, RateWindow } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
+import { RC_FIX_ASK, RC_FIX_LABEL, RC_FIX_SAYS, RC_KEPT, RC_ON_SAID, RC_PER_THREAD, RC_SETTING_OFF_SAID, RC_STALE_MS, RC_TEAM_NO_ONS_SAID, RC_TEAM_OFF_SAID, RC_TEAM_ON_SAID, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcBoxWhy, rcCeiling, rcDone, rcForNeeded, rcMemoryN, rcNeeded, rcNowOf, rcPlan, rcSettle, rcStale } from './rc'
 import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
@@ -4448,7 +4474,7 @@ import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, readDisk, roomPass, serverHostOf } from './room'
 import { departmentUpdates, routeSync, routedLists, threadsOf } from './departments'
 import type { DeptPart, DeptSent } from './departments'
-import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
+import type { MemRead, RcEntry, RcMode, RcNow, RcRecord, RcView, RcWait } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
 import type { StoppedKept } from './stopped'
 import type { MmStopped } from '../types'
@@ -6204,7 +6230,8 @@ async function whyHere($: EngineInterface, last: Last, pid: string, sid: string,
   }
   // (0.7.130) a client listed only for a working build run (🔨) is named, never pinned, so its record is not ours whether or not the
   // person pinned it: its line says only what the run is doing
-  const person = pin ? pin.byUs !== true && listed?.buildOnly !== true : false
+  // (0.7.141) and likewise a client listed only for a stop that does not pin (🛑: answered, or the owner's view)
+  const person = pin ? pin.byUs !== true && listed?.buildOnly !== true && listed?.stopOnly !== true : false
   return threadWhy(listed, client, now, { person, again: pin?.again === true, ...(answer ? { answer } : {}) })
 }
 
@@ -6280,44 +6307,6 @@ async function setViewOnce($: EngineInterface): Promise<void> {
 const RC_MAX_CALLS = 10
 /** (0.5.19) A thread the app refused Remote Control for, or did not answer for, is not asked again for this long, unless it was used since. */
 const RC_WAIT_MS = 15 * 60_000
-/**
- * ⛔ (0.7.132, Rob 2026-12-14: "It seems like a thousand threads just asked me to turn on the remote control.") The app's answers
- * to a switch-on it put to the person as its box, "Turn on remote control for this session?" (Claude desktop 19.24975.0 shows the
- * box when the thread has no link and its "Connect new sessions to Remote Control" is off), that left Remote Control off: the
- * person said no (an answer, not an error: `Remote Control for session <label> stays off: the user said no when asked about Remote
- * Control.`, `for this session` for "self"), or the box could not be shown just now (an error: `... stays off: the app asks the
- * user first, and could not just now. ...`). Before 0.7.132 the first counted as done and the second waited RC_WAIT_MS: on
- * 2026-12-14 after a profile switch, 16 switch-ons in 11 minutes, each a box. Each is a refusal held while the thread stays pinned
- * (`box` in `mm.rcwait`).
- */
-const RC_BOX_NO = /\bstays off: the user said no when asked about Remote Control\b/i
-const RC_BOX_COULD_NOT = /\bstays off: the app asks the user first, and could not just now\b/i
-/** (0.7.132) The why /mm status shows for each. */
-const RC_BOX_NO_WHY = 'the person said no to the app\'s box'
-const RC_BOX_COULD_NOT_WHY = 'the app could not show its box'
-/**
- * ⛔ (0.7.132, Rob 2026-12-14) What /mm status says while Remote Control follows the pin and the app's default is not true: the
- * bridge then switches no thread on (`rcFollowsPin`), since the app would put each switch-on to the person as its box.
- */
-const RC_SETTING_OFF_SAID = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
-/** ⛔ (0.7.136) What /mm status says on a teammate's computer where the pass does not run. */
-const RC_TEAM_OFF_SAID = 'remote control: the bridge switches it on only for the threads that need you, and only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off on this computer, so the bridge links no thread, and Remote Control you switch on yourself stays yours.'
-/** ⛔ (0.7.136) And where the person typed /mm rc off with that setting on. */
-const RC_TEAM_NO_ONS_SAID = 'you typed /mm rc off, so the bridge switches no thread on; it still switches Remote Control off on each thread that does not need you, since the app\'s setting starts every new thread with it'
-/** ⛔ (0.7.136) What /mm rc on says on a teammate's computer. */
-const RC_TEAM_ON_SAID = 'Remote Control follows the threads that need you on this computer: a thread pinned for a client who needs you now, or one waiting on your answer, gets it, as many as this computer\'s memory and the app allow (/mm status shows the number), and loses it once you have answered, if the bridge or the app\'s default turned it on. It needs the app\'s setting "Connect new sessions to Remote Control" on (Settings → Code).'
-/** (0.7.87) What /mm rc on says. */
-const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
-/**
- * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
- * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
- * ⛔ (0.7.132) `box`, a switch-on the app put to the person as its box and that did not come on (`rcBoxWhy`): the thread is not asked
- * to switch on again while it stays pinned, whatever `until` and `activity` say, and the day's cleanup leaves it. It comes off when a
- * pass sees the thread unpinned (a pin that comes off and goes back on asks again), when the app's default reads true after a pass
- * read it not true (`unset`, set by that pass), or when the pass has not seen the thread for RC_STALE_MS since. It never holds a
- * switch-off.
- */
-type RcWait = Record<string, { until: number; activity: string; why?: string; title?: string; box?: true; unset?: true }>
 /** (0.5.19) A thread as the pass reads it: these fields of the app's answer and nothing else. (0.7.87) `running` (`isRunning`) and `title` too. */
 type RcThread = RcView & { title: string }
 /** (0.5.19) The sessions whose pass is waiting on the app: a second pass is not started in that session meanwhile. */
@@ -6414,21 +6403,6 @@ async function appRcDefault($: EngineInterface): Promise<boolean | null> {
   return on
 }
 
-/**
- * ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
- * especially in the server, without a manual approval.") From 0.7.104 to 0.7.131, while the app's default was on and Remote Control
- * followed the pin, the bridge asked the app once a day to turn the default off (`rcDefaultOff`, `mm.rcdefault`). Gone: with the
- * default off the app puts every switch-on to the person as its box, and with the bridge capping, the default on is the setup
- * intended. The red dot and its press below are only for a computer where /mm rc is off (`rcDot`), where nothing caps it.
- */
-
-/** (0.7.104) What the press under a red Remote Control dot asks Claude, in the person's thread. */
-export const RC_FIX_ASK = 'Turn off this app\'s setting "Connect new sessions to Remote Control" (ccd_settings set_setting, key connect_new_sessions_to_remote_control, value false). Then switch Remote Control off (ccd_session_mgmt set_remote_control, enabled false) on each open thread that is not pinned and not running a turn now. Leave the pinned threads as they are. Say in one line what changed.'
-
-/** (0.7.104) The press's label, and the line beside it. */
-export const RC_FIX_LABEL = 'Turn it off'
-export const RC_FIX_SAYS = 'New threads start with Remote Control on, and the app never unloads them, so they fill this computer\'s memory.'
-
 /** (0.7.104) The press under a red Remote Control dot: the ask above, sent in this thread as the person's own message. */
 async function pressRcFix($: EngineInterface): Promise<void> {
   try {
@@ -6449,21 +6423,7 @@ async function rcPinOn($: EngineInterface): Promise<boolean> {
   return v?.on === true
 }
 
-/**
- * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
- * that thread.") How Remote Control works on this computer:
- *   - the founder's (the last sync's feed says `founder`): as before, his 12-14 rule. The pass runs only where he typed /mm rc on,
- *     every pinned thread within the cap, switch-ons only while the app's default reads true;
- *   - a teammate's (any other, and one with no sync yet): only the threads that need them (`team`, `rcNeeded`). The pass runs where
- *     they typed /mm rc on, and also wherever the app's default "Connect new sessions to Remote Control" reads true, /mm rc or not:
- *     with it on, every new thread starts with Remote Control and the app never unloads it (Rob's Mac, 2026-12-04: 48 of 55 loaded
- *     threads, swap nearly full), so the bridge must switch it off on each thread that does not need them. Switch-ons only while
- *     that default reads true (the app asks no box then, 0.7.132), and never after /mm rc off, which leaves the switch-offs on.
- * The safest setup for a teammate's computer is therefore the default on and /mm rc left alone: a thread that needs them reaches
- * their phone, and every other loses Remote Control as soon as its turn ends. With the default off the bridge switches nothing
- * on (each would be the app's box) and Remote Control they switched on themselves stays theirs.
- */
-type RcMode = { runs: boolean; team: boolean; ons: boolean; appDefault: boolean | null }
+/** (0.7.136) How Remote Control works on this computer: `RcMode` in rc.ts. */
 async function rcModeOf($: EngineInterface): Promise<RcMode> {
   const pin = await storeGet<{ on?: unknown } | null>($, 'mm.rcpin', null)
   const on = pin?.on === true
@@ -6499,51 +6459,10 @@ function rcThread(raw: unknown): RcThread | null {
   }
 }
 
-/**
- * (0.5.19) The app answers the state afterwards (`remoteControlState`: on, off, connecting, unavailable); "unavailable"
- * is a refusal. A switch on is done when the state is on or connecting, a switch off when it is off; any other state is
- * a refusal. An answer that names no state counts as done.
- * ⛔ (0.7.92, measured 2026-11-28 on Rob's Mac) The app also answers in words, not as an error and with no state, for a thread
- * it has unloaded: `Remote Control for session <id> ("<title>") was not turned on: "Remote Control requires an active session.
- * Send a message first." The app keeps the request and tries to connect it when that session next runs a turn. It is off
- * now.` (its log: "Cannot toggle remote control for <id>: no active query"). Read as done, that put the thread on record, the
- * next pass found it off and asked again: six idle pinned threads were asked every minute from 9:09 PM, 748 calls in three
- * hours, and Rob saw Remote Control "turning on and off for a bunch of threads". Words that say "was not turned on" (or
- * off) are a refusal; words that say "It is <state> now" are that state; other words still count as done (`rcAsked` then
- * catches one that does not hold).
- * ⛔ (0.7.132) Words that say the switch-on was put to the person as the app's box and stays off (`rcBoxWhy`) are a refusal too:
- * before, "the user said no" counted as done, `rcAsked` found it off and it was asked again, with another box, 15 minutes later.
- */
-function rcDone(answer: unknown, enabled: boolean): boolean {
-  if (typeof answer === 'string') {
-    if (RC_NOT_TURNED.test(answer) || rcBoxWhy(answer) !== null) return false
-    const said = RC_STATE_SAID.exec(answer)
-    if (!said) return true
-    const state = said[1].toLowerCase()
-    return enabled ? state === 'on' || state === 'connecting' : state === 'off'
-  }
-  const state = answer && typeof answer === 'object' ? (answer as { remoteControlState?: unknown }).remoteControlState : undefined
-  if (typeof state !== 'string') return true
-  return enabled ? state === 'on' || state === 'connecting' : state === 'off'
-}
-
-/** (0.7.92) The app's words for a switch it did not make, and for the state afterwards (`rcDone`). */
-const RC_NOT_TURNED = /\bwas not turned (?:on|off)\b/i
-const RC_STATE_SAID = /\bIt is (on|off|connecting|unavailable) now\b/i
-/** (0.7.92) The app's words when it keeps a refused switch-on for the thread's next turn: it may still come on, so it goes on record (`kept`). */
-const RC_KEPT = /\bkeeps the request\b/i
-
 /** (0.7.92) The reason in the app's words: the quoted part of `... was not turned on: "<reason>" ...` where there is one, else the words themselves. */
 function rcReason(text: string): string {
   const quoted = /\bwas not turned (?:on|off):\s*"([^"]+)"/i.exec(text)
   return short(quoted ? quoted[1] : text, 160)
-}
-
-/** (0.7.132) The why of a switch-on the app put to the person as its box and that left Remote Control off, or null for any other words. */
-function rcBoxWhy(text: string): string | null {
-  if (RC_BOX_NO.test(text)) return RC_BOX_NO_WHY
-  if (RC_BOX_COULD_NOT.test(text)) return RC_BOX_COULD_NOT_WHY
-  return null
 }
 
 /**
@@ -7168,17 +7087,6 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
  * memory size and how short memory is (`mm.rccap`), how many threads are on the bridge's record, and one line for each
  * thread the app refused or did not answer, with why and until when.
  */
-/**
- * (0.7.104, Rob 2026-12-04: he expected the number to be much smaller) What the last pass counted (`mm.rcnow`): the threads it
- * could see with Remote Control on, whoever switched it on, the cap then, and the app's default then.
- */
-type RcNow = { on: number; cap: number; app: boolean | null; at: number }
-
-function rcNowOf(v: unknown): RcNow | null {
-  const o = v as Partial<RcNow> | null | undefined
-  if (!o || typeof o !== 'object' || !Number.isInteger(o.on) || !Number.isInteger(o.cap) || typeof o.at !== 'number') return null
-  return { on: o.on as number, cap: o.cap as number, app: o.app === true ? true : o.app === false ? false : null, at: o.at }
-}
 
 /** (0.7.104) `mm.rcnow`, written only when the count, the cap or the app's default changed. */
 async function rcNowWrite($: EngineInterface, next: RcNow): Promise<void> {
@@ -12619,6 +12527,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (verb === 'line') return lineCommand($, arg, false)
   if (verb === 'bank') return lineCommand($, arg, true)
   if (verb === 'propose') return proposeCommand($, args.trim().replace(/^propose\s*/, ''))
+  // (0.7.141, scope stops) the extra time on a line past what the client was told is ours: the stop's answer (never anything to a client)
+  if (verb === 'stop') return stopCommand($, args.trim().replace(/^stop\s*/, ''))
   // (0.7.68) this client's thread says it waits on the person's answer, or takes that back: stored here, never sent
   if (verb === 'waiting') return answerCommand($, args.trim().replace(/^waiting\s*/, ''))
   if (by !== 'person' && (verb === 'update' || verb === 'start')) return ONLY_THE_PERSON[verb]
@@ -14460,6 +14370,8 @@ async function drawTrack($: EngineInterface, why: TrackWhy): Promise<void> {
       const line = lineOfThread(time?.p, mine)
       status = trackStatus({ client: name, task: cur.task, minutes: here.minutes, counted: here.counted, line: statusLineTitle(line?.line, time?.p) })
       ask = await lineAsk($, { pid, name, client, task: cur.task, line, p: time?.p, s })
+      // (0.7.141) and, once per stop that pins, Claude's note to stop and ask (`stopNote`)
+      await stopNote($, { pid, name, client, s })
     } else status = trackStatus({ nudge: s.prompts >= NUDGE_AFTER && !s.notClient })
     const { value: was } = await $.state.get(TRACK)
     if (!sameValue(was ?? null, track)) await $.state.set(TRACK, track)
@@ -14573,10 +14485,115 @@ async function pressLineAsk($: EngineInterface, what: { line: MmLineChoice } | '
       if (!(ask.prepaid ?? Boolean(ask.bank))) return
       await noteForClaude($, bankNote(client))
     }
+    // ⛔ (0.7.141, scope stops; spec B5) Not now is recorded at OW, so the time after it still counts toward a stop. Fire and
+    // forget: started before the band hides, awaited after it, and a failure never stops the band from hiding or shows an error
+    const told = what === 'later' ? notNowPost($, ask).catch(() => {}) : undefined
     await lineAnswered($, ask.key)
     await drawTrack($, 'set')
+    await told
   } catch {
     // nothing to tell: the band stays as it was
+  }
+}
+
+/**
+ * ⛔ (0.7.141, scope stops; spec B5) `POST /api/ext/scope-line/not-now`: the person put the line band off (Not now) for this
+ * client and task label in this session. Only from the band (a person's session, a client: `lineAsk` shows it nowhere else).
+ * Its answer is not read: OW counts the session's time on the client from now on toward a `no_line` stop.
+ */
+async function notNowPost($: EngineInterface, ask: MmLineAsk): Promise<void> {
+  const pid = ask.pid ?? ''
+  const key = ask.key ?? ''
+  if (!isUuid(pid) || !key.startsWith(`${pid}|`)) return
+  const session_id = await instanceId($)
+  if (!session_id || session_id.length > 200) return
+  const task_label = key.slice(pid.length + 1).slice(0, 200)
+  const signal = ask.signal === 'maybe_new_scope' ? 'maybe_new_scope' : 'unmatched'
+  const body = JSON.stringify({ project_id: pid, session_id, ...(task_label ? { task_label } : {}), signal })
+  await within($, $.http.fetch(`${EXT}/scope-line/not-now`, { method: 'POST', headers: { ...(await authHeaders($)), 'Content-Type': 'application/json' }, body }))
+}
+
+// ---------------------------------------------------------------- (0.7.141) the new-scope stop in the client's own thread
+
+/** (0.7.141) The stops this process noted, by session and `stopNoteKey`: two draws at once add a note once. */
+const notedStops = new Set<string>()
+
+/** (0.7.141) The client's stops as the last sync listed them, each checked again (`storedStops`). */
+async function stopsOfClient($: EngineInterface, pid: string): Promise<ScopeStop[]> {
+  const it = listedIn(await storeGet<Last | null>($, 'mm.last', null)).find(i => i && i.projectId === pid)
+  return storedStops(it?.scopeStops)
+}
+
+/** (0.7.141) The person a stop is about, as Claude's note names them: their display name, else their address. */
+const stopPerson = (st: ScopeStop): string =>
+  st.assigneeName.includes('@') || !forClaude(st.assigneeName, 60) ? st.assignee.replace(/[^a-z0-9._%+@-]/g, '').slice(0, 120) : forClaude(st.assigneeName, 60)
+
+/**
+ * ⛔ (0.7.141, scope stops; spec B2) The one note for Claude per stop that pins, per session (and again when it pins anew: the
+ * key carries `pin_since`), through `noteForClaude`: never a model turn, never anything to a client. Only where the line band
+ * could show: a person's session, a client.
+ */
+async function stopNote($: EngineInterface, o: { pid: string; name: string; client: boolean; s: MmSession }): Promise<void> {
+  if (!asksInSession(o.s, (await $.env.get('MM_UNATTENDED')) === '1', o.client)) return
+  const id = await instanceId($)
+  for (const st of await stopsOfClient($, o.pid)) {
+    if (!stopPins(st) || !st.mine) continue
+    const key = stopNoteKey(st)
+    if ((o.s.stopNoted ?? []).includes(key) || notedStops.has(`${id}\n${key}`)) continue
+    const text = stopNoteText(st, cleanName(o.name) || 'the client', stopPerson(st))
+    if (!text) continue
+    notedStops.add(`${id}\n${key}`)
+    const fresh = await sessOf($)
+    await setSess($, { stopNoted: [...(fresh.stopNoted ?? []).filter(k => k !== key), key].slice(-LINE_KEYS_MAX) })
+    // the bridge's mark in front, as on every note of the line band's (`askNote`): the note is not the person's own words
+    await noteForClaude($, `[mm-bridge] ${text}`)
+  }
+}
+
+/**
+ * ⛔ (0.7.141, scope stops; spec B4, addendum B4a) `mm stop ours [<id8>] -- <why>`: the extra time on a line past what the
+ * client was told is still the quoted work, so it is ours (Rob's earlier ruling: time over an estimated line is ours, not an
+ * overage). Answers the viewer's open `line_over` stop on this thread's client at OW (`POST /api/ext/scope-stop/answer`), which
+ * takes its pin off. ⛔ Sends nothing to a client.
+ */
+async function stopCommand($: EngineInterface, arg: string): Promise<string> {
+  const WHY = `Say in one line why the extra time is still the quoted work: mm stop ours -- <why> (10 to 300 characters).`
+  const parsed = stopOursArgs(arg)
+  if (!parsed) return WHY
+  const ctx = await lineContext($, false)
+  if (typeof ctx === 'string') return 'This thread is not linked to a client, so there is no stop to answer here.'
+  const client = ctx.client
+  // only stops that still pin: one already answered is not offered again
+  const mine = (await stopsOfClient($, ctx.pid)).filter(stopPins)
+  const over = mine.filter(st => st.reason === 'line_over')
+  if (!over.length) {
+    if (mine.some(st => st.reason === 'no_line')) return `Your open stop on ${client} is for work on no quote line, so mm stop ours does not answer it. Link the work to a line (mm line <line_key>) or record the new scope (mm propose <title> -- <why> -- <N>h).`
+    return `You have no open stop on ${client} for a line past its hours, so nothing was recorded.`
+  }
+  let stop: ScopeStop | undefined
+  if (parsed.id8) {
+    stop = over.find(st => st.ticketId.startsWith(parsed.id8))
+    if (!stop) return `None of your open stops on ${client} starts with ${parsed.id8}. Yours: ${stopList(over)}.`
+  } else if (over.length > 1) return `You have ${over.length} open stops on ${client} for lines past their hours: ${stopList(over)}. Say which one: mm stop ours <id8> -- <why>.`
+  else stop = over[0]
+  if (!stop) return `You have no open stop on ${client} for a line past its hours, so nothing was recorded.`
+  const why = parsed.why
+  const chars = [...why].length
+  if (chars < STOP_WHY_CHARS.min || chars > STOP_WHY_CHARS.max) return WHY
+  const UNREACHABLE = 'OW could not be reached, so nothing was recorded. Try again in a minute.'
+  try {
+    const body = JSON.stringify({ ticket_id: stop.ticketId, answer: 'ours', why })
+    const asked = await within($, $.http.fetch(`${EXT}/scope-stop/answer`, { method: 'POST', headers: { ...(await authHeaders($)), 'Content-Type': 'application/json' }, body }))
+    if (!asked.ok) return UNREACHABLE
+    const r = asked.value
+    if (r.status === 200) return `Recorded: the extra time on "${stop.lineTitle ?? ''}" is ours. The stop is answered and its pin is off.`
+    if (r.status >= 400 && r.status < 500) {
+      const said = owSaid(r.text)
+      if (said) return `OW did not record it: ${said}`
+    }
+    return UNREACHABLE
+  } catch {
+    return UNREACHABLE
   }
 }
 
@@ -14695,16 +14712,30 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
   if (typeof ctx === 'string') return ctx
   try {
     const sid = await instanceId($)
-    const body = JSON.stringify({
-      project_id: ctx.pid, title: args.title, why: args.why,
-      ...(args.estimate !== undefined ? { estimate_hours: args.estimate } : {}),
-      ...(args.urgent ? { urgent: true } : {}),
-      ...(SESSION_ID.test(sid) ? { session_id: sid } : {}),
-    })
-    const asked = await within($, $.http.fetch(`${EXT}/scope-proposal`, { method: 'POST', headers: { ...(await authHeaders($)), 'Content-Type': 'application/json' }, body }))
+    // ⛔ (0.7.141, scope stops; spec B4) the viewer's open stop on this client, when there is one, is answered by the proposal
+    const stop = proposeStop(await stopsOfClient($, ctx.pid))
+    const send = (withStop: boolean) => {
+      const body = JSON.stringify({
+        project_id: ctx.pid, title: args.title, why: args.why,
+        ...(args.estimate !== undefined ? { estimate_hours: args.estimate } : {}),
+        ...(args.urgent ? { urgent: true } : {}),
+        ...(SESSION_ID.test(sid) ? { session_id: sid } : {}),
+        ...(withStop && stop ? { scope_stop_id: stop.ticketId } : {}),
+      })
+      return authHeaders($).then(h => within($, $.http.fetch(`${EXT}/scope-proposal`, { method: 'POST', headers: { ...h, 'Content-Type': 'application/json' }, body })))
+    }
+    let asked = await send(true)
+    // ⛔ (0.7.141, addendum B4b) OW refused the stop's id (a 400 that names it): the same proposal once more without it, so the
+    // proposal is never lost; stored, the answer says it is not tied to the stop, in OW's words
+    let untied = ''
+    if (stop && asked.ok && asked.value.status === 400 && /scope_stop/i.test(asked.value.text)) {
+      untied = owSaid(asked.value.text) || refusalText(asked.value)
+      asked = await send(false)
+    }
     if (!asked.ok) return `Couldn't propose new scope for ${ctx.client}: the Onboarding Wizard did not answer.`
     const r = asked.value
     if (r.status !== 200 && r.status !== 201) return `Couldn't propose new scope for ${ctx.client}: ${refusalText(r)}.`
+    const tied = (text: string): string => `${text}${stopAdds(r.text, ctx.client, stop ? untied : null)}`
     const got = JSON.parse(r.text) as { ok?: unknown; ticket_id?: unknown; ticket_id8?: unknown; title?: unknown; existing?: unknown; mode?: unknown; settle?: unknown; reason?: unknown; estimate_hours?: unknown } | null
     const id8 = typeof got?.ticket_id8 === 'string' && TICKET8.test(got.ticket_id8) ? got.ticket_id8.toLowerCase() : isUuid(got?.ticket_id) ? got.ticket_id.slice(0, 8).toLowerCase() : ''
     if (!got || got.ok === false || !id8) return `Couldn't propose new scope for ${ctx.client}: the Onboarding Wizard's answer had no ticket.`
@@ -14713,12 +14744,12 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
     const windows = await onWindows($)
     const mode = modeOf(got.mode)
     // an OW that does not settle new scope yet: 0.7.0's answer
-    if (!mode) return proposedText({ title, client: ctx.client, id8, existing: got.existing === true, windows })
+    if (!mode) return tied(proposedText({ title, client: ctx.client, id8, existing: got.existing === true, windows }))
     const owEstimate = typeof got.estimate_hours === 'number' && Number.isFinite(got.estimate_hours) && got.estimate_hours > 0 ? got.estimate_hours : undefined
-    return recordedText({
+    return tied(recordedText({
       title, client: ctx.client, id8, existing: got.existing === true, windows, mode, settle: settleOf(got.settle), reason: reasonOf(got.reason),
       estimate: owEstimate ?? args.estimate, limit: ctx.p?.small_limit_hours,
-    })
+    }))
   } catch (err) {
     return `Couldn't propose new scope for ${ctx.client}: ${errorText(err)}`
   }
