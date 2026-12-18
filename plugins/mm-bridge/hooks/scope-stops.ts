@@ -360,3 +360,27 @@ export function stopOursArgs(arg: string): { id8: string; why: string } | null {
 
 /** The fewest and most characters `why` may have (spec A5). */
 export const STOP_WHY_CHARS = { min: 10, max: 300 } as const
+
+// (0.7.147) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
+
+/** (0.7.141, addendum B4a, verbatim) A stop as `mm stop ours` lists it: `{id8} "{line_title}"`, joined by `; `. */
+export const stopList = (ss: readonly ScopeStop[]): string => ss.map(st => `${st.ticketId.slice(0, 8)} "${st.lineTitle ?? ''}"`).join('; ')
+
+/**
+ * ⛔ (0.7.141, addendum B4b, verbatim) What `mm propose` adds when it sent the stop's id: whether the stop is answered (OW's answer
+ * carries `scope_stop`), or, when OW refused the id and the retry without it was stored (`untied`: OW's words), that it is not
+ * tied. `untied` null: no stop was sent; '' a stop was sent and not refused. '' when there is nothing to add.
+ */
+export function stopAdds(text: string, client: string, untied: string | null): string {
+  if (untied === null) return ''
+  if (untied) return ` The proposal is recorded, but it is not tied to your stop on ${client}: ${untied}`
+  try {
+    const got = JSON.parse(text) as { scope_stop?: { pins?: unknown } | null } | null
+    const pins = got?.scope_stop && typeof got.scope_stop === 'object' ? got.scope_stop.pins : undefined
+    if (pins === false) return ` This also answers your stop on ${client}, so its pin is off.`
+    if (pins === true) return ` It is tied to your stop on ${client}, which is still pinned.`
+  } catch {
+    // no answer to read: nothing to add
+  }
+  return ''
+}

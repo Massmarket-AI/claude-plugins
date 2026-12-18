@@ -678,6 +678,8 @@ type Last = {
   held?: Record<string, string>
   /** The clients that need the person now: what pins, and what the header and the band count. */
   items: QueueItem[]
+  /** (0.7.145) Internal items routed to a department thread, one part each (departments.ts). Absent: none. */
+  depts?: DeptPart[]
   /** (0.7.71) What this computer has alerted for, or recorded quietly (alerts.ts `Alerted`): kept on the sync record, read as data. */
   alerted?: unknown
   /** Clients whose reply drafts a teammate holds: listed, never pinned, never counted. ((0.7.12) No `older` any more: a record an older version stored with one is read without it.) */
@@ -1400,7 +1402,7 @@ class FeedReadError extends Error {
 
 async function fetchFeed($: EngineInterface): Promise<Feed> {
   const held = await token($)
-  const init = { headers: { Authorization: `Bearer ${held}`, ...CLIENT_HEADER } }
+  const init = { headers: { Authorization: `Bearer ${held}`, ...CLIENT_HEADER, ...(await machineHeader($)) } }
   // Mail back to 24 business hours before the list's floor, at least 168 and at most 720 business hours
   // (mailLookbackHours, from this fetch's own now): it asks for 168 until Thu 2026-10-22 12:00 AM ET, and more
   // only after that, once OW takes up to 720 (an OW that still caps at 168 answers 400)
@@ -2217,7 +2219,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // listed under the list, closed. ⛔ (0.7.12, Rob 2026-10-30: "We shouldn't be considering anything that's older than
   // the cutoff date") A client whose only items were due before the cut (`listCutoff`) is in none of them: as a client
   // with nothing, its thread clears. Until 0.7.12 it was listed under Older, its thread named with how late it was.
-  const lists = buildLists(feed, now)
+  // ⛔ (0.7.145, token fix 6) the thread list first: internal items go to their department's thread (departments.ts)
+  const listed = await sessions($)
+  const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
+  const { lists, depts } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[] } : routeSync(feed, now, live.values())
   // ⛔ (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") the clients the cut alone
   // cleared: their threads clear as any other's, but a pin the person put there stays. Used for that and nothing else.
   const pastCut = pastCutClients(feed, now)
@@ -2237,8 +2242,6 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (New people) Who wrote to us and matched no project (the founder's and a PM's feed only), and where Route can send them: kept only while there is somebody. */
   const people = peopleRows(feed, now)
   const newPeople = people.length ? { people, routeTo: routeChoices(feed) } : {}
-  const listed = await sessions($)
-  const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
   const feedThreads = feedThreadsOf(feed)
   const before = await storeGet<Last | null>($, 'mm.last', null)
   /**
@@ -3921,7 +3924,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.11, 10-30: the status said 3 pinned while the sidebar showed 8) the client threads this profile's app shows
   // pinned once the pass is done: what the sidebar shows, never a pin record, and never a thread of another profile
   const pinnedHere = new Set(Object.values(links).filter(sid => live.get(sid)?.pinned === true && !gone.has(sid))).size
-  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
+  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
   // (0.7.23, Rob 2026-11-05: "it should be everything that should be pinned, and there should be another indicator, like a
   // green light beside it, to show if it is or not.") What should be pinned and whether it is, once the pass is done: sent to
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
@@ -4448,7 +4451,7 @@ import { prepareViewer, readInboundMedia, showable, viewerSentence, type Inbound
 import { holderName } from './queue'
 import { buildPins, buildUnpinLine, buildWorking, raiseArgs, raiseMoment, raiseSettingOf, raiseText } from './build-runs'
 import type { BuildPin } from './build-runs'
-import { keptStops, proposeStop, stopNoteKey, stopNoteText, stopOursArgs, stopPins, storedStops, STOP_WHY_CHARS } from './scope-stops'
+import { keptStops, proposeStop, stopAdds, stopList, stopNoteKey, stopNoteText, stopOursArgs, stopPins, storedStops, STOP_WHY_CHARS } from './scope-stops'
 import type { FeedScopeStop, ScopeStop } from './scope-stops'
 import { ALERTS_DUE, ALERTS_EVERY_MS, ALERTS_SWITCH, ALERT_GAP_MS, ALERT_TITLE, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'
 import type { AlertDue, AlertPlan, NewPin } from './alerts'
@@ -4457,10 +4460,13 @@ import type { Overdue, RateWindow } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText, youRows } from './you'
-import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcForNeeded, rcMemoryN, rcNeeded, rcPlan, rcSettle, rcStale } from './rc'
+import { RC_FIX_ASK, RC_FIX_LABEL, RC_FIX_SAYS, RC_KEPT, RC_ON_SAID, RC_PER_THREAD, RC_SETTING_OFF_SAID, RC_STALE_MS, RC_TEAM_NO_ONS_SAID, RC_TEAM_OFF_SAID, RC_TEAM_ON_SAID, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcBoxWhy, rcCeiling, rcDone, rcForNeeded, rcMemoryN, rcNeeded, rcNowOf, rcPlan, rcSettle, rcStale } from './rc'
 import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
-import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
+import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
+import { departmentUpdates, routeSync, routedLists, threadsOf } from './departments'
+import type { DeptPart, DeptSent } from './departments'
+import type { MemRead, RcEntry, RcMode, RcNow, RcRecord, RcView, RcWait } from './rc'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
 import type { StoppedKept } from './stopped'
 import type { MmStopped } from '../types'
@@ -4501,7 +4507,7 @@ async function readPickup($: EngineInterface, packageId: string): Promise<string
 async function readOwPage($: EngineInterface, packageId: string): Promise<PageRead> {
   try {
     const r = await $.http.fetch(`${EXT}/reply-package?package_id=${packageId}&format=pickup`, {
-      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
     })
     if (r.ok) {
       const j = JSON.parse(r.text) as { markdown?: unknown; package_sha256?: unknown; inbound_media?: unknown }
@@ -4572,7 +4578,7 @@ async function pressDeps($: EngineInterface): Promise<PressDeps> {
   return {
     home: await home($),
     ext: EXT,
-    headers: async () => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER }),
+    headers: async () => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) }),
     note: line => logAuto($, line),
   }
 }
@@ -5434,7 +5440,7 @@ async function askPages($: EngineInterface, it: QueueItem): Promise<Record<strin
   for (const a of openAsks(it).filter(x => isUuid(x?.id)).slice(0, ASK_PAGES_MAX)) {
     try {
       const r = await $.http.fetch(`${EXT}/team-ask?id=${a.id}&format=pickup`, {
-        headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+        headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
       })
       if (!r.ok) continue
       const j = JSON.parse(r.text) as { ok?: unknown; markdown?: unknown } | null
@@ -5846,7 +5852,7 @@ async function fetchMedia($: EngineInterface, packageId: string, doc: string, pa
   try {
     // (the contract, later on 2026-12-10) one file of a document that holds several (a HighLevel text's pictures) by its part
     const r = await $.http.fetch(`${EXT}/reply-package/media?package_id=${packageId}&doc=${doc}${part === null ? '' : `&part=${part}`}`, {
-      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER },
+      headers: { Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) },
       timeoutMs: MEDIA_FETCH_MS,
     })
     let body: unknown = null
@@ -6293,44 +6299,6 @@ async function setViewOnce($: EngineInterface): Promise<void> {
 const RC_MAX_CALLS = 10
 /** (0.5.19) A thread the app refused Remote Control for, or did not answer for, is not asked again for this long, unless it was used since. */
 const RC_WAIT_MS = 15 * 60_000
-/**
- * ⛔ (0.7.132, Rob 2026-12-14: "It seems like a thousand threads just asked me to turn on the remote control.") The app's answers
- * to a switch-on it put to the person as its box, "Turn on remote control for this session?" (Claude desktop 19.24975.0 shows the
- * box when the thread has no link and its "Connect new sessions to Remote Control" is off), that left Remote Control off: the
- * person said no (an answer, not an error: `Remote Control for session <label> stays off: the user said no when asked about Remote
- * Control.`, `for this session` for "self"), or the box could not be shown just now (an error: `... stays off: the app asks the
- * user first, and could not just now. ...`). Before 0.7.132 the first counted as done and the second waited RC_WAIT_MS: on
- * 2026-12-14 after a profile switch, 16 switch-ons in 11 minutes, each a box. Each is a refusal held while the thread stays pinned
- * (`box` in `mm.rcwait`).
- */
-const RC_BOX_NO = /\bstays off: the user said no when asked about Remote Control\b/i
-const RC_BOX_COULD_NOT = /\bstays off: the app asks the user first, and could not just now\b/i
-/** (0.7.132) The why /mm status shows for each. */
-const RC_BOX_NO_WHY = 'the person said no to the app\'s box'
-const RC_BOX_COULD_NOT_WHY = 'the app could not show its box'
-/**
- * ⛔ (0.7.132, Rob 2026-12-14) What /mm status says while Remote Control follows the pin and the app's default is not true: the
- * bridge then switches no thread on (`rcFollowsPin`), since the app would put each switch-on to the person as its box.
- */
-const RC_SETTING_OFF_SAID = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
-/** ⛔ (0.7.136) What /mm status says on a teammate's computer where the pass does not run. */
-const RC_TEAM_OFF_SAID = 'remote control: the bridge switches it on only for the threads that need you, and only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off on this computer, so the bridge links no thread, and Remote Control you switch on yourself stays yours.'
-/** ⛔ (0.7.136) And where the person typed /mm rc off with that setting on. */
-const RC_TEAM_NO_ONS_SAID = 'you typed /mm rc off, so the bridge switches no thread on; it still switches Remote Control off on each thread that does not need you, since the app\'s setting starts every new thread with it'
-/** ⛔ (0.7.136) What /mm rc on says on a teammate's computer. */
-const RC_TEAM_ON_SAID = 'Remote Control follows the threads that need you on this computer: a thread pinned for a client who needs you now, or one waiting on your answer, gets it, as many as this computer\'s memory and the app allow (/mm status shows the number), and loses it once you have answered, if the bridge or the app\'s default turned it on. It needs the app\'s setting "Connect new sessions to Remote Control" on (Settings → Code).'
-/** (0.7.87) What /mm rc on says. */
-const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
-/**
- * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
- * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
- * ⛔ (0.7.132) `box`, a switch-on the app put to the person as its box and that did not come on (`rcBoxWhy`): the thread is not asked
- * to switch on again while it stays pinned, whatever `until` and `activity` say, and the day's cleanup leaves it. It comes off when a
- * pass sees the thread unpinned (a pin that comes off and goes back on asks again), when the app's default reads true after a pass
- * read it not true (`unset`, set by that pass), or when the pass has not seen the thread for RC_STALE_MS since. It never holds a
- * switch-off.
- */
-type RcWait = Record<string, { until: number; activity: string; why?: string; title?: string; box?: true; unset?: true }>
 /** (0.5.19) A thread as the pass reads it: these fields of the app's answer and nothing else. (0.7.87) `running` (`isRunning`) and `title` too. */
 type RcThread = RcView & { title: string }
 /** (0.5.19) The sessions whose pass is waiting on the app: a second pass is not started in that session meanwhile. */
@@ -6427,21 +6395,6 @@ async function appRcDefault($: EngineInterface): Promise<boolean | null> {
   return on
 }
 
-/**
- * ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
- * especially in the server, without a manual approval.") From 0.7.104 to 0.7.131, while the app's default was on and Remote Control
- * followed the pin, the bridge asked the app once a day to turn the default off (`rcDefaultOff`, `mm.rcdefault`). Gone: with the
- * default off the app puts every switch-on to the person as its box, and with the bridge capping, the default on is the setup
- * intended. The red dot and its press below are only for a computer where /mm rc is off (`rcDot`), where nothing caps it.
- */
-
-/** (0.7.104) What the press under a red Remote Control dot asks Claude, in the person's thread. */
-export const RC_FIX_ASK = 'Turn off this app\'s setting "Connect new sessions to Remote Control" (ccd_settings set_setting, key connect_new_sessions_to_remote_control, value false). Then switch Remote Control off (ccd_session_mgmt set_remote_control, enabled false) on each open thread that is not pinned and not running a turn now. Leave the pinned threads as they are. Say in one line what changed.'
-
-/** (0.7.104) The press's label, and the line beside it. */
-export const RC_FIX_LABEL = 'Turn it off'
-export const RC_FIX_SAYS = 'New threads start with Remote Control on, and the app never unloads them, so they fill this computer\'s memory.'
-
 /** (0.7.104) The press under a red Remote Control dot: the ask above, sent in this thread as the person's own message. */
 async function pressRcFix($: EngineInterface): Promise<void> {
   try {
@@ -6462,21 +6415,7 @@ async function rcPinOn($: EngineInterface): Promise<boolean> {
   return v?.on === true
 }
 
-/**
- * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
- * that thread.") How Remote Control works on this computer:
- *   - the founder's (the last sync's feed says `founder`): as before, his 12-14 rule. The pass runs only where he typed /mm rc on,
- *     every pinned thread within the cap, switch-ons only while the app's default reads true;
- *   - a teammate's (any other, and one with no sync yet): only the threads that need them (`team`, `rcNeeded`). The pass runs where
- *     they typed /mm rc on, and also wherever the app's default "Connect new sessions to Remote Control" reads true, /mm rc or not:
- *     with it on, every new thread starts with Remote Control and the app never unloads it (Rob's Mac, 2026-12-04: 48 of 55 loaded
- *     threads, swap nearly full), so the bridge must switch it off on each thread that does not need them. Switch-ons only while
- *     that default reads true (the app asks no box then, 0.7.132), and never after /mm rc off, which leaves the switch-offs on.
- * The safest setup for a teammate's computer is therefore the default on and /mm rc left alone: a thread that needs them reaches
- * their phone, and every other loses Remote Control as soon as its turn ends. With the default off the bridge switches nothing
- * on (each would be the app's box) and Remote Control they switched on themselves stays theirs.
- */
-type RcMode = { runs: boolean; team: boolean; ons: boolean; appDefault: boolean | null }
+/** (0.7.136) How Remote Control works on this computer: `RcMode` in rc.ts. */
 async function rcModeOf($: EngineInterface): Promise<RcMode> {
   const pin = await storeGet<{ on?: unknown } | null>($, 'mm.rcpin', null)
   const on = pin?.on === true
@@ -6512,51 +6451,10 @@ function rcThread(raw: unknown): RcThread | null {
   }
 }
 
-/**
- * (0.5.19) The app answers the state afterwards (`remoteControlState`: on, off, connecting, unavailable); "unavailable"
- * is a refusal. A switch on is done when the state is on or connecting, a switch off when it is off; any other state is
- * a refusal. An answer that names no state counts as done.
- * ⛔ (0.7.92, measured 2026-11-28 on Rob's Mac) The app also answers in words, not as an error and with no state, for a thread
- * it has unloaded: `Remote Control for session <id> ("<title>") was not turned on: "Remote Control requires an active session.
- * Send a message first." The app keeps the request and tries to connect it when that session next runs a turn. It is off
- * now.` (its log: "Cannot toggle remote control for <id>: no active query"). Read as done, that put the thread on record, the
- * next pass found it off and asked again: six idle pinned threads were asked every minute from 9:09 PM, 748 calls in three
- * hours, and Rob saw Remote Control "turning on and off for a bunch of threads". Words that say "was not turned on" (or
- * off) are a refusal; words that say "It is <state> now" are that state; other words still count as done (`rcAsked` then
- * catches one that does not hold).
- * ⛔ (0.7.132) Words that say the switch-on was put to the person as the app's box and stays off (`rcBoxWhy`) are a refusal too:
- * before, "the user said no" counted as done, `rcAsked` found it off and it was asked again, with another box, 15 minutes later.
- */
-function rcDone(answer: unknown, enabled: boolean): boolean {
-  if (typeof answer === 'string') {
-    if (RC_NOT_TURNED.test(answer) || rcBoxWhy(answer) !== null) return false
-    const said = RC_STATE_SAID.exec(answer)
-    if (!said) return true
-    const state = said[1].toLowerCase()
-    return enabled ? state === 'on' || state === 'connecting' : state === 'off'
-  }
-  const state = answer && typeof answer === 'object' ? (answer as { remoteControlState?: unknown }).remoteControlState : undefined
-  if (typeof state !== 'string') return true
-  return enabled ? state === 'on' || state === 'connecting' : state === 'off'
-}
-
-/** (0.7.92) The app's words for a switch it did not make, and for the state afterwards (`rcDone`). */
-const RC_NOT_TURNED = /\bwas not turned (?:on|off)\b/i
-const RC_STATE_SAID = /\bIt is (on|off|connecting|unavailable) now\b/i
-/** (0.7.92) The app's words when it keeps a refused switch-on for the thread's next turn: it may still come on, so it goes on record (`kept`). */
-const RC_KEPT = /\bkeeps the request\b/i
-
 /** (0.7.92) The reason in the app's words: the quoted part of `... was not turned on: "<reason>" ...` where there is one, else the words themselves. */
 function rcReason(text: string): string {
   const quoted = /\bwas not turned (?:on|off):\s*"([^"]+)"/i.exec(text)
   return short(quoted ? quoted[1] : text, 160)
-}
-
-/** (0.7.132) The why of a switch-on the app put to the person as its box and that left Remote Control off, or null for any other words. */
-function rcBoxWhy(text: string): string | null {
-  if (RC_BOX_NO.test(text)) return RC_BOX_NO_WHY
-  if (RC_BOX_COULD_NOT.test(text)) return RC_BOX_COULD_NOT_WHY
-  return null
 }
 
 /**
@@ -7180,17 +7078,6 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
  * memory size and how short memory is (`mm.rccap`), how many threads are on the bridge's record, and one line for each
  * thread the app refused or did not answer, with why and until when.
  */
-/**
- * (0.7.104, Rob 2026-12-04: he expected the number to be much smaller) What the last pass counted (`mm.rcnow`): the threads it
- * could see with Remote Control on, whoever switched it on, the cap then, and the app's default then.
- */
-type RcNow = { on: number; cap: number; app: boolean | null; at: number }
-
-function rcNowOf(v: unknown): RcNow | null {
-  const o = v as Partial<RcNow> | null | undefined
-  if (!o || typeof o !== 'object' || !Number.isInteger(o.on) || !Number.isInteger(o.cap) || typeof o.at !== 'number') return null
-  return { on: o.on as number, cap: o.cap as number, app: o.app === true ? true : o.app === false ? false : null, at: o.at }
-}
 
 /** (0.7.104) `mm.rcnow`, written only when the count, the cap or the app's default changed. */
 async function rcNowWrite($: EngineInterface, next: RcNow): Promise<void> {
@@ -7899,6 +7786,8 @@ async function tick($: EngineInterface): Promise<void> {
     await recordSelf($)
     // (0.7.130) a build run's pin on this thread came off since: the person is told here, once
     await tellBuildUnpinned($).catch(() => {})
+    // (0.7.144) an idle computer asks OW, every 5 minutes, whether it reported again (`idleCheck`), and is quiet until then
+    await idleCheck($)
     if (await pausedHere($)) {
       await refreshBand($) // paused: the band goes with the pins
       return
@@ -8817,6 +8706,21 @@ async function capNotice($: EngineInterface, pid: string, line: string): Promise
   })
 }
 
+/** (0.7.145) The department threads of the sync this session last chose from: a send's fresh feed is split by them. */
+let routedNow: ReturnType<typeof threadsOf> = {}
+
+/** (0.7.145) What a department send needs (departments.ts): `mm.deptSent`, the send Update uses, the notice log, the cap on threads at once. */
+const deptDeps = ($: EngineInterface, me: string, now: number) => ({
+  now,
+  me,
+  get: () => storeGet<Record<string, DeptSent>>($, 'mm.deptSent', {}),
+  patch: (f: (all: Record<string, DeptSent>) => boolean | void) => patchStore<Record<string, DeptSent>>($, 'mm.deptSent', {}, f),
+  send: (dept: string, sid: string, text: string) => sendInto($, dept, `dept:${dept}`, false, sid, text, true),
+  later: (key: string, f: () => Promise<void>) => settleLater($, key, f),
+  log: (line: string) => logAuto($, line),
+  room: async () => (await roomNow($, now)).room,
+})
+
 /** (0.5.11) The updates on record (every session's). */
 async function autoUpdatesOf($: EngineInterface): Promise<AutoUpdate[]> {
   const list = await storeGet<AutoUpdate[]>($, 'mm.autoupdates', [])
@@ -9068,6 +8972,9 @@ async function autoUpdates($: EngineInterface): Promise<void> {
   const id = await instanceId($)
   if ((autoChosen.get(id) ?? -Infinity) >= last.at) return
   autoChosen.set(id, last.at)
+  // ⛔ (0.7.145, token fix 6) internal items go to their department's thread, at most once an hour each (departments.ts)
+  routedNow = threadsOf(last.depts)
+  if (last.depts?.length && (await hookCountsAuto($, now)).ok) await departmentUpdates(last.depts, deptDeps($, me, now)).catch(err => noteFailure($, 'department update', err))
   const seen = await recordSeen($, last)
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   const sent = await storeGet<Record<string, Sent>>($, 'mm.sent', {})
@@ -9306,7 +9213,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     } catch {
       return
     }
-    const cur = buildLists(read, now).queue.find(i => i.projectId === pid)
+    const cur = routedLists(read, now, routedNow).queue.find(i => i.projectId === pid)
     if (!cur || !autoUpdatable(cur, now) || signatureOf(cur) !== signature) return
     // ⛔ (0.7.101, the speed pass) tasks and tickets alone (`quietNews`) go only into a thread used within WARM_MS, whose prompt
     // cache still holds: into a colder one they cost a rewrite of its whole context. Nothing is on record, so each sync asks again:
@@ -11515,6 +11422,8 @@ async function stillTheClients(
 async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem, pass: Pass, how: { typed: true } | { typed: false; shown: string | undefined; again?: true }): Promise<Answer> {
   // With no thread list there is nothing to act on: a thread remembered from an earlier sync may be gone.
   if (!pass.listed) return { said: NO_THREAD_LIST }
+  // (0.7.145) pressed or typed: each department part with something new goes now, never held for the hour (departments.ts)
+  const flushed = it.projectId === INTERNAL_OPS && pass.last.depts?.length ? await departmentUpdates(pass.last.depts, deptDeps($, (await selfId($)) ?? '', await $.clock.now()), true).catch(() => 0) : 0
   const target = pass.last.recs[it.projectId]?.target
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   // The same for a client whose linked thread the app's list left out and the app did not answer for.
@@ -11564,7 +11473,7 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
       return { said: `Couldn't reach the list to check ${it.client}. Nothing was sent; try again in a minute.`, after: undefined }
     }
     guard = read
-    const lists = buildLists(read, await $.clock.now())
+    const lists = routedLists(read, await $.clock.now(), threadsOf(pass.last.depts))
     const fresh = [...lists.queue, ...lists.teammate].find(i => i.projectId === it.projectId)
     if (!fresh) return { said: `${it.client} has nothing waiting now. The list has been refreshed.`, after: async () => void (await reconcile($, read)) }
     cur = fresh
@@ -11582,7 +11491,7 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
   // opened for them. Every other guard above and below still holds.
   const again = !how.typed && how.again === true
   if (!again && ((!pass.stored && pass.last.recs[it.projectId]?.state === 'current') || has)) {
-    return { said: `${it.client}'s thread already has this. Open "${cleanTitle(pass.live.get(target.sid)?.title ?? target.title)}" under Pinned.` }
+    return { said: `${flushed ? `Sent to ${flushed} department thread(s). ` : ''}${it.client}'s thread already has this. Open "${cleanTitle(pass.live.get(target.sid)?.title ?? target.title)}" under Pinned.` }
   }
   const here = target.sid === (await selfId($))
   // (0.7.77) its row in Needs you has no Update: the thread's right-click menu has it
@@ -11794,7 +11703,7 @@ async function claimThread($: EngineInterface, feed: Feed | null, it: QueueItem,
       return { said: `Couldn't reach the list to check ${it.client}. Nothing was sent; try again in a minute.`, after: undefined }
     }
     guard = read
-    const fresh = buildLists(read, await $.clock.now()).queue.find(i => i.projectId === it.projectId)
+    const fresh = routedLists(read, await $.clock.now(), threadsOf(pass.last.depts)).queue.find(i => i.projectId === it.projectId)
     if (!fresh) return { said: `${it.client} has nothing waiting now. The list has been refreshed.`, after: async () => void (await reconcile($, read)) }
     cur = fresh
     // (fix round 1, F2) Update's guard, on the same feed: B3 and a newer thread of the client's
@@ -12261,7 +12170,7 @@ async function resolvePerson($: EngineInterface, id: string, action: PersonActio
       const body = JSON.stringify({ alert_id: id, action, ...(project ? { project_id: project.projectId } : {}), ...(plantedRead ? { planted_read: true } : {}) })
       const r = await $.http.fetch(`${EXT}/person-alert/resolve`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER },
+        headers: { Authorization: `Bearer ${await token($)}`, 'Content-Type': 'application/json', ...CLIENT_HEADER, ...(await machineHeader($)) },
         body,
       })
       if (r.status !== 200) error = refusalText(r)
@@ -12482,7 +12391,7 @@ async function routeNow($: EngineInterface, it: QueueItem | undefined, now: numb
     if (await satelliteHere($)) return { where: 'here', why: 'this thread runs on the server' }
     const host = await serverHost($)
     const r = room ?? (await roomNow($, now))
-    const route = routeFor({ long: longWork(it), short: computerShort(r.held, r.room), server: serverRoomOfStored(await $.store.get(SERVER_ROOM_KEY)), now, host: host?.name ?? null })
+    const route = routeFor({ long: longWork(it), short: computerShort(r.held, r.room), server: (await idleHere($)) ? null : serverRoomOfStored(await $.store.get(SERVER_ROOM_KEY)), now, host: host?.name ?? null })
     return route.where === 'server' && host ? { ...route, host } : { where: 'here', why: route.why }
   } catch {
     return { where: 'here', why: 'the route could not be read' }
@@ -12520,8 +12429,17 @@ async function satelliteHere($: EngineInterface): Promise<boolean> {
 
 /** (0.7.142) Whether the bridge acts on nothing here: paused (/mm pause), or a satellite (`satelliteHere`). */
 async function pausedHere($: EngineInterface): Promise<boolean> {
-  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused'))
+  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')) || (await idleHere($))
 }
+
+
+/** (0.7.144) The idle-machine cutoff (machine.ts): register's own helpers, given to it. */
+const machineHeader = ($: EngineInterface) => machineHeaderOf($)
+const idleHere = ($: EngineInterface) => idleHereOf($)
+const idleLines = ($: EngineInterface) => idleLinesOf($)
+const notePinAnswer = ($: EngineInterface, text: string, now: number) => notePinAnswerOf($, text, now, line => logAuto($, line))
+const idleCheck = async ($: EngineInterface): Promise<void> =>
+  idleCheckOf($, { ext: EXT, quiet: async () => (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')), member: () => currentMember($), headers: () => authHeaders($), log: line => logAuto($, line) })
 
 /** (0.7.142) What a satellite answers to every command but help and status. */
 export const SATELLITE_TEXT =
@@ -12695,7 +12613,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)),
+      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)), ...(await idleLines($)),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
@@ -13323,7 +13241,7 @@ const KNOWN_SKILLS: Readonly<Record<string, Omit<SkillEntry, 'skill_key'>>> = {
   'massmarket-internal-ops': { project_id: INTERNAL_OPS, name: INTERNAL_NAME, kind: 'internal_ops' },
 }
 
-const authHeaders = async ($: EngineInterface): Promise<Record<string, string>> => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER })
+const authHeaders = async ($: EngineInterface): Promise<Record<string, string>> => ({ Authorization: `Bearer ${await token($)}`, ...CLIENT_HEADER, ...(await machineHeader($)) })
 
 /** (0.7.23) What the bridge keeps of the pin reports it sent (`mm.pinReport`): the last one's hash and when, and how long OW said it has no such route. */
 type PinReportSent = { hash?: string; at?: number; missingUntil?: number }
@@ -13351,6 +13269,7 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
     const asked = await post(report)
     if (!asked.ok) return
     let status = asked.value.status
+    let text = asked.value.text
     // ⛔ (0.7.59) an OW from before `refused` answers 400 for it: the same report once more, each `refused` read as `unknown`
     // (`pinReportForOlderOw`), so the rest of the report still reaches the team. Its hash stays the report's own.
     const older = status === 400 ? pinReportForOlderOw(report) : null
@@ -13358,12 +13277,15 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
       const again = await post(older)
       if (!again.ok) return
       status = again.value.status
+      text = again.value.text
     }
     if (status === 404 || status === 405) {
       await $.store.set('mm.pinReport', { ...(was.hash ? { hash: was.hash, at: was.at } : {}), missingUntil: now + PIN_REPORT_MISSING_MS } satisfies PinReportSent)
       return
     }
     if (status < 200 || status >= 300) return
+    // ⛔ (0.7.144) an idle computer's report is not stored: its hash is not kept, and the bridge goes quiet here (`notePinAnswer`)
+    if (await notePinAnswer($, String(text ?? ''), now)) return
     await $.store.set('mm.pinReport', { hash, at: now } satisfies PinReportSent)
   } catch {
     // the next sync tries again; nothing of the report is kept or noted
@@ -14625,9 +14547,6 @@ async function stopNote($: EngineInterface, o: { pid: string; name: string; clie
   }
 }
 
-/** (0.7.141, addendum B4a, verbatim) A stop as `mm stop ours` lists it: `{id8} "{line_title}"`, joined by `; `. */
-const stopList = (ss: readonly ScopeStop[]): string => ss.map(st => `${st.ticketId.slice(0, 8)} "${st.lineTitle ?? ''}"`).join('; ')
-
 /**
  * ⛔ (0.7.141, scope stops; spec B4, addendum B4a) `mm stop ours [<id8>] -- <why>`: the extra time on a line past what the
  * client was told is still the quoted work, so it is ours (Rob's earlier ruling: time over an estimated line is ours, not an
@@ -14770,25 +14689,6 @@ async function lineCommand($: EngineInterface, arg: string, bank: boolean): Prom
   } catch (err) {
     return `Couldn't link ticket ${id8} to ${title}: ${errorText(err)}`
   }
-}
-
-/**
- * ⛔ (0.7.141, addendum B4b, verbatim) What `mm propose` adds when it sent the stop's id: whether the stop is answered (OW's answer
- * carries `scope_stop`), or, when OW refused the id and the retry without it was stored (`untied`: OW's words), that it is not
- * tied. `untied` null: no stop was sent; '' a stop was sent and not refused. '' when there is nothing to add.
- */
-function stopAdds(text: string, client: string, untied: string | null): string {
-  if (untied === null) return ''
-  if (untied) return ` The proposal is recorded, but it is not tied to your stop on ${client}: ${untied}`
-  try {
-    const got = JSON.parse(text) as { scope_stop?: { pins?: unknown } | null } | null
-    const pins = got?.scope_stop && typeof got.scope_stop === 'object' ? got.scope_stop.pins : undefined
-    if (pins === false) return ` This also answers your stop on ${client}, so its pin is off.`
-    if (pins === true) return ` It is tied to your stop on ${client}, which is still pinned.`
-  } catch {
-    // no answer to read: nothing to add
-  }
-  return ''
 }
 
 /**
