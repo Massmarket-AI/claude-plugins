@@ -1442,13 +1442,15 @@ async function keepStops($: EngineInterface, feed: Feed, now: number): Promise<v
   // A store that fails costs the memory alone, never the feed.
   try {
     const member = typeof feed.member === 'string' ? feed.member : ''
-    if (!member || !feed.tickets || typeof feed.tickets !== 'object') return
-    if (Array.isArray(feed.tickets.scope_stops)) {
-      await $.store.set(STOPS_KEY, { at: now, member, rows: feed.tickets.scope_stops })
+    if (!member) return
+    const t = feed.tickets && typeof feed.tickets === 'object' ? feed.tickets : null
+    if (t && Array.isArray(t.scope_stops)) {
+      await $.store.set(STOPS_KEY, { at: now, member, rows: t.scope_stops })
       return
     }
+    // a feed with no `tickets` at all is absent too: the kept rows stand in
     const kept = keptStops(await $.store.get(STOPS_KEY), member, now)
-    if (kept) feed.tickets.scope_stops = kept as FeedScopeStop[]
+    if (kept) feed.tickets = { ...(t ?? {}), scope_stops: kept as FeedScopeStop[] }
   } catch {
     // no memory of the stops this time
   }
@@ -14560,7 +14562,8 @@ async function stopCommand($: EngineInterface, arg: string): Promise<string> {
   const ctx = await lineContext($, false)
   if (typeof ctx === 'string') return 'This thread is not linked to a client, so there is no stop to answer here.'
   const client = ctx.client
-  const mine = (await stopsOfClient($, ctx.pid)).filter(st => st.mine)
+  // only stops that still pin: one already answered is not offered again
+  const mine = (await stopsOfClient($, ctx.pid)).filter(stopPins)
   const over = mine.filter(st => st.reason === 'line_over')
   if (!over.length) {
     if (mine.some(st => st.reason === 'no_line')) return `Your open stop on ${client} is for work on no quote line, so mm stop ours does not answer it. Link the work to a line (mm line <line_key>) or record the new scope (mm propose <title> -- <why> -- <N>h).`

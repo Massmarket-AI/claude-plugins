@@ -124,6 +124,11 @@ describe('0.7.141: a stop pins the person who logged the time (spec B2, B3)', ()
     await nextSync(w)
     expect(pinnedHere(w)).toBe(true)
     expect(titleHere(w)).toBe('🛑 Acme Roofing · stop · 8.1 h on no quote line')
+    // (0.7.147) a feed with no tickets at all is absent too
+    w.setFeed(stopFeed(undefined, { tickets: undefined }))
+    await nextSync(w)
+    expect(pinnedHere(w)).toBe(true)
+    expect(titleHere(w)).toBe('🛑 Acme Roofing · stop · 8.1 h on no quote line')
     w.setFeed(stopFeed([]))
     await nextSync(w)
     expect(pinnedHere(w)).toBe(false)
@@ -262,6 +267,11 @@ describe('0.7.141: answers from the thread (spec B4, addendum B4a, B4b)', () => 
     w.setFeed(stopFeed([]))
     await minutesOn(w, 6)
     expect(await tool($, 'stop ours -- the same intake form, more fields')).toBe('You have no open stop on Acme Roofing for a line past its hours, so nothing was recorded.')
+    // (0.7.147) a line stop already answered beside one that pins: only the one that pins is offered and answered
+    w.setFeed(stopFeed([lineOver(), lineOver({ line_title: 'Router rules', line_key: 'L-RTR001', pins: false, answer: { kind: 'ours' } }, { ticket_id: T3 })]))
+    await minutesOn(w, 6)
+    expect(await tool($, 'stop ours -- the same intake form, more fields')).toBe('Recorded: the extra time on "Intake form" is ours. The stop is answered and its pin is off.')
+    expect(w.scopePosts.filter(p => p.url === ANSWER_URL).at(-1)?.body.ticket_id).toBe(T2)
     expect(w.prompts).toEqual([])
   })
 
