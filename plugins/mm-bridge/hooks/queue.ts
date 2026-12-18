@@ -42,6 +42,8 @@ import type { MmPerson, MmProject } from '../types'
 import { businessDaysBetween, businessDeadline, businessMsBetween, isBusinessTime, subtractBusinessMs } from './business-time'
 import { BUILD_DOT, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildWhy, buildWords, buildWorking, clientVerdict, raisedFresh, runVerdict } from './build-runs'
 import type { BuildDot, BuildVerdict, FeedBuildRun } from './build-runs'
+import { STOP_DOT, namingStop, scopeStopsOf, stopPins, stopTaskTitle, stopTitle, stopWhy, stopWords } from './scope-stops'
+import type { FeedScopeStop, ScopeStop, StopDot } from './scope-stops'
 
 export type FeedMail = {
   message_id_key: string
@@ -530,7 +532,7 @@ export type Feed = {
    * founder's feed alone sends it; (0.7.32) nothing here reads it as the founder's.
    * (0.7.56) `internal_queue_older`: the internal queue's tickets with no activity in 3 weeks, in OW's order, at most 500.
    */
-  tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[]; build_runs?: FeedBuildRun[] }
+  tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[]; build_runs?: FeedBuildRun[]; scope_stops?: FeedScopeStop[] }
   /**
    * ⛔ (0.7.130, build runs) Not OW's: the bridge stamps it on the feed it read (`fetchFeed`), the latest 9 AM raise at or before
    * the read (`raiseMoment`, the person's `/mm build-raise` setting). A build run still open past it is raised again. Absent
@@ -801,6 +803,16 @@ export type QueueItem = {
   buildRun?: BuildVerdict
   /** (0.7.130) Listed only for a build run that is working (🔨): never pinned, no clock, no task. */
   buildOnly?: true
+  /**
+   * ⛔ (0.7.141, scope stops; Rob 2026-12-15: "It's the team member who needs to be stopped") The new-scope stops OW sends for
+   * this client (`tickets.scope_stops`, `scopeStopsOf`), in the feed's order: the viewer's own (one that pins is a task of theirs
+   * on our own clock, due since `pin_since`) and, for the client's owner, a teammate's (listed, never pinned). The naming one
+   * (`namingStop`) names the thread (`titleFor`: 🛑), gives the band its sentence (`pinReason`) and the pane its row. Absent with
+   * none, and on an item an older version stored.
+   */
+  scopeStops?: ScopeStop[]
+  /** (0.7.141) Listed only for a stop that does not pin (answered, or the owner's view): never pinned, no clock, no task. */
+  stopOnly?: true
 }
 
 /**
@@ -1673,7 +1685,7 @@ export function pinTitle(it: QueueItem, now: number, again = false): string {
  */
 const RANK = { late: 0, overbooked: 1, dueToday: 2, behind: 3, dueSoon: 4, onTrack: 5, hoursDone: 6 } as const
 
-export type StatusDot = '🔴' | '🟡' | '🟢' | BuildDot
+export type StatusDot = '🔴' | '🟡' | '🟢' | BuildDot | StopDot
 
 /**
  * (0.7.27) A status that names a client: `kind` as the pin report says it (`hours_done` never pins, so it is never reported),
@@ -1803,6 +1815,12 @@ export function statusOf(it: QueueItem, now: number): ClientStatus | null {
   const b = it.buildRun
   // (0.7.133) a plan run's scope ready to review (📐) pins the same way; one planning names a client listed for nothing else (📐)
   if (buildPins(b)) return { kind: 'waiting', dot: BUILD_DOT[b.kind], rank: -1, words: buildWords(b), at: b.since, why: buildWhy(b, it.client, now, t => clockText(t, now)), internal: true }
+  // ⛔ (0.7.141, scope stops; spec B2) a stop of the viewer's that pins names the client next: after a 🚧 or 📦 build pin, before
+  // pace and before a build run's 🔨, in its own mark (🛑), yellow (our own clock: never red, never late)
+  const stop = namingStop(it.scopeStops)
+  if (stopPins(stop)) return { kind: 'waiting', dot: STOP_DOT, rank: -1, words: stopWords(stop), at: stop.pinSince, why: stopWhy(stop, it.client), internal: true }
+  // (0.7.141) a client listed for nothing but a stop that does not pin (answered, or the owner's view): named 🛑, never pinned
+  if (stop && it.stopOnly === true) return { kind: 'on_track', dot: STOP_DOT, rank: RANK.hoursDone + 1, words: stopWords(stop), at: NaN, why: '' }
   if (buildWorking(b) && it.buildOnly === true) return { kind: 'on_track', dot: BUILD_DOT[b.kind], rank: RANK.hoursDone + 1, words: buildWords(b), at: NaN, why: '' }
   const found: ClientStatus[] = []
   const p = paceOf(it)
@@ -1996,6 +2014,9 @@ export function pinReason(it: QueueItem, now: number): string {
   if (it.kind === 'queue') return 'No pin needed: the internal queue has no due dates.'
   // (0.7.130) a client listed only for a build run that is working
   if (it.buildOnly === true && it.buildRun) return buildWhy(it.buildRun, it.client, now, t => clockText(t, now))
+  // (0.7.141) a client listed only for a stop that does not pin: why no pin is needed (spec B3)
+  const quiet = it.stopOnly === true ? namingStop(it.scopeStops) : null
+  if (quiet) return stopWhy(quiet, it.client)
   const own = ownActBy(it)
   if (!Number.isFinite(own)) return 'No pin needed: nothing of yours here has a due date.'
   return `No pin needed: the next thing of yours is due ${clockText(shownDue(own), now)}, more than 24 business hours away.`
@@ -3356,6 +3377,28 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     it.taskTitles.push(buildTaskTitle(v))
   }
 
+  // ⛔ (0.7.141, scope stops; Rob 2026-12-15: "If work matches no quote line, it's the team member who needs to be alerted. Work
+  // doesn't start until after the client has approved the new scope, right?") OW's new-scope stops (`tickets.scope_stops`,
+  // `scopeStopsOf`). One of the viewer's that pins lists on its client's item as a task of theirs on our own clock (never red,
+  // never `late`), due since `pin_since`, so it pins at once; its ticket id goes into `taskIds`, so the pin report carries it.
+  // A `pin_since` newer than the one last seen is something new: it pins the thread again over the person's unpin. One answered,
+  // and a teammate's the owner sees, are only listed (below).
+  const stopsBy = new Map<string, { name: string; ss: ScopeStop[] }>()
+  for (const s of scopeStopsOf(t.scope_stops, viewer)) {
+    if (!usable(s.projectId, s.projectName)) continue
+    const had = stopsBy.get(s.projectId) ?? { name: s.projectName, ss: [] }
+    had.ss.push(s)
+    stopsBy.set(s.projectId, had)
+    if (!stopPins(s)) continue
+    const it = item(s.projectId, s.projectName)
+    it.tasks += 1
+    it.taskIds = [...new Set([...(it.taskIds ?? []), s.ticketId])]
+    soonest(internalDue, it, s.pinSince)
+    mine(it, s.pinSince, true)
+    seen(it, 'task', s.pinSince)
+    it.taskTitles.push(stopTaskTitle(s))
+  }
+
   // (0.5.28, internal asks; Rob, 2026-10-23: "it should route to whatever client bridge thread the question relates to,
   // if internal, ... there should be massmarket internal thread in bridge as well") Each of the viewer's open asks lists
   // on its project's item: a client's, or the internal-ops project's (INTERNAL_OPS). Its reply is due at its `due_at`
@@ -3635,6 +3678,21 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     it.buildOnly = true
   }
 
+  // (0.7.141) each client's stops on its item; a client with nothing but stops that do not pin (or but a working build run) is
+  // listed, undated, only to be named 🛑 (never pinned, no clock, no task)
+  for (const [pid, { name, ss }] of stopsBy) {
+    const had = byProject.get(pid)
+    if (had) {
+      had.scopeStops = ss
+      if (had.buildOnly === true) had.stopOnly = true
+      continue
+    }
+    const it = item(pid, name)
+    undated(it)
+    it.scopeStops = ss
+    it.stopOnly = true
+  }
+
   // (0.7.18, Rob 2026-11-03: "The pinned is for when action is needed from you, not when something has a timer left for a
   // teammate to answer") Whose each part is, now that the pass knows: the client's messages are a teammate's to answer when
   // a teammate holds the drafts (or, for the founder, R1's stale package is theirs), and a package that waits for his OK is
@@ -3889,7 +3947,12 @@ export function titleFor(it: QueueItem, now: number): string {
   // ⛔ (0.7.130, Rob 2026-12-14) a build run that needs the viewer: its own mark and its timer first, `🚧 1h waiting · Acme Legal ·
   // build blocked · needs a login`; a client listed only for a working run: `🔨 Acme Legal · building`
   const b = it.buildRun
-  if (buildPins(b) || (buildWorking(b) && it.buildOnly === true)) return buildTitle(b, it.client, now)
+  if (buildPins(b)) return buildTitle(b, it.client, now)
+  // ⛔ (0.7.141, scope stops; spec B2, B3) a stop that pins, after a build pin and before a 🔨: `🛑 Acme · stop · 8.1 h on no quote
+  // line`; one that does not pin names a client listed for nothing else
+  const stop = namingStop(it.scopeStops)
+  if (stop && (stopPins(stop) || it.stopOnly === true)) return stopTitle(stop, it.client, THREAD_TITLE_MAX)
+  if (buildWorking(b) && it.buildOnly === true) return buildTitle(b, it.client, now)
   // A client whose drafts a teammate holds, and that is not the viewer's to act on: who has it stands where
   // the clock would (`🟡 with J Smith · Acme Legal · reply`), and nothing about it reads as late.
   const theirs = withTeammate(it)
@@ -3930,7 +3993,11 @@ export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pin
   // (0.7.130) a build run that needs the viewer, or a client listed only for a working one: `🚧 Acme Legal · build blocked · needs a
   // login · 1h waiting`
   const b = it.buildRun
-  if (buildPins(b) || (buildWorking(b) && it.buildOnly === true)) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
+  if (buildPins(b)) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
+  // (0.7.141, spec B2) a stop: the same words as the thread's name, then ` · no thread` when it has none
+  const stop = namingStop(it.scopeStops)
+  if (stop && (stopPins(stop) || it.stopOnly === true)) return `${stopTitle(stop, it.client, THREAD_TITLE_MAX)}${opts.fresh ? ' · no thread' : ''}`
+  if (buildWorking(b) && it.buildOnly === true) return `${buildRow(b, it.client, now)}${opts.fresh ? ' · no thread' : ''}`
   const theirs = withTeammate(it)
   // (0.7.60) the clock from the client's own due time once an internal one has passed (`leadDueOf`). ⛔ (0.7.82) a reply row's
   // clock is the reply's own (`shownDueOf`), and what is due before it follows with its own clock (`partClock`)
@@ -4062,8 +4129,8 @@ export function clientInTitle(title: string): string {
   // (0.7.123) 🔵: a client whose only due work is booked calls (PREP_DOT)
   // (0.7.130) 🚧 📦 🔨: a build run's (`buildTitle`)
   // (0.7.133) 📐: a plan run's
-  const marked = /^[🔴🟡🟢🔵✓🚧📦🔨📐]\s/u.test(title.replace(/^\d{2}\s+/, ''))
-  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓🚧📦🔨📐]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
+  const marked = /^[🔴🟡🟢🔵✓🚧📦🔨📐🛑]\s/u.test(title.replace(/^\d{2}\s+/, ''))
+  const parts = title.replace(/^\d{2}\s+/, '').replace(/^[🔴🟡🟢🔵✓🚧📦🔨📐🛑]\s*/u, '').replace(/^client:\s*/i, '').split(' · ')
   const first = parts[0]?.trim() ?? ''
   // what leads the name: the clock ((0.7.12) once late, with when it was due: `3h late, due Mon 3 PM`), or (in a name
   // of the bridge's only) who holds the drafts, or (0.5.2) that the client has no thread
@@ -4100,7 +4167,7 @@ const SHORT_TITLE_MAX = 40
 export function threadTitleShort(title: unknown): string {
   const raw = typeof title === 'string' ? title : ''
   // (our marks, read before the name is cleaned: cleaning takes them off)
-  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓🚧📦🔨📐]\s/u.test(raw)) {
+  if (/^(?:\d{2}\s+)?[🔴🟡🟢🔵✓🚧📦🔨📐🛑]\s/u.test(raw)) {
     const client = cleanName(clientInTitle(raw))
     if (client) return client
   }

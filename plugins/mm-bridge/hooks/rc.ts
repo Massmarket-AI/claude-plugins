@@ -322,3 +322,130 @@ export function rcNeeded(pins: Readonly<Record<string, unknown>>, needs: Readonl
 export function rcForNeeded<T extends RcView>(threads: readonly T[], needed: ReadonlySet<string>): T[] {
   return threads.map(t => (t.pinned && !needed.has(t.sid) ? { ...t, pinned: false } : t))
 }
+
+// ---------------------------------------------------------------- the app's words and the bridge's own about Remote Control
+// (0.7.147) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module (over it,
+// the module is not read and the bridge does not load). Pure, like the rest of this file: register.tsx imports them.
+
+/**
+ * ⛔ (0.7.132, Rob 2026-12-14: "It seems like a thousand threads just asked me to turn on the remote control.") The app's answers
+ * to a switch-on it put to the person as its box, "Turn on remote control for this session?" (Claude desktop 19.24975.0 shows the
+ * box when the thread has no link and its "Connect new sessions to Remote Control" is off), that left Remote Control off: the
+ * person said no (an answer, not an error: `Remote Control for session <label> stays off: the user said no when asked about Remote
+ * Control.`, `for this session` for "self"), or the box could not be shown just now (an error: `... stays off: the app asks the
+ * user first, and could not just now. ...`). Before 0.7.132 the first counted as done and the second waited RC_WAIT_MS: on
+ * 2026-12-14 after a profile switch, 16 switch-ons in 11 minutes, each a box. Each is a refusal held while the thread stays pinned
+ * (`box` in `mm.rcwait`).
+ */
+export const RC_BOX_NO = /\bstays off: the user said no when asked about Remote Control\b/i
+export const RC_BOX_COULD_NOT = /\bstays off: the app asks the user first, and could not just now\b/i
+/** (0.7.132) The why /mm status shows for each. */
+export const RC_BOX_NO_WHY = 'the person said no to the app\'s box'
+export const RC_BOX_COULD_NOT_WHY = 'the app could not show its box'
+/**
+ * ⛔ (0.7.132, Rob 2026-12-14) What /mm status says while Remote Control follows the pin and the app's default is not true: the
+ * bridge then switches no thread on (`rcFollowsPin`), since the app would put each switch-on to the person as its box.
+ */
+export const RC_SETTING_OFF_SAID = 'Remote Control follows the pin only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off, so the bridge links no thread now.'
+/** ⛔ (0.7.136) What /mm status says on a teammate's computer where the pass does not run. */
+export const RC_TEAM_OFF_SAID = 'remote control: the bridge switches it on only for the threads that need you, and only while the app\'s setting "Connect new sessions to Remote Control" is on (Settings → Code). It is off on this computer, so the bridge links no thread, and Remote Control you switch on yourself stays yours.'
+/** ⛔ (0.7.136) And where the person typed /mm rc off with that setting on. */
+export const RC_TEAM_NO_ONS_SAID = 'you typed /mm rc off, so the bridge switches no thread on; it still switches Remote Control off on each thread that does not need you, since the app\'s setting starts every new thread with it'
+/** ⛔ (0.7.136) What /mm rc on says on a teammate's computer. */
+export const RC_TEAM_ON_SAID = 'Remote Control follows the threads that need you on this computer: a thread pinned for a client who needs you now, or one waiting on your answer, gets it, as many as this computer\'s memory and the app allow (/mm status shows the number), and loses it once you have answered, if the bridge or the app\'s default turned it on. It needs the app\'s setting "Connect new sessions to Remote Control" on (Settings → Code).'
+/** (0.7.87) What /mm rc on says. */
+export const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
+/**
+ * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
+ * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.
+ * ⛔ (0.7.132) `box`, a switch-on the app put to the person as its box and that did not come on (`rcBoxWhy`): the thread is not asked
+ * to switch on again while it stays pinned, whatever `until` and `activity` say, and the day's cleanup leaves it. It comes off when a
+ * pass sees the thread unpinned (a pin that comes off and goes back on asks again), when the app's default reads true after a pass
+ * read it not true (`unset`, set by that pass), or when the pass has not seen the thread for RC_STALE_MS since. It never holds a
+ * switch-off.
+ */
+export type RcWait = Record<string, { until: number; activity: string; why?: string; title?: string; box?: true; unset?: true }>
+
+/**
+ * ⛔ (0.7.132, Rob 2026-12-14: "This needs to be able to be controlled automatically so that things can be showing up on my phone,
+ * especially in the server, without a manual approval.") From 0.7.104 to 0.7.131, while the app's default was on and Remote Control
+ * followed the pin, the bridge asked the app once a day to turn the default off (`rcDefaultOff`, `mm.rcdefault`). Gone: with the
+ * default off the app puts every switch-on to the person as its box, and with the bridge capping, the default on is the setup
+ * intended. The red dot and its press below are only for a computer where /mm rc is off (`rcDot`), where nothing caps it.
+ */
+
+/** (0.7.104) What the press under a red Remote Control dot asks Claude, in the person's thread. */
+export const RC_FIX_ASK = 'Turn off this app\'s setting "Connect new sessions to Remote Control" (ccd_settings set_setting, key connect_new_sessions_to_remote_control, value false). Then switch Remote Control off (ccd_session_mgmt set_remote_control, enabled false) on each open thread that is not pinned and not running a turn now. Leave the pinned threads as they are. Say in one line what changed.'
+
+/** (0.7.104) The press's label, and the line beside it. */
+export const RC_FIX_LABEL = 'Turn it off'
+export const RC_FIX_SAYS = 'New threads start with Remote Control on, and the app never unloads them, so they fill this computer\'s memory.'
+
+/**
+ * ⛔ (0.7.136, Rob 2026-12-15 ~9:40 AM ET: "Remote control should only be turned on when something is needed from that team member on
+ * that thread.") How Remote Control works on this computer:
+ *   - the founder's (the last sync's feed says `founder`): as before, his 12-14 rule. The pass runs only where he typed /mm rc on,
+ *     every pinned thread within the cap, switch-ons only while the app's default reads true;
+ *   - a teammate's (any other, and one with no sync yet): only the threads that need them (`team`, `rcNeeded`). The pass runs where
+ *     they typed /mm rc on, and also wherever the app's default "Connect new sessions to Remote Control" reads true, /mm rc or not:
+ *     with it on, every new thread starts with Remote Control and the app never unloads it (Rob's Mac, 2026-12-04: 48 of 55 loaded
+ *     threads, swap nearly full), so the bridge must switch it off on each thread that does not need them. Switch-ons only while
+ *     that default reads true (the app asks no box then, 0.7.132), and never after /mm rc off, which leaves the switch-offs on.
+ * The safest setup for a teammate's computer is therefore the default on and /mm rc left alone: a thread that needs them reaches
+ * their phone, and every other loses Remote Control as soon as its turn ends. With the default off the bridge switches nothing
+ * on (each would be the app's box) and Remote Control they switched on themselves stays theirs.
+ */
+export type RcMode = { runs: boolean; team: boolean; ons: boolean; appDefault: boolean | null }
+
+/**
+ * (0.5.19) The app answers the state afterwards (`remoteControlState`: on, off, connecting, unavailable); "unavailable"
+ * is a refusal. A switch on is done when the state is on or connecting, a switch off when it is off; any other state is
+ * a refusal. An answer that names no state counts as done.
+ * ⛔ (0.7.92, measured 2026-11-28 on Rob's Mac) The app also answers in words, not as an error and with no state, for a thread
+ * it has unloaded: `Remote Control for session <id> ("<title>") was not turned on: "Remote Control requires an active session.
+ * Send a message first." The app keeps the request and tries to connect it when that session next runs a turn. It is off
+ * now.` (its log: "Cannot toggle remote control for <id>: no active query"). Read as done, that put the thread on record, the
+ * next pass found it off and asked again: six idle pinned threads were asked every minute from 9:09 PM, 748 calls in three
+ * hours, and Rob saw Remote Control "turning on and off for a bunch of threads". Words that say "was not turned on" (or
+ * off) are a refusal; words that say "It is <state> now" are that state; other words still count as done (`rcAsked` then
+ * catches one that does not hold).
+ * ⛔ (0.7.132) Words that say the switch-on was put to the person as the app's box and stays off (`rcBoxWhy`) are a refusal too:
+ * before, "the user said no" counted as done, `rcAsked` found it off and it was asked again, with another box, 15 minutes later.
+ */
+export function rcDone(answer: unknown, enabled: boolean): boolean {
+  if (typeof answer === 'string') {
+    if (RC_NOT_TURNED.test(answer) || rcBoxWhy(answer) !== null) return false
+    const said = RC_STATE_SAID.exec(answer)
+    if (!said) return true
+    const state = said[1].toLowerCase()
+    return enabled ? state === 'on' || state === 'connecting' : state === 'off'
+  }
+  const state = answer && typeof answer === 'object' ? (answer as { remoteControlState?: unknown }).remoteControlState : undefined
+  if (typeof state !== 'string') return true
+  return enabled ? state === 'on' || state === 'connecting' : state === 'off'
+}
+
+/** (0.7.92) The app's words for a switch it did not make, and for the state afterwards (`rcDone`). */
+export const RC_NOT_TURNED = /\bwas not turned (?:on|off)\b/i
+export const RC_STATE_SAID = /\bIt is (on|off|connecting|unavailable) now\b/i
+/** (0.7.92) The app's words when it keeps a refused switch-on for the thread's next turn: it may still come on, so it goes on record (`kept`). */
+export const RC_KEPT = /\bkeeps the request\b/i
+
+/** (0.7.132) The why of a switch-on the app put to the person as its box and that left Remote Control off, or null for any other words. */
+export function rcBoxWhy(text: string): string | null {
+  if (RC_BOX_NO.test(text)) return RC_BOX_NO_WHY
+  if (RC_BOX_COULD_NOT.test(text)) return RC_BOX_COULD_NOT_WHY
+  return null
+}
+
+/**
+ * (0.7.104, Rob 2026-12-04: he expected the number to be much smaller) What the last pass counted (`mm.rcnow`): the threads it
+ * could see with Remote Control on, whoever switched it on, the cap then, and the app's default then.
+ */
+export type RcNow = { on: number; cap: number; app: boolean | null; at: number }
+
+export function rcNowOf(v: unknown): RcNow | null {
+  const o = v as Partial<RcNow> | null | undefined
+  if (!o || typeof o !== 'object' || !Number.isInteger(o.on) || !Number.isInteger(o.cap) || typeof o.at !== 'number') return null
+  return { on: o.on as number, cap: o.cap as number, app: o.app === true ? true : o.app === false ? false : null, at: o.at }
+}

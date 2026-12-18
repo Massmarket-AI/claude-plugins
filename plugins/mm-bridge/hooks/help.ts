@@ -47,6 +47,8 @@ export const HELP_INDEX = [
   '- "card <package id>": whether the card stands in for the reply package\'s page.',
   '- "line <line_key> [move]", "bank [move]": count this thread\'s work toward a quote line or the hour bank.',
   '- "propose <title> -- <why> -- <N>h [urgent]": new scope for this thread\'s client.',
+  // (0.7.141, scope stops) Opus's words, 2026-12-17
+  '- "stop ours [<id8>] -- <why>": answers your stop on a line past the hours the client was told, when the extra time is still the quoted work.',
   '- "waiting <send|money|only-you|risk> -- <question>", "waiting queued ...", "waiting clear": what this thread waits on.',
   '- "update <client>", "start <client>", "start all": the person\'s only.',
   '- "build-raise [<time> [<time zone>]]": when a build run still open is raised again each business day; "help build": how build runs pin; "help plan": how plan runs pin (📐) and what the scope card\'s Proceed does.',
@@ -76,12 +78,14 @@ const HELP_TOPICS: Record<string, string> = {
   build: buildHelpText(BUILD_RAISE_DEFAULT),
   // (0.7.133) plan runs: 📐, whose thread, the 4-business-hour due time, and the scope card's Proceed
   plan: planHelpText(BUILD_RAISE_DEFAULT),
+  // (0.7.141, scope stops) Opus's words, 2026-12-17
+  stop: '"stop ours -- <why>" answers your stop on this thread\'s client for a line past the hours the client was told, when the extra time is still the quoted work: the time is ours, and the pin comes off at the next sync. The why is one line, 10 to 300 characters. With two or more such stops on the client, name one: "stop ours <id8> -- <why>". If the work has grown into something new, do not use it: stop the new part and get the client\'s yes first ("propose <title> -- <why> -- <N>h"). A stop for work on no quote line is answered with "line <line_key>" or "propose".',
   autostart: '"autostart on|off": whether the bridge starts a missing client thread by itself on this computer (on unless turned off). When a client has something due now and no thread here, the bridge starts that thread, within this computer\'s thread cap, in the client folder, when OW sees you on this computer alone in the last 4 days (a server does not count); the thread opens idle, moves itself to the top level, and is pinned once it links. Each client and item is tried once. When the app refuses a start, fails or does not answer, or the session has no start_session, the client\'s Start card goes up exactly as before, and this computer shows cards only for 6 hours. "autostart" alone says which. Off: Start cards only.',
   help: '"help" lists every command; "help <command>" gives one command\'s formats and detail.',
 }
 
 /** (0.7.106) Other words for a topic: the command a pair shares its words with. */
-const HELP_ALIASES: Record<string, string> = { unlink: 'link', resume: 'pause', bank: 'line', start: 'update', 'build-raise': 'build', proceed: 'plan', scope: 'plan' }
+const HELP_ALIASES: Record<string, string> = { ours: 'stop', unlink: 'link', resume: 'pause', bank: 'line', start: 'update', 'build-raise': 'build', proceed: 'plan', scope: 'plan' }
 
 /** (0.7.106) `mm help [<command>]`: the list, or one command's detail. A word it does not know gets the list, saying so. */
 export function helpText(arg: string): string {
