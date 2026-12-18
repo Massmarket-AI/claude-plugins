@@ -4,10 +4,10 @@
 // Each block keeps the heading of the register.tsx section it came from. register.tsx imports what it uses from here.
 
 import type { EngineInterface } from 'claude-code'
-import type { MmBrowser, MmCardAsked, MmFolds, MmLineAsk, MmNotice, MmPeople, MmPerson, MmSession, MmStats, MmTeamNow, MmUsage, MmView, MmYou } from '../types'
+import type { MmCardAsked, MmPerson, MmSession } from '../types'
 import {
-  cleanName, cleanTitle, clientInTitle, clockText, goOf, INTERNAL_PROJECTS, isUuid, isVersion, keptPace, needsYouNow, routePage, routePageOf, routePrePick,
-  routeSearch, shownText, sourceLink, threadTitleShort, threadWhy,
+  cleanName, cleanTitle, clientInTitle, clockText, goOf, INTERNAL_PROJECTS, isUuid, isVersion, keptPace, needsYouNow, shownText, sourceLink, threadTitleShort,
+  threadWhy,
 } from './queue'
 import type { Feed, FeedThread, QueueItem } from './queue'
 import {
@@ -15,12 +15,11 @@ import {
   KICKOFF_PENDING_MS, onlyClients, ownerOf, packageArrived, readyPackages, recordLooksFinished, recordPrs, runState, runWaitsOf, runWaitSuffix, runWaitWhy,
   seenNow, signatureOf, startFillSaid, THREAD_ID,
 } from './threads'
-import type { AppThread, CacheLife, CostSeen, FirstSeen, Fold, Pairs, Replaced, Row, Sent } from './threads'
+import type { AppThread, CacheLife, CostSeen, FirstSeen, Pairs, Replaced, Row, Sent } from './threads'
 import { clientName, displayName, mergeCurrent, SKILL_KEY } from './track'
 import type { Current, How, ProjectKind, SkillEntry, TimeRecord } from './track'
 import { alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom } from './plans'
 import type { MmPlans } from './plans'
-import { withoutAnswered } from './browser'
 import { cardOf, fillWords } from './card'
 import { conversationOf, goShaped, humanSaid, packageIdsIn, pageGoOf } from './press'
 import { buildPins, buildUnpinLine, buildWorking } from './build-runs'
@@ -34,26 +33,28 @@ import { heldOf, RC_FIX_ASK, RC_PER_THREAD, RC_SETTING_OFF_SAID, RC_TEAM_NO_ONS_
 import type { RcMode, RcNow, RcRecord, RcWait } from './rc'
 import { capWhy, founderWhy } from './load'
 import type { CapHeld } from './load'
-import { idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
-import { ranOnServer, serverHostOf } from './room'
 import {
-  ACTED_MS, ALERTER_STATE, answeredKept, APP_WAIT_MS, asThread, AUTO_START_PAUSE_KEY, awayThread, BROWSER, BROWSER_LINE_MS, BUILD_TOLD_KEEP_MS,
-  CAP_EXEMPT_KEEP_MS, CAP_EXEMPT_MAX, capped, CARD_NOT_SHOWN, CARDS_KEEP_MS, CARDS_UP_KEY, CHIPS_MAX, CLAIMS_KEY, COST_KEEP, CURRENT_CHECKS_PER_SYNC,
-  CURRENT_KEEP_MS, CURRENT_MAX, currentIn, DAY_MS, desktopOnly, DRAW_FAILED, errorText, feedThreadsOf, FOLDS, HANDED_MAX, HANDOVER_RECORDS, heldUnread,
-  inFolder, isClientProject, isFolder, LINE, LINE_KEYS_MAX, listedIn, listSaid, LOOKUPS_PER_SYNC, MARKER, memberText, MENU_LINK_DRAFT, newestOf,
-  NO_THREAD_LIST, NOTICE, OWN_RECORD_TRIES, ownerName, PAGE_GO_MESSAGES, PAGE_GO_READ_MS, PANE_QUEUE, PEOPLE, PEOPLE_DONE_MS, PERSON_ORIGINS, PICK_NEXT,
-  PICK_NONE, PICK_PREV, pickupOf, PLAN_CARD_WAIT_MS, PLAN_FABLE, promptOf, QUERY_MAX, QUEUE, RC_DEFAULT_PREF, RECORD_FILE, RECORD_MAX_AGE_MS,
-  RECORDS_PER_SYNC, replaceCouldApply, replacedIn, roomBusy, sameValue, scheduledRun, SEEN_EVERY_MS, SEEN_PACKAGES, SESS, SESSION_ID, settleMs,
-  SHARED_NO_FOLDER, SHARED_NOT_HERE, SHARED_NOT_SYNCED, SHARED_REPAIR_FROM, SHARED_REPAIR_KEY, SHARED_REPAIR_TO, short, sigHash, START_MISSING_KEY,
-  STARTING_MS, STATS, STOPS_KEY, storedRec, TEAM_SLACK_MS, TEAMNOW, textOf, THREAD_GONE, TOLD_MAX, USAGE, USAGE_EVERY_MS, USAGE_OPEN_GAP_MS, usageSince,
-  usageWantPending, validChips, validHanded, VIEW, waitingLine, WORKING_FRESH_MS, WORKING_REWRITE_MS, workingOf, YOU,
+  ACTED_MS, ALERTER_STATE, APP_WAIT_MS, asThread, AUTO_START_PAUSE_KEY, awayThread, BUILD_TOLD_KEEP_MS, CAP_EXEMPT_KEEP_MS, CAP_EXEMPT_MAX, capped,
+  CARD_NOT_SHOWN, CARDS_KEEP_MS, CARDS_UP_KEY, CHIPS_MAX, CLAIMS_KEY, COST_KEEP, CURRENT_CHECKS_PER_SYNC, CURRENT_KEEP_MS, CURRENT_MAX, currentIn, DAY_MS,
+  desktopOnly, DRAW_FAILED, errorText, feedThreadsOf, HANDED_MAX, HANDOVER_RECORDS, inFolder, isClientProject, isFolder, listedIn, listSaid, LOOKUPS_PER_SYNC,
+  MARKER, memberText, MENU_LINK_DRAFT, newestOf, NO_THREAD_LIST, OWN_RECORD_TRIES, ownerName, PAGE_GO_MESSAGES, PAGE_GO_READ_MS, PANE_QUEUE, PEOPLE_DONE_MS,
+  PERSON_ORIGINS, pickupOf, PLAN_CARD_WAIT_MS, PLAN_FABLE, promptOf, RC_DEFAULT_PREF, RECORD_FILE, RECORD_MAX_AGE_MS, RECORDS_PER_SYNC, replaceCouldApply,
+  replacedIn, roomBusy, sameValue, scheduledRun, SEEN_EVERY_MS, SESSION_ID, settleMs, SHARED_NO_FOLDER, SHARED_NOT_HERE, SHARED_NOT_SYNCED,
+  SHARED_REPAIR_FROM, SHARED_REPAIR_KEY, SHARED_REPAIR_TO, short, sigHash, START_MISSING_KEY, STARTING_MS, STOPS_KEY, storedRec, textOf, THREAD_GONE,
+  TOLD_MAX, validChips, validHanded, waitingLine, WORKING_FRESH_MS, WORKING_REWRITE_MS, workingOf,
 } from './register-pure'
 import type {
-  Acted, Auto, AutoUpdate, BrowserKept, BuildPinRecord, BuildTold, CardClaims, Chip, Handed, Last, Listed, MarkerRecords, Mcp, PageGoSeen, Pass, Pin,
-  RecordFile, Records, RecordSaid, RecordSays, Revived, Room, Said, Seen, SkillStore, StatsKept, TeamKept, TimeMeta, Unpinned, UsageKept, Verb, Working,
+  Acted, Auto, AutoUpdate, BuildPinRecord, BuildTold, CardClaims, Chip, Handed, Last, Listed, MarkerRecords, Mcp, PageGoSeen, Pass, Pin, RecordFile, Records,
+  RecordSaid, RecordSays, Revived, Room, Said, Seen, SkillStore, TimeMeta, Unpinned, Verb, Working,
 } from './register-pure'
 
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
+/** (0.7.38) The ready reply packages this thread's pane listed last (`revealNewPackages`). */
+const SEEN_PACKAGES = { plugin: 'mm-bridge', key: 'seenPackages' } as const
+
+/** (0.6.0) This session's own record: the person's prompts, a pane they closed, a SINGLE-SESSION run. */
+const SESS = { plugin: 'mm-bridge', key: 'sess' } as const
+
 export async function mcpJson($: EngineInterface, server: string, tool: string, args: Record<string, unknown>): Promise<unknown> {
   const r = (await $.mcp.call(server, tool, args)) as Mcp
   const text = textOf(r)
@@ -806,12 +807,6 @@ export async function revealNewPackages($: EngineInterface, items: readonly Queu
   }
 }
 
-/** (0.7.33) The page folded under the card as OW prints it now: a person who opens it reads what the fresh card was checked against. */
-export async function foldPage($: EngineInterface, markdown: string | null): Promise<void> {
-  const part = await clientPart($)
-  if (markdown && part.page && part.page !== markdown) await $.state.set(VIEW, { ...part, page: markdown })
-}
-
 // ---------------------------------------------------------------- (0.7.120) signed presses (send-path hardening H4)
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
 /**
@@ -866,23 +861,6 @@ export async function settledAfter($: EngineInterface, asked: MmCardAsked): Prom
     })
   } catch {
     return false
-  }
-}
-
-/** The client part as the state holds it; a session an older version left its view in held plain text there. */
-export async function clientPart($: EngineInterface): Promise<MmView> {
-  const { value } = (await $.state.get(VIEW)) as { value: MmView | string | undefined }
-  if (typeof value === 'string') return { text: value, heading: '' }
-  if (!value || typeof value.text !== 'string') return { text: '', heading: '' }
-  return {
-    text: value.text,
-    heading: typeof value.heading === 'string' ? value.heading : '',
-    ...(typeof value.page === 'string' ? { page: value.page } : {}),
-    ...(typeof value.extra === 'string' ? { extra: value.extra } : {}),
-    // (0.7.56) the Older toggle, when the part has one
-    ...(value.older && typeof value.older.heading === 'string' && value.older.heading && typeof value.older.text === 'string'
-      ? { older: { heading: value.older.heading, text: value.older.text } }
-      : {}),
   }
 }
 
@@ -1190,12 +1168,6 @@ export async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
   return out
 }
 
-/**
- * (0.7.87) What /mm status says of Remote Control: whether it follows the pin; while it does, the cap now, the computer's
- * memory size and how short memory is (`mm.rccap`), how many threads are on the bridge's record, and one line for each
- * thread the app refused or did not answer, with why and until when.
- */
-
 /** (0.7.104) `mm.rcnow`, written only when the count, the cap or the app's default changed. */
 export async function rcNowWrite($: EngineInterface, next: RcNow): Promise<void> {
   const had = rcNowOf(await $.store.get('mm.rcnow'))
@@ -1268,16 +1240,6 @@ export async function queuedStatusLines($: EngineInterface): Promise<string[]> {
   const listed = await sessions($).catch(() => null)
   const titles = new Map((listed?.threads ?? []).map(t => [t.sessionId, typeof t.title === 'string' ? short(t.title).trim() : ''] as const))
   return Object.entries(waits).map(([sid, w]) => `queued: ${titles.get(sid) || sid} · ${w.what} · ${runWaitSuffix(runState(w, now), now)}`)
-}
-
-// ---------------------------------------------------------------- (0.7.73) the "You" strip
-// (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
-/** (0.7.73) A dot of the strip pressed: its line opens under the strip, and a second press closes it. Nothing else. */
-export async function pressYou($: EngineInterface, key: MmYou['dots'][number]['key']): Promise<void> {
-  const { value: had } = await $.state.get(YOU)
-  if (!had) return
-  const { open: _was, ...rest } = had
-  await $.state.set(YOU, had.open === key ? rest : { ...rest, open: key })
 }
 
 // ---------------------------------------------------------------- (0.7.71) alerts: a new pin notifies, a pin or a package sounds
@@ -1993,15 +1955,6 @@ export async function storedPass($: EngineInterface, verb: Exclude<Verb, 'drafts
   return { it, pass }
 }
 
-/** Puts what a press or a command said above the list, and in a toast (`toast` false: the line alone, for what the work after a press says). */
-export async function say($: EngineInterface, said: Said, toast = true): Promise<void> {
-  const text = typeof said === 'string' ? said : said.text
-  const notice: MmNotice = { text, at: await $.clock.now(), ...(typeof said === 'object' && said.offer ? { offer: said.offer } : {}) }
-  await $.state.set(NOTICE, notice)
-  const brief = typeof said === 'string' ? said : said.toast
-  if (toast && brief) $.ui.toast(brief)
-}
-
 // ---------------------------------------------------------------- New people (OW ticket 549944b0, spec Part B)
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
 /** The people a list is drawn with: rows of the shape this version stores, less anyone resolved here or in another thread in the last PEOPLE_DONE_MS. */
@@ -2034,156 +1987,12 @@ export async function peopleShown($: EngineInterface, people: unknown, now: numb
     })
 }
 
-/**
- * ⛔ (0.7.131, OW #1191) I read it, on a held row (`planted`): the person says they opened the email from Source and read it
- * themselves. In this thread's pane only: Route to project and Start project appear, and send `planted_read: true`. Nothing is
- * fetched or sent, and nothing of the email is read here.
- */
-export async function readPerson($: EngineInterface, id: string): Promise<void> {
-  try {
-    const { value: queue } = await $.state.get(QUEUE)
-    const person = (queue?.people ?? []).find(p => p.id === id)
-    if (!person || person.planted !== true) return
-    const ui = await peopleUi($)
-    await $.state.set(PEOPLE, { ...ui, read: { ...(ui.read ?? {}), [id]: await $.clock.now() } } satisfies MmPeople)
-  } catch {
-    // a press that does not land is pressed again
-  }
-}
-
-/** This thread's own `New people` presses as its pane holds them (a value of another shape is none). */
-export async function peopleUi($: EngineInterface): Promise<MmPeople> {
-  const { value } = await $.state.get(PEOPLE)
-  return value && typeof value === 'object' ? value : {}
-}
-
-/**
- * Route to project: this row's project picker opens (any other row's closes), its search empty. (0.7.66) Picked already,
- * on the page it is on: OW's own pick when it is a route project, else the one project OW's guess names (`routePrePick`);
- * else nothing. Nothing is fetched or sent. Never for a Directory lead, nor (0.7.116) for a row with no email.
- */
-export async function openRoute($: EngineInterface, id: string): Promise<void> {
-  try {
-    const { value: queue } = await $.state.get(QUEUE)
-    const person = (queue?.people ?? []).find(p => p.id === id)
-    if (!person || person.directory || person.noEmail) return
-    const ui = await peopleUi($)
-    // (0.7.131) a held email: only once the person said they read it
-    if (heldUnread(person, ui)) return
-    const routeTo = queue?.routeTo ?? []
-    const first = routePrePick(routeTo, person)?.project
-    await $.state.set(PEOPLE, { ...ui, open: id, pick: first?.projectId ?? '', page: first ? routePageOf(routeTo, first.projectId) : 0, query: '' } satisfies MmPeople)
-  } catch {
-    // a picker that does not open is not worth an error
-  }
-}
-
-/**
- * (0.7.66) Typing in the open picker's search field: the picker lists the projects the text finds (`routeSearch`), from
- * its first page. What was picked stays picked while the search still finds it; one project found is picked. On Enter
- * (`submit`), the first project found is picked. Nothing is fetched or sent.
- */
-export async function searchRoute($: EngineInterface, id: string, text: string, submit: boolean): Promise<void> {
-  try {
-    const ui = await peopleUi($)
-    if (ui.open !== id) return
-    const { value: queue } = await $.state.get(QUEUE)
-    const query = (typeof text === 'string' ? text : '').slice(0, QUERY_MAX)
-    const found = routeSearch(queue?.routeTo ?? [], query).items
-    const kept = (found.some(p => p.projectId === ui.pick) && ui.pick) || ''
-    // (a search, not an empty field: Enter on nothing typed does not pick the first project of all)
-    const typed = query.trim() !== ''
-    const pick = kept || (typed && (submit || found.length === 1) && found[0] ? found[0].projectId : '')
-    await $.state.set(PEOPLE, { ...ui, query, pick, page: routePageOf(found, pick) } satisfies MmPeople)
-  } catch {
-    // as above
-  }
-}
-
-/**
- * A pick in the open picker: one of the projects Route offers, or none; or the page before or after (what was picked
- * goes: the picker shows the page it is on). Nothing is fetched or sent until Route to <project> is pressed.
- */
-export async function pickProject($: EngineInterface, id: string, value: string): Promise<void> {
-  try {
-    const ui = await peopleUi($)
-    if (ui.open !== id) return
-    const { value: queue } = await $.state.get(QUEUE)
-    const routeTo = queue?.routeTo ?? []
-    if (value === PICK_PREV || value === PICK_NEXT) {
-      // (0.7.66) the pages of what the search finds
-      const found = routeSearch(routeTo, ui.query).items
-      const at = routePage(found, Number(ui.page) || 0).page
-      await $.state.set(PEOPLE, { ...ui, pick: '', page: routePage(found, at + (value === PICK_NEXT ? 1 : -1)).page } satisfies MmPeople)
-      return
-    }
-    const offered = routeTo.some(p => p.projectId === value)
-    await $.state.set(PEOPLE, { ...ui, pick: value !== PICK_NONE && offered ? value : '' } satisfies MmPeople)
-  } catch {
-    // as above
-  }
-}
-
-/** Cancel: the picker closes. */
-export async function closeRoute($: EngineInterface): Promise<void> {
-  try {
-    const { open: _open, pick: _pick, page: _page, query: _query, ...rest } = await peopleUi($)
-    await $.state.set(PEOPLE, rest)
-  } catch {
-    // as above
-  }
-}
-
-/** Opens or closes one of the groups under the list ((0.7.21) Team · late too), in this thread's pane. The person's press: nothing is fetched, called or changed. */
-export async function toggleFold($: EngineInterface, key: Fold | 'people' | 'track' | 'more' | 'team' | 'confirm' | 'queueOlder' | 'stats'): Promise<void> {
-  try {
-    const { value } = await $.state.get(FOLDS)
-    await $.state.set(FOLDS, { ...(value ?? {}), [key]: !value?.[key] } satisfies MmFolds)
-  } catch {
-    // a group that does not open is not worth an error
-  }
-}
-
-/** (0.7.77) A You row's Details opened, or closed again, in this thread: at most 20 kept open. Nothing is fetched, called or changed. */
-export async function toggleYou($: EngineInterface, projectId: string): Promise<void> {
-  try {
-    const { value } = await $.state.get(FOLDS)
-    const open = new Set(Array.isArray(value?.you) ? value.you.filter(k => typeof k === 'string') : [])
-    if (open.has(projectId)) open.delete(projectId)
-    else open.add(projectId)
-    await $.state.set(FOLDS, { ...(value ?? {}), you: [...open].slice(-20) } satisfies MmFolds)
-  } catch {
-    // a part that does not open is not worth an error
-  }
-}
-
-/** (0.7.5) A task of the time list opened to its threads, or closed again: at most 20 kept open. */
-export async function toggleTask($: EngineInterface, key: string): Promise<void> {
-  try {
-    const { value } = await $.state.get(FOLDS)
-    const open = new Set(Array.isArray(value?.tasks) ? value.tasks.filter(k => typeof k === 'string') : [])
-    if (open.has(key)) open.delete(key)
-    else open.add(key)
-    await $.state.set(FOLDS, { ...(value ?? {}), tasks: [...open].slice(-20) } satisfies MmFolds)
-  } catch {
-    // as above
-  }
-}
-
 // ---------------------------------------------------------------- (0.7.71) the right-click menu's rows
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
 /** (0.7.71) Link to client, pressed with no client to name: `/mm link ` in an empty prompt box; a draft there is never written over. */
 export async function menuLinkWords($: EngineInterface): Promise<void> {
   if ((await fillWords($, '/mm link ')) === 'draft') $.ui.toast(MENU_LINK_DRAFT)
 }
-
-// ---------------------------------------------------------------- (0.7.143) chip routing by load
-// (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
-/** (0.7.143) The SSH connection to mm-hel1 saved in the person's app: its name, or null (room.ts). */
-export const serverHost = async ($: EngineInterface) => serverHostOf($, await home($))
-
-/** ⛔ (0.7.148) The saved server connection, when `sid` is a thread this computer started there (room.ts `ranOnServer`). Never from a satellite. */
-export const keptOnServer = async ($: EngineInterface, sid: string | undefined) => (sid && !(await satelliteHere($)) && (await ranOnServer($, sid)) ? serverHost($) : null)
 
 // ---------------------------------------------------------------- (0.7.142) satellite mode: a thread on a server
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
@@ -2196,17 +2005,6 @@ export async function satelliteHere($: EngineInterface): Promise<boolean> {
     return false
   }
 }
-
-/** (0.7.142) Whether the bridge acts on nothing here: paused (/mm pause), or a satellite (`satelliteHere`). */
-export async function pausedHere($: EngineInterface): Promise<boolean> {
-  return (await satelliteHere($)) || Boolean(await $.store.get('mm.paused')) || (await idleHere($))
-}
-
-/** (0.7.144) The idle-machine cutoff (machine.ts): register's own helpers, given to it. */
-export const machineHeader = ($: EngineInterface) => machineHeaderOf($)
-export const idleHere = ($: EngineInterface) => idleHereOf($)
-export const idleLines = ($: EngineInterface) => idleLinesOf($)
-export const notePinAnswer = ($: EngineInterface, text: string, now: number) => notePinAnswerOf($, text, now, line => logAuto($, line))
 
 /** (0.7.142) The /mm status line of a satellite; none on the person's own computer. */
 export async function satelliteLines($: EngineInterface): Promise<string[]> {
@@ -2277,42 +2075,6 @@ export async function skillList($: EngineInterface): Promise<SkillEntry[]> {
   return Array.isArray(s.skills) ? s.skills.filter(x => x && typeof x.skill_key === 'string' && SKILL_KEY.test(x.skill_key) && isUuid(x.project_id)) : []
 }
 
-/** (0.7.85) This thread's pane catches up with the store's numbers: a redraw only when a newer read is there. */
-export async function drawStats($: EngineInterface): Promise<void> {
-  try {
-    const kept = await storeGet<StatsKept>($, 'mm.stats', {})
-    const { value: was } = await $.state.get(STATS)
-    if ((was?.got ?? 0) === (kept.got ?? 0)) return
-    await $.state.set(STATS, { ...(kept.stats ? { stats: kept.stats } : {}), ...(kept.got ? { got: kept.got } : {}) } satisfies MmStats)
-  } catch {
-    // the next pass draws it
-  }
-}
-
-/**
- * (0.7.103) A thread wants the usage portions read again: its pane opened ('open', unless a read was asked in the last
- * USAGE_OPEN_GAP_MS), or it is open and the last read was asked USAGE_EVERY_MS ago ('tick'). Written once: a want already
- * pending is left as it is. Then this thread's band is drawn from the store. The thread that holds the sync reads it
- * (`usagePass`): a press, and a thread that does not sync, never fetch anything for it. ⛔ Never throws.
- */
-export async function usageWanted($: EngineInterface, why: 'open' | 'tick'): Promise<void> {
-  try {
-    const kept = await storeGet<UsageKept>($, 'mm.usage', {})
-    const now = await $.clock.now()
-    const due = !usageWantPending(kept, now) && usageSince(kept, now) >= (why === 'tick' ? USAGE_EVERY_MS - TEAM_SLACK_MS : USAGE_OPEN_GAP_MS)
-    // (the tick asks the app whether this thread's pane is open only when a read would be due)
-    if (due && (why === 'open' || (await $.ui.panes()).some(p => p.id === PANE_QUEUE && p.isPlaced !== false))) {
-      await patchStore<UsageKept>($, 'mm.usage', {}, u => {
-        if (usageWantPending(u, now)) return false
-        u.want = now
-      })
-    }
-    await drawUsage($, kept)
-  } catch {
-    // the next tick wants it again
-  }
-}
-
 /**
  * (0.7.110, Rob 2026-12-04: "We add something in the bridge at the top on the side panel that also shows me how much of my 4
  * plans I have left, when each one resets ... I don't know if we can also show Fable usage percentage.") The owner's plans strip
@@ -2349,78 +2111,6 @@ export async function plansRead($: EngineInterface): Promise<MmPlans | null> {
   } catch {
     return null
   }
-}
-
-/** (0.7.103) This thread's pane catches up with the store's usage portions: a redraw only when a read ended since (or never drawn). */
-export async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
-  try {
-    const kept = given ?? (await storeGet<UsageKept>($, 'mm.usage', {}))
-    const { value: was } = await $.state.get(USAGE)
-    if (was && (was.at ?? 0) === (kept.at ?? 0)) return
-    await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.plans ? { plans: kept.plans } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
-  } catch {
-    // the next tick draws it
-  }
-}
-
-/** (0.7.34) This thread's pane catches up with the store's Team now: a redraw only when a newer read is there. */
-export async function drawTeam($: EngineInterface): Promise<void> {
-  try {
-    const kept = await storeGet<TeamKept>($, 'mm.team', {})
-    const now = await $.clock.now()
-    const { value: was } = await $.state.get(TEAMNOW)
-    const missing = Number(kept.missingUntil) > now
-    if ((was?.got ?? 0) === (kept.got ?? 0) && Boolean(was?.missing) === missing) return
-    await $.state.set(TEAMNOW, { ...(kept.team ? { team: kept.team } : {}), ...(kept.got ? { got: kept.got } : {}), ...(missing ? { missing: true } : {}) } satisfies MmTeamNow)
-  } catch {
-    // the next pass draws it
-  }
-}
-
-/**
- * (0.7.53) This thread's pane catches up with the store's Working manually in browser: the last read, the questions answered here
- * left out, lines older than BROWSER_LINE_MS dropped, and this thread's own presses kept. A redraw only when something changed.
- */
-export async function drawBrowser($: EngineInterface): Promise<void> {
-  try {
-    const kept = await storeGet<BrowserKept>($, 'mm.browser', {})
-    const now = await $.clock.now()
-    const { value: was } = await $.state.get(BROWSER)
-    const missing = Number(kept.missingUntil) > now
-    const read = !missing && kept.read && Array.isArray(kept.read.lines) ? withoutAnswered(kept.read, new Set(Object.keys(answeredKept(kept.answered, now)))) : null
-    const next: MmBrowser = {
-      ...(kept.got ? { got: kept.got } : {}),
-      ...(read?.founder ? { founder: true } : {}),
-      lines: read ? read.lines.filter(l => now - l.lastAt <= BROWSER_LINE_MS) : [],
-      question: read?.question ?? null,
-      confirm: read ? read.confirm : [],
-    }
-    // this thread's presses, for the questions still drawn only
-    const drawnIds = new Set([...(next.question ? [next.question.id] : []), ...(next.confirm ?? []).map(q => q.id)])
-    const busy = Object.fromEntries(Object.entries(was?.busy ?? {}).filter(([id]) => drawnIds.has(id)))
-    const errors = Object.fromEntries(Object.entries(was?.errors ?? {}).filter(([id]) => drawnIds.has(id)))
-    if (Object.keys(busy).length) next.busy = busy
-    if (Object.keys(errors).length) next.errors = errors
-    if (JSON.stringify(next) === JSON.stringify(was ?? null)) return
-    await $.state.set(BROWSER, next)
-  } catch {
-    // the next pass draws it
-  }
-}
-
-/** (0.7.53) This thread's presses on the browser part: one question's busy mark and error, set or cleared. */
-export async function markBrowser($: EngineInterface, id: string, busy: boolean, error?: string): Promise<void> {
-  const { value } = await $.state.get(BROWSER)
-  const b = { ...(value?.busy ?? {}) }
-  const e = { ...(value?.errors ?? {}) }
-  if (busy) b[id] = true
-  else delete b[id]
-  if (error) e[id] = error
-  else delete e[id]
-  const next: MmBrowser = { ...(value ?? {}) }
-  delete next.busy
-  delete next.errors
-  await $.state.set(BROWSER, { ...next, ...(Object.keys(b).length ? { busy: b } : {}), ...(Object.keys(e).length ? { errors: e } : {}) } satisfies MmBrowser)
 }
 
 /**
@@ -2562,25 +2252,6 @@ export async function projectName($: EngineInterface, pid: string, kind: Project
   const timed = (await timeRecords($))[pid]?.p?.name
   if (timed) return cleanName(clientName(timed))
   return nameOfStored($, pid)
-}
-
-// ---------------------------------------------------------------- (0.7.0) the line a thread's work counts toward
-// (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
-/** (0.7.0) The line band's state, written when it changed. */
-export async function refreshLineAsk($: EngineInterface, ask: MmLineAsk): Promise<void> {
-  const { value: was } = await $.state.get(LINE)
-  if (!ask.show) {
-    if (was?.show) await $.state.set(LINE, { show: false })
-    return
-  }
-  if (!sameValue(was ?? null, ask)) await $.state.set(LINE, ask)
-}
-
-/** (0.7.0) The person answered the line band, or put it off: hidden for this project and task label in this session. */
-export async function lineAnswered($: EngineInterface, key: string): Promise<void> {
-  const s = await sessOf($)
-  await setSess($, { lineDone: [...(s.lineDone ?? []).filter(k => k !== key), key].slice(-LINE_KEYS_MAX) })
-  await $.state.set(LINE, { show: false })
 }
 
 // ---------------------------------------------------------------- (0.7.141) the new-scope stop in the client's own thread

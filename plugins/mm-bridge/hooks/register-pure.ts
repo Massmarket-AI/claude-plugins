@@ -39,35 +39,6 @@ export const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 export const VIEW_VERSION = '0.5.2'
 
-export const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
-export const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
-export const NOTICE = { plugin: 'mm-bridge', key: 'notice' } as const
-export const BAND = { plugin: 'mm-bridge', key: 'band' } as const
-export const FOLDS = { plugin: 'mm-bridge', key: 'folds' } as const
-/** (0.7.34) The pane's Team now, from the store (`drawTeam`). */
-export const TEAMNOW = { plugin: 'mm-bridge', key: 'teamNow' } as const
-/** (0.7.53) The pane's Working manually in browser part, from the store (`drawBrowser`). */
-export const BROWSER = { plugin: 'mm-bridge', key: 'browser' } as const
-/** (0.7.38) The ready reply packages this thread's pane listed last (`revealNewPackages`). */
-export const SEEN_PACKAGES = { plugin: 'mm-bridge', key: 'seenPackages' } as const
-/** (New people) This thread's own presses on `New people`: the open picker, presses in flight, what OW refused. */
-export const PEOPLE = { plugin: 'mm-bridge', key: 'people' } as const
-/** (0.6.0) This thread's Tracking part of the pane: its current project, the pane's title, the lines. */
-export const TRACK = { plugin: 'mm-bridge', key: 'track' } as const
-/** (0.6.0) This session's own record: the person's prompts, a pane they closed, a SINGLE-SESSION run. */
-export const SESS = { plugin: 'mm-bridge', key: 'sess' } as const
-/** (0.6.0) The band's line for a thread not tracked to a client yet. */
-export const NUDGE = { plugin: 'mm-bridge', key: 'nudge' } as const
-/** (0.7.73) The "You" strip, as this thread last worked it out. */
-export const YOU = { plugin: 'mm-bridge', key: 'you' } as const
-/** (0.7.85) Today's numbers, from the store (`drawStats`). */
-export const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
-/** (0.7.103) The usage band at the very top of the pane, from the store (`drawUsage`). */
-export const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
-/** (0.7.117) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
-export const STOPPED = { plugin: 'mm-bridge', key: 'stopped' } as const
-/** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
-export const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
 export const PANE_VIEW = 'mm-view'
 export const PANE_QUEUE = 'mm-queue'
 export const SYNC_MS = 5 * 60_000
@@ -1361,17 +1332,6 @@ export function rcWhy(answer: { ok: true; value: unknown } | { ok: false } | nul
 
 // ---------------------------------------------------------------- (0.7.136) how many threads work at once on this computer
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
-//
-// ⛔ Rob, 2026-12-15 ~9:40 AM ET: "The resources available on the machine need to determine how much we're building at one time,
-// and it should be controlled as well as possible ... We need to be very careful about how many threads we're running in parallel
-// so their machines don't crash ... We need to keep their plan limits and, for Anthropic, their resources on the machine in mind as
-// we plan out the day for their resources." The numbers and why: load.ts. What it holds back: what the bridge starts or wakes by
-// itself (an update into a thread, `autoUpdateClaim`; a top-level note, `topLevelPass`) and the kickoffs it hands out for Start
-// and Start missing threads (`kickoffs`). The person's own threads, presses and typing are never held or stopped. ⛔ Heavy runs
-// (build runs, plan runs, Lane-2) never start here at all: they run on mm-hel1 and only reach this computer as OW's feed, and
-// the bridge starts no process but light ones: scripts/bridge-heavy-runs.test.mjs reads its source for that on every pull request,
-// and heavy-runs.test.ts runs an hour of it.
-
 /** (0.7.136) A Mac's memory pressure level, 5-minute load and cores, in one sysctl by name: a name the system lacks prints no line (exit 1), the rest still print. */
 export const MAC_LOAD = ['/usr/sbin/sysctl', 'kern.memorystatus_vm_pressure_level', 'vm.loadavg', 'hw.ncpu']
 /** (0.7.136) The app's list of running threads (`mm.working`) is read again when it is older than this. */
@@ -1642,7 +1602,6 @@ export const noTool = (err: unknown): boolean => /no connected MCP tool/i.test(e
 
 // ---------------------------------------------------------------- (0.5.7) the automatic switch; (0.5.24) no thread starts by itself
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
-
 /**
  * A line the band shows in every thread for NOTE_SHOW_MS (`bandNote`). (0.5.24) No thread is started by itself any
  * more, and `mm.autostarts`, the record of those starts, is no longer written.
@@ -2138,13 +2097,6 @@ export type MenuRow = { key: string; label: string; sub: string; press: () => Pr
 
 // ---------------------------------------------------------------- (0.7.143) chip routing by load
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
-
-// ⛔ (0.7.143; Rob, 2026-12-15: "build the chip routing") `routeFor` (load.ts) has the rule. A thread routed to the server is started
-// there (start_session target "ssh", host the saved connection's name) by `kickoffs` on the person's typed turn, whose Start button
-// fills "Start <client>'s thread on mm-hel1" for one Enter. The bridge's own start (`autoStart`) stays on this computer. A card cannot name a host
-// (the app opens a card only on the person's computer), so a client whose start does not happen there gets its card here, as before.
-// The thread opened there is linked here at once (`linkStartedThere`).
-
 /** (0.7.143) The server's room from the last sync (`reconcile`). */
 export const SERVER_ROOM_KEY = 'mm.serverRoom'
 
