@@ -237,7 +237,8 @@ describe('0.7.148 BR-7: orphaned Claude shells are reaped', () => {
     const w = world(on, { env: MAC, feed: feed(), procs: n => (n === 2 ? after : list) })
     await tickOnce($, w)
     // the pretend `sleep 10` takes 25 ms of real time
-    for (let i = 0; i < 80 && w.reapRuns.length < 4; i++) await new Promise(resolve => setTimeout(resolve, 25))
+    const later = (globalThis as unknown as { setTimeout: (f: () => void, ms: number) => void }).setTimeout
+    for (let i = 0; i < 80 && w.reapRuns.length < 4; i++) await new Promise<void>(resolve => later(resolve, 25))
     expect(w.reapRuns).toEqual([
       ['/bin/ps', '-Ao', 'pid=,ppid=,etime=,rss=,command='],
       ['/bin/kill', '-TERM', '500', '501', '502'],
