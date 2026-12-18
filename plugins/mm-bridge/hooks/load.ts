@@ -43,7 +43,7 @@ export type LoadLevel = 'normal' | 'warning' | 'critical'
  * One reading of this computer: its memory (`MemRead`), a Mac's own memory pressure level (`kernel`: 1 normal, 2 warning, 4
  * critical), the 5-minute load average (`load`) and how many cores share it (`cores`). Each is left out when it could not be read.
  */
-export type LoadRead = MemRead & { kernel?: number; load?: number; cores?: number }
+export type LoadRead = MemRead & { kernel?: number; load?: number; cores?: number; diskTotal?: number; diskFree?: number }
 
 /** (0.7.136) The cap by installed memory, largest first: the first step the computer's total reaches is its cap. */
 export const CAP_STEPS: ReadonlyArray<{ from: number; cap: number; words: string }> = [
@@ -128,6 +128,11 @@ export type CapHeld = {
   kernel?: number
   load?: number
   cores?: number
+  /** (0.7.148) The disk's size and what is free on it (room.ts `readDisk`): never on Windows. */
+  diskTotal?: number
+  diskFree?: number
+  /** (0.7.148) This reading's `at` once it went to OW and the reaper ran with it (room.ts `roomPass`): each reading once. */
+  sent?: number
   cand?: number
   agree?: number
   tier?: Tier
@@ -147,6 +152,8 @@ export function capSettle(held: CapHeld | null, r: LoadRead, now: number): CapHe
     ...(finite(r.kernel) ? { kernel: r.kernel } : {}),
     ...(finite(r.load) ? { load: r.load } : {}),
     ...(finite(r.cores) ? { cores: r.cores } : {}),
+    ...(finite(r.diskTotal) ? { diskTotal: r.diskTotal } : {}),
+    ...(finite(r.diskFree) ? { diskFree: r.diskFree } : {}),
   }
   if (!got) return held ? { cap: held.cap, base: held.base, level: held.level, at: now, read: false, ...seen } : { cap: CAP_UNREAD, base: CAP_UNREAD, level: 'normal', at: now, read: false, ...seen }
   if (!held || got.cap <= held.cap) return { ...got, at: now, read: true, ...seen }
@@ -161,7 +168,7 @@ export function capHeldOf(v: unknown): CapHeld | null {
   if (!h || typeof h !== 'object' || !Number.isInteger(h.cap) || (h.cap as number) < 1 || !Number.isInteger(h.base) || typeof h.at !== 'number') return null
   const level: LoadLevel = h.level === 'warning' || h.level === 'critical' ? h.level : 'normal'
   const tier: Tier | undefined = h.tier === 'normal' || h.tier === 'conserve' || h.tier === 'save' ? h.tier : undefined
-  const pick = (k: 'total' | 'available' | 'kernel' | 'load' | 'cores' | 'five' | 'week') => (finite(h[k]) ? { [k]: h[k] as number } : {})
+  const pick = (k: 'total' | 'available' | 'kernel' | 'load' | 'cores' | 'diskTotal' | 'diskFree' | 'sent' | 'five' | 'week') => (finite(h[k]) ? { [k]: h[k] as number } : {})
   return {
     cap: h.cap as number,
     base: h.base as number,
@@ -173,6 +180,9 @@ export function capHeldOf(v: unknown): CapHeld | null {
     ...pick('kernel'),
     ...pick('load'),
     ...pick('cores'),
+    ...pick('diskTotal'),
+    ...pick('diskFree'),
+    ...pick('sent'),
     ...(Number.isInteger(h.cand) ? { cand: h.cand as number, agree: finite(h.agree) ? h.agree : 1 } : {}),
     ...(tier ? { tier } : {}),
     ...pick('five'),
@@ -301,20 +311,26 @@ export function capLine(h: CapHeld | null, working: number | null, founder = fal
 // logs in to the server (no ssh among the programs it runs: bridge-heavy-runs.test.mjs). Pure.
 
 /** (0.7.143) The server's room, as the feed carries it: when read, free memory and the 5-minute load, and the person's own use. */
-export type ServerRoom = { at: number; free: number; load: number; mine?: number }
+export type ServerRoom = { at: number; free: number; load: number; mine?: number; cores?: number }
 export const SERVER_MIN_FREE = 8 * GIB
 export const SERVER_MAX_LOAD = 16
+/**
+ * ⛔ (0.7.148) With the server's cores in the feed (`cores`, OW from 0.7.148's day): room while its 5-minute load is under this a
+ * core, in place of SERVER_MAX_LOAD. mm-hel1 has 20 cores and runs CI in bursts: on 2026-12-18 its load was 24 to 54 with 45 GB
+ * free, and the fixed 16 would never pick it. An OW that sends no `cores`: SERVER_MAX_LOAD, as before. Claude's number, not Rob's words.
+ */
+export const SERVER_MAX_PER_CORE = 2
 export const SERVER_MINE_MAX = 6 * GIB
 /** (0.7.143) A reading older than this says nothing about the server now. */
 export const SERVER_FRESH_MS = 5 * 60_000
 
-/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes? }), or null when it is not one. */
+/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes?, (0.7.148) cores? }), or null when it is not one. */
 export function serverRoomOf(v: unknown): ServerRoom | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const r = v as { at?: unknown; free_bytes?: unknown; load5?: unknown; mine_bytes?: unknown }
+  const r = v as { at?: unknown; free_bytes?: unknown; load5?: unknown; mine_bytes?: unknown; cores?: unknown }
   const at = typeof r.at === 'number' ? r.at : typeof r.at === 'string' ? Date.parse(r.at) : NaN
   if (!finite(at) || !finite(r.free_bytes) || r.free_bytes < 0 || !finite(r.load5) || r.load5 < 0) return null
-  return { at, free: r.free_bytes, load: r.load5, ...(finite(r.mine_bytes) && r.mine_bytes >= 0 ? { mine: r.mine_bytes } : {}) }
+  return { at, free: r.free_bytes, load: r.load5, ...(finite(r.mine_bytes) && r.mine_bytes >= 0 ? { mine: r.mine_bytes } : {}), ...(Number.isInteger(r.cores) && (r.cores as number) >= 1 ? { cores: r.cores as number } : {}) }
 }
 
 /** (0.7.143) Whether the server has room for one more thread now, and why not in words. */
@@ -322,7 +338,7 @@ export function serverRoomNow(r: ServerRoom | null, now: number): { ok: boolean;
   if (!r) return { ok: false, why: 'server full: no reading of the server' }
   if (!(now - r.at < SERVER_FRESH_MS) || r.at - now > SERVER_FRESH_MS) return { ok: false, why: 'server full: its last reading is too old' }
   if (r.free < SERVER_MIN_FREE) return { ok: false, why: `server full: ${Math.round(r.free / GIB)} GB free, under ${SERVER_MIN_FREE / GIB}` }
-  if (r.load > SERVER_MAX_LOAD) return { ok: false, why: `server full: load ${r.load.toFixed(1)}, over ${SERVER_MAX_LOAD}` }
+  if (r.cores !== undefined ? r.load / r.cores >= SERVER_MAX_PER_CORE : r.load > SERVER_MAX_LOAD) return { ok: false, why: r.cores !== undefined ? `server full: load ${r.load.toFixed(1)} on ${r.cores} cores, ${SERVER_MAX_PER_CORE} a core or more` : `server full: load ${r.load.toFixed(1)}, over ${SERVER_MAX_LOAD}` }
   if (r.mine !== undefined && r.mine > SERVER_MINE_MAX) return { ok: false, why: `server full: your account uses ${(r.mine / GIB).toFixed(1)} GB there, over ${SERVER_MINE_MAX / GIB}` }
   return { ok: true, why: `server has room: ${Math.round(r.free / GIB)} GB free, load ${r.load.toFixed(1)}` }
 }
@@ -336,5 +352,19 @@ export function routeFor(o: { long: boolean; short: boolean; server: ServerRoom 
   return { where: 'server', why: `${o.long ? 'long-running work' : 'your computer is short'}; ${room.why}` }
 }
 
-/** (0.7.143) Whether this computer is short for one more thread: memory at warning or worse, or no room under its cap. */
-export const computerShort = (h: CapHeld | null, room: number): boolean => room <= 0 || (h !== null && (memoryLevel(h) === 'warning' || memoryLevel(h) === 'critical'))
+/** (0.7.148) A disk with less free than this is short. Claude's number (brief-resource-feed 2026-12-18), not Rob's words. */
+export const DISK_LOW_BYTES = 20 * GIB
+
+/**
+ * (0.7.143) Whether this computer is short for one more thread. ⛔ (0.7.148, BR-6) From its reading: the load level at warning or
+ * worse, memory at warning or worse, or the disk under DISK_LOW_BYTES; and no room under its cap (`room <= 0`), which on the
+ * founder's computer (no cap, `NO_CAP`) comes only with critical memory, so his computer is short by its reading alone. Rob,
+ * 2026-12-15: "load to the server but show up in my Claude here when we're at a limit". His cap stays NO_CAP: only where a new
+ * thread opens changes (`routeFor`).
+ */
+export const computerShort = (h: CapHeld | null, room: number): boolean => {
+  if (room <= 0) return true
+  if (h === null) return false
+  const bad = (l: LoadLevel | null): boolean => l === 'warning' || l === 'critical'
+  return bad(loadLevel(h)) || bad(memoryLevel(h)) || (finite(h.diskFree) && h.diskFree < DISK_LOW_BYTES)
+}

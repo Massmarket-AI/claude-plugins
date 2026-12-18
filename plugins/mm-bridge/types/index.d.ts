@@ -295,7 +295,23 @@ export type MmTeamThread = { client: string | null; working: boolean; auto: bool
 /** (0.7.34) A task assigned to a person in the last day. `from`: who this bridge last saw it with. */
 export type MmTeamTask = { ref: string; client: string; title: string | null; at: number; from?: string }
 /** (0.7.34) One person on `Team now`. */
-export type MmTeamPerson = { name: string; me: boolean; reportedAt: number | null; items: MmTeamItem[]; extra: Array<string | null>; seen: boolean; running: MmTeamThread[]; assigned: MmTeamTask[] }
+/**
+ * (0.7.148) One of a person's devices on `Team now` (OW's team-now `devices`, brief-per-device §3c, checked): its label, state, whether
+ * it is the person's current one, when OW last had its setup report, its bridge and tracker versions, its pins, its problems' words
+ * and (0.7.148, the resource feed's OW-4 addition) its last reading (`room`), each null when OW sent none.
+ */
+export type MmTeamDevice = {
+  label: string
+  state: 'in_use' | 'quiet' | 'idle'
+  current: boolean
+  lastSeenAt: number | null
+  bridge: string | null
+  hook: string | null
+  pins: { pinned: number; should: number } | null
+  problems: string[]
+  room: { load5: number | null; cores: number | null; memFree: number | null; diskFree: number | null } | null
+}
+export type MmTeamPerson = { name: string; me: boolean; reportedAt: number | null; items: MmTeamItem[]; extra: Array<string | null>; seen: boolean; running: MmTeamThread[]; assigned: MmTeamTask[]; devices?: MmTeamDevice[] }
 /** (0.7.34) OW's last read of the team, checked (`teamFrom`). */
 export type MmTeamRead = { at: number; partial: string[]; people: MmTeamPerson[] }
 /** (0.7.34) The pane's `Team now`: OW's last read; `missing` while OW has no such route. */

@@ -556,7 +556,7 @@ export type Feed = {
    * the 5-minute load, and the caller's own account's use there. Absent from an OW that does not send it: no thread is routed to
    * the server (`routeFor`).
    */
-  server_room?: { at: string | number; free_bytes: number; load5: number; mine_bytes?: number }
+  server_room?: { at: string | number; free_bytes: number; load5: number; mine_bytes?: number; cores?: number }
   /** The feed's projects: what Route offers when the feed gives no `route_projects` (an OW before them). */
   projects?: FeedProject[]
   /** (New people) Exactly the projects OW's resolve route accepts for `route`, uncapped: what Route offers when present. */

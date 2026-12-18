@@ -57,11 +57,14 @@ describe('0.7.136 heavy runs never start on a team member\'s computer', () => {
     await tool($, 'status')
 
     // 1. every program it started is a light one: the world keeps the memory and load readers apart (`loadReads`), the rest in `ran`
-    const programs = [...w.argvs(), ...w.loadReads.map(l => l.split(' '))]
+    const programs = [...w.argvs(), ...w.loadReads.map(l => l.split(' ')), ...w.reapRuns]
     for (const argv of programs) expect(argv.some(a => HEAVY.test(String(a))) ? argv.join(' ') : null).toBeNull()
     // it did start programs: the memory and load readers, for the cap on threads at once
     expect(w.loadReads).toContain('/usr/sbin/sysctl kern.memorystatus_vm_pressure_level vm.loadavg hw.ncpu')
     expect(w.loadReads).toContain('/usr/bin/vm_stat')
+    // (0.7.148) and the disk, with the reading; and the orphaned shells' list (reap.ts), which found none to reap
+    expect(w.loadReads).toContain('/bin/df -k /System/Volumes/Data')
+    expect(w.reapRuns.map(a => a.join(' '))).toContain('/bin/ps -Ao pid=,ppid=,etime=,rss=,command=')
     // 2. every start_session the bridge itself called is a card the person presses
     const starts = w.calls.filter(c => c.tool === 'start_session')
     for (const s of starts) expect(s.args.initiation).toBe('own_initiative')
