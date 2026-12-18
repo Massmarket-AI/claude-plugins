@@ -117,6 +117,15 @@
  * says what it changed (`hook_changes`). See THE COMPACTION WINDOW IN
  * settings.json.
  *
+ * The task prompt and the compaction reason (0.17.1, 2026-12-18; OW e45bd9fe):
+ * a person's session on a <client>-project skill with no task declared is
+ * counted (active time, each gap at most 20 minutes) and, at 60, 120 and 180
+ * active minutes, asked to declare the task, at most three times, each claimed
+ * by a `wx` marker so PostToolUse and UserPromptSubmit print it once (see THE
+ * TASK PROMPT). And the setup report says why the hook left the compaction
+ * window as it was (`compact_skip`), only when the window it reports is not
+ * 300000 (see THE COMPACTION WINDOW IN settings.json).
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -246,7 +255,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.17.0";
+const HOOK_VERSION = "0.17.1";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -773,6 +782,14 @@ function loadSessionStateFromFile(sessionId) {
       // REMINDER.
       undeclared_tool_calls: reminderCount(parsed.undeclared_tool_calls),
       undeclared_reminders: reminderCount(parsed.undeclared_reminders),
+      // ⛔ The task prompt (0.17.1) — the active time this session has worked
+      // its client with no task, when it was last counted, and the client the
+      // two are for. The same round-trip rule applies: a key missing here is
+      // erased by the next save, and the count would start again from nothing.
+      // See THE TASK PROMPT.
+      untasked_active_ms: untaskedMs(parsed.untasked_active_ms),
+      untasked_last_at: untaskedAt(parsed.untasked_last_at),
+      untasked_skill: stateString(parsed.untasked_skill),
     };
     // A state file 0.11.5 wrote still holds its tasks in a `turn_task_origins`
     // key. They are moved to their own files, once; the key is not carried on.
@@ -798,6 +815,9 @@ function loadSessionStateFromFile(sessionId) {
       turn_chain_start_id: null,
       undeclared_tool_calls: 0,
       undeclared_reminders: 0,
+      untasked_active_ms: 0,
+      untasked_last_at: null,
+      untasked_skill: null,
     };
   }
 }
@@ -910,6 +930,8 @@ function mergeGrowingState(disk, state) {
   state.chipAckFailures = larger(state.chipAckFailures, disk.chipAckFailures);
   state.undeclared_tool_calls = larger(state.undeclared_tool_calls, disk.undeclared_tool_calls);
   state.undeclared_reminders = larger(state.undeclared_reminders, disk.undeclared_reminders);
+  // The task prompt's count (0.17.1): the larger and the later, for the current client only.
+  mergeUntaskedTime(disk, state);
 }
 
 function saveSessionState(sessionId, state) {
@@ -8525,7 +8547,12 @@ async function handlePostToolUse(payload) {
   // capture, so the call that loads a client skill is never counted. The write
   // starts now, before the network phase, and is awaited with the POSTs: a slow
   // server cannot hold it back, and the hard exit cannot cut it off.
-  const reminder = undeclaredReminderFor(payload, state, TURN_ORIGIN, process.env, process.platform);
+  // ⛔ THE TASK PROMPT (0.17.1): a client session with no task, counted and,
+  // past each hour of it, asked for the task. Never the same call as the
+  // reminder above: that one needs no client declared, this one a client.
+  const reminder =
+    undeclaredReminderFor(payload, state, TURN_ORIGIN, process.env, process.platform) ||
+    untaskedTaskPromptFor(payload, state, TURN_ORIGIN, process.env, Date.now());
   const reminderWrite = reminder ? emitHookContext("PostToolUse", reminder) : null;
 
   // ⛔ The chip ack goes FIRST. It is the time-sensitive record and must not
@@ -8752,6 +8779,231 @@ function undeclaredReminderFor(payload, state, turnOrigin, env, platform) {
       : null;
   } catch {
     return null;
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// THE TASK PROMPT: CLIENT TIME WITH NO TASK (0.17.1, 2026-12-18; OW e45bd9fe).
+//
+// Rob approved it on 2026-12-18 after the Spotlight Dentistry audit: 134 of 184
+// logged hours on that client had no task label, so the hours could not be
+// tied to a quote line, a fix or a client ask. So a session that has worked on
+// a client project for an hour with no task declared is asked to declare one,
+// the way the SessionStart instruction already asks for --task.
+//
+// ⛔ WHICH SESSIONS. The undeclared reminder's guards (undeclaredReminderApplies:
+// a tracker token, not MM_UNATTENDED=1, a person at the session (no sdk
+// entrypoint), not Codex, not an agent's own call), and not a turn the system
+// started: at PostToolUse a turn origin of "auto", at UserPromptSubmit a prompt
+// chipPromptVerdict does not call "typed". The session's declared client is a
+// `<client>-project` skill (`declared_skill` ends in "-project"): never
+// massmarket-internal-ops, massmarket-self-funnel or an undeclared session. And
+// it has no `declared_task` once the newer copy of the declarations record is
+// taken (loadSessionState): any task counts, the `<8-char ticket id> <task>`
+// form included.
+//
+// ⛔ WHAT IS COUNTED. Active time on that client with no task, in the session
+// state: `untasked_active_ms`, `untasked_last_at` (epoch ms) and
+// `untasked_skill` (the client the two are for). On every counted PostToolUse
+// and UserPromptSubmit the time since `untasked_last_at` is added, at most 20
+// minutes of it (the server's CLAUDE_CODE_WAIT_MINUTES rule: one long idle gap
+// counts once, at most 20 minutes), and `untasked_last_at` becomes now. The
+// first count starts at `declared_skill_at` when that is known, else now. A
+// different client resets the three; once a task is declared nothing is
+// counted. A state save keeps the larger count and the later instant of the
+// copy on disk and its own, but only a copy for the session's current client
+// (mergeUntaskedTime).
+//
+// ⛔ WHEN. The prompt at 60 active minutes, again at 120 and at 180, never a
+// fourth. Each is claimed by creating `declarations/<sid>.task-prompt-<n>.json`
+// exclusively (`wx`), as the undeclared reminder's are, so a PostToolUse and a
+// UserPromptSubmit crossing the line together print it once. The marker names
+// the transcript and is pruned by the declarations record's rule.
+//
+// ⛔ WHERE IT IS PRINTED. UserPromptSubmit (registered by the mm-hooks plugin,
+// in the foreground) and PostToolUse (every install, the fallback where only the
+// installer runs). PostToolUse has been a background ("async") hook since
+// 0.16.3; Claude Code's hooks reference (code.claude.com/docs/en/hooks, "Run
+// hooks in the background", read 2026-12-18) says that after a background hook
+// exits, Claude Code "delivers the `additionalContext` and `systemMessage`
+// fields from the hook's JSON response to Claude on the next conversation
+// turn", and an idle session gets it at the next user interaction. So
+// PostToolUse claims a prompt and prints it as the undeclared reminder does.
+//
+// ⛔ FAIL-OPEN. Any error is no prompt: nothing thrown, nothing on stderr.
+// Nothing about it is sent to OW; the count lives in the session's state file.
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * VERBATIM — Opus, 2026-12-18 (the 0.17.1 dispatch, OW e45bd9fe). Placed byte
+ * for byte: do not reflow, re-punctuate or improve it. `<skill>` is replaced by
+ * the session's `declared_skill` (untaskedTaskPromptText). The third line is
+ * TRACKING_INSTRUCTION_FALLBACK's own Windows line, byte for byte (a test pins
+ * the two together).
+ */
+const UNTASKED_TASK_PROMPT = [
+  "Massmarket time tracking: this session has worked on a client project (<skill>) for over an hour with no task declared, so its hours cannot be tied to a quote line, a fix or a client ask. Decide the task from the work so far and declare it now, without asking the team member:",
+  '  node ~/.claude/mm-hooks/worklog-hook.js --task "<task>"',
+  '  (Windows PowerShell: node "$env:USERPROFILE\\.claude\\mm-hooks\\worklog-hook.js" --task "<task>")',
+  'Working an OW ticket? Start the task with its 8-character id: --task "f779a7a0 Fix inbound router"',
+].join("\n");
+
+/** Active minutes with no task between two prompts: the first at 60, then 120 and 180. */
+const UNTASKED_PROMPT_EVERY_MS = 60 * 60 * 1000;
+/** Prompts a session gets, at most. */
+const UNTASKED_PROMPT_MAX = 3;
+/** The most one gap between two counted events adds (the server's 20-minute wait). */
+const UNTASKED_GAP_MAX_MS = 20 * 60 * 1000;
+
+/** A duration kept in the state: a finite positive number of ms, or 0 for anything else. */
+function untaskedMs(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value < 1e13 ? value : 0;
+}
+
+/** An instant kept in the state: a finite positive epoch ms, or null for anything else. */
+function untaskedAt(value) {
+  return typeof value === "number" && Number.isFinite(value) && value > 0 && value < 1e14 ? value : null;
+}
+
+/** The session's declared client when it is a `<client>-project` skill, else null. */
+function untaskedClientSkill(state) {
+  const skill = stateString(state && state.declared_skill);
+  return skill && /-project$/.test(skill) ? skill : null;
+}
+
+/** The prompt with the session's client named in it. */
+function untaskedTaskPromptText(skill) {
+  return UNTASKED_TASK_PROMPT.replace("<skill>", () => String(skill));
+}
+
+/** `declarations/<session id>.task-prompt-<slot>.json`, or null for a payload that names no session. */
+function untaskedPromptMarkerFile(sessionId, slot) {
+  if (!DECLARATION_STATE_DIR || !isSessionKey(sessionId)) return null;
+  const base = sessionStateFileName(sessionId).replace(/\.json$/, "");
+  return path.join(DECLARATION_STATE_DIR, `${base}.task-prompt-${slot}.json`);
+}
+
+/**
+ * Claim prompt `slot` for this session, as claimUndeclaredReminder claims a
+ * reminder: "claimed" when this process created its marker, "taken" when the
+ * marker was already there, "error" otherwise. Never throws.
+ */
+function claimUntaskedPrompt(sessionId, slot) {
+  const file = untaskedPromptMarkerFile(sessionId, slot);
+  if (!file) return "error";
+  let fd;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+  } catch {
+    return "error";
+  }
+  try {
+    fd = fs.openSync(file, "wx");
+  } catch (err) {
+    return err && err.code === "EEXIST" ? "taken" : "error";
+  }
+  try {
+    fs.writeSync(fd, JSON.stringify({ task_prompt: slot, transcript_path: HOOK_TRANSCRIPT_PATH }));
+  } catch {
+    /* the file is the claim; its body only keeps it from an early prune */
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* already closed */
+    }
+  }
+  return "claimed";
+}
+
+/**
+ * The task prompt this event prints, or null. Counts the event in `state` when
+ * it counts (the caller saves the state). `turnOrigin` is the event's origin:
+ * "person", "auto" or null. Never throws: any failure is null.
+ */
+function untaskedTaskPromptFor(payload, state, turnOrigin, env, nowMs) {
+  try {
+    const p = payload && typeof payload === "object" ? payload : {};
+    if (!isSessionKey(p.session_id)) return null;
+    const skill = untaskedClientSkill(state);
+    if (!skill) return null;
+    if (stateString(state.declared_task)) return null;
+    if (!undeclaredReminderApplies(p, env)) return null;
+    if (turnOrigin === "auto") return null;
+    const now = typeof nowMs === "number" && Number.isFinite(nowMs) ? nowMs : Date.now();
+    if (stateString(state.untasked_skill) !== skill) {
+      state.untasked_skill = skill;
+      state.untasked_active_ms = 0;
+      state.untasked_last_at = null;
+    }
+    let last = untaskedAt(state.untasked_last_at);
+    if (last === null) {
+      const declaredAt = declarationMs(state.declared_skill_at);
+      last = Number.isFinite(declaredAt) && declaredAt <= now ? declaredAt : now;
+    }
+    const active = untaskedMs(state.untasked_active_ms) + Math.min(Math.max(0, now - last), UNTASKED_GAP_MAX_MS);
+    state.untasked_active_ms = active;
+    state.untasked_last_at = now;
+    const slot = Math.min(UNTASKED_PROMPT_MAX, Math.floor(active / UNTASKED_PROMPT_EVERY_MS));
+    if (slot < 1) return null;
+    return claimUntaskedPrompt(p.session_id, slot) === "claimed" ? untaskedTaskPromptText(skill) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * UserPromptSubmit's part of the task prompt: a person's typed prompt is counted
+ * like a tool call, and the prompt text comes back when it claims a slot, else
+ * null. The session state is loaded only for a run the guards let through, and
+ * saved only when it could have counted. Never throws.
+ */
+function untaskedTaskPromptAtSubmit(payload, env, nowMs) {
+  try {
+    const p = payload && typeof payload === "object" ? payload : {};
+    if (!isSessionKey(p.session_id)) return null;
+    if (!undeclaredReminderApplies(p, env)) return null;
+    if (chipPromptVerdict(p.prompt) !== "typed") return null;
+    const state = loadSessionState(p.session_id);
+    if (!untaskedClientSkill(state) || stateString(state.declared_task)) return null;
+    const text = untaskedTaskPromptFor(p, state, "person", env, nowMs);
+    saveSessionState(p.session_id, state);
+    return text;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The save's merge for the untasked count (0.17.1; see THE TASK PROMPT). Of the
+ * copy on disk and this run's, only one kept for the session's current client
+ * (`untasked_skill` equal to `declared_skill`, which the save has already
+ * settled) counts; of two such, the larger count and the later instant. When
+ * neither is for the current client, the count is cleared: a client change
+ * resets it. Never throws.
+ */
+function mergeUntaskedTime(disk, state) {
+  try {
+    const skill = stateString(state.declared_skill);
+    const ownFor = skill !== null && stateString(state.untasked_skill) === skill;
+    const diskFor = skill !== null && Boolean(disk) && typeof disk === "object" && stateString(disk.untasked_skill) === skill;
+    if (!ownFor && !diskFor) {
+      if (stateString(state.untasked_skill) !== null || untaskedMs(state.untasked_active_ms) > 0) {
+        state.untasked_skill = null;
+        state.untasked_active_ms = 0;
+        state.untasked_last_at = null;
+      }
+      return;
+    }
+    const ms = [ownFor ? untaskedMs(state.untasked_active_ms) : 0, diskFor ? untaskedMs(disk.untasked_active_ms) : 0];
+    const at = [ownFor ? untaskedAt(state.untasked_last_at) : null, diskFor ? untaskedAt(disk.untasked_last_at) : null].filter(
+      (v) => v !== null,
+    );
+    state.untasked_skill = skill;
+    state.untasked_active_ms = Math.max(ms[0], ms[1]);
+    state.untasked_last_at = at.length ? Math.max(...at) : null;
+  } catch {
+    /* the run's own copy stands */
   }
 }
 
@@ -10848,6 +11100,15 @@ function compactWindowValue(env) {
 // reports still say the old window, and the line tells OW that nothing is
 // the member's to do. The line is dropped once the file no longer says
 // 300000 (the person's own value) or a week after the change.
+// Why it changed nothing (0.17.1, 2026-12-18): machine 2c090516 ran 0.17.0
+// and still reported 500000 with no change line, and nobody could see why. So
+// every place the step leaves the file alone records a reason
+// (COMPACT_SKIP_REASON: no_claude_dir, realpath_failed, not_a_file, too_big,
+// read_only, parse_error, not_object, no_user_hook_entry, own_value,
+// changed_during_write, or error:<CODE>), and the setup report carries it as
+// `compact_skip` only when the window it reports is not 300000. A file that
+// already says 300000 records none: it is right, and the window the session
+// reads then comes from somewhere else.
 // ───────────────────────────────────────────────────────────────────────────
 
 const COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
@@ -10872,6 +11133,45 @@ const COMPACT_OUR_COMMAND_RE = /^(?:"(?:[^"]*[\\/])?node(?:\.exe)?"|'(?:[^']*[\\
 let COMPACT_SETTINGS_RAN = false;
 /** The lines this run's step changed, for a report built when no state file could be written. */
 let COMPACT_CHANGES_THIS_RUN = [];
+/**
+ * Why this run's step left the setting as it was (0.17.1), or null: it changed
+ * it, or found it already at COMPACT_WINDOW, or never ran. One of
+ * COMPACT_SKIP_CODES, or `error:<CODE>`. The setup report sends it as
+ * `compact_skip` only when the window it reports is not COMPACT_WINDOW
+ * (compactSkipForReport), so OW can say why a machine is still on another
+ * window (machine 2c090516 on 0.17.0: 500000 and no change line).
+ */
+let COMPACT_SKIP_REASON = null;
+/** The reasons the step records, each where it leaves the file alone (fixCompactWindowSetting). */
+const COMPACT_SKIP_CODES = [
+  "no_claude_dir",
+  "realpath_failed",
+  "not_a_file",
+  "too_big",
+  "read_only",
+  "parse_error",
+  "not_object",
+  "no_user_hook_entry",
+  "own_value",
+  "changed_during_write",
+];
+/** An error's code as `compact_skip` names it: `error:<CODE>`. */
+const COMPACT_SKIP_ERROR_CODE_RE = /^[A-Z0-9_]{1,24}$/;
+
+/** `error:<the error's code>`, or `error:UNKNOWN` for an error whose code is not one. Never throws. */
+function compactSkipErrorCode(err) {
+  const code = err && typeof err.code === "string" ? err.code : "";
+  return `error:${COMPACT_SKIP_ERROR_CODE_RE.test(code) ? code : "UNKNOWN"}`;
+}
+
+/**
+ * The `compact_skip` a setup report carries (0.17.1): this run's reason, only
+ * when the window the report names is not COMPACT_WINDOW; else null.
+ */
+function compactSkipForReport(reportedWindow) {
+  if (reportedWindow === COMPACT_WINDOW) return null;
+  return typeof COMPACT_SKIP_REASON === "string" && COMPACT_SKIP_REASON ? COMPACT_SKIP_REASON : null;
+}
 
 function compactIsObject(v) {
   return Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -10981,10 +11281,16 @@ function compactSettingsStateFile() {
 function fixCompactWindowSetting(nowMs) {
   if (COMPACT_SETTINGS_RAN) return [];
   COMPACT_SETTINGS_RAN = true;
+  COMPACT_SKIP_REASON = null;
+  // ⛔ Every place below that leaves the file as it was records why (0.17.1).
+  const skip = (code) => {
+    COMPACT_SKIP_REASON = code;
+    return [];
+  };
   let tmp = null;
   try {
     const claude = homeClaudeDir();
-    if (!claude) return [];
+    if (!claude) return skip("no_claude_dir");
     const home = path.dirname(claude);
     const file = path.join(claude, "settings.json");
     // Through a link, to the file it points at: the link itself stays.
@@ -10992,24 +11298,38 @@ function fixCompactWindowSetting(nowMs) {
     try {
       real = fs.realpathSync(file);
     } catch {
-      return [];
+      // No ~/.claude folder at all, or a settings.json that is not there or cannot be followed.
+      return skip(pathKind(claude) === "missing" ? "no_claude_dir" : "realpath_failed");
     }
     const st = fs.statSync(real);
-    if (!st.isFile() || st.size > COMPACT_SETTINGS_MAX_BYTES) return [];
+    if (!st.isFile()) return skip("not_a_file");
+    if (st.size > COMPACT_SETTINGS_MAX_BYTES) return skip("too_big");
     // A file the person made read-only is not written (the installer's write would fail on it too).
-    fs.accessSync(real, fs.constants.W_OK);
+    try {
+      fs.accessSync(real, fs.constants.W_OK);
+    } catch {
+      return skip("read_only");
+    }
     const raw = fs.readFileSync(real, "utf8");
     const bom = raw.charCodeAt(0) === 0xfeff ? "\uFEFF" : "";
     let settings;
     try {
       settings = JSON.parse(bom ? raw.slice(1) : raw);
     } catch {
-      return []; // does not parse: never written
+      return skip("parse_error"); // does not parse: never written
     }
-    if (!compactIsObject(settings)) return [];
-    if (settings.env !== undefined && !compactIsObject(settings.env)) return []; // refused, like the installer
-    if (!userSettingsRunHook(settings, home)) return []; // a folder-scoped machine: the user-level file is not ours
+    if (!compactIsObject(settings)) return skip("not_object");
+    if (settings.env !== undefined && !compactIsObject(settings.env)) return skip("not_object"); // refused, like the installer
+    // A folder-scoped machine: the user-level file is not ours.
+    if (!userSettingsRunHook(settings, home)) return skip("no_user_hook_entry");
     const lines = applyCompactSettings(settings);
+    // The window left as it was: the file already says COMPACT_WINDOW (no
+    // reason: the file is right, and the window the session reads comes from
+    // elsewhere), or it names the person's own value (even when the "60"
+    // override is removed in the same write).
+    if (!lines.includes(COMPACT_WINDOW_SET_LINE) && compactEnvSetting(settings, COMPACT_WINDOW_ENV) !== COMPACT_WINDOW) {
+      COMPACT_SKIP_REASON = "own_value";
+    }
     if (!lines.length) return [];
     const eol = raw.indexOf("\r\n") !== -1 ? "\r\n" : "\n";
     let body = JSON.stringify(settings, null, compactIndentOf(raw));
@@ -11029,7 +11349,7 @@ function fixCompactWindowSetting(nowMs) {
     if (fs.readFileSync(real, "utf8") !== raw) {
       fs.unlinkSync(tmp);
       tmp = null;
-      return [];
+      return skip("changed_during_write");
     }
     fs.renameSync(tmp, real);
     tmp = null;
@@ -11053,6 +11373,7 @@ function fixCompactWindowSetting(nowMs) {
     return lines;
   } catch (err) {
     debugLog(`compaction setting not changed: ${err && err.code}`);
+    COMPACT_SKIP_REASON = compactSkipErrorCode(err);
     if (tmp) {
       try {
         fs.unlinkSync(tmp);
@@ -11653,6 +11974,8 @@ function buildSetupReport(payload, deadlineAt) {
   };
   const commands = safe(settingsHookCommands) || {};
   const hookChanges = safe(pendingHookChanges);
+  const compactWindow = safe(() => compactWindowValue(process.env));
+  const compactSkip = safe(() => compactSkipForReport(compactWindow));
   const tracker = { registered: [] };
   Object.keys(commands).forEach((event) => {
     if (commands[event].some((c) => c.indexOf("worklog-hook.js") !== -1)) tracker.registered.push(event);
@@ -11664,7 +11987,7 @@ function buildSetupReport(payload, deadlineAt) {
     platform: process.platform,
     hook_version: HOOK_VERSION,
     claude_code_version: safe(() => claudeCodeVersion(process.env, payload && payload.transcript_path)),
-    compact_window: safe(() => compactWindowValue(process.env)),
+    compact_window: compactWindow,
     autoupdate: safe(() => forceAutoupdateSet()),
     desktop: safe(() => isDesktopSession()),
     plugins: safe(pluginVersions),
@@ -11681,6 +12004,8 @@ function buildSetupReport(payload, deadlineAt) {
     inventory: safe(() => setupInventory(process.env, process.platform)),
     // What this hook changed in settings.json since the last accepted report (0.16.9). Absent when nothing.
     ...(hookChanges ? { hook_changes: hookChanges } : {}),
+    // Why it left the setting as it was (0.17.1), only when the window above is not 300000. Absent otherwise.
+    ...(compactSkip ? { compact_skip: compactSkip } : {}),
   };
 }
 
@@ -16997,32 +17322,53 @@ async function handleUserPromptSubmit(payload) {
   // ⛔ PROMPT RECORD (0.17.0): a person's typed prompt, when OW's switch is on.
   // No request in this run; see PROMPT RECORD.
   capturePromptAtSubmit(payload);
+  // ⛔ THE TASK PROMPT (0.17.1): counted at every prompt, printed after the chip
+  // lane's text in the one JSON line this run may print.
+  const taskPrompt = untaskedTaskPromptAtSubmit(payload, process.env, Date.now());
+  const lane = await chipLaneAtFirstPrompt(payload);
+  const text = [lane ? lane.text : "", taskPrompt || ""].filter((part) => part !== "").join("\n\n");
+  if (!text) return;
+  const emitted = await emitHookContext("UserPromptSubmit", text);
+  if (lane) await lane.after(emitted);
+}
+
+/**
+ * The chip lane at a typed session's FIRST prompt (0.13.2): its text, and what to
+ * do once it is printed, or null when it has nothing for this run. Unchanged
+ * from 0.17.0 but for the split: handleUserPromptSubmit prints it (with the task
+ * prompt after it, when there is one).
+ */
+async function chipLaneAtFirstPrompt(payload) {
   const sessionId = payload && payload.session_id;
-  if (!takeChipLanePending(sessionId)) return;
+  if (!takeChipLanePending(sessionId)) return null;
   if (!isPersonSession()) {
     debugLog("chip lane at first prompt: no person at this run, nothing served");
-    return;
+    return null;
   }
   const verdict = chipPromptVerdict(payload && payload.prompt);
   if (verdict !== "typed") {
     debugLog(`chip lane at first prompt: ${verdict}, nothing served`);
-    return;
+    return null;
   }
   const feed = await fetchChipFeedForSession("UserPromptSubmit");
   // ⛔ SKILL PROPOSALS (0.15.0, B5): the deferred session's notice, at the
   // lowest rank: only when this feed carries no notice of its own.
   const nowMs = Date.now();
   const ownNotice = !feed || promptLeadFor(feed) === "" ? ownSkillsNoticeNow(nowMs) : null;
-  if (!feed && !ownNotice) return;
+  if (!feed && !ownNotice) return null;
   const lane = feed
     ? renderChipLane(feed, promptLeadFor(feed))
     : { instruction: "", block: "", tail: "", deliveries: [] };
   const block = [lane.block, ownNotice].filter((part) => typeof part === "string" && part !== "").join("\n\n");
   const text = composePromptContext(lane.instruction, block, lane.tail);
-  if (!text) return;
-  const emitted = await emitHookContext("UserPromptSubmit", text);
-  if (ownNotice && emitted) markOwnSkillsAsked(nowMs);
-  if (feed) await recordChipLane(payload, feed, lane, emitted);
+  if (!text) return null;
+  return {
+    text,
+    after: async (emitted) => {
+      if (ownNotice && emitted) markOwnSkillsAsked(nowMs);
+      if (feed) await recordChipLane(payload, feed, lane, emitted);
+    },
+  };
 }
 
 // ───────────────────────────────────────────────────────────────────────────
