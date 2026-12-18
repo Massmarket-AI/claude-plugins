@@ -109,6 +109,14 @@
  * team machine must not have. Names only: never a URL, command, header, env
  * value, path or file content. See WHAT IS TURNED ON.
  *
+ * The compaction window (0.16.9, 2026-12-17): before a setup report, the hook
+ * applies the installer's compaction rule to <home>/.claude/settings.json
+ * itself (CLAUDE_CODE_AUTO_COMPACT_WINDOW "500000", "200000" or not set
+ * becomes "300000"; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "60" goes), because a hook
+ * that updates itself never runs the installer's settings step, and the report
+ * says what it changed (`hook_changes`). See THE COMPACTION WINDOW IN
+ * settings.json.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -238,7 +246,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.16.8";
+const HOOK_VERSION = "0.17.0";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -1792,8 +1800,13 @@ function scrubText(text) {
   // ── Layer 2 — structural positions ─────────────────────────────────────
 
   // Credentials embedded in a URL: scheme://user:password@host
+  //
+  // ⛔ The scheme is bounded ({0,31}) on purpose (2026-12-15). Unbounded, a
+  // long unbroken run of letters and digits (a pasted base64 blob, minified
+  // code) made this pattern quadratic: 2.5 s on 64 KB of one word. No real
+  // scheme is longer than 32 characters.
   out = out.replace(
-    /([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)([^\s/:@"']{1,128}):([^\s/@"']{1,256})@/g,
+    /([a-zA-Z][a-zA-Z0-9+.-]{0,31}:\/\/)([^\s/:@"']{1,128}):([^\s/@"']{1,256})@/g,
     function (whole, scheme, user) {
       hits.push("url-credentials");
       return scheme + user + ":" + redactionFor("url-password") + "@";
@@ -2024,6 +2037,393 @@ function scrubForStorage(input, options) {
     redactions: scrubbed.redactions,
     reason: null,
   };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ⛔ THE PROMPT SCRUBBER (hook 0.17.0, migration 452, 2026-12-15).
+//
+// Rob, 2026-12-15: record the text each team member submits to Claude Code,
+// readable only by him. Before any of it leaves the member's machine, and again
+// on the server, passwords, keys, tokens, cookies and card numbers become
+// `[redacted]`.
+//
+// A prompt is not a tool call. A person pastes things into it that no command
+// line holds: a login ("password: Summer2024!"), a cookie header copied out of
+// the browser's network tab, a cookie export, a card number, a service-account
+// file. So scrubPromptText runs, in order:
+//
+//   1. PROMPT_PEM: a private key block, and an unterminated one to the end of
+//      the text (the header-only vendor pattern leaves the key body behind);
+//      then Cookie / Set-Cookie headers and curl's -b / --cookie, whole.
+//   2. scrubText: every layer the worklog already uses (vendor key shapes,
+//      URL credentials, auth headers, bearer tokens, credential headers and
+//      query parameters, NAME = high-entropy value).
+//   3. PROMPT_EXTRA_PATTERNS: the key shapes the secret-read gate knows that
+//      the worklog list does not (Vercel, Google OAuth secrets and refresh
+//      tokens, Discord webhooks).
+//   4. Passwords: a password-named field and its value, at any entropy; and
+//      "password is X" when X looks like one (a digit, a symbol or a capital).
+//   5. Cookies: session cookie pairs anywhere, and the values of a pasted
+//      cookie export.
+//   6. Card numbers that pass the Luhn check, and a CVV beside its label.
+//   7. Every marker, old or new, becomes `[redacted]`.
+//
+// ⛔ Over-redaction is the safe side here. "password: reset it" loses "reset";
+// that costs a word in Rob's record, while a miss puts a credential in it.
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** What every redacted value in a recorded prompt reads. */
+const PROMPT_REDACTION = "[redacted]";
+
+/** A recorded prompt is cut to this many UTF-8 bytes, after it is scrubbed. */
+const PROMPT_MAX_BYTES = 32768;
+
+/**
+ * Only this much of a prompt is scrubbed at all: twice what is kept, so no
+ * secret that reaches the kept part can be cut by this first cut.
+ */
+const PROMPT_SCAN_CHARS = 65536;
+
+/** A private key block, whole; then a header with no END, to the end of the text. */
+const PROMPT_PEM = [
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----/g,
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*$/g,
+];
+
+/** Key shapes from the secret-read gate's SHAPES that VENDOR_PATTERNS lacks. */
+const PROMPT_EXTRA_PATTERNS = [
+  { label: "vercel-token", re: /\bvc[pk]_[A-Za-z0-9_]{24,}/g },
+  { label: "google-oauth-secret", re: /\bGOCSPX-[A-Za-z0-9_-]{20,}/g },
+  { label: "google-refresh-token", re: /\b1\/\/0[A-Za-z0-9_-]{30,}/g },
+  {
+    label: "discord-webhook",
+    re: /\bdiscord(?:app)?\.com\/api\/webhooks\/\d+\/[A-Za-z0-9_-]{30,}/g,
+  },
+];
+
+/** Identifier segments that make a field a PASSWORD field: its value goes at any entropy. */
+const PASSWORD_WORDS = ["PASSWORD", "PASSWD", "PASSCODE", "PASSPHRASE", "PWD", "PW", "PASS"];
+
+/** Long password words that also count at the END of a segment: `PGPASSWORD`, `MYSQLPWD` is not one. */
+const PASSWORD_SUFFIXES = ["PASSWORD", "PASSWD", "PASSCODE", "PASSPHRASE"];
+
+/**
+ * Does an identifier name a password? A whole segment (so `PASSPORT` and
+ * `BYPASS` do not), or a segment ending in a long password word (`PGPASSWORD`).
+ */
+function isPasswordName(name) {
+  if (typeof name !== "string" || !name) return false;
+  var spaced = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2");
+  var segments = spaced.toUpperCase().split(/[^A-Z0-9]+/);
+  for (var i = 0; i < segments.length; i++) {
+    var seg = segments[i];
+    if (!seg) continue;
+    for (var j = 0; j < PASSWORD_WORDS.length; j++) {
+      if (seg === PASSWORD_WORDS[j]) return true;
+    }
+    for (var k = 0; k < PASSWORD_SUFFIXES.length; k++) {
+      var w = PASSWORD_SUFFIXES[k];
+      if (seg.length > w.length && seg.slice(seg.length - w.length) === w) return true;
+    }
+  }
+  return false;
+}
+
+/** A value that is a reference or a marker, not a password: `$X`, `${X}`, `%X%`, `<x>`, `{{x}}`, a marker. */
+function isPasswordPlaceholder(value) {
+  if (typeof value !== "string" || !value) return true;
+  if (/^[$%<{(]/.test(value)) return true;
+  if (value.indexOf(REDACTION_PREFIX) === 0) return true;
+  if (value.indexOf(PROMPT_REDACTION) === 0) return true;
+  return false;
+}
+
+/** In prose ("my password is X"), X counts only when it reads like a password, not a word. */
+function looksLikePassword(value) {
+  if (typeof value !== "string" || value.length < 6 || value.length > 128) return false;
+  if (isPasswordPlaceholder(value)) return false;
+  if (/[0-9]/.test(value)) return true;
+  if (/[^A-Za-z0-9]/.test(value.replace(/[.,;:!?)]+$/, ""))) return true;
+  return /[A-Z]/.test(value.slice(1));
+}
+
+/** Do these digits pass the Luhn check? */
+function luhnValid(digits) {
+  if (!/^[0-9]{13,19}$/.test(digits)) return false;
+  var sum = 0;
+  var double = false;
+  for (var i = digits.length - 1; i >= 0; i--) {
+    var d = digits.charCodeAt(i) - 48;
+    if (double) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+    double = !double;
+  }
+  return sum % 10 === 0;
+}
+
+/** Cookie names that carry a session, matched as a whole name. */
+const SESSION_COOKIE_RE =
+  /\b(sessionid|session_id|session|sessid|sid|connect\.sid|PHPSESSID|JSESSIONID|ASP\.NET_SessionId|_session|[A-Za-z0-9]+_session|csrftoken|xsrf-token|XSRF-TOKEN|remember_token|auth_token|access_token|refresh_token|li_at|JSESSIONID|__Secure-[A-Za-z0-9_.-]+|__Host-[A-Za-z0-9_.-]+|sb-[a-z0-9]+-auth-token(?:\.[0-9]+)?)=([^;\s"'`]{6,})/g;
+
+/** True when groups a..b are laid out as a card is written (see step 6a). */
+function cardShaped(groups, a, b) {
+  var lens = [];
+  for (var i = a; i <= b; i++) lens.push(groups[i].d.length);
+  if (lens.length === 1) return lens[0] >= 13 && lens[0] <= 19;
+  if (lens.length === 3 && lens[0] === 4 && lens[1] === 6 && (lens[2] === 4 || lens[2] === 5)) return true;
+  for (var j = 0; j < lens.length - 1; j++) if (lens[j] !== 4) return false;
+  var last = lens[lens.length - 1];
+  return (lens.length === 4 && last >= 1 && last <= 4) || (lens.length === 5 && last >= 1 && last <= 3);
+}
+
+/**
+ * Scrub one prompt for the record. Total: never throws on a string, and every
+ * pattern is linear. `count` is how many values were redacted and `kinds` their
+ * labels, one per redaction; neither holds any of the text.
+ *
+ * @param {string} text
+ * @returns {{ text: string, count: number, kinds: string[] }}
+ */
+function scrubPromptText(text) {
+  if (typeof text !== "string" || text.length === 0) {
+    return { text: typeof text === "string" ? text : "", count: 0, kinds: [] };
+  }
+  var out = text;
+  var kinds = [];
+  var i;
+  var mark = function (label) {
+    kinds.push(label);
+    return PROMPT_REDACTION;
+  };
+
+  // 1. Private keys, whole or cut off.
+  for (i = 0; i < PROMPT_PEM.length; i++) {
+    PROMPT_PEM[i].lastIndex = 0;
+    out = out.replace(PROMPT_PEM[i], function () {
+      return mark("private-key");
+    });
+  }
+
+  // 1b. Cookie and Set-Cookie headers: every `name=value` pair and attribute,
+  //     `; `-separated, up to the first one that is not, so prose after a
+  //     pasted header is kept, and a quote around it stays. Before the
+  //     worklog layers, whose NAME = value pass would take the first pair and
+  //     hide the header.
+  out = out.replace(
+    /\b((?:set-)?cookie\s*:\s*)([^\s;="'`]{1,256}=[^\s;"'`]*(?:;\s*[^\s;="'`]{1,256}(?:=[^\s;"'`]*)?)*)/gi,
+    function (whole, head) {
+      return head + mark("cookie");
+    },
+  );
+  // 1c. curl's -b / --cookie with a quoted jar string.
+  out = out.replace(/((?:^|\s)(?:-b|--cookie)\s+)(["'])([^"'\r\n]*=[^"'\r\n]*)\2/g, function (whole, head, q) {
+    return head + q + mark("cookie") + q;
+  });
+  // 2. Every worklog layer.
+  var base = scrubText(out);
+  out = base.text;
+  for (i = 0; i < base.redactions.length; i++) kinds.push(base.redactions[i]);
+
+  // 3. The gate's extra shapes.
+  for (i = 0; i < PROMPT_EXTRA_PATTERNS.length; i++) {
+    var extra = PROMPT_EXTRA_PATTERNS[i];
+    extra.re.lastIndex = 0;
+    out = out.replace(extra.re, function () {
+      return mark(extra.label);
+    });
+  }
+
+  // 4a. A password field and its value, whatever it looks like:
+  //     `password: hunter2`, `DB_PASSWORD=abc`, `"pwd": "x1"`, `pass = 'q'`.
+  //     A quoted value runs to its closing quote (spaces included); an unquoted
+  //     one to the next white space, so `P@ss;w0rd&123` goes whole. Taking too
+  //     much is the safe side here.
+  out = out.replace(
+    /([A-Za-z_][A-Za-z0-9_.-]{0,60})(["']?\s*[:=]\s*)(?:(["'`])((?:\\.|(?!\3)[^\\\r\n]){1,256})(\3?)|([^\s"'`]\S{0,255}))/g,
+    function (whole, name, sep, quote, quoted, close, bare) {
+      if (!isPasswordName(name)) return whole;
+      var value = quote ? quoted : bare;
+      if (isPasswordPlaceholder(value)) return whole;
+      // A quote that never closes on its line: the rest of the line goes.
+      return quote ? name + sep + quote + mark("password") + close : name + sep + mark("password");
+    },
+  );
+  // 4b. In prose: "the password is Summer2024!", "passcode was 88aa11",
+  //     "login rob@x.com password Summer2024!".
+  out = out.replace(
+    /\b(password|passwd|passcode|passphrase|pwd|pw)(\s+(?:is|was|=|:|-)\s+|\s*[:=]\s*|\s+)(["'`]?)([^\s"'`]{6,128})/gi,
+    function (whole, word, sep, quote, value) {
+      if (!looksLikePassword(value)) return whole;
+      return word + sep + quote + mark("password");
+    },
+  );
+  //     "pass" is an everyday coding word (`pass req.body`, `pass --force`):
+  //     with a label (`pass: X`, `pass is X`, `pass - X`) it counts as usual,
+  //     and with only a space when the value has a letter, a digit and a symbol.
+  out = out.replace(
+    /\b(pass)(\s+(?:is|was)\s+|\s*[:=]\s*|\s+-\s+|\s+)(["'`]?)([^\s"'`]{6,128})/gi,
+    function (whole, word, sep, quote, value) {
+      if (!looksLikePassword(value)) return whole;
+      if (/^\s+$/.test(sep) && !(/[A-Za-z]/.test(value) && /[0-9]/.test(value) && /[^A-Za-z0-9]/.test(value))) return whole;
+      return word + sep + quote + mark("password");
+    },
+  );
+  // 4c. A PIN beside its label.
+  out = out.replace(/\b(pin(?:\s*code)?\s*[:=]\s*|pin\s+(?:is|was)\s+)([0-9]{4,8})\b/gi, function (whole, head) {
+    return head + mark("pin");
+  });
+
+  // 5c. A session cookie pair anywhere: `sessionid=…`, `__Secure-…=…`, `sb-<ref>-auth-token=…`.
+  SESSION_COOKIE_RE.lastIndex = 0;
+  out = out.replace(SESSION_COOKIE_RE, function (whole, name, value) {
+    if (isPasswordPlaceholder(value)) return whole;
+    return name + "=" + mark("cookie");
+  });
+  // 5d. A pasted cookie export (EditThisCookie, a HAR, Playwright storageState):
+  //     every `"value": "…"` in a text that has the export's own fields.
+  if (/"(?:httpOnly|hostOnly|sameSite|expirationDate)"\s*:/.test(out)) {
+    out = out.replace(/("value"\s*:\s*")((?:[^"\\]|\\.){1,4096})(")/g, function (whole, head, value, tail) {
+      if (value.indexOf(PROMPT_REDACTION) === 0) return whole;
+      return head + mark("cookie") + tail;
+    });
+  }
+
+  // 6a. Card numbers: 13 to 19 digits, single spaces or dashes allowed between
+  //     them, starting 2-6 (so a 13-digit epoch-ms timestamp is not one), Luhn.
+  //     A card beside other digits (`4242424242424242 123`, `… 4242 12/28`)
+  //     is found by trying each run of whole digit groups inside the match.
+  //     Inside a longer run a window counts only in a card's own grouping:
+  //     one group of 13 to 19 digits, 4-4-4-(1 to 4), 4-4-4-4-(1 to 3), 4-6-4 or 4-6-5.
+  out = out.replace(/\b[0-9]+(?:[ -][0-9]+)*\b/g, function (whole) {
+    var digits = whole.replace(/[ -]/g, "");
+    if (digits.length >= 13 && digits.length <= 19 && /^[2-6]/.test(digits) && luhnValid(digits)) return mark("card-number");
+    if (digits.length < 13) return whole;
+    var groups = [];
+    var g = /[0-9]+/g;
+    var m;
+    while ((m = g.exec(whole))) groups.push({ at: m.index, end: m.index + m[0].length, d: m[0] });
+    var result = "";
+    var from = 0;
+    var a = 0;
+    while (a < groups.length) {
+      var hit = -1;
+      var joined = "";
+      for (var b = a; b < groups.length; b++) {
+        joined += groups[b].d;
+        if (joined.length > 19) break;
+        if (joined.length >= 13 && /^[2-6]/.test(joined) && cardShaped(groups, a, b) && luhnValid(joined)) hit = b;
+      }
+      if (hit === -1) {
+        a++;
+        continue;
+      }
+      result += whole.slice(from, groups[a].at) + mark("card-number");
+      from = groups[hit].end;
+      a = hit + 1;
+    }
+    return from === 0 ? whole : result + whole.slice(from);
+  });
+  // 6b. A CVV / CVC / security code beside its label.
+  out = out.replace(/\b(cvv2?|cvc2?|cid|security code)(\s*[:=#]?\s*|\s+(?:is|was)\s+)([0-9]{3,4})\b/gi, function (whole, word, sep) {
+    return word + sep + mark("card-cvv");
+  });
+
+  // 7. One marker for the record.
+  out = out.replace(/\[REDACTED:[^\]]{0,80}\]/g, PROMPT_REDACTION);
+
+  return { text: out, count: kinds.length, kinds: kinds };
+}
+
+/**
+ * The record of one submitted prompt: scrubbed, then cut to PROMPT_MAX_BYTES of
+ * UTF-8 at a point that never splits a character or a `[redacted]` marker.
+ * `originalBytes` is the size of what the person submitted; `truncated` is true
+ * when the record is shorter than the scrubbed text.
+ *
+ * @param {string} text
+ * @param {number} [maxBytes]
+ * @returns {{ text: string, bytes: number, originalBytes: number, truncated: boolean, count: number, kinds: string[] }}
+ */
+function promptRecordText(text, maxBytes) {
+  var max = typeof maxBytes === "number" && maxBytes > 0 && maxBytes <= PROMPT_MAX_BYTES ? maxBytes : PROMPT_MAX_BYTES;
+  var raw = typeof text === "string" ? text : "";
+  var originalBytes = utf8Length(raw);
+  var cutFirst = raw.length > PROMPT_SCAN_CHARS;
+  var scanned = cutFirst ? raw.slice(0, PROMPT_SCAN_CHARS) : raw;
+  // A surrogate pair split by that cut leaves half a character: drop it.
+  if (cutFirst && /[\uD800-\uDBFF]$/.test(scanned)) scanned = scanned.slice(0, -1);
+  // Postgres text refuses NUL, and a lone surrogate is not text: either would
+  // fail the insert on every retry.
+  scanned = scanned.replace(/\u0000/g, "").replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, function (c) {
+    return c.length === 2 ? c : "\uFFFD";
+  });
+  var scrubbed = scrubPromptText(scanned);
+  var out = scrubbed.text;
+  var truncated = cutFirst;
+  if (utf8Length(out) > max) {
+    truncated = true;
+    out = cutToUtf8Bytes(out, max);
+  }
+  return {
+    text: out,
+    bytes: utf8Length(out),
+    originalBytes: originalBytes,
+    truncated: truncated,
+    count: scrubbed.count,
+    kinds: scrubbed.kinds,
+  };
+}
+
+/** UTF-8 byte length of a string, without Buffer (the hook and the server both run this). */
+function utf8Length(s) {
+  var n = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    if (c < 0x80) n += 1;
+    else if (c < 0x800) n += 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      var next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        n += 4;
+        i++;
+      } else n += 3;
+    } else n += 3;
+  }
+  return n;
+}
+
+/** The longest prefix of `s` within `max` UTF-8 bytes, never ending inside a pair or a `[redacted]` marker. */
+function cutToUtf8Bytes(s, max) {
+  var n = 0;
+  var end = 0;
+  for (var i = 0; i < s.length; i++) {
+    var c = s.charCodeAt(i);
+    var size = 1;
+    var width = 1;
+    if (c >= 0x80 && c < 0x800) size = 2;
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      var next = s.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        size = 4;
+        width = 2;
+      } else size = 3;
+    } else if (c >= 0x800) size = 3;
+    if (n + size > max) break;
+    n += size;
+    i += width - 1;
+    end = i + 1;
+  }
+  var cut = s.slice(0, end);
+  // A cut inside a marker drops the marker's start: `ab [re` → `ab `.
+  var open = cut.lastIndexOf("[");
+  if (open !== -1 && open > cut.length - PROMPT_REDACTION.length) {
+    var tail = cut.slice(open);
+    if (PROMPT_REDACTION.indexOf(tail) === 0 && tail !== PROMPT_REDACTION) cut = cut.slice(0, open);
+  }
+  return cut;
 }
 // ===== END GENERATED — secret scrubber =====
 
@@ -7566,6 +7966,9 @@ function turnEntryTaskId(row) {
  */
 function readTurnOrigin(transcriptPath, promptId) {
   let fd = null;
+  // ⛔ PROMPT RECORD (0.17.0): the mid-turn messages this read passes, for
+  // capturePromptsTypedMidTurn. Reset on every read; nothing else reads it.
+  TURN_TYPED_SEEN = [];
   try {
     const file = transcriptFileAllowed(transcriptPath);
     if (!file) return null;
@@ -7620,6 +8023,7 @@ function readTurnOrigin(transcriptPath, promptId) {
         // it are its work. An older one only says "typed".
         if (!typed) typedId = turnPromptIdOf(row.uuid);
         typed = true;
+        if (TURN_TYPED_SEEN.length < 20) TURN_TYPED_SEEN.push({ uuid: row.uuid, text: row.attachment.prompt, at: row.timestamp });
         continue;
       }
       if (row.type !== "user" || row.isSidechain === true) continue;
@@ -8086,6 +8490,9 @@ async function handlePostToolUse(payload) {
   // ⛔ CODEX SESSIONS (0.14.0): from the rollout's originator (ORIGIN).
   // ⛔ And the id of the message that started that work (0.16.6): setRowTurn.
   setRowTurn(payload, state);
+  // ⛔ PROMPT RECORD (0.17.0): a message the person typed into this turn, from
+  // the tail setRowTurn just read, when OW's switch is on. No request here.
+  capturePromptsTypedMidTurn(payload, state);
 
   // ⛔ TASK ANNOUNCING (SPEC v2 §2.3). A declaration made by THIS call is taken
   // into the state before anything is posted, so this call's own row already
@@ -10058,6 +10465,10 @@ async function syncRegistrySkills(budgetMs) {
 //   by a detached child of this hook (event MMSkillRepair on its stdin, so it
 //   passes the same consent gate as every event) that runs the Stop-time
 //   top-up without its hourly slot; this session start is not held.
+//   ⛔ The compaction window (0.16.9): before the report is built, the
+//   installer's compaction rule is applied to <home>/.claude/settings.json
+//   (fixCompactWindowSetting, THE COMPACTION WINDOW IN settings.json), and the
+//   report's `hook_changes` says what it changed.
 //   Nothing else is changed on the machine.
 //
 // ── THE REQUIRED-SKILL CHECK (PreToolUse) ──────────────────────────────────
@@ -10389,6 +10800,325 @@ function compactWindowValue(env) {
   if (raw === undefined || raw === null || raw === "") return "unset";
   const s = String(raw).trim();
   return /^\d{1,9}$/.test(s) ? s : "other";
+}
+
+// ── THE COMPACTION WINDOW IN settings.json (0.16.9, 2026-12-17) ────────────
+// Rob decided every teammate's Claude Code compacts a long thread at 300000
+// tokens (token fix 3, OW 14849fe8, 2026-12-16). OW PR #1243 made the
+// installer's settings step write it (hook-setup-source.ts, "AND
+// env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "300000" IN THE SAME FILE"), but that
+// step runs only on an install, --upgrade, --repair or --plugins, and a hook
+// that updates itself (the mm-hooks plugin's sync-hook.js) never runs it: on
+// 2026-12-17 no team machine had changed. So this hook applies the same rule
+// itself, once per setup report (at most hourly, sendSetupReport), before the
+// report is built. The installer's own code cannot be imported here (this
+// file is downloaded and run alone), so the rule is ported from it, value for
+// value:
+//   · CLAUDE_CODE_AUTO_COMPACT_WINDOW: exactly the string "500000" (what the
+//     installer wrote 2026-10-15 to 2026-12-16) or "200000" (it thrashes)
+//     becomes "300000", in place; missing, null or "" becomes "300000"; any
+//     other value is the person's own and is left as it is.
+//   · CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is removed only when it is exactly "60".
+// Where, and when not:
+//   · <home>/.claude/settings.json only, the installer's USER_SETTINGS_FILE.
+//     The installer does not read CLAUDE_CONFIG_DIR, so neither does this: a
+//     profile's own folder is never written. Never a project-scope file.
+//   · Only when that file already holds an entry of ours for SessionStart,
+//     PostToolUse or Stop that is live by the installer's rule (its script is
+//     on this computer, or is built from a variable that cannot be judged
+//     here). A --folder install promises the user-level file is left alone,
+//     and the installer's settings step skips such a machine
+//     (pluginsStepFor); a machine with no entry of ours there is one.
+//   · A file that does not parse as strict JSON (after a leading BOM) is
+//     never written (the installer's --repair rewrites those, with a backup);
+//     a file that is not an object, or whose "env" is not an object, is
+//     refused; "env" is created when missing; every other key is kept.
+//   · Rob's machine is not special: the installer has no case for it either.
+// The write: the parsed object in the file's own indentation (the installer's
+// detectIndent), line endings and final newline, the same JSON.stringify the
+// installer's saveSettings uses, so a file in Claude Code's own layout keeps
+// every other byte. Through a link to the file it points at; to a temp file
+// beside it with the same mode, renamed into place; never when the file
+// changed while it was read (the app saving at the same moment). Never
+// throws: a failure changes nothing and says nothing. What it changed is
+// kept in state/compact-settings.json and goes in every setup report
+// (`hook_changes`, in these words) until one is accepted from a session
+// that reads 300000. It takes effect in the person's next new session: a
+// running session keeps the environment it started with, so its hourly
+// reports still say the old window, and the line tells OW that nothing is
+// the member's to do. The line is dropped once the file no longer says
+// 300000 (the person's own value) or a week after the change.
+// ───────────────────────────────────────────────────────────────────────────
+
+const COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+const COMPACT_WINDOW = "300000";
+const OLD_COMPACT_WINDOW_THRASHES = "200000";
+const OLD_COMPACT_WINDOW_OURS = "500000";
+const OLD_COMPACT_PCT_ENV = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE";
+const OLD_COMPACT_PCT_OURS = "60";
+/** What the next setup report says when this hook set the window. */
+const COMPACT_WINDOW_SET_LINE = "context compaction: set to 300000 by the hook";
+/** ...and when it removed the old percentage override. */
+const COMPACT_PCT_REMOVED_LINE = "context compaction: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 60 removed by the hook";
+/** A settings.json larger than this is not read. */
+const COMPACT_SETTINGS_MAX_BYTES = 2 * 1024 * 1024;
+/** How long a change is reported while no session that reads it has reported. */
+const COMPACT_CHANGE_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+/** The hook events the installer registers (HOOK_EVENTS in hook-setup-source.ts). */
+const COMPACT_OUR_EVENTS = ["SessionStart", "PostToolUse", "Stop"];
+/** The installer's test for one of its commands (OUR_COMMAND_RE in hook-setup-source.ts). */
+const COMPACT_OUR_COMMAND_RE = /^(?:"(?:[^"]*[\\/])?node(?:\.exe)?"|'(?:[^']*[\\/])?node(?:\.exe)?'|(?:[^\s"']*[\\/])?node(?:\.exe)?)\s+(?:"((?:[^"]*[\\/])?worklog-hook\.js)"|'((?:[^']*[\\/])?worklog-hook\.js)'|((?:[^\s"']*[\\/])?worklog-hook\.js))\s*$/i;
+/** Set once the step has run in this process: at most once per run. */
+let COMPACT_SETTINGS_RAN = false;
+/** The lines this run's step changed, for a report built when no state file could be written. */
+let COMPACT_CHANGES_THIS_RUN = [];
+
+function compactIsObject(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
+
+/** The installer's envSetting: env[key], or null when not set (no env, not an object, no key, null or ""). */
+function compactEnvSetting(settings, key) {
+  const env = settings && settings.env;
+  if (!compactIsObject(env)) return null;
+  const v = env[key];
+  if (v === undefined || v === null || v === "") return null;
+  return v;
+}
+
+/**
+ * The compaction part of the installer's applyPluginSettings, on a parsed
+ * settings object whose "env" is missing or an object, in place. Returns the
+ * report lines for what changed ([] when nothing did). Pure but for `settings`.
+ */
+function applyCompactSettings(settings) {
+  const lines = [];
+  if (compactIsObject(settings.env) && settings.env[OLD_COMPACT_PCT_ENV] === OLD_COMPACT_PCT_OURS) {
+    delete settings.env[OLD_COMPACT_PCT_ENV];
+    lines.push(COMPACT_PCT_REMOVED_LINE);
+  }
+  let windowSet = false;
+  if (
+    compactIsObject(settings.env) &&
+    (settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_THRASHES ||
+      settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_OURS)
+  ) {
+    settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
+    windowSet = true;
+  }
+  if (compactEnvSetting(settings, COMPACT_WINDOW_ENV) === null) {
+    if (!settings.env) settings.env = {};
+    settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
+    windowSet = true;
+  }
+  if (windowSet) lines.unshift(COMPACT_WINDOW_SET_LINE);
+  return lines;
+}
+
+/**
+ * Is a script path of ours live, by the installer's rule (resolveScriptPath at
+ * user level, then `live`)? A path in the other operating system's shape is
+ * dead; ~, $HOME and %USERPROFILE% are expanded; one still built from another
+ * variable ($CLAUDE_PROJECT_DIR among them) cannot be judged here and counts as
+ * live; otherwise the file must exist.
+ */
+function compactScriptLive(word, home) {
+  const raw = String(word == null ? "" : word);
+  const otherOs =
+    process.platform === "win32" ? /^\/(Users|home)\//.test(raw) : raw.indexOf("\\") !== -1 || /^[A-Za-z]:[\\/]/.test(raw);
+  if (otherOs) return false;
+  const p = raw
+    .replace(/^~(?=[\\/]|$)/, () => home)
+    .replace(/\$\{HOME\}|\$HOME(?![A-Za-z0-9_])/g, () => home)
+    .replace(/%USERPROFILE%/gi, () => home);
+  if (/\$\{?[A-Za-z_]|%[A-Za-z_][A-Za-z0-9_]*%/.test(p)) return true;
+  try {
+    return fs.existsSync(path.resolve(home, p));
+  } catch {
+    return false;
+  }
+}
+
+/** Does a parsed user-level settings object hold a live entry of ours for one of the installer's events? */
+function userSettingsRunHook(settings, home) {
+  const hooks = settings && settings.hooks;
+  if (!compactIsObject(hooks)) return false;
+  for (const event of COMPACT_OUR_EVENTS) {
+    const list = hooks[event];
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || !Array.isArray(entry.hooks)) continue;
+      for (const h of entry.hooks) {
+        if (!h || typeof h.command !== "string") continue;
+        const m = COMPACT_OUR_COMMAND_RE.exec(h.command.trim());
+        if (m && compactScriptLive(m[1] || m[2] || m[3], home)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** The installer's detectIndent: a tab, four spaces, or two spaces. */
+function compactIndentOf(raw) {
+  const m = /\n([ \t]+)\S/.exec(String(raw == null ? "" : raw));
+  if (!m) return "  ";
+  if (m[1].charAt(0) === "\t") return "\t";
+  if (m[1] === "    ") return "    ";
+  return "  ";
+}
+
+/** `state/compact-settings.json`: what the step changed, until a report carrying it is accepted. */
+function compactSettingsStateFile() {
+  const root = stateRootDir();
+  return root ? path.join(root, "compact-settings.json") : null;
+}
+
+/**
+ * Apply the compaction rule to <home>/.claude/settings.json (see the block
+ * comment). At most once per run. Returns the report lines for what changed,
+ * [] when nothing did or anything stopped it. Never throws.
+ */
+function fixCompactWindowSetting(nowMs) {
+  if (COMPACT_SETTINGS_RAN) return [];
+  COMPACT_SETTINGS_RAN = true;
+  let tmp = null;
+  try {
+    const claude = homeClaudeDir();
+    if (!claude) return [];
+    const home = path.dirname(claude);
+    const file = path.join(claude, "settings.json");
+    // Through a link, to the file it points at: the link itself stays.
+    let real;
+    try {
+      real = fs.realpathSync(file);
+    } catch {
+      return [];
+    }
+    const st = fs.statSync(real);
+    if (!st.isFile() || st.size > COMPACT_SETTINGS_MAX_BYTES) return [];
+    // A file the person made read-only is not written (the installer's write would fail on it too).
+    fs.accessSync(real, fs.constants.W_OK);
+    const raw = fs.readFileSync(real, "utf8");
+    const bom = raw.charCodeAt(0) === 0xfeff ? "\uFEFF" : "";
+    let settings;
+    try {
+      settings = JSON.parse(bom ? raw.slice(1) : raw);
+    } catch {
+      return []; // does not parse: never written
+    }
+    if (!compactIsObject(settings)) return [];
+    if (settings.env !== undefined && !compactIsObject(settings.env)) return []; // refused, like the installer
+    if (!userSettingsRunHook(settings, home)) return []; // a folder-scoped machine: the user-level file is not ours
+    const lines = applyCompactSettings(settings);
+    if (!lines.length) return [];
+    const eol = raw.indexOf("\r\n") !== -1 ? "\r\n" : "\n";
+    let body = JSON.stringify(settings, null, compactIndentOf(raw));
+    if (/\r?\n$/.test(raw)) body += "\n";
+    if (eol === "\r\n") body = body.replace(/\n/g, "\r\n");
+    tmp = path.join(
+      path.dirname(real),
+      `.settings.json.mm-hook-${process.pid}-${require("crypto").randomBytes(6).toString("hex")}.tmp`,
+    );
+    fs.writeFileSync(tmp, bom + body, { encoding: "utf8", flag: "wx", mode: st.mode & 0o777 });
+    try {
+      fs.chmodSync(tmp, st.mode & 0o777);
+    } catch {
+      /* the mode the file was created with stands */
+    }
+    // The app saving at the same moment wins: the next report tries again.
+    if (fs.readFileSync(real, "utf8") !== raw) {
+      fs.unlinkSync(tmp);
+      tmp = null;
+      return [];
+    }
+    fs.renameSync(tmp, real);
+    tmp = null;
+    COMPACT_CHANGES_THIS_RUN = lines.slice();
+    const stateFile = compactSettingsStateFile();
+    if (stateFile) {
+      try {
+        const prev = readJsonObject(stateFile);
+        const pending = prev && !prev.reported_at && Array.isArray(prev.lines) ? prev.lines : [];
+        const all = Array.from(new Set([...pending, ...lines]));
+        fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+        writeFileAtomic(
+          stateFile,
+          `${JSON.stringify({ v: 1, changed_at: new Date(nowMs).toISOString(), lines: all })}\n`,
+          path.dirname(stateFile),
+        );
+      } catch {
+        /* this run's report still says it (COMPACT_CHANGES_THIS_RUN) */
+      }
+    }
+    return lines;
+  } catch (err) {
+    debugLog(`compaction setting not changed: ${err && err.code}`);
+    if (tmp) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* never written */
+      }
+    }
+    return [];
+  }
+}
+
+/** CLAUDE_CODE_AUTO_COMPACT_WINDOW in <home>/.claude/settings.json now, or null. Never throws. */
+function compactFileWindow() {
+  try {
+    const claude = homeClaudeDir();
+    if (!claude) return null;
+    const raw = fs.readFileSync(path.join(claude, "settings.json"), "utf8");
+    return compactEnvSetting(JSON.parse(raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw), COMPACT_WINDOW_ENV);
+  } catch {
+    return null;
+  }
+}
+
+/** The lines the report's `hook_changes` carries: kept and not yet settled, and this run's. Never throws. */
+function pendingHookChanges() {
+  const allowed = [COMPACT_WINDOW_SET_LINE, COMPACT_PCT_REMOVED_LINE];
+  const out = new Set();
+  try {
+    const file = compactSettingsStateFile();
+    const prev = file ? readJsonObject(file) : null;
+    const at = prev ? Date.parse(prev.changed_at) : NaN;
+    if (prev && !prev.reported_at && Array.isArray(prev.lines) && Number.isFinite(at) && Date.now() - at < COMPACT_CHANGE_KEEP_MS) {
+      prev.lines.forEach((l) => out.add(l));
+    }
+  } catch {
+    /* none kept */
+  }
+  COMPACT_CHANGES_THIS_RUN.forEach((l) => out.add(l));
+  // The person has since put their own value there: the difference is theirs again.
+  if (out.has(COMPACT_WINDOW_SET_LINE) && compactFileWindow() !== COMPACT_WINDOW) out.delete(COMPACT_WINDOW_SET_LINE);
+  const lines = allowed.filter((l) => out.has(l));
+  return lines.length ? lines : null;
+}
+
+/**
+ * A report carrying `hook_changes` was accepted. Once it came from a session
+ * that reads the new window, the lines are not sent again; a session that
+ * started before the change sends them again with its next report. Never throws.
+ */
+function markHookChangesReported(report, nowMs) {
+  try {
+    const lines = report && report.hook_changes;
+    if (!Array.isArray(lines) || !lines.length) return;
+    if (lines.indexOf(COMPACT_WINDOW_SET_LINE) !== -1 && report.compact_window !== COMPACT_WINDOW) return;
+    COMPACT_CHANGES_THIS_RUN = [];
+    const file = compactSettingsStateFile();
+    const prev = file ? readJsonObject(file) : null;
+    if (!prev || prev.reported_at) return;
+    writeFileAtomic(
+      file,
+      `${JSON.stringify(Object.assign({}, prev, { reported_at: new Date(nowMs).toISOString() }))}\n`,
+      path.dirname(file),
+    );
+  } catch {
+    /* sent again with the next report */
+  }
 }
 
 /** `{installed, latest}` for mm-hooks and mm-bridge, from Claude Code's own plugin files. */
@@ -10922,6 +11652,7 @@ function buildSetupReport(payload, deadlineAt) {
     }
   };
   const commands = safe(settingsHookCommands) || {};
+  const hookChanges = safe(pendingHookChanges);
   const tracker = { registered: [] };
   Object.keys(commands).forEach((event) => {
     if (commands[event].some((c) => c.indexOf("worklog-hook.js") !== -1)) tracker.registered.push(event);
@@ -10948,6 +11679,8 @@ function buildSetupReport(payload, deadlineAt) {
     skills: safe(() => localSkillShas(deadlineAt)),
     codex: safe(codexSetupState),
     inventory: safe(() => setupInventory(process.env, process.platform)),
+    // What this hook changed in settings.json since the last accepted report (0.16.9). Absent when nothing.
+    ...(hookChanges ? { hook_changes: hookChanges } : {}),
   };
 }
 
@@ -11480,6 +12213,8 @@ async function sendSetupReport(payload) {
     const deadlineAt = Math.min(nowMs + SETUP_REPORT_BUDGET_MS, hardExitAt - POST_TOOL_USE_SAVE_MARGIN_MS);
     // Claimed before the request, so a slow OW is asked at most once an hour too.
     rememberSetupReport(nowMs, "sending");
+    // The compaction window in settings.json (0.16.9): before the report, so it says what changed.
+    fixCompactWindowSetting(nowMs);
     const report = buildSetupReport(payload, deadlineAt - 2000);
     const res = await skillsApiRequest(
       SETUP_REPORT_URL,
@@ -11498,6 +12233,7 @@ async function sendSetupReport(payload) {
       return;
     }
     const body = res.body || {};
+    markHookChangesReported(report, nowMs);
     if (body.skill_check) saveSkillCheckConfig(body.skill_check);
     if (body.work_skills) saveWorkSkillsConfig(body.work_skills);
     let repaired = false;
@@ -15251,6 +15987,8 @@ async function handleStop(payload) {
   // ⛔ CODEX SESSIONS (0.14.0): from the rollout's originator (ORIGIN).
   // ⛔ The Stop line names the message that started its turn's work (0.16.6).
   setRowTurn(payload, state);
+  // ⛔ PROMPT RECORD (0.17.0): the turn's mid-turn messages, as in PostToolUse.
+  capturePromptsTypedMidTurn(payload, state);
   const turnOriginChanged =
     state.turn_origin !== turnOriginBefore ||
     state.turn_origin_prompt_id !== turnPromptBefore ||
@@ -15709,6 +16447,541 @@ async function recordChipLane(payload, feed, lane, emitted) {
   }
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+// ⛔ PROMPT RECORD (0.17.0, 2026-12-15; OW migration 452).
+//
+// Rob, 2026-12-15: "I almost feel like, for any command into my system, I
+// should know... not just knowing a prompt ID... Why can't it just be what they
+// send in to Claude Code? Doesn't have to capture their keystrokes the whole
+// time." So the hook keeps the text a person SUBMITS: a typed prompt
+// (UserPromptSubmit, which the mm-hooks plugin registers) and a message they
+// type into a running turn (the transcript's `queued_command` line, read where
+// the turn origin is already read). OW stores it in team_prompt_records,
+// readable by Rob alone, for 180 days.
+//
+// ⛔ WHAT IT NEVER TAKES: keystrokes, tool output, file contents, the
+// transcript, a prompt the bridge, a scheduled task, the app or another
+// session wrote, an agent's text, a Codex session, a headless run.
+//
+// ⛔ OFF UNTIL THE TEAM IS TOLD. OW's switch (payout_config.team_prompt_record)
+// decides, per member and computer. The hook asks OW (GET, from a detached
+// child, at most every PROMPT_VERDICT_FRESH_MS) and keeps the answer in
+// state/prompt-record/verdict.json. With no answer, or "off", nothing is kept
+// and nothing is sent. With "on", the prompt is scrubbed HERE (scrubPromptText:
+// passwords, keys, tokens, cookies and card numbers become `[redacted]`), cut
+// to 32 KB, and written to the local queue; the child asks OW again and sends
+// the queue only while the answer is still "on". OW checks the switch again
+// on every POST.
+//
+// ⛔ FAIL OPEN, NEVER SLOW. The prompt's own run only scrubs, writes one small
+// file and starts the child: no request is made in it. A failed send leaves
+// the queue for the child the next prompt starts (at most PROMPT_QUEUE_MAX_FILES
+// files, none older than PROMPT_QUEUE_MAX_AGE_MS).
+// ───────────────────────────────────────────────────────────────────────────
+
+const PROMPT_RECORD_URL = `${API_BASE}/api/ext/prompt-record`;
+
+/** The flush child's event name. Never sent by Claude Code: only startPromptFlush writes it. */
+const PROMPT_FLUSH_EVENT = "MMPromptFlush";
+const PROMPT_FLUSH_HARD_EXIT_MS = 15000;
+
+/** state/prompt-record/: verdict.json, queue/, seen/ and flush.lock. At the state ROOT, never pruned with the per-folder state. */
+const PROMPT_RECORD_DIR = (() => {
+  const root = stateRootDir();
+  return root ? path.join(root, "prompt-record") : null;
+})();
+
+/** OW is asked again once its answer is this old. */
+const PROMPT_VERDICT_FRESH_MS = 15 * 60 * 1000;
+/** An "on" answer older than this no longer lets a prompt be queued. */
+const PROMPT_VERDICT_TRUST_MS = 24 * 60 * 60 * 1000;
+const PROMPT_QUEUE_MAX_FILES = 500;
+const PROMPT_QUEUE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+/** How long a prompt typed before its session declared any work waits for a declaration before it is deleted unsent. */
+const PROMPT_UNDECLARED_HOLD_MS = 6 * 60 * 60 * 1000;
+const PROMPT_FLUSH_BATCH = 25;
+const PROMPT_FLUSH_MAX_BATCHES = 4;
+const PROMPT_FLUSH_GET_TIMEOUT_MS = 4000;
+const PROMPT_FLUSH_POST_TIMEOUT_MS = 8000;
+/** A flush lock younger than this means a child is running: no second one starts. */
+const PROMPT_FLUSH_LOCK_MS = 60 * 1000;
+/** Per session, this many recent capture keys are kept to skip a message read twice. */
+const PROMPT_SEEN_MAX = 200;
+/** The same text in the same session this soon after is the same message (a typed prompt read again mid-turn). */
+const PROMPT_SAME_TEXT_MS = 2 * 60 * 1000;
+/** A queued file this hook writes: `<capture id>.json`. */
+const PROMPT_QUEUE_FILE_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json$/;
+
+/** Mid-turn messages readTurnOrigin passed in this run's tail read: [{ uuid, text, at }], newest first. */
+let TURN_TYPED_SEEN = [];
+
+function promptRecordPath(...parts) {
+  return PROMPT_RECORD_DIR ? path.join(PROMPT_RECORD_DIR, ...parts) : null;
+}
+
+/** Write a JSON file atomically, owner-only. Never throws; false on failure. */
+function promptWriteJson(file, value) {
+  if (!file) return false;
+  let temp = null;
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    temp = path.join(path.dirname(file), `.tmp-${process.pid}-${require("crypto").randomBytes(4).toString("hex")}`);
+    fs.writeFileSync(temp, JSON.stringify(value), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(temp, file);
+    return true;
+  } catch {
+    if (temp) {
+      try {
+        fs.unlinkSync(temp);
+      } catch {
+        /* nothing left */
+      }
+    }
+    return false;
+  }
+}
+
+/** OW's last answer: { record, ageMs, maxBytes }, or null when there is none. Never throws. */
+function promptVerdictRead(now) {
+  const v = readJsonObject(promptRecordPath("verdict.json"));
+  if (!v || v.v !== 1 || typeof v.record !== "boolean") return null;
+  const at = Date.parse(v.checked_at);
+  if (!Number.isFinite(at)) return null;
+  const nowMs = typeof now === "number" ? now : Date.now();
+  const maxBytes = Number.isInteger(v.max_bytes) && v.max_bytes > 0 && v.max_bytes <= PROMPT_MAX_BYTES ? v.max_bytes : PROMPT_MAX_BYTES;
+  return { record: v.record, ageMs: Math.max(0, nowMs - at), maxBytes };
+}
+
+function promptVerdictWrite(record, maxBytes) {
+  return promptWriteJson(promptRecordPath("verdict.json"), {
+    v: 1,
+    record: record === true,
+    max_bytes: Number.isInteger(maxBytes) && maxBytes > 0 ? Math.min(maxBytes, PROMPT_MAX_BYTES) : PROMPT_MAX_BYTES,
+    checked_at: new Date().toISOString(),
+  });
+}
+
+/**
+ * What this run may do with a prompt: "queue" (OW said on, within a day),
+ * "off" (OW said off, recently), or "ask" (no answer, or an old one: start the
+ * child so it asks, and keep nothing now). `refresh` says whether the answer is
+ * old enough to ask again. Pure but for the verdict file's read.
+ */
+function promptCapturePlan(now) {
+  const v = promptVerdictRead(now);
+  if (!v) return { action: "ask", refresh: true, maxBytes: PROMPT_MAX_BYTES };
+  const refresh = v.ageMs >= PROMPT_VERDICT_FRESH_MS;
+  if (v.record && v.ageMs < PROMPT_VERDICT_TRUST_MS) return { action: "queue", refresh, maxBytes: v.maxBytes };
+  if (!v.record && !refresh) return { action: "off", refresh: false, maxBytes: v.maxBytes };
+  return { action: "ask", refresh: true, maxBytes: v.maxBytes };
+}
+
+/** The keys this session has captured recently: [{ k, at }]. Never throws. */
+function promptSeenRead(sessionId) {
+  if (!isSessionKey(sessionId)) return [];
+  const rec = readJsonObject(promptRecordPath("seen", `${String(sessionId).replace(/[^a-zA-Z0-9_-]/g, "_")}.json`));
+  return rec && Array.isArray(rec.keys) ? rec.keys.filter((e) => e && typeof e.k === "string" && typeof e.at === "number") : [];
+}
+
+function promptSeenWrite(sessionId, keys) {
+  if (!isSessionKey(sessionId)) return;
+  promptWriteJson(promptRecordPath("seen", `${String(sessionId).replace(/[^a-zA-Z0-9_-]/g, "_")}.json`), {
+    v: 1,
+    keys: keys.slice(-PROMPT_SEEN_MAX),
+  });
+}
+
+/** The text of a prompt or a queued message: a string, or its text blocks joined (an image is `[image]`). */
+function promptTextOf(value) {
+  if (typeof value === "string") return value;
+  if (!Array.isArray(value)) return "";
+  const parts = [];
+  for (let i = 0; i < value.length; i++) {
+    const block = value[i];
+    if (typeof block === "string") parts.push(block);
+    else if (block && typeof block === "object" && block.type === "text" && typeof block.text === "string") parts.push(block.text);
+    else if (block && typeof block === "object" && block.type === "image") parts.push("[image]");
+  }
+  return parts.join("\n");
+}
+
+/**
+ * The capture's id. With a prompt id it is fixed by the session, kind and
+ * prompt id (a UUID in version 5 form), so a hook registered twice that queues
+ * the same message twice sends one row: the server keeps the first. Without
+ * one, a random UUID. Never throws.
+ */
+function promptCaptureId(sessionId, kind, promptId) {
+  const crypto = require("crypto");
+  if (!promptId) return crypto.randomUUID();
+  const h = crypto
+    .createHash("sha1")
+    .update(`mm-prompt-record\u0000${sessionId}\u0000${kind === "mid_turn" ? "mid_turn" : "typed"}\u0000${promptId}`, "utf8")
+    .digest();
+  h[6] = (h[6] & 0x0f) | 0x50;
+  h[8] = (h[8] & 0x3f) | 0x80;
+  const x = h.subarray(0, 16).toString("hex");
+  return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
+}
+
+/**
+ * Scrub, cut and queue one submitted message. `kind` is "typed" or "mid_turn";
+ * `id` is its prompt id (the typed prompt's `promptId`, or the queued line's
+ * `uuid`), or null. Skipped when this session already captured the same id, or
+ * the same text within PROMPT_SAME_TEXT_MS. True when a file was written. Never throws.
+ */
+function queuePromptRecord(sessionId, kind, id, rawText, state, maxBytes, seen, nowMs, typedAt) {
+  try {
+    if (!CONSENT_OK || !TOKEN || !PROMPT_RECORD_DIR || !isSessionKey(sessionId)) return false;
+    // The app's own notes in front of the words (system reminders, the linked
+    // sessions note) are not what the person typed: they are left out.
+    const text = turnEntryAfterLeadingNotes(promptTextOf(rawText));
+    if (!text.trim()) return false;
+    const promptId = turnPromptIdOf(id);
+    const hash = require("crypto").createHash("sha256").update(text, "utf8").digest("hex").slice(0, 24);
+    if (promptId && seen.some((e) => e.k === `p:${promptId}`)) return false;
+    // The same words again count as the same message only when this one has no
+    // id of its own, or the earlier one was the other kind (a typed prompt read
+    // again as a queued line): two typed "yes" a minute apart are both kept.
+    const kindKey = kind === "mid_turn" ? "m" : "t";
+    if (
+      seen.some(
+        (e) =>
+          nowMs - e.at < PROMPT_SAME_TEXT_MS &&
+          (e.k === `h:${hash}` ? !promptId : e.k.indexOf(`h:${hash}:`) === 0 && (!promptId || e.k !== `h:${hash}:${kindKey}`)),
+      )
+    ) {
+      return false;
+    }
+    const rec = promptRecordText(text, maxBytes);
+    const captureId = promptCaptureId(sessionId, kind, promptId);
+    const s = state && typeof state === "object" ? state : {};
+    const item = {
+      v: 1,
+      capture_id: captureId,
+      session_id: String(sessionId),
+      prompt_id: promptId || null,
+      kind: kind === "mid_turn" ? "mid_turn" : "typed",
+      // A mid-turn message is dated by its own transcript line, when that is a
+      // time no later than now; a typed prompt by this run.
+      submitted_at: new Date(promptTypedAtMs(typedAt, nowMs)).toISOString(),
+      text: rec.text,
+      bytes: rec.bytes,
+      original_bytes: rec.originalBytes,
+      truncated: rec.truncated,
+      scrub_count: rec.count,
+      scrub_kinds: rec.kinds.slice(0, 64),
+      declared_skill: stateString(s.declared_skill),
+      declared_task: stateString(s.declared_task),
+    };
+    if (!promptWriteJson(promptRecordPath("queue", `${captureId}.json`), item)) return false;
+    if (promptId) seen.push({ k: `p:${promptId}`, at: nowMs });
+    seen.push({ k: `h:${hash}:${kindKey}`, at: nowMs });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** A transcript line's time in ms when it is a real time within the last day and not ahead of now; else now. */
+function promptTypedAtMs(value, nowMs) {
+  const t = typeof value === "string" ? Date.parse(value) : NaN;
+  if (!Number.isFinite(t) || t > nowMs || t < nowMs - 24 * 60 * 60 * 1000) return nowMs;
+  return t;
+}
+
+/** Start the flush child unless one is running (its lock is younger than PROMPT_FLUSH_LOCK_MS). Never throws. */
+function startPromptFlush() {
+  try {
+    const lock = promptRecordPath("flush.lock");
+    if (!lock) return false;
+    try {
+      const st = fs.statSync(lock);
+      if (Date.now() - st.mtimeMs < PROMPT_FLUSH_LOCK_MS) return false;
+    } catch {
+      /* no child running */
+    }
+    const child = require("child_process").spawn(process.execPath, [__filename], {
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+      cwd: process.cwd(),
+      env: process.env,
+    });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify({ hook_event_name: PROMPT_FLUSH_EVENT, cwd: process.cwd() }));
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * UserPromptSubmit's part: a typed prompt from a person goes to the queue when
+ * OW's answer is "on"; the child is started when there is something to send or
+ * an answer to ask for. Never throws, never makes a request itself.
+ */
+function capturePromptAtSubmit(payload) {
+  try {
+    if (CODEX_RUN || !CONSENT_OK || !TOKEN || !PROMPT_RECORD_DIR) return;
+    if (!isPersonSession()) return;
+    const sessionId = payload && payload.session_id;
+    if (!isSessionKey(sessionId)) return;
+    const prompt = payload && payload.prompt;
+    if (chipPromptVerdict(typeof prompt === "string" ? prompt : promptTextOf(prompt)) !== "typed") return;
+    const nowMs = Date.now();
+    const plan = promptCapturePlan(nowMs);
+    if (plan.action === "off") return;
+    let queued = false;
+    if (plan.action === "queue") {
+      const seen = promptSeenRead(sessionId);
+      const state = loadSessionState(sessionId);
+      queued = queuePromptRecord(sessionId, "typed", payload.prompt_id, prompt, state, plan.maxBytes, seen, nowMs);
+      if (queued) promptSeenWrite(sessionId, seen);
+    }
+    if (queued || plan.refresh) startPromptFlush();
+  } catch {
+    /* the prompt goes on; nothing is kept */
+  }
+}
+
+/**
+ * PostToolUse and Stop's part: every message the person typed into the running
+ * turn that this session has not captured yet, from what readTurnOrigin passed
+ * in this run's tail read (TURN_TYPED_SEEN). Main thread only. Never throws.
+ */
+function capturePromptsTypedMidTurn(payload, state) {
+  try {
+    const found = TURN_TYPED_SEEN;
+    TURN_TYPED_SEEN = [];
+    if (!found.length) return;
+    if (CODEX_RUN || !CONSENT_OK || !TOKEN || !PROMPT_RECORD_DIR) return;
+    if (taskIdOf(payload && payload.agent_id)) return;
+    if (!isPersonSession()) return;
+    const sessionId = payload && payload.session_id;
+    if (!isSessionKey(sessionId)) return;
+    const nowMs = Date.now();
+    const plan = promptCapturePlan(nowMs);
+    if (plan.action !== "queue") {
+      if (plan.action === "ask") startPromptFlush();
+      return;
+    }
+    const seen = promptSeenRead(sessionId);
+    let queued = 0;
+    // Oldest first, so the record keeps the order they were typed in.
+    for (let i = found.length - 1; i >= 0; i--) {
+      if (queuePromptRecord(sessionId, "mid_turn", found[i].uuid, found[i].text, state, plan.maxBytes, seen, nowMs, found[i].at)) queued++;
+    }
+    if (queued) {
+      promptSeenWrite(sessionId, seen);
+      startPromptFlush();
+    } else if (plan.refresh) startPromptFlush();
+  } catch {
+    /* nothing kept */
+  }
+}
+
+/** The queued files, oldest first: [{ file, mtimeMs }]. Drops what is too old or over the cap. Never throws. */
+function promptQueueFiles(nowMs) {
+  const dir = promptRecordPath("queue");
+  if (!dir) return [];
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+  const files = [];
+  names.forEach((name) => {
+    const file = path.join(dir, name);
+    try {
+      const st = fs.lstatSync(file);
+      if (!st.isFile()) return;
+      if (!PROMPT_QUEUE_FILE_RE.test(name)) {
+        // A temp file a stopped write left behind, once it is an hour old.
+        if (/^\.tmp-/.test(name) && nowMs - st.mtimeMs > 60 * 60 * 1000) fs.unlinkSync(file);
+        return;
+      }
+      if (nowMs - st.mtimeMs > PROMPT_QUEUE_MAX_AGE_MS) {
+        fs.unlinkSync(file);
+        return;
+      }
+      files.push({ file, mtimeMs: st.mtimeMs });
+    } catch {
+      /* this entry only */
+    }
+  });
+  files.sort((a, b) => a.mtimeMs - b.mtimeMs);
+  while (files.length > PROMPT_QUEUE_MAX_FILES) {
+    const drop = files.shift();
+    try {
+      fs.unlinkSync(drop.file);
+    } catch {
+      /* already gone */
+    }
+  }
+  return files;
+}
+
+function promptQueueClear() {
+  promptQueueFiles(Date.now()).forEach((f) => {
+    try {
+      fs.unlinkSync(f.file);
+    } catch {
+      /* already gone */
+    }
+  });
+}
+
+/** One request with its own timeout: { status, json } or null on a network failure. Never throws. */
+async function promptRecordRequest(method, body, timeoutMs) {
+  if (!CONSENT_OK || !TOKEN) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(PROMPT_RECORD_URL, {
+      method,
+      headers: Object.assign(
+        { Authorization: `Bearer ${TOKEN}` },
+        body ? { "Content-Type": "application/json" } : {},
+        hookClientHeaders(),
+        machineHeaders(),
+      ),
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
+    let json = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    return { status: res.status, json };
+  } catch (err) {
+    debugLog(`prompt record ${method} failed: ${err && err.message}`);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * The flush child (PROMPT_FLUSH_EVENT): ask OW, then send the queue in batches
+ * while the answer is "on". "Off" empties the queue: what was kept while it was
+ * on is not sent after it went off. Never throws.
+ */
+/**
+ * The queued prompts ready to send, oldest first. Rob, 2026-12-15: "I only want
+ * it to apply when they are attributing work to a client or changing something
+ * internal to Massmarket." So a prompt is sent only once its session has
+ * declared a client (a `<client>-project` skill) or Massmarket's own work
+ * (massmarket-internal-ops, massmarket-self-funnel): the same rule as the time
+ * record (isClientProjectSkill). A prompt typed before its session declared
+ * waits here and takes the declaration when one is made; one whose session has
+ * declared nothing after PROMPT_UNDECLARED_HOLD_MS is deleted unsent, so a
+ * personal session never leaves the computer. This runs only in the detached
+ * flush, never in the person's prompt or tool call. Never throws.
+ */
+function promptReadyItems(nowMs) {
+  const ready = [];
+  const declared = new Map();
+  promptQueueFiles(nowMs).forEach((f) => {
+    try {
+      const item = readJsonObject(f.file);
+      if (!item || item.v !== 1 || typeof item.capture_id !== "string" || !isSessionKey(item.session_id)) {
+        fs.unlinkSync(f.file);
+        return;
+      }
+      if (!isClientProjectSkill(item.declared_skill)) {
+        if (!declared.has(item.session_id)) {
+          let s = null;
+          try {
+            s = loadSessionState(item.session_id);
+          } catch {
+            s = null;
+          }
+          const skill = s ? stateString(s.declared_skill) : null;
+          declared.set(item.session_id, skill && isClientProjectSkill(skill) ? { skill, task: stateString(s.declared_task) } : null);
+        }
+        const d = declared.get(item.session_id);
+        if (!d) {
+          if (nowMs - f.mtimeMs > PROMPT_UNDECLARED_HOLD_MS) fs.unlinkSync(f.file);
+          return;
+        }
+        item.declared_skill = d.skill;
+        if (!item.declared_task) item.declared_task = d.task;
+      }
+      ready.push({ file: f.file, item });
+    } catch {
+      /* this file only */
+    }
+  });
+  return ready;
+}
+
+async function runPromptFlush() {
+  if (CODEX_RUN || !CONSENT_OK || !TOKEN || !PROMPT_RECORD_DIR) return;
+  const lock = promptRecordPath("flush.lock");
+  try {
+    const st = fs.statSync(lock);
+    if (Date.now() - st.mtimeMs < PROMPT_FLUSH_LOCK_MS) return;
+  } catch {
+    /* free */
+  }
+  if (!promptWriteJson(lock, { pid: process.pid, at: new Date().toISOString() })) return;
+  try {
+    const verdict = await promptRecordRequest("GET", null, PROMPT_FLUSH_GET_TIMEOUT_MS);
+    if (!verdict) return;
+    if (verdict.status === 404) {
+      // An OW without the route: the same as off.
+      promptVerdictWrite(false, PROMPT_MAX_BYTES);
+      promptQueueClear();
+      return;
+    }
+    if (verdict.status < 200 || verdict.status >= 300 || !verdict.json || typeof verdict.json.record !== "boolean") return;
+    promptVerdictWrite(verdict.json.record, verdict.json.max_bytes);
+    if (!verdict.json.record) {
+      promptQueueClear();
+      return;
+    }
+    const ready = promptReadyItems(Date.now());
+    for (let batch = 0; batch < PROMPT_FLUSH_MAX_BATCHES; batch++) {
+      // No batch the hard exit could cut off: what is left waits for the next prompt.
+      if (HARD_EXIT_AT && Date.now() + PROMPT_FLUSH_POST_TIMEOUT_MS + 1000 > HARD_EXIT_AT) return;
+      const chunk = ready.slice(batch * PROMPT_FLUSH_BATCH, (batch + 1) * PROMPT_FLUSH_BATCH);
+      if (!chunk.length) return;
+      const items = chunk.map((c) => c.item);
+      const sent = chunk.map((c) => c.file);
+      const res = await promptRecordRequest("POST", { items }, PROMPT_FLUSH_POST_TIMEOUT_MS);
+      if (!res || res.status >= 500 || res.status === 401 || res.status === 429) return; // kept for the next prompt
+      if (res.status >= 200 && res.status < 300 && res.json && res.json.record === false) {
+        promptVerdictWrite(false, PROMPT_MAX_BYTES);
+        promptQueueClear();
+        return;
+      }
+      // Stored, already stored, or refused as malformed: none of them is sent again.
+      sent.forEach((file) => {
+        try {
+          fs.unlinkSync(file);
+        } catch {
+          /* already gone */
+        }
+      });
+      if (res.status < 200 || res.status >= 300) debugLog(`prompt record POST ${res.status}`);
+    }
+  } catch (err) {
+    debugLog(`prompt record flush failed: ${err && err.message}`);
+  } finally {
+    try {
+      fs.unlinkSync(lock);
+    } catch {
+      /* gone */
+    }
+  }
+}
+
 /**
  * UserPromptSubmit (0.13.2): the chip lane at a typed session's FIRST prompt.
  * Every run notes that the registration reaches this hook (promptHookLive).
@@ -15721,6 +16994,9 @@ async function handleUserPromptSubmit(payload) {
   if (CODEX_RUN) return;
   markPromptHookSeen();
   if (!TOKEN) return;
+  // ⛔ PROMPT RECORD (0.17.0): a person's typed prompt, when OW's switch is on.
+  // No request in this run; see PROMPT RECORD.
+  capturePromptAtSubmit(payload);
   const sessionId = payload && payload.session_id;
   if (!takeChipLanePending(sessionId)) return;
   if (!isPersonSession()) {
@@ -16303,6 +17579,7 @@ function hardExitMsFor(raw) {
     const parsed = safeJsonParse(raw);
     if (parsed && parsed.hook_event_name === SKILL_REPAIR_EVENT) return SKILL_REPAIR_HARD_EXIT_MS;
     if (parsed && parsed.hook_event_name === SKILL_PROPOSE_EVENT) return SKILL_PROPOSE_HARD_EXIT_MS;
+    if (parsed && parsed.hook_event_name === PROMPT_FLUSH_EVENT) return PROMPT_FLUSH_HARD_EXIT_MS;
     return parsed && (parsed.hook_event_name === "SessionStart" || parsed.hook_event_name === "UserPromptSubmit")
       ? HARD_EXIT_SESSION_START_MS
       : HARD_EXIT_DEFAULT_MS;
@@ -16485,6 +17762,20 @@ async function main() {
   // ⛔ CODEX SESSIONS (0.14.0): which harness this run answers. Read after the
   // gate, from the flag and the payload; nothing here touches the disk.
   CODEX_RUN = isCodexRun(codexFlag, payload);
+
+  // ⛔ PROMPT RECORD (0.17.0): the flush child, started by a prompt's own run.
+  // Dispatched here, before the event switch, on purpose: the switch is one of
+  // the regions mm-hooks' skill-check.js hashes (RULES_SHA), and this event has
+  // nothing to do with PreToolUse.
+  if (payload.hook_event_name === PROMPT_FLUSH_EVENT) {
+    ensureStateDir();
+    try {
+      await runPromptFlush();
+    } catch {
+      /* silent */
+    }
+    process.exit(0);
+  }
 
   const event = payload.hook_event_name || "";
   // Kept in this session's declarations record so the prune can tell whether

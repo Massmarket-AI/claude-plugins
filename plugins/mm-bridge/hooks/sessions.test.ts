@@ -677,7 +677,7 @@ describe('F2: a write the engine refuses midway leaves nothing half done', () =>
   })
 
   // (0.7.18, B; Rob 2026-11-03: "Our bridge should repin it if there's still something needed") a pin the person takes
-  // off while its client still pins is pinned again by the next pass (register-updates-time-card.test.ts, `0.7.18 B`);
+  // off while its client still pins is pinned again by the next pass (register-updates-time-card-2.test.ts, `0.7.18 B`);
   // the unpin stands, and is recorded, once nothing pins the client: here its task moved out to later in the week as
   // the pin came off
   test('F7: a pin the person took off stays off when the sync that saw it could not record it', async () => {

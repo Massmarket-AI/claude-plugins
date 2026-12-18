@@ -69,6 +69,7 @@ test('every program it starts is a light one: memory and load readers, file hous
   // the first thing each `$.process.run(` is given, as written
   const allowed = [
     'MAC_VM_STAT', 'MAC_MEMSIZE', 'MAC_LOAD', 'WINDOWS_MEMORY', // memory and load
+    'MACHINE_ID', // (0.7.144) this computer's id to OW: node hashes the host name and home folder, once a day
     'HANDLER_QUERY', 'argv', // Linux's link handler; an argv chosen from a fixed list (the opener, a second's wait, stat, mkdir)
     '[...py,', "['python3',", // the pickup renderer, the switch routine's plan, the media helper
     "['sips',", "['rm',", "['mv',", "['chmod',", "['id',", "['/bin/sh',", // the image converter and file housekeeping
