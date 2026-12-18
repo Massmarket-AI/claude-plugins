@@ -1,0 +1,148 @@
+// ⛔ (0.7.147) Every device on its own, under its person (brief-per-device 2026-12-18, Part BRIDGE BR-2). Rob, 2026-12-18:
+// "Every device should be registered and tracked separately, but still underneath the worker who's using them." and "Otherwise,
+// the system can't know when to show them a chip or when not." Until 0.7.147 the bridge's own start refused whenever OW saw the
+// person on two computers (`computersSeen !== 1`), so a person with a second computer got cards and never a thread. Now it reads
+// the person's devices from OW (`GET /api/ext/bridge-pins` → `devices`, one entry per device with a pin report of its own) and
+// decides for this device. An OW from before (no `devices`), no answer, or no entry for this device: 0.7.141's rule, exactly.
+// Kept apart from register.tsx, which is near the 1 MiB a module may be.
+
+import type { EngineInterface } from 'claude-code'
+import { machineIdOf } from './machine'
+
+/**
+ * §2: a device's role as its setup report says it (`device_role`): null until the hook sends one. (Resource feed v2: OW's typed
+ * column says `workstation` where the per-device brief's report says `computer`; both are a person's computer.)
+ */
+export type DeviceRole = 'computer' | 'server' | null
+export const roleOf = (v: unknown): DeviceRole => (v === 'server' ? 'server' : v === 'computer' || v === 'workstation' ? 'computer' : null)
+
+/** ⛔ §2: a server is role server, or role null on linux (0.7.141's rule, kept for a hook that sends no role yet). */
+export const isServer = (role: DeviceRole, platform: unknown): boolean => role === 'server' || (role === null && String(platform ?? '').toLowerCase() === 'linux')
+
+/** (0.7.147) A row of `GET /setup-report`'s `machines` is a server's (`computersIn`): its report's `device_role`, else null. */
+export function serverRow(m: Record<string, unknown>): boolean {
+  const report = m.report && typeof m.report === 'object' && !Array.isArray(m.report) ? (m.report as Record<string, unknown>) : {}
+  return isServer(roleOf(report.device_role), m.platform)
+}
+
+/** One of the person's devices, kept to what the start needs: the project ids its last report shows a thread for. */
+export type PinDevice = { name: string; id: string; label: string; server: boolean; current: boolean; reportedAt: number; threads: string[] }
+
+const DAY_MS = 24 * 3_600_000
+const ID_RE = /^[0-9a-f]{12}$/
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
+
+/**
+ * (0.7.147, §3b) The person's devices from OW's answer: the entries named as this device's entry (`machine_id` = `myId`), each in
+ * use or quiet. Null when the answer has no `devices` (an OW from before) or no entry for this device. An item "shows a thread"
+ * when it says anything but `no_thread`. Pure.
+ */
+export function devicesOf(body: unknown, myId: string): PinDevice[] | null {
+  const list = obj(body)?.devices
+  if (!Array.isArray(list)) return null
+  const all: PinDevice[] = []
+  for (const raw of list) {
+    const d = obj(raw)
+    if (!d || typeof d.name !== 'string' || !d.name || typeof d.machine_id !== 'string' || !ID_RE.test(d.machine_id)) continue
+    if (d.state !== 'in_use' && d.state !== 'quiet') continue
+    const threads: string[] = []
+    for (const i of Array.isArray(d.items) ? d.items : []) {
+      const it = obj(i)
+      if (it && typeof it.project_id === 'string' && it.why_not !== 'no_thread') threads.push(it.project_id.toLowerCase())
+    }
+    all.push({
+      name: d.name,
+      id: d.machine_id,
+      label: typeof d.label === 'string' && d.label ? d.label : d.machine_id.slice(0, 6),
+      server: isServer(roleOf(d.role), d.platform),
+      current: d.current === true,
+      reportedAt: Date.parse(String(d.reported_at ?? '')),
+      threads,
+    })
+  }
+  const me = all.find(d => d.id === myId)
+  return me ? all.filter(d => d.name === me.name) : null
+}
+
+/** (0.7.147) What this device does about a client with no thread: start it, or put up its card with one added line (or none). */
+export type DeviceCall = { start: true } | { start: false; line: string | null }
+
+/**
+ * ⛔ (0.7.147, BR-2) D: the person's devices in use or quiet that are not servers. At most one: start (0.7.141 with one computer).
+ * Two or more: start only when (a) no other device in D has a report from the last 24 hours whose item for this client shows a
+ * thread, and (b) this device is the `current` one. Otherwise the card, with its line, placed verbatim. Pure.
+ */
+export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number): DeviceCall {
+  const d = mine.filter(x => !x.server)
+  if (d.length <= 1) return { start: true }
+  const pid = projectId.toLowerCase()
+  const has = d.find(x => x.id !== myId && now - x.reportedAt >= 0 && now - x.reportedAt < DAY_MS && x.threads.includes(pid))
+  if (has) return { start: false, line: `The thread for ${client} is on your ${has.label}.` }
+  if (mine.find(x => x.id === myId)?.current) return { start: true }
+  const cur = mine.find(x => x.id !== myId && x.current)
+  return { start: false, line: cur ? `You're working on your ${cur.label} now, so the thread starts there.` : null }
+}
+
+/** (0.7.147) The person's devices as last read (`mm.devices`): `{ at, member, id, mine }`, mine null when not known. */
+const DEVICES_KEY = 'mm.devices'
+/** As `computersSeen` caches today (COMPUTERS_READ_MS, COMPUTERS_RETRY_MS). */
+const DEVICES_READ_MS = 30 * 60_000
+const DEVICES_RETRY_MS = 5 * 60_000
+
+/**
+ * (0.7.147) This device's id and the person's devices (`devicesOf`), read from OW at most every DEVICES_READ_MS, or null when either
+ * is not known (no machine id, no member, no answer, an OW from before, no entry for this device). Never throws.
+ */
+export async function devicesSeenOf(
+  $: EngineInterface,
+  o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
+): Promise<{ id: string; mine: PinDevice[] } | null> {
+  try {
+    const id = await machineIdOf($)
+    const member = id ? await o.member() : null
+    if (!id || !member) return null
+    const had = obj(await $.store.get(DEVICES_KEY))
+    const age = o.now - Number(had?.at)
+    const known = Array.isArray(had?.mine)
+    if (had && had.member === member && had.id === id && age >= 0 && age < (known ? DEVICES_READ_MS : DEVICES_RETRY_MS)) return known ? { id, mine: had.mine as PinDevice[] } : null
+    let mine: PinDevice[] | null = null
+    try {
+      const r = await $.http.fetch(`${o.ext}/bridge-pins`, { headers: await o.headers(), timeoutMs: 15_000 })
+      if (r.ok) mine = devicesOf(JSON.parse(r.text), id)
+    } catch {
+      mine = null
+    }
+    await $.store.set(DEVICES_KEY, { at: o.now, member, id, mine })
+    return mine ? { id, mine } : null
+  } catch {
+    return null
+  }
+}
+
+/** (0.7.147) The line a client's card carries this tick, by project id, set where the device check put the card up (`deviceStartOf`). */
+const cardLines = new Map<string, { at: number; line: string }>()
+
+/**
+ * ⛔ (0.7.147, BR-2) Whether this device starts a no-thread client's thread: true, false (the card, its line kept for `withCardLine`),
+ * or null when the person's devices are not known, so the caller falls back to 0.7.141's rule (`computersSeen`). Never throws.
+ */
+export async function deviceStartOf(
+  $: EngineInterface,
+  o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
+  projectId: string,
+  client: string,
+): Promise<boolean | null> {
+  cardLines.delete(projectId)
+  const seen = await devicesSeenOf($, o)
+  if (!seen) return null
+  const call = deviceCall(seen.mine, seen.id, projectId, client, o.now)
+  if (!call.start && call.line) cardLines.set(projectId, { at: o.now, line: call.line })
+  return call.start
+}
+
+/** (0.7.147) A card with the line the device check gave it this tick: on its line under the title and at the end of its brief. */
+export function withCardLine<C extends { it: { projectId: string }; tldr: string; prompt: string }>(c: C, now: number): C {
+  const kept = cardLines.get(c.it.projectId)
+  if (!kept || kept.at !== now) return c
+  return { ...c, tldr: `${c.tldr}\n${kept.line}`, prompt: `${c.prompt}\n\n${kept.line}` }
+}

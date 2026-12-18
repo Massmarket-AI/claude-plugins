@@ -11,7 +11,7 @@
 // its person approved for tracking, a machine with no hook, and work in Codex. An interrupted turn writes no end, so it reads
 // as working for up to 10 minutes after its last row.
 
-import type { MmTeamItem, MmTeamPerson, MmTeamRead, MmTeamTask, MmTeamThread } from '../types'
+import type { MmTeamDevice, MmTeamItem, MmTeamPerson, MmTeamRead, MmTeamTask, MmTeamThread } from '../types'
 import { businessMsBetween } from './business-time'
 
 /** What a pin row's kind reads as (the photo's words). Anything else is shown as sent. */
@@ -61,6 +61,7 @@ export type TeamThread = MmTeamThread
 export type TeamTask = MmTeamTask
 export type TeamPerson = MmTeamPerson
 export type TeamNow = MmTeamRead
+export type TeamDevice = MmTeamDevice
 
 /** One line of the dropdown. `person`: a person's heading. */
 export type TeamLine = { text: string; bold?: boolean; dim?: boolean; color?: 'error' | 'warning' | 'success'; person?: boolean }
@@ -80,6 +81,35 @@ const shortClient = (v: unknown): string | null => {
   return t ? (t.split(/\s[—–-]\s/)[0] as string).trim() || t : null
 }
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
+const GIB = 2 ** 30
+const STATE_RANK: Readonly<Record<TeamDevice['state'], number>> = { in_use: 0, quiet: 1, idle: 2 }
+
+/** (0.7.147, §3c) A person's `devices` as OW sends them, checked, in use first, then quiet, then idle; null when OW sent none. */
+function devicesFrom(v: unknown): TeamDevice[] | null {
+  if (!Array.isArray(v)) return null
+  const out: TeamDevice[] = []
+  for (const r of v) {
+    const d = obj(r)
+    const label = text(d?.label, 40)
+    const state = d?.state
+    if (!d || !label || (state !== 'in_use' && state !== 'quiet' && state !== 'idle')) continue
+    const pins = obj(d.pins)
+    const room = obj(d.room)
+    out.push({
+      label,
+      state,
+      current: d.current === true,
+      lastSeenAt: when(d.last_seen_at),
+      bridge: text(d.bridge_version, 24),
+      hook: text(d.hook_version, 24),
+      pins: pins && num(pins.pinned) !== null && num(pins.should) !== null ? { pinned: num(pins.pinned) as number, should: num(pins.should) as number } : null,
+      problems: list(d.problems).map(p => text(obj(p)?.text, 120)).filter((t): t is string => t !== null),
+      room: room ? { load5: num(room.load5), cores: num(room.cores), memFree: num(room.mem_free_bytes), diskFree: num(room.disk_free_bytes) } : null,
+    })
+  }
+  return out.sort((a, b) => STATE_RANK[a.state] - STATE_RANK[b.state])
+}
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
 /** OW's answer, checked: a row of another shape is dropped, an answer of another shape is null. */
@@ -117,7 +147,9 @@ export function teamFrom(raw: unknown): TeamNow | null {
       if (!a || !ref || !client || at2 === null) continue
       assigned.push({ ref, client, title: text(a.title), at: at2 })
     }
+    const devices = devicesFrom(p.devices)
     people.push({
+      ...(devices ? { devices } : {}),
       name,
       me: p.me === true,
       reportedAt: when(report?.reported_at),
@@ -243,14 +275,49 @@ function taskLine(a: TeamTask, now: number): string {
   return `→ ${a.from ? `From ${a.from}` : 'New'}: ${[a.client, ...(a.title ? [a.title] : []), `${spanWords(now - a.at)} ago`].join(' · ')}`
 }
 
-/** The dropdown, top to bottom: each person's heading, what they are working on now, what just moved to them, then their pins as the photo has them. */
-export function teamLines(team: TeamNow, now: number): TeamLine[] {
+/**
+ * (0.7.147, BR-3 and BR-8) A device under its person, placed verbatim:
+ * `<label>[ (current)] · bridge <bridge_version or "none"> · tracker <hook_version or "none"> · last used <ago> · <pinned> of <should> pinned`
+ * then, with a reading, ` · load <x>/<cores> · <n> GB free · disk <n> GB`. A part OW sent nothing for is left out.
+ */
+function deviceLine(d: TeamDevice, now: number): string {
+  const parts = [`${d.label}${d.current ? ' (current)' : ''}`, `bridge ${d.bridge ?? 'none'}`, `tracker ${d.hook ?? 'none'}`]
+  if (d.lastSeenAt !== null) parts.push(`last used ${photoSpan(now - d.lastSeenAt)} ago`)
+  if (d.pins) parts.push(`${d.pins.pinned} of ${d.pins.should} pinned`)
+  const r = d.room
+  if (r) {
+    if (r.load5 !== null && r.cores !== null) parts.push(`load ${r.load5.toFixed(1)}/${r.cores}`)
+    if (r.memFree !== null) parts.push(`${Math.round(r.memFree / GIB)} GB free`)
+    if (r.diskFree !== null) parts.push(`disk ${Math.round(r.diskFree / GIB)} GB`)
+  }
+  return parts.join(' · ')
+}
+
+/** (0.7.147, BR-3) A person's devices under their line: in use, then quiet, each with its ⚠ line when it has problems; idle ones folded. */
+export function deviceLines(devices: readonly TeamDevice[], now: number): TeamLine[] {
+  const out: TeamLine[] = []
+  for (const d of devices) {
+    if (d.state === 'idle') continue
+    out.push({ text: `  ${deviceLine(d, now)}`, dim: true })
+    if (d.problems.length) out.push({ text: `  ⚠ ${d.problems.join('; ')}`, color: 'warning' })
+  }
+  const idle = devices.filter(d => d.state === 'idle').length
+  if (idle) out.push({ text: `  ${idle} retired device(s)`, dim: true })
+  return out
+}
+
+/**
+ * The dropdown, top to bottom: each person's heading, what they are working on now, what just moved to them, then their pins as the
+ * photo has them. (0.7.147) `devices`: each person's devices under their heading (`mm team`), when OW sent them.
+ */
+export function teamLines(team: TeamNow, now: number, o: { devices?: boolean } = {}): TeamLine[] {
   const out: TeamLine[] = []
   if (team.partial.includes('running')) out.push({ text: 'Which threads are working could not be read just now.', dim: true })
   if (team.partial.includes('assigned')) out.push({ text: 'New assignments could not be read just now.', dim: true })
   if (!team.people.length) out.push({ text: 'Nobody has reported yet.', dim: true })
   for (const p of team.people) {
     out.push({ text: `${personLeft(p)} | ${personRight(p, now)}`, bold: true, person: true })
+    if (o.devices && p.devices) out.push(...deviceLines(p.devices, now))
     const working = p.running.filter(t => t.working)
     for (const t of working) out.push({ text: `  ${threadLine(t, now)}`, color: 'success' })
     if (!working.length) {
@@ -274,4 +341,4 @@ export function teamLines(team: TeamNow, now: number): TeamLine[] {
 
 /** The dropdown as plain text: `/mm team`. */
 export const teamText = (team: TeamNow | null | undefined, now: number): string =>
-  team ? [teamHeadingNow(team), ...teamLines(team, now).map(l => l.text)].join('\n') : 'Team now has not been read yet.'
+  team ? [teamHeadingNow(team), ...teamLines(team, now, { devices: true }).map(l => l.text)].join('\n') : 'Team now has not been read yet.'

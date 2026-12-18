@@ -3170,7 +3170,9 @@ describe('0.7.23 (B): the pin report: what should be pinned, whether it is, and 
     expect(sent.method).toBe('POST')
     expect(sent.headers).toEqual({ Authorization: 'Bearer fixture-token-not-a-real-one', 'X-MM-Client': `mm-bridge/${VERSION}`, 'Content-Type': 'application/json' })
     const body = sent.body
-    expect(Object.keys(body).sort()).toEqual(['at', 'extra', 'items'])
+    // (0.7.147) and, for OW's per-device record, when the app was last used and this bridge's version
+    expect(Object.keys(body).sort()).toEqual(['at', 'bridge_version', 'extra', 'items', 'last_active_at'])
+    expect(body.bridge_version).toBe(VERSION)
     expect(body.at).toBe(new Date(NOW).toISOString())
     const by = (pid: string) => body.items.find(i => i.project_id === pid)
     // pinned: a green light, no reason; (0.7.124) the ticket it counts

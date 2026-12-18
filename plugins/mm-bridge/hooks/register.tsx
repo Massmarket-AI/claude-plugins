@@ -269,7 +269,7 @@ import type { ClientTime, Current, How, ProjectKind, ScopeLine, SkillEntry, Thre
 const EXT = 'https://onboarding-wizard.massmarket.ai/api/ext'
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.146'
+export const VERSION = '0.7.147'
 /** The version that changes the person's thread list view once per machine (R15): it is recorded with the change. */
 const VIEW_VERSION = '0.5.2'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
@@ -1174,7 +1174,7 @@ async function sessions($: EngineInterface): Promise<Listed | null> {
       if (t && !threads.some(x => x.sessionId === t.sessionId)) threads.push(t)
     }
     // (0.7.136) what is mid-turn now, for the cap on threads at once (`roomNow`)
-    await noteWorking($, threads.map(t => ({ sid: t.sessionId, running: t.running === true })), await $.clock.now())
+    await noteWorking($, threads.map(t => ({ sid: t.sessionId, running: t.running === true, live: t.live === true })), await $.clock.now())
     return { threads, complete: true }
   }, null)
 }
@@ -3934,6 +3934,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       declared: sid => (Object.hasOwn(declared, sid) ? declared[sid] : undefined),
       byUs: sid => pins[sid]?.byUs === true,
       client: (pid, sid) => listedNow.find(i => i.projectId === pid)?.client ?? pins[sid]?.client ?? askNames.get(pid),
+      // (0.7.147) for `last_active_at`: the app's open sessions
+      sessions: live.values(),
+      version: VERSION,
     })
     // (0.7.34, Rob 2026-11-07: "what is pinned needs to be easy to see") and on the sync record, for the pane's marks
     last.rowPins = rowPinsOf(report)
@@ -4440,6 +4443,9 @@ import { RC_PER_THREAD, RC_STALE_MS, heldOf, memOfMac, memOfMeminfo, memOfWindow
 import { LOAD_EVERY_MS, capFor, capHeldOf, capLine, capSettle, capWhy, computerShort, founderWhy, loadOfLinux, loadOfMac, routeFor, serverRoomOf, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
+import { deviceStartOf, serverRow, withCardLine } from './devices'
+import { reapPass, reapedLines } from './reap'
+import { noteOnServer, ranOnServer, readDisk, roomPass, serverHostOf } from './room'
 import { departmentUpdates, routeSync, routedLists, threadsOf } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { MemRead, RcEntry, RcRecord, RcView } from './rc'
@@ -6633,7 +6639,7 @@ async function readLoad($: EngineInterface): Promise<LoadRead> {
     const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })
     if (platform === 'mac') {
       const r = await $.process.run(MAC_LOAD, { timeoutMs: MEM_READ_MS })
-      return { ...mem, ...loadOfMac(String(r.stdout ?? '')) }
+      return { ...mem, ...loadOfMac(String(r.stdout ?? '')), ...(await readDisk($, platform)) }
     }
     if (platform === 'linux') {
       const text = async (path: string): Promise<string> => {
@@ -6643,7 +6649,7 @@ async function readLoad($: EngineInterface): Promise<LoadRead> {
           return ''
         }
       }
-      return { ...mem, ...loadOfLinux(await text('/proc/loadavg'), await text('/proc/cpuinfo')) }
+      return { ...mem, ...loadOfLinux(await text('/proc/loadavg'), await text('/proc/cpuinfo')), ...(await readDisk($, platform)) }
     }
   } catch {
     // memory alone
@@ -6675,19 +6681,20 @@ async function loadNow($: EngineInterface, now: number): Promise<CapHeld> {
 }
 
 /** (0.7.136) The app's threads mid-turn, as a list of it last said (`mm.working`), and when. */
-type Working = { at: number; sids: string[] }
+type Working = { at: number; sids: string[]; live?: number }
 function workingOf(v: unknown): Working | null {
   const o = v as Partial<Working> | null | undefined
   if (!o || typeof o !== 'object' || typeof o.at !== 'number' || !Array.isArray(o.sids)) return null
-  return { at: o.at, sids: o.sids.filter((s): s is string => typeof s === 'string') }
+  return { at: o.at, sids: o.sids.filter((s): s is string => typeof s === 'string'), ...(Number.isInteger(o.live) ? { live: o.live } : {}) }
 }
 
 /** (0.7.136) What a list of the app's threads says is mid-turn, on record for every thread here (written when it changed, or every WORKING_REWRITE_MS). */
-async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: string; running: boolean }>, now: number): Promise<Working> {
-  const next: Working = { at: now, sids: threads.filter(t => t.running).map(t => t.sid).sort() }
+async function noteWorking($: EngineInterface, threads: ReadonlyArray<{ sid: string; running: boolean; live?: boolean }>, now: number): Promise<Working> {
+  // (0.7.147) and how many the app holds loaded (`live`), for OW's room (room.ts)
+  const next: Working = { at: now, sids: threads.filter(t => t.running).map(t => t.sid).sort(), live: threads.filter(t => t.live).length }
   try {
     const had = workingOf(await $.store.get('mm.working'))
-    if (!had || had.sids.join(' ') !== next.sids.join(' ') || !(now - had.at < WORKING_REWRITE_MS)) await $.store.set('mm.working', next)
+    if (!had || had.sids.join(' ') !== next.sids.join(' ') || had.live !== next.live || !(now - had.at < WORKING_REWRITE_MS)) await $.store.set('mm.working', next)
   } catch {
     // the next list writes it
   }
@@ -7938,7 +7945,9 @@ async function tick($: EngineInterface): Promise<void> {
       // teammate's computer, only the threads that need them, wherever the app's default is on too (`rcModeOf`)
       await rcFollowsPin($).catch(err => noteFailure($, 'remote control', err))
       // ⛔ (0.7.136) the cap on threads at once: this computer read again every few minutes, whatever is due (`loadNow`)
-      await loadNow($, now).catch(err => noteFailure($, 'threads at once', err))
+      const held = await loadNow($, now).catch(err => noteFailure($, 'threads at once', err).then(() => null))
+      // ⛔ (0.7.147) each new reading to OW (room.ts), then orphaned Claude shells reaped (reap.ts): never from a satellite, which stops above
+      if (held) await roomPass($, held, { now, ext: EXT, headers: () => authHeaders($), after: () => reapPass($, { now, log: l => logAuto($, l) }) })
       // R15: the thread list's view, once on this machine
       await setViewOnce($).catch(() => {})
     } else leaseHeld.delete(id)
@@ -8354,7 +8363,8 @@ export function computersIn(body: unknown, member: string, now: number): number 
     if (!r || typeof r !== 'object') continue
     const m = r as Record<string, unknown>
     if (typeof m.member_email === 'string' && m.member_email.trim().toLowerCase() !== member) continue
-    if (m.idle === true || String(m.platform ?? '').toLowerCase() === 'linux') continue
+    // (0.7.147) a server by §2's rule: role server, or no role on linux (`serverRow`)
+    if (m.idle === true || serverRow(m)) continue
     const at = Date.parse(String(m.received_at ?? m.reported_at ?? ''))
     if (!Number.isFinite(at) || now - at >= COMPUTER_IDLE_MS) continue
     ids.add(String(m.machine_id ?? ''))
@@ -8418,9 +8428,9 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
     if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
     const room = await roomNow($, now)
     if (room.room <= 0) return 'card'
-    // ⛔ (0.7.141, 12-16) a client's thread on another of the person's computers is not in this computer's list, so 'no thread' may
-    // be wrong: the bridge starts one only where OW sees the person on this one computer in the last 4 days (`computersSeen`)
-    if ((await computersSeen($, now)) !== 1) return 'card'
+    // ⛔ (0.7.147) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
+    const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client)
+    if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return 'card'
     // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
     // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
     const folder = await pickFolder($)
@@ -10311,10 +10321,12 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
     const title = it ? startTitle(it) : chipTitle(`${client}: from the other profile`)
     // ⛔ (0.7.143) where it opens: this computer, or the server by the routing rule (`routeNow`; asked for, it still needs room there)
     const route = await routeNow($, askedServer ? { ...(it ?? ({} as QueueItem)), buildOnly: true } : it, now, room ?? undefined)
-    const there = route.where === 'server' && route.host ? { target: 'ssh', host: route.host.name } : {}
+    // ⛔ (0.7.147) its thread ran on the server, started there from here (room.ts `ranOnServer`): it opens there again, after a switch too
+    const kept = route.where === 'server' && route.host ? route.host : (await keptOnServer($, away?.sid ?? links[w.pid]))
+    const there = kept ? { target: 'ssh', host: kept.name } : {}
     await handOut($, { projectId: w.pid, signature, prompt, threadId: me ?? '', at: now }).catch(err => noteFailure($, 'kickoffs: the record', err))
     kicks.push({ client, args: { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...(cwd ? { cwd } : {}), ...there } })
-    await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}${route.where === 'server' ? `, on ${route.host?.name} (${route.why})` : askedServer ? `, here: ${route.why}` : ''}`)
+    await logAuto($, `kickoff for ${client} (${w.pid}) sig ${sig}: handed to Claude${one ? '' : ', missing threads'}${away ? `, its thread ${away.sid} is in another Claude profile` : ''}${cwd ? `, in ${cwd}` : ''}${kept ? `, on ${kept.name} (${route.where === 'server' ? route.why : 'its thread ran there'})` : askedServer ? `, here: ${route.why}` : ''}`)
   }
   const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: room.founder ? founderWhy(room.held) : capWhy(room.held) } : undefined
   if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
@@ -10834,7 +10846,7 @@ async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
         if (how !== 'card') continue
       }
       if (n.place === undefined && place === undefined) place = await ownPlace($)
-      const made = await mintChip($, { ...n, auto: true, me, now, place: n.place ?? place })
+      const made = await mintChip($, withCardLine({ ...n, auto: true, me, now, place: n.place ?? place }, now))
       if (made.made) continue
       // a card the app refused frees its claim at once; one it has not answered yet keeps it (`minting`), as its answer may still come
       if (n.kind === 'nothread' && made.why !== 'no-answer') await dropClaims($, me, [n.it.projectId]).catch(() => {})
@@ -12458,23 +12470,11 @@ async function openDrafts($: EngineInterface): Promise<void> {
 /** (0.7.143) The server's room from the last sync (`reconcile`). */
 const SERVER_ROOM_KEY = 'mm.serverRoom'
 
-/** (0.7.143) The SSH connection to mm-hel1 saved in the person's app (`sshConfigs` in ~/.claude/settings.json): its name, or null. */
-async function serverHost($: EngineInterface): Promise<{ name: string; label: string } | null> {
-  const h = await home($)
-  if (!h) return null
-  try {
-    const s = JSON.parse(await $.fs.read(`${h}/.claude/settings.json`)) as { sshConfigs?: unknown }
-    if (!Array.isArray(s.sshConfigs)) return null
-    for (const c of s.sshConfigs as Array<{ id?: unknown; name?: unknown; sshHost?: unknown } | null>) {
-      if (!c || typeof c.name !== 'string' || !c.name.trim()) continue
-      const words = [c.id, c.name, c.sshHost].filter((x): x is string => typeof x === 'string').join(' ')
-      if (/\bmm-hel1\b/i.test(words)) return { name: c.name, label: 'mm-hel1' }
-    }
-  } catch {
-    // no settings file, or one that is not JSON: no server
-  }
-  return null
-}
+/** (0.7.143) The SSH connection to mm-hel1 saved in the person's app: its name, or null (room.ts). */
+const serverHost = async ($: EngineInterface) => serverHostOf($, await home($))
+
+/** ⛔ (0.7.147) The saved server connection, when `sid` is a thread this computer started there (room.ts `ranOnServer`). Never from a satellite. */
+const keptOnServer = async ($: EngineInterface, sid: string | undefined) => (sid && !(await satelliteHere($)) && (await ranOnServer($, sid)) ? serverHost($) : null)
 
 /** (0.7.143) Whether a client's work is long-running: a build run on it. */
 const longWork = (it: QueueItem | undefined): boolean => Boolean(it && (it.buildRun !== undefined || it.buildOnly === true))
@@ -12495,8 +12495,8 @@ async function routeNow($: EngineInterface, it: QueueItem | undefined, now: numb
 /** (0.7.143) The stored reading back (`serverRoomOf` writes ms in `at`). */
 function serverRoomOfStored(v: unknown): ReturnType<typeof serverRoomOf> {
   if (!v || typeof v !== 'object') return null
-  const r = v as { at?: unknown; free?: unknown; load?: unknown; mine?: unknown }
-  return serverRoomOf({ at: r.at, free_bytes: r.free, load5: r.load, ...(r.mine !== undefined ? { mine_bytes: r.mine } : {}) })
+  const r = v as { at?: unknown; free?: unknown; load?: unknown; mine?: unknown; cores?: unknown }
+  return serverRoomOf({ at: r.at, free_bytes: r.free, load5: r.load, ...(r.mine !== undefined ? { mine_bytes: r.mine } : {}), cores: r.cores })
 }
 
 // ---------------------------------------------------------------- (0.7.142) satellite mode: a thread on a server
@@ -12555,6 +12555,7 @@ async function linkStartedThere($: EngineInterface, sid: string, prompt: string)
   const projectId = MARKER.exec(prompt)?.[1]
   if (!projectId || !THREAD_ID.test(sid)) return
   const now = await $.clock.now()
+  await noteOnServer($, sid, now)
   await patchStore<Record<string, string>>($, 'mm.marked', {}, marked => {
     if (marked[sid] === projectId) return false
     delete marked[sid]
@@ -12705,7 +12706,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)), ...(await idleLines($)),
+      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier

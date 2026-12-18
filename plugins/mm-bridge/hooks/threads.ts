@@ -3469,7 +3469,19 @@ export type PinReportExtra = { project_id: string | null; client: string | null;
  * (src/lib/ext/bridge-pins.ts, checked 2026-11-25) ignores a top-level key it does not list, so an OW from before it takes the
  * report as before and keeps nothing of it; `extra` could not carry it, as OW keeps only `{project_id, client, by}` there.
  */
-export type PinReport = { at: string; items: PinReportItem[]; extra: PinReportExtra[]; open_failure?: OpenFailureReport }
+export type PinReport = {
+  at: string
+  items: PinReportItem[]
+  extra: PinReportExtra[]
+  open_failure?: OpenFailureReport
+  /**
+   * (0.7.147, brief-per-device 2026-12-18 §3a) The newest `lastActivityAt` among this app's non-archived sessions, as an ISO time:
+   * OW's "current device" of the person is the one with the newest. Left out when no session has one. OW before it ignores the key.
+   */
+  last_active_at?: string
+  /** (0.7.147, resource feed v2) This bridge's own version: OW keeps it on the device's row. OW before it ignores the key. */
+  bridge_version?: string
+}
 
 /** (0.7.23) The most items and extra rows a report carries: past that it is trimmed, never refused. */
 export const PIN_REPORT_ITEMS_MAX = 200
@@ -3591,6 +3603,10 @@ export function pinReport(o: {
   declared?: (sid: string) => Declared | undefined
   byUs: (sid: string) => boolean
   client: (projectId: string, sid: string) => string | undefined
+  /** (0.7.147) This app's sessions, for `last_active_at`: an archived one never counts. */
+  sessions?: Iterable<{ lastActivityAt?: string; isArchived?: boolean }>
+  /** (0.7.147) This bridge's version, for `bridge_version`. */
+  version?: string
 }): PinReport {
   const seen = new Set<string>()
   const items: PinReportItem[] = []
@@ -3713,5 +3729,17 @@ export function pinReport(o: {
     extra.push({ project_id: isUuid(pid) ? pid : null, client: name ? capText(name, 80) : null, by: o.byUs(sid) ? 'bridge' : 'person' })
   }
   // (0.7.124) and never more bytes than OW takes: ids come off before anything else (`fitPinReport`)
-  return fitPinReport({ at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX) })
+  const active = lastActiveOf(o.sessions ?? [])
+  return fitPinReport({ at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX), ...(active ? { last_active_at: active } : {}), ...(o.version ? { bridge_version: o.version } : {}) })
+}
+
+/** (0.7.147, §3a) The newest `lastActivityAt` among the non-archived sessions, as an ISO time, or null when none has one. Pure. */
+export function lastActiveOf(sessions: Iterable<{ lastActivityAt?: string; isArchived?: boolean }>): string | null {
+  let best = NaN
+  for (const s of sessions) {
+    if (!s || s.isArchived === true) continue
+    const at = Date.parse(s.lastActivityAt ?? '')
+    if (Number.isFinite(at) && !(at <= best)) best = at
+  }
+  return Number.isFinite(best) ? new Date(best).toISOString() : null
 }

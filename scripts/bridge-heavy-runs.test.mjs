@@ -73,6 +73,8 @@ test('every program it starts is a light one: memory and load readers, file hous
     'HANDLER_QUERY', 'argv', // Linux's link handler; an argv chosen from a fixed list (the opener, a second's wait, stat, mkdir)
     '[...py,', "['python3',", // the pickup renderer, the switch routine's plan, the media helper
     "['sips',", "['rm',", "['mv',", "['chmod',", "['id',", "['/bin/sh',", // the image converter and file housekeeping
+    'DISK_MAC', 'DISK_LINUX', // (0.7.147) the disk, with the reading (room.ts: df -k)
+    'REAP_PS_MAC', 'REAP_PS_LINUX', '[...REAP_KILL_MAC,', '[...REAP_KILL_LINUX,', 'REAP_WAIT', // (0.7.147) orphaned Claude shells (reap.ts: ps, kill, sleep 10)
   ]
   let n = 0
   for (const [m, c] of Object.entries(code)) {

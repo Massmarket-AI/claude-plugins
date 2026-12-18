@@ -200,6 +200,23 @@ export type WorldOptions = {
   ticketStatus?: (url: string) => { status: number; body?: unknown } | 'network'
   /** (0.7.23) How OW answers the sync's pin report (`POST /bridge-pins`): a status, or no answer at all. Left out, 404: an OW without the route yet. */
   bridgePins?: (body: PinReport) => { status: number; body?: unknown } | 'network'
+  /** (0.7.147) How OW answers `GET /bridge-pins` (the person's devices, `devices`). Left out, 404: the bridge falls back to 0.7.141's rule. */
+  pinsRead?: (url: string) => { status: number; body?: unknown } | 'network'
+  /**
+   * (0.7.147) How OW answers `POST /device-room` (this computer's room). Left out, 200 `{ ok: true }`. Every post is kept in
+   * `roomPosts`, apart from `pinPosts`.
+   */
+  deviceRoom?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
+  /**
+   * (0.7.147) This computer's disk, as `df -k` reads it (kept in `loadReads` with the memory and load readers): its free and total
+   * bytes, or `unread`. Left out, 400 GB free of 1 TB.
+   */
+  disk?: { free: number; total?: number } | 'unread'
+  /**
+   * (0.7.147) What `ps` lists on this pretend computer (reap.ts), each time it is asked: its lines. Left out, nothing. Every ps and
+   * kill run is kept in `reapRuns`, apart from `ran`.
+   */
+  procs?: (call: number) => string
   /** (0.7.144) What `MACHINE_ID` prints on this pretend computer. Left out, node cannot be started: OW is asked without X-MM-Machine. */
   machineId?: string
   /** (0.7.59) Threads the app refuses to pin or unpin, with its words (as outside Bypass permissions mode). Read at each call. */
@@ -478,6 +495,11 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
+    if (e.url.endsWith('/api/ext/bridge-pins') && String(e.init?.method ?? 'GET') === 'GET') {
+      const answer = opts.pinsRead ? opts.pinsRead(e.url) : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
     if (e.url.endsWith('/api/ext/bridge-pins')) {
       const body = JSON.parse(String(e.init?.body ?? '{}')) as PinReport
       pinPosts.push({ method: String(e.init?.method ?? 'GET'), headers: { ...(e.init?.headers ?? {}) }, body })
@@ -504,6 +526,14 @@ export function world(on: On, opts: WorldOptions = {}) {
     }
     if (e.url.includes('/api/ext/setup-report')) {
       const answer = opts.setupReport ? opts.setupReport(e.url) : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
+    // (0.7.147) this computer's room
+    if (e.url.endsWith('/api/ext/device-room')) {
+      const body = JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>
+      roomPosts.push({ headers: { ...(e.init?.headers ?? {}) }, body })
+      const answer = opts.deviceRoom ? opts.deviceRoom(body) : { status: 200, body: { ok: true } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
@@ -569,6 +599,11 @@ export function world(on: On, opts: WorldOptions = {}) {
   const loadReads: string[] = []
   /** (0.7.144) Each run of `MACHINE_ID`. */
   const idRuns: string[] = []
+  /** (0.7.147) Every ps and kill the reaper ran (reap.ts), apart from `ran`. */
+  const reapRuns: string[][] = []
+  let psCalls = 0
+  /** (0.7.147) Every room this computer posted to OW (`POST /device-room`). */
+  const roomPosts: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = []
   /** (0.7.78) Every path the bridge stat'ed. */
   const stats: string[] = []
   const hookReads: string[] = []
@@ -671,6 +706,21 @@ export function world(on: On, opts: WorldOptions = {}) {
       idRuns.push(argv.join(' '))
       if (!opts.machineId) return { deny: 'spawn node ENOENT' }
       return { value: { exitCode: 0, stdout: opts.machineId, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // (0.7.147) the disk, with the memory and load readers: 400 GB free of 1 TB unless the test says otherwise
+    if ((argv[0] === '/bin/df' || argv[0] === 'df') && argv[1] === '-k') {
+      loadReads.push(argv.join(' '))
+      if (opts.disk === 'unread' || opts.machine === 'unread') return { deny: `spawn ${argv[0]} ENOENT` }
+      const free = Math.round((opts.disk?.free ?? 400 * 2 ** 30) / 1024)
+      const total = Math.round((opts.disk?.total ?? 2 ** 40) / 1024)
+      const out = `Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/disk3s5 ${total} ${total - free} ${free} ${Math.round(((total - free) / total) * 100)}% ${argv[2]}\n`
+      return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    // (0.7.147) the reaper's process list and signals (reap.ts), kept apart from `ran`
+    if (argv[0] === '/bin/ps' || argv[0] === 'ps' || argv[0] === '/bin/kill' || argv[0] === 'kill') {
+      reapRuns.push(argv)
+      const out = argv[0].endsWith('ps') ? (opts.procs?.(++psCalls) ?? '') : ''
+      return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // (0.7.136) the memory and load readers, kept apart from `ran`: a quiet 48 GB computer unless the test says it cannot be read
     const said = machineRun(argv)
@@ -815,7 +865,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns,
+    mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns, reapRuns, roomPosts,
     clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
