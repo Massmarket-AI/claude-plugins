@@ -43,9 +43,25 @@ test('no module starts Claude, Codex, a run\'s or a runner\'s script', () => {
   ]
   for (const [m, c] of Object.entries(code)) {
     for (const f of forbidden) {
-      const hit = f.exec(c)
+      const hit = f.exec(sshTargetsOut(c))
       assert.equal(hit ? `${m}: ${hit[0]}` : null, null)
     }
+  }
+})
+
+/**
+ * (0.7.142) The one "ssh" a module may name: a start_session `target`, the app's own place for a thread on a saved SSH connection
+ * (a satellite reads it; a Start card pressed on the person's typed turn carries it, 0.7.143). The app opens that thread, not the
+ * bridge, and it runs on the server, so it is no heavy run here. Taken out before the scan; any other "ssh" (a program's name, a
+ * list an argv is built from) still fails.
+ */
+const sshTargetsOut = text => text.replace(/\btarget\s*(?::|[!=]==?)\s*['"`]ssh['"`]/g, 'target: SSH_TARGET')
+
+test('the scan still fails ssh as a program; only a start_session target is let through', () => {
+  const ssh = /['"`]ssh['"`]/
+  for (const ok of [`{ target: 'ssh', host }`, `a.target !== 'ssh'`, `e.target === "ssh"`]) assert.equal(ssh.test(sshTargetsOut(ok)), false, ok)
+  for (const bad of [`$.process.run(['ssh', host, 'claude'])`, `const argv = ["ssh", host]`, `run(\`ssh\`)`, `{ program: 'ssh' }`, `{ target: 'ssh' + x, cmd: 'ssh' }`]) {
+    assert.equal(ssh.test(sshTargetsOut(bad)), true, bad)
   }
 })
 
@@ -75,12 +91,21 @@ test('every program it starts is a light one: memory and load readers, file hous
   for (const s of scripts) assert.ok(['render_pickup.py', 'render_visual.py', 'switch-plan.py'].includes(s), `a python script outside the light list: ${s}`)
 })
 
-test('the only thread it starts by itself is a card the person presses; a client\'s new thread is handed to Claude for the person\'s own turn', () => {
+// ⛔ (0.7.141; Rob, 2026-12-15: "Yes to both", his yes to Claude's recommendation that the bridge start a missing client thread by
+// itself, ops.decision_log 704f14d8) The bridge's one start of its own is `autoStart`: a client with something due now and no
+// thread, in the client folder, idle, under the card's claim, and the card whenever it does not start. Every other start_session it
+// makes is a card (own_initiative), and every other client thread is handed to Claude for the person's own turn.
+test('the bridge starts by itself only a card the person presses, or (0.7.141) a missing client thread in autoStart; any other new thread is handed to Claude for the person\'s own turn', () => {
   const all = Object.values(code).join('\n')
   const calls = [...all.matchAll(/'start_session',\s*\{\s*initiation:\s*'([a-z_]+)'/g)].map(x => x[1])
-  assert.ok(calls.length >= 1)
-  for (const i of calls) assert.equal(i, 'own_initiative')
-  assert.equal((all.match(/\$\.mcp\.call\('ccd_session', 'start_session'/g) ?? []).length, 1)
+  assert.deepEqual([...calls].sort(), ['own_initiative', 'user_asked'])
+  assert.equal((all.match(/\$\.mcp\.call\('ccd_session', 'start_session'/g) ?? []).length, 2)
+  // the user_asked start is autoStart's, and only there
+  const reg = code['register.tsx']
+  const at = reg.indexOf("$.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked'")
+  assert.ok(at > 0)
+  const fn = reg.lastIndexOf('\nasync function ', at)
+  assert.equal(reg.slice(fn + 1, fn + 1 + 'async function autoStart('.length), 'async function autoStart(')
   assert.ok(all.includes("initiation: 'user_asked'"), 'kickoffs hands Claude user_asked arguments')
 })
 

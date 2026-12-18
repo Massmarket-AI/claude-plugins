@@ -142,6 +142,8 @@ export type WorldOptions = {
    * app before 10-14), `start_session` alone (since), or both. Left out, the listing names neither, as before 0.5.7.
    */
   tools?: 'spawn' | 'start' | 'both'
+  /** (0.7.141) The bridge starts a missing client thread by itself here (`/mm autostart`'s default). Left out: off, as before 0.7.141. */
+  startMissing?: boolean
   /** (0.5.7) start_session refuses a start with this text (its proposals still go). */
   startFails?: string
   /** (0.5.7) With `tools`: the engine's listing names none of them (the session has them all the same). */
@@ -183,6 +185,8 @@ export type WorldOptions = {
   notNow?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /** (0.7.34) How OW answers `GET /team-now`. Left out, 404: an OW without the route yet. */
   teamNow?: () => { status: number; body?: unknown } | 'network'
+  /** (0.7.141) How OW answers `GET /setup-report` (the person's computers). Left out, 404: an OW without the route (autostart: the card). */
+  setupReport?: (url: string) => { status: number; body?: unknown } | 'network'
   /** (0.7.76) How OW answers `GET /drafts-pulse`. Left out, 404: an OW without the route yet. */
   draftsPulse?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.85) How OW answers `GET /day-stats`. Left out, 404: an OW without the route yet. */
@@ -304,6 +308,9 @@ export function world(on: On, opts: WorldOptions = {}) {
   on('store.get', (_$, e) => {
     storeCalls.gets++
     storeCalls.getKeys[e.key] = (storeCalls.getKeys[e.key] ?? 0) + 1
+    // (0.7.141) the bridge's own start of a missing thread is off in a world unless it asks for it (`startMissing`): the card tests
+    // before it go on testing the card
+    if (e.key === 'mm.startMissing' && stored[e.key] === undefined && opts.startMissing !== true) return { value: { on: false } }
     return { value: stored[e.key] === undefined ? undefined : JSON.parse(JSON.stringify(stored[e.key])) }
   })
   on('store.set', (_$, e) => {
@@ -494,6 +501,11 @@ export function world(on: On, opts: WorldOptions = {}) {
     }
     if (e.url.endsWith('/api/ext/day-stats')) {
       const answer = opts.dayStats ? opts.dayStats() : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
+    if (e.url.includes('/api/ext/setup-report')) {
+      const answer = opts.setupReport ? opts.setupReport(e.url) : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
