@@ -113,6 +113,12 @@ jobs:
         with:
           node-version: 22
 
+      # Claude Code does not read a hooks module file over 1 MiB (1,048,576 bytes), and then the plugin does not load. This
+      # fails at 90% (943,718 bytes) of any file a plugin's hooks module reaches, with one line per file: its bytes and the room
+      # left. Exit 2: a hooks.json or an import it could not read. (0.7.149, after register.tsx reached 1,046,683 bytes.)
+      - name: Hooks module file sizes
+        run: node scripts/check-hooks-module-size.mjs
+
       - name: Install Claude Code (pinned)
         run: |
           npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
@@ -170,10 +176,10 @@ jobs:
           echo "::notice::$summary"
           exit "$status"
 
-      # mm-hooks' SessionStart steps, the release's extension carry, mm-bridge's VERSION against its
+      # mm-hooks' SessionStart steps, the release's extension carry, the hooks module size check, mm-bridge's VERSION against its
       # plugin.json (a bridge test cannot read plugin.json), and a scan of mm-bridge's source for anything that
       # would start a heavy run on a team member's computer: node's own test runner, no
       # install. Every Chrome folder, home, server and Claude Code CLI they use is fabricated in a temporary
       # directory.
       - name: mm-hooks tests
-        run: node --test plugins/mm-hooks/scripts/sync-extension.test.js plugins/mm-hooks/scripts/update-plugins.test.js scripts/carry-extension.test.mjs plugins/mm-hooks/scripts/revision-insights-notice.test.js plugins/mm-hooks/scripts/skill-check.test.js plugins/mm-hooks/scripts/worklog-hook-open-line.test.js plugins/mm-hooks/scripts/sync-codex.test.js plugins/mm-hooks/scripts/codex-heal.test.js plugins/mm-hooks/scripts/rob-ask-gate.test.js plugins/mm-hooks/scripts/sync-gates.test.js plugins/mm-hooks/scripts/hook-async.test.js scripts/bridge-version.test.mjs scripts/bridge-heavy-runs.test.mjs
+        run: node --test plugins/mm-hooks/scripts/sync-extension.test.js plugins/mm-hooks/scripts/update-plugins.test.js scripts/carry-extension.test.mjs plugins/mm-hooks/scripts/revision-insights-notice.test.js plugins/mm-hooks/scripts/skill-check.test.js plugins/mm-hooks/scripts/worklog-hook-open-line.test.js plugins/mm-hooks/scripts/sync-codex.test.js plugins/mm-hooks/scripts/codex-heal.test.js plugins/mm-hooks/scripts/rob-ask-gate.test.js plugins/mm-hooks/scripts/sync-gates.test.js plugins/mm-hooks/scripts/hook-async.test.js scripts/bridge-version.test.mjs scripts/bridge-heavy-runs.test.mjs scripts/check-hooks-module-size.test.mjs
