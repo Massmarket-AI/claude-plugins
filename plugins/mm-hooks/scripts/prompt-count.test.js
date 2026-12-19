@@ -28,7 +28,7 @@ const aborted = (local, id, tool = "Bash") => `${local} [info] Permission reques
 const ask = (iso, rule) => `${iso} ASK ${rule} :: curl -X POST https://example.test/secret-command --data "do not send this"`;
 
 const APP_LOG = [
-  "2026-12-18 09:00:00 [info] Something else entirely",
+  "2026-12-14 09:00:00 [info] Something else entirely", // the oldest log starts before every counted day
   // 2026-12-18 (EST: local 13:54:58 = 18:54:58Z)
   emitted("2026-12-18 13:54:58", "aaaaaaaa-0001", "Bash"),
   received("2026-12-18 13:55:10", "aaaaaaaa-0001"),
@@ -133,8 +133,8 @@ test("the send-gate window: from 6 seconds before the prompt to 2 seconds after,
   // the nearest ASK wins when two are in the window
   const two = [ask("2026-12-18T18:00:05.000Z", "far-rule"), ask("2026-12-18T18:00:09.500Z", "near-rule")];
   assert.equal(pc.countRows(prompt("10"), two)[0].cause, "near-rule");
-  // a send-gate ASK beats the tool's own cause
-  assert.equal(pc.countRows([emitted("2026-12-18 13:00:10", "s1", "mcp__ccd_session__start_session")], gate("2026-12-18T18:00:09.000Z"))[0].cause, "discord-message");
+  // the tool's own cause beats a send-gate ASK in the window (2026-12-19: an ASK in another thread must not relabel a card)
+  assert.equal(pc.countRows([emitted("2026-12-18 13:00:10", "s1", "mcp__ccd_session__start_session")], gate("2026-12-18T18:00:09.000Z"))[0].cause, "session-card");
 });
 
 test("a rule id as a cause: lower-cased, outside [a-z0-9-] made -, at most 60", () => {
@@ -228,7 +228,7 @@ test("the run: sends the complete days, counts only, with the tracker token; a 2
 test("the rotated logs are read too, and main-window.log is not", async () => {
   const ow = await fakeOw(200);
   try {
-    const rotated = [emitted("2026-12-15 10:00:00", "old-1", "Bash")].join("\n");
+    const rotated = ["2026-12-14 08:00:00 [info] App started", emitted("2026-12-15 10:00:00", "old-1", "Bash")].join("\n");
     const home = makeHome({ rotated });
     await pc.runChild(env(home, { MM_TRACKER_API_BASE: ow.base }), "darwin", NOW);
     const days = [...new Set(ow.requests[0].body.rows.map((r) => r.day))].sort();
@@ -359,4 +359,29 @@ test("hooks.json runs it from SessionStart with a 10 second timeout", () => {
   const found = hooks.hooks.SessionStart.flatMap((e) => e.hooks).find((h) => /prompt-count\.js/.test(h.command));
   assert.ok(found);
   assert.equal(found.timeout, 10);
+});
+
+test("the day the oldest log starts on is only part of a day and is never sent", async () => {
+  const ow = await fakeOw(200);
+  try {
+    // main1.log (the oldest) starts at 19:11 on 12-15: that day's earlier lines were rotated away.
+    const rotated = [emitted("2026-12-15 19:11:28", "old-1", "Bash"), emitted("2026-12-16 09:00:00", "old-2", "Bash")].join("\n");
+    const home = makeHome({ rotated });
+    await pc.runChild(env(home, { MM_TRACKER_API_BASE: ow.base }), "darwin", NOW);
+    const days = [...new Set(ow.requests[0].body.rows.map((r) => r.day))].sort();
+    assert.ok(!days.includes("2026-12-15"), "the partial first day is not sent");
+    assert.ok(days.includes("2026-12-16"));
+    assert.equal(pc.firstLogDay(["no time here", "2026-12-15 19:11:28 [info] x"]), "2026-12-15");
+  } finally {
+    await ow.close();
+  }
+});
+
+test("a tool with its own cause keeps it, and only a tool the send gate judges takes a gate rule", () => {
+  const asks = pc.parseSendGateLog([ask("2026-12-18T18:54:56.316Z", "discord-message")]);
+  const at = new Date(2026, 11, 18, 13, 54, 58).getTime();
+  assert.equal(pc.causeFor({ ms: at, tool: "mcp__ccd_session__start_session" }, asks), "session-card");
+  assert.equal(pc.causeFor({ ms: at, tool: "Edit" }, asks), "claude-code");
+  assert.equal(pc.causeFor({ ms: at, tool: "Bash" }, asks), "discord-message");
+  assert.equal(pc.causeFor({ ms: at, tool: "mcp__Beeper_Desktop__send_message" }, asks), "discord-message");
 });

@@ -17,11 +17,13 @@
 //     reads the send gate's ~/.claude/mm-hooks/send-gate.log (its ASK lines' time and rule id only).
 //   - One prompt per "Emitted tool permission request <id> for <tool>" line. Answered when a "Received permission
 //     response for <id>" line exists for the same id; otherwise unanswered (aborted, or never answered). The day is the
-//     New York day of the prompt's local time. The cause: the send gate's rule id when the gate logged an ASK from 6
-//     seconds before to 2 seconds after the prompt (the gate is a PreToolUse hook; the app shows its prompt 0 to 6
-//     seconds later), else session-card (mcp__ccd_session__start_session), question (AskUserQuestion), app-grant
-//     (computer:request_access), else claude-code (Claude Code's own permission prompt).
-//   - It sends complete days only: before today (New York), within the last 40 days, and not already sent. The URL and
+//     New York day of the prompt's local time. The cause: session-card (mcp__ccd_session__start_session), question
+//     (AskUserQuestion), app-grant (computer:request_access); else, for a tool the send gate judges (Bash, PowerShell,
+//     Monitor, Workflow, mcp__*), the gate's rule id when it logged an ASK from 6 seconds before to 2 seconds after the
+//     prompt (the gate is a PreToolUse hook; the app shows its prompt 0 to 6 seconds later); else claude-code (Claude
+//     Code's own permission prompt).
+//   - It sends complete days only: before today (New York), within the last 40 days, not already sent, and after the
+//     day the oldest log starts on (the app rotated that day's earlier lines away, so it is only part of a day). The URL and
 //     the tracker token are the worklog hook's own (MM_TRACKER_API_BASE / MM_TRACKER_TOKEN, then
 //     ~/.claude/mm-hooks/token). A 2xx answer adds the days to `approval_prompts.sent_days` (the last 45 kept); any
 //     other answer, a network error or the 5-second timeout keeps them for the next run. It never retries in a loop.
@@ -199,10 +201,30 @@ function askFor(asks, ms) {
   return best ? best.rule : null;
 }
 
+/** The tools the send gate judges (its PreToolUse matcher): only their prompts can be the gate's. */
+const GATE_TOOL_RE = /^(?:Bash|PowerShell|Monitor|Workflow|mcp__.+)$/;
+
+// A tool with a cause of its own keeps it, and only a tool the send gate judges is matched to the gate's ASKs: an ASK
+// in another thread at the same moment must not relabel a session card or an Edit prompt (2026-12-19, review of the
+// first dry run, where a few session cards were counted under a gate rule).
 function causeFor(prompt, asks) {
-  const rule = askFor(asks, prompt.ms);
-  if (rule) return causeOfRule(rule);
-  return TOOL_CAUSES[prompt.tool] || "claude-code";
+  if (TOOL_CAUSES[prompt.tool]) return TOOL_CAUSES[prompt.tool];
+  if (GATE_TOOL_RE.test(prompt.tool)) {
+    const rule = askFor(asks, prompt.ms);
+    if (rule) return causeOfRule(rule);
+  }
+  return "claude-code";
+}
+
+/** The New York day of the first timestamped line, or null. */
+function firstLogDay(lines) {
+  for (const line of lines) {
+    const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2}) /.exec(line);
+    if (!m) continue;
+    const ms = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime();
+    if (Number.isFinite(ms)) return nyDay(ms);
+  }
+  return null;
 }
 
 /** Rows { day, tool, cause, prompts, answered, unanswered }, sorted by day, tool and cause. */
@@ -227,12 +249,16 @@ function countRows(appLines, sendGateLines) {
   return [...byKey.values()].sort((a, b) => (a.day + a.tool + a.cause < b.day + b.tool + b.cause ? -1 : 1));
 }
 
-/** The rows worth sending: complete days (before today, New York), within the last 40 days, not already sent. */
-function rowsToSend(rows, sentDays, nowMs) {
+/**
+ * The rows worth sending: complete days (before today, New York), within the last 40 days, not already sent, and after
+ * `partialDay`, the day the oldest log starts on: the app rotated away that day's earlier lines, so its count is only
+ * part of the day, and a day once sent is never sent again (2026-12-19, the first dry run's 12-10 started at 19:11).
+ */
+function rowsToSend(rows, sentDays, nowMs, partialDay = null) {
   const today = nyDay(nowMs);
   const earliest = addDays(today, -MAX_DAYS_BACK);
   const sent = new Set(Array.isArray(sentDays) ? sentDays : []);
-  return rows.filter((r) => r.day < today && r.day >= earliest && !sent.has(r.day));
+  return rows.filter((r) => r.day < today && r.day >= earliest && !sent.has(r.day) && !(partialDay && r.day <= partialDay));
 }
 
 /** Whole days packed into POSTs of at most 500 rows: [{ days, rows }]. */
@@ -337,10 +363,15 @@ function collect(env = process.env, platform = process.platform, nowMs = Date.no
   const files = appLogFiles(p);
   if (!files.length) return { reason: "no_app_log" };
   const appLines = [];
-  for (const f of files) appLines.push(...readLines(f));
+  let partialDay = null;
+  for (const f of files) {
+    const lines = readLines(f);
+    if (partialDay === null) partialDay = firstLogDay(lines);   // files[0] is the oldest rotation
+    appLines.push(...lines);
+  }
   const rows = countRows(appLines, readLines(p.sendGateLog));
   const sentDays = recordOf(readStatus(p)).sent_days;
-  return { rows: rowsToSend(rows, sentDays, nowMs) };
+  return { rows: rowsToSend(rows, sentDays, nowMs, partialDay) };
 }
 
 function setRecord(p, change) {
@@ -450,7 +481,9 @@ module.exports = {
   causeOfRule,
   collect,
   countRows,
+  causeFor,
   fastPath,
+  firstLogDay,
   mergeSentDays,
   nyDay,
   parseAppLog,
