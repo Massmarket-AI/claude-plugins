@@ -34,7 +34,7 @@ import {
   CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
 } from './threads'
 // (0.7.119) the "Prepare the switch" card at the weekly threshold, on the founder's own profile
-import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_BUSY_MS, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy, switchPrepStartPrompt, weeklyOf } from './switch-prep'
+import { BYPASS_MODE, SWITCH_PREP_BACKGROUND, SWITCH_PREP_BUSY_MS, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_HOME_TITLE, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_REREAD_MS, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepCardUnder, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy, switchPrepStartPrompt, weeklyOf } from './switch-prep'
 import type { SwitchPrepRec } from './switch-prep'
 import type { CardResult, RunState, RunWait, SwitchPlanFiles } from './threads'
 // (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.149'
+export const VERSION = '0.7.150'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -4249,7 +4249,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
  * ⛔ (0.7.126, Rob 2026-12-11: "Can't we just open a chip?") The card first: the running thread the person typed in last puts up the
  * card "Prepare the switch" at once, and the thread he starts from it is the coordinator, a thread of its own (its first prompt is
  * the press, `switchPrepPressed`). Only when nobody presses it within SWITCH_PREP_PRESS_MS does a running Bypass thread send the
- * coordinator's prompt (`switchPrepStartPrompt`) to the department thread "Massmarket · Team, IT and security" with the app's
+ * coordinator's prompt (`switchPrepStartPrompt`) to the department thread (SWITCH_PREP_HOME_TITLE) with the app's
  * send_message, as an update goes (Rob, 2026-12-08: "I'm not home to accept the chip"), and withdraw the card. Only to that thread,
  * only when it is no client's and its own bridge has not written it down in another mode (`switchPrepHome`, `homeModeOk`; it enters
  * the prompt itself when it is the department thread). ⛔ Never into any other thread: on 12-10 the 0.7.121 start went into the
@@ -4291,7 +4291,17 @@ async function switchPrepCard($: EngineInterface, windows: readonly RateWindow[]
     opening: !(had && had.window === weekly.window),
     now,
   })
-  if (why) return
+  if (why) {
+    // (0.7.150) only the app's own figure, read a while ago, holds it back: ask for that figure again (`usagePass` reads it on the
+    // sync's next tick), so the card goes up within minutes of the line and not when a pane is next opened
+    if (typeof appWeek === 'number' && why === switchPrepCardUnder(appWeek)) {
+      await patchStore<UsageKept>($, 'mm.usage', {}, u => {
+        if (usageWantPending(u, now) || usageSince(u, now) < SWITCH_PREP_REREAD_MS) return false
+        u.want = now
+      }).catch(err => noteFailure($, 'switch prep: the usage read', err))
+    }
+    return
+  }
   // (0.7.121) when the threshold was first seen in this window: the first pass past it puts it on record
   let seenAt = had && had.window === weekly.window && Number.isFinite(Number(had.seenAt)) ? Number(had.seenAt) : NaN
   if (!Number.isFinite(seenAt)) {
@@ -4453,7 +4463,7 @@ async function switchPrepSend(
       return
     }
   }
-  if (!dept) return refused('no open thread titled "Massmarket · Team, IT and security" that is no client\'s: the card stays up')
+  if (!dept) return refused(`no open thread titled "${SWITCH_PREP_HOME_TITLE}" that is no client's: the card stays up`)
   if (!homeModeOk({ homeSid: dept.sessionId, me: o.me, selfMode: o.mode, rec })) return refused(`the department thread is not in Bypass permissions: the card stays up`)
   // ⛔ (0.7.126, review) never into the department thread mid-turn (its report would land inside that turn's work, the 12-10 failure):
   // a later pass sends once it is idle, or SWITCH_PREP_BUSY_MS after the wait began whatever it is doing
