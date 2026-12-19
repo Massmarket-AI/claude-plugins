@@ -4,7 +4,8 @@
 // sync-hook.js owns the top-level fields (the worklog hook reads `plugin` and `version` from them for its
 // X-MM-Plugin header), sync-extension.js owns the `extension` field, and revision-insights-notice.js claims its
 // notice under `revision_insights_notice`, sync-codex.js keeps Codex's under `codex`, sync-gates.js the team safety
-// gates' under `team_gates`, and codex-heal.js (run from a Codex session start) what it healed under `codex_heal`.
+// gates' under `team_gates`, codex-heal.js (run from a Codex session start) what it healed under `codex_heal`, and prompt-count.js its daily
+// approval-prompt count under `approval_prompts`.
 // Each step changes only its own part, under a short lock, and the file is replaced by a rename, so neither step's
 // record wipes the other's and the worklog hook never reads half a file.
 //
