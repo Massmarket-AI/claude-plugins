@@ -36,6 +36,11 @@ import type { AppThread } from './threads'
 /** The department threads of massmarket-internal-ops's table, by their sidebar section's name. */
 export const DEPARTMENTS = ['Sales and outreach', 'Client delivery systems', 'Team, IT and security', 'Claude Build kit'] as const
 export type Department = (typeof DEPARTMENTS)[number]
+/**
+ * (0.7.150) What a department's thread has also been titled. Team, IT and security's was renamed "Massmarket · Team, IT, security
+ * and server" on 12-17, was no longer found, and its items went to Sales and outreach again.
+ */
+export const DEPARTMENT_ALIASES: Partial<Record<Department, readonly string[]>> = { 'Team, IT and security': ['Team, IT, security and server'] }
 /** Where an item whose owner its fields do not settle goes: the thread the bridge links to INTERNAL_OPS, as before 0.7.145. */
 export const DEFAULT_DEPARTMENT: Department = 'Sales and outreach'
 /** At most one update by itself into a department thread in this long. */
@@ -63,10 +68,10 @@ const norm = (s: unknown): string =>
         .trim()
     : ''
 
-/** The department a field names, exactly (case, punctuation and `&` aside), or null. */
+/** The department a field names, exactly (case, punctuation and `&` aside), by its name or an alias, or null. */
 export function departmentNamed(v: unknown): Department | null {
   const n = norm(v)
-  return n ? (DEPARTMENTS.find(d => norm(d) === n) ?? null) : null
+  return n ? (DEPARTMENTS.find(d => [d, ...(DEPARTMENT_ALIASES[d] ?? [])].some(x => norm(x) === n)) ?? null) : null
 }
 
 const field = (row: unknown, key: string): unknown => (row && typeof row === 'object' ? (row as Record<string, unknown>)[key] : undefined)
@@ -95,7 +100,7 @@ const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 /**
  * The department threads in the app's list: top-level (no parent, or detached from it), not archived, whose title (after any
- * mark the bridge puts first) begins `Massmarket · <department>`, followed by nothing, a space or ` · ` (the bridge may have
+ * mark the bridge puts first) begins `Massmarket · <department>` (or an alias of it), followed by nothing, a space or ` · ` (the bridge may have
  * renamed it `… · Massmarket AI · …`). Exactly one thread for a department, or the department has none here.
  */
 export function departmentThreads(live: Iterable<AppThread>): DeptThreads {
@@ -103,7 +108,7 @@ export function departmentThreads(live: Iterable<AppThread>): DeptThreads {
   const all = [...live]
   for (const dept of DEPARTMENTS) {
     if (dept === DEFAULT_DEPARTMENT) continue
-    const re = new RegExp(`^massmarket\\s*·\\s*${escape(dept.toLowerCase())}(?=$|\\s)`)
+    const re = new RegExp(`^massmarket\\s*·\\s*(?:${[dept, ...(DEPARTMENT_ALIASES[dept] ?? [])].map(x => escape(x.toLowerCase())).join('|')})(?=$|\\s)`)
     const found = all.filter(s => {
       if (!s || s.isArchived || (s.parentSessionId && s.detached !== true)) return false
       const title = (s.title ?? '').replace(/^[^A-Za-z0-9]+/, '').toLowerCase()

@@ -3,7 +3,7 @@
 // This would probably just be for me for now") The "Prepare the switch" card: at SWITCH_PREP_AT weekly use, from the usage read the
 // "You" strip already makes, on the founder's own profile only, once per weekly window. ⛔ (0.7.126, Rob 2026-12-11: "Can't we just open
 // a chip?") The card goes up first, in the thread he typed in last; only with no press in 15 minutes does the bridge send the sweep to
-// the "Massmarket · Team, IT and security" thread, and never to any other. The bridge against a pretend desktop app, feed and store
+// the "Massmarket · Team, IT, security and server" thread (0.7.150: "Massmarket · Team, IT and security" until 12-17), and never to any other. The bridge against a pretend desktop app, feed and store
 // (register-world.test-helper.ts).
 
 import type { On } from 'claude-code'
@@ -13,8 +13,8 @@ import { NOW, LONG, SELF, feed, world, mm, pane, proposals, starts, sends, threa
 import { CARD_SELF_STEP, awayBandText, awayPromptLine, cardedClients, kickoffsAnswer } from './threads'
 import { resetShown } from './register'
 import {
-  BYPASS_MODE, SWITCH_PREP_AT, SWITCH_PREP_BACKGROUND, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_CLAIM_MS, SWITCH_PREP_HOME_TITLE, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS,
-  SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy,
+  BYPASS_MODE, SWITCH_PREP_AT, SWITCH_PREP_BACKGROUND, SWITCH_PREP_CARD_LEAD, SWITCH_PREP_CLAIM_MS, SWITCH_PREP_HOME_TITLE, SWITCH_PREP_KEY, SWITCH_PREP_LEAD, SWITCH_PREP_PRESS_MS, SWITCH_PREP_REREAD_MS,
+  SWITCH_PREP_HOME_TITLES, SWITCH_PREP_TITLE, SWITCH_PREP_TRIES, cardAtOf, homeModeOk, isHomeTitle, isPrepTitle, profileAccountOf, switchPrepDue, switchPrepHome, switchPrepMove, switchPrepPrompt, switchPrepReadingWhy,
   switchPrepStartPrompt, weeklyOf,
 } from './switch-prep'
 
@@ -136,6 +136,37 @@ describe('0.7.126: the card first, the department thread only with no press', ()
     expect(isPrepTitle(SWITCH_PREP_TITLE)).toBe(true)
     expect(isPrepTitle('mm-bridge: switch prep, card first')).toBe(false)
   })
+  test('(0.7.150) isHomeTitle: the department thread under its old and new titles, and a rename that keeps its words; never a near miss or the card\'s thread', () => {
+    // ⛔ Thu 12-17: the thread was renamed, and the old match (the whole old title inside the title) found no thread to send to
+    expect(SWITCH_PREP_HOME_TITLE).toBe('Massmarket · Team, IT, security and server')
+    expect(isHomeTitle('Massmarket · Team, IT, security and server')).toBe(true)
+    expect(isHomeTitle('Massmarket · Team, IT and security')).toBe(true)
+    expect(isHomeTitle('📌 Massmarket · Team, IT, security and server')).toBe(true)
+    expect(isHomeTitle('MASSMARKET | Security, IT & Team')).toBe(true)
+    for (const t of SWITCH_PREP_HOME_TITLES) expect(isHomeTitle(t)).toBe(true)
+    // near misses: another department, a word missing, a word only inside another word, no Massmarket, the card's own thread
+    expect(isHomeTitle('Massmarket · Client delivery systems')).toBe(false)
+    expect(isHomeTitle('Massmarket · Team and security')).toBe(false)
+    expect(isHomeTitle('Massmarket · Teams, IT and security')).toBe(false)
+    expect(isHomeTitle('Massmarket · Team, edit security')).toBe(false)
+    expect(isHomeTitle('Acme Roofing · Team, IT and security')).toBe(false)
+    expect(isHomeTitle(`${SWITCH_PREP_TITLE}: Massmarket · Team, IT, security and server`)).toBe(false)
+    expect(isHomeTitle('')).toBe(false)
+    expect(isHomeTitle(undefined)).toBe(false)
+  })
+  test('(0.7.150) switchPrepHome: the renamed thread is found; a thread titled exactly as the department beats a more recent one that only carries its words', () => {
+    const renamed = { sessionId: 'local_a8774655', title: 'Massmarket · Team, IT, security and server', lastActivityAt: new Date(NOW - 3_600_000).toISOString() }
+    const side = { sessionId: 'local_side', title: 'Massmarket team, IT, security: CI runner notes', lastActivityAt: new Date(NOW - 60_000).toISOString() }
+    const prep = { sessionId: 'local_prep', title: `${SWITCH_PREP_TITLE} · Massmarket · Team, IT, security and server`, lastActivityAt: new Date(NOW).toISOString() }
+    const sales = { sessionId: 'local_sales', title: 'Massmarket · Sales and outreach', lastActivityAt: new Date(NOW).toISOString() }
+    expect(switchPrepHome([sales, renamed], () => false)?.sessionId).toBe('local_a8774655')
+    expect(switchPrepHome([side, sales, renamed, prep], () => false)?.sessionId).toBe('local_a8774655')
+    expect(switchPrepHome([renamed, side], () => false)?.sessionId).toBe('local_a8774655')
+    // with no exact title open, the thread that carries the words is still reached; a client's never is
+    expect(switchPrepHome([sales, side, prep], () => false)?.sessionId).toBe('local_side')
+    expect(switchPrepHome([sales, renamed], sid => sid === 'local_a8774655')).toBeNull()
+    expect(switchPrepHome([sales, prep], () => false)).toBeNull()
+  })
   test('homeModeOk: this thread by its own mode; another by what its bridge wrote down; nothing on record is a yes (the prompt checks)', () => {
     expect(homeModeOk({ homeSid: SELF, me: SELF, selfMode: BYPASS_MODE, rec: null })).toBe(true)
     expect(homeModeOk({ homeSid: SELF, me: SELF, selfMode: 'auto', rec: null })).toBe(false)
@@ -196,7 +227,7 @@ describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
   const usage = (on: On, pct: () => number) =>
     on('session.usage', () => ({ value: { startedAt: NOW - 3_600_000, context: { tokens: 10_000, window: 1_000_000 }, rateLimits: week(pct()) } }) as never)
   /** Rob's desktop thread in his own profile: the founder's feed, the account the app names, and this the thread he typed in last. */
-  const robWorld = (on: On, over: { role?: string; seen?: Record<string, unknown>; env?: Record<string, string>; store?: Record<string, unknown>; self?: Record<string, unknown>; submit?: 'drop'; threads?: ReturnType<typeof thread>[]; sendFails?: string; usage?: () => unknown } = {}) => {
+  const robWorld = (on: On, over: { role?: string; seen?: Record<string, unknown>; env?: Record<string, string>; store?: Record<string, unknown>; self?: Record<string, unknown>; submit?: 'drop'; threads?: ReturnType<typeof thread>[]; sendFails?: string; usage?: () => unknown; files?: WorldOptions['files'] } = {}) => {
     // as a new process: the thread's own record, kept a few minutes for the sweep, is not carried from another test
     resetShown()
     return world(on, {
@@ -209,6 +240,7 @@ describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
       ...(over.submit ? { submit: over.submit } : {}),
       ...(over.sendFails ? { sendFails: over.sendFails } : {}),
       ...(over.usage ? { usage: over.usage } : {}),
+      ...(over.files ? { files: over.files } : {}),
     } as WorldOptions)
   }
   const rec = (over: Record<string, unknown>) => ({ [SWITCH_PREP_KEY]: { [ACCT]: { window: `reset ${RESET}`, state: 'seen', at: NOW, by: 'local_other', tries: 0, seenAt: NOW, ...over } } })
@@ -285,6 +317,45 @@ describe('0.7.126: the bridge, from the "You" strip\'s usage read', () => {
     await passes($, w, 2)
     expect(prep(w)).toHaveLength(0)
     expect(recOf(w)).toBeUndefined()
+  })
+
+  // ⛔ (0.7.150) 12-19: the week went from 94% to 98% in 15 minutes, and the app's card is read by itself only while a pane is open
+  /** The app's card last read `ms` ago at `was`, and what it shows when it is read again. */
+  const cardRead = (ms: number, was: number, nowShows: number) => {
+    const kept = appCard(was).store['mm.usage']
+    // (the usage alerter's record: only the owner's Mac has one, and only there is the app's card read)
+    const alerter = { rob: { label: 'rob@', last_reading: { five_hour_pct: null, five_hour_reset: null, seven_day_pct: was, seven_day_reset: Math.round(Date.parse(RESET) / 1000), checked_at: new Date(NOW - ms).toISOString() } } }
+    const files = { '/home/someone/.claude-usage-alerter/state.json': { text: JSON.stringify(alerter), mtimeMs: NOW - ms } }
+    return { usage: appCard(nowShows).usage, files, store: { 'mm.usage': { ...kept, at: NOW - ms, asked: NOW - ms } } }
+  }
+  /** No pane is ever opened: the session runs, and its own ticks alone move it. */
+  const noPane = async ($: Parameters<typeof mm>[0], w: { clock: { advance: (ms: number) => Promise<void> }; setPlaced: (can: boolean) => void }, minutes: number) => {
+    w.setPlaced(false)
+    await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true })
+    await w.clock.advance(4_000)
+    for (let i = 0; i < minutes; i++) await w.clock.advance(61_000)
+  }
+  test('⛔ (0.7.150) the app\'s usage card, read 10 minutes ago at 93%, holds the card back: it is read again with no pane open, shows 96%, and the card goes up within minutes', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], ...cardRead(10 * 60_000, 93, 96) })
+    usage(on, () => 97)
+    await noPane($, w, 4)
+    expect(w.usageAsked().length).toBeGreaterThanOrEqual(1)
+    expect(prep(w)).toHaveLength(1)
+  })
+  test('(0.7.150) while the app\'s card stays under the line it is read again at most every SWITCH_PREP_REREAD_MS, and no card goes up', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], ...cardRead(10 * 60_000, 93, 94) })
+    usage(on, () => 97)
+    await noPane($, w, 10)
+    expect(prep(w)).toHaveLength(0)
+    expect(w.usageAsked().length).toBeGreaterThanOrEqual(2)
+    expect(w.usageAsked().length).toBeLessThanOrEqual(Math.ceil((11 * 61_000) / SWITCH_PREP_REREAD_MS) + 1)
+  })
+  test('(0.7.150) under the line in this thread too (94%): no read of the app\'s card is asked for', LONG, async ($, on) => {
+    const w = robWorld(on, { self: BYPASS, threads: [HOME_THREAD], ...cardRead(10 * 60_000, 93, 94) })
+    usage(on, () => 94)
+    await noPane($, w, 4)
+    expect(w.usageAsked()).toEqual([])
+    expect(prep(w)).toHaveLength(0)
   })
 
   test('(0.7.127) the app\'s usage card shows the line too (96%): the card goes up', LONG, async ($, on) => {

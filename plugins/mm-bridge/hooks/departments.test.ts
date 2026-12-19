@@ -45,6 +45,17 @@ describe('0.7.145: who owns an internal item is read from its own fields, never 
     expect(askDepartment(ask(1, { channel_name: '#mmai-it-support' }))).toBe('Team, IT and security')
     expect(askDepartment(ask(1, { snippet: 'my laptop login and the safety gates are broken' }))).toBe('Sales and outreach')
     expect(departmentNamed('Team, IT & security')).toBe('Team, IT and security')
+    // (0.7.150) and by the title its thread has had since 12-17
+    expect(departmentNamed('Team, IT, security and server')).toBe('Team, IT and security')
+  })
+
+  test('⛔ (0.7.150) the thread renamed "Massmarket · Team, IT, security and server" on 12-17 is still Team, IT and security\'s; a near miss is not', () => {
+    const t = (sessionId: string, title: string, over: Partial<AppThread> = {}): AppThread => ({ sessionId, title, ...over })
+    expect(departmentThreads([t('a', 'Massmarket · Team, IT, security and server')])).toEqual({ 'Team, IT and security': 'a' })
+    expect(departmentThreads([t('a', '📌 Massmarket · Team, IT, security and server · Massmarket AI · 2 asks')])).toEqual({ 'Team, IT and security': 'a' })
+    // one under each title is two threads: none is picked
+    expect(departmentThreads([t('a', 'Massmarket · Team, IT, security and server'), t('b', 'Massmarket · Team, IT and security')])).toEqual({})
+    expect(departmentThreads([t('a', 'Massmarket · Team, IT, security and servers')])).toEqual({})
   })
 
   test('a department thread is the one top-level thread whose title begins "Massmarket · <department>"; none, or two, is no thread', () => {
@@ -93,6 +104,14 @@ describe('0.7.145: internal items reach their department thread in one send', ()
     await minutes(w, 120)
     expect(into(w, TEAM).length).toBe(1)
     expect(into(w, SALES)).toEqual([])
+  })
+
+  test('⛔ (0.7.150) the same, with the thread under the title it has had since 12-17', LONG, async ($, on) => {
+    const w = deptWorld(on, [ask(1, IT)], [thread(SALES, SALES_TITLE, 2), thread(TEAM, 'Massmarket · Team, IT, security and server', 3)])
+    await tickOnce($, w)
+    await minutes(w, 70)
+    expect(into(w, TEAM)).toHaveLength(1)
+    expect(into(w, SALES)).toHaveLength(0)
   })
 
   test('an item whose fields settle no owner still goes to Sales and outreach, and Team, IT and security gets nothing', LONG, async ($, on) => {

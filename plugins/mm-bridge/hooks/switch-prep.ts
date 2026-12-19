@@ -74,6 +74,16 @@ export function profileAccountOf(dir: unknown): string {
   return m ? `${m[1]}/${m[2]}`.toLowerCase() : ''
 }
 
+/** Why a window is not opened yet: the app's usage card, read in the last SWITCH_PREP_CARD_FRESH_MS, is still under the line. */
+export const switchPrepCardUnder = (pct: number): string => `the app's usage card shows ${Math.round(pct)}%, under ${SWITCH_PREP_AT}%`
+
+/**
+ * (0.7.150) How long after the last read of the app's usage card a new one is asked while that card alone holds the first card of
+ * the week back. The card is otherwise read only while a pane is open, so a figure up to SWITCH_PREP_CARD_FRESH_MS old could hold
+ * it back, and on 12-19 the week went from 94% to 98% in 15 minutes.
+ */
+export const SWITCH_PREP_REREAD_MS = 3 * 60_000
+
 /**
  * ⛔ (0.7.127, Rob 2026-12-12: "I think it may be a glitch in detecting when I hit the percentage. Really, it was triggered by the
  * wrong profile when I wasn't logged in.") Why this thread's weekly reading may not move the switch prep, or '' when it may. Every
@@ -106,12 +116,28 @@ export function switchPrepReadingWhy(o: {
   if (!cardFresh) return ''
   const known = (n: number | null): n is number => n !== null && Number.isFinite(n)
   if (known(o.appReset) && known(o.readingReset) && Math.abs(o.appReset - o.readingReset) > SWITCH_PREP_SAME_RESET_MS) return "the reading's week is not the one the app's usage card shows"
-  if (o.opening && known(o.appWeek) && o.appWeek < SWITCH_PREP_AT) return `the app's usage card shows ${Math.round(o.appWeek)}%, under ${SWITCH_PREP_AT}%`
+  if (o.opening && known(o.appWeek) && o.appWeek < SWITCH_PREP_AT) return switchPrepCardUnder(o.appWeek)
   return ''
 }
 
-/** (0.7.121) The department thread that owns the profile switch (`massmarket-internal-ops`): (0.7.126) the only thread the sweep is sent to. */
-export const SWITCH_PREP_HOME_TITLE = 'Massmarket · Team, IT and security'
+/**
+ * (0.7.121) The department thread that owns the profile switch (`massmarket-internal-ops`): (0.7.126) the only thread the sweep is
+ * sent to. (0.7.150) Its title since it was renamed from "Massmarket · Team, IT and security"; the bridge finds it by
+ * SWITCH_PREP_HOME_WORDS, so a rename that keeps those words still reaches it.
+ */
+export const SWITCH_PREP_HOME_TITLE = 'Massmarket · Team, IT, security and server'
+
+/**
+ * (0.7.150) The department thread's titles the bridge knows, newest first. A thread titled exactly one of them is chosen over one
+ * that only carries SWITCH_PREP_HOME_WORDS (a side session named after the department, say).
+ */
+export const SWITCH_PREP_HOME_TITLES: readonly string[] = [SWITCH_PREP_HOME_TITLE, 'Massmarket · Team, IT and security']
+
+/**
+ * ⛔ (0.7.150) The words, in any order, that name the department thread. On Thu 12-17 the thread was renamed "Massmarket · Team, IT,
+ * security and server", the old match (the whole old title inside the new one) failed, and the no-press send found no thread.
+ */
+export const SWITCH_PREP_HOME_WORDS: readonly string[] = ['massmarket', 'team', 'it', 'security']
 
 /** (0.7.121) The first words of the prompt the bridge sends the coordinator: how the prompt hook knows it is the bridge's, not the person's. */
 export const SWITCH_PREP_LEAD = '[mm-bridge] Prepare the switch:'
@@ -223,9 +249,19 @@ export function switchPrepMove(o: { cardUp: boolean; tries: number; lastTyped: b
 const titleWords = (t: unknown): string =>
   String(typeof t === 'string' ? t : '').replace(/[·•|]/g, ' ').replace(/[^\p{L}\p{N},&' ]+/gu, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
 
-/** (0.7.126) Whether a thread's title names the department thread that owns the profile switch. */
+/**
+ * (0.7.126) Whether a thread's title names the department thread that owns the profile switch: (0.7.150) every one of
+ * SWITCH_PREP_HOME_WORDS as a word of its own, in any order, and never the card's own thread (`isPrepTitle`).
+ */
 export function isHomeTitle(title: unknown): boolean {
-  return titleWords(title).includes(titleWords(SWITCH_PREP_HOME_TITLE))
+  const words = new Set(titleWords(title).split(/[\s,&]+/))
+  return SWITCH_PREP_HOME_WORDS.every(w => words.has(w)) && !isPrepTitle(title)
+}
+
+/** (0.7.150) Whether a thread's title is exactly one the department thread is known by (SWITCH_PREP_HOME_TITLES), marks aside. */
+function isKnownHomeTitle(title: unknown): boolean {
+  const t = titleWords(title)
+  return SWITCH_PREP_HOME_TITLES.some(k => titleWords(k) === t)
 }
 
 /** (0.7.126) Whether a thread's title is the card's, as the app names the thread Rob starts from it. */
@@ -236,13 +272,20 @@ export function isPrepTitle(title: unknown): boolean {
 /**
  * ⛔ (0.7.126) Where the sweep is sent when the card went unpressed: the department thread (SWITCH_PREP_HOME_TITLE) among the open
  * threads the app listed (`threads`, this one included), never a client's (`clientOf`) or a scheduled run's, the most recently
- * active when there are two. `null`: none, and nothing is sent anywhere (Rob, 12-11: never a random work thread again).
+ * active when there are two; (0.7.150) one titled exactly as the department thread is known (`isKnownHomeTitle`) before one that only
+ * carries its words. `null`: none, and nothing is sent anywhere (Rob, 12-11: never a random work thread again).
  */
 export function switchPrepHome<T extends { sessionId: string; title?: string; isArchived?: boolean; scheduled?: boolean; lastActivityAt?: string }>(threads: readonly T[], clientOf: (sid: string) => boolean): T | null {
   let best: T | null = null
+  let bestKnown = false
   for (const t of threads) {
     if (!t || t.isArchived || t.scheduled || !isHomeTitle(t.title) || clientOf(t.sessionId)) continue
-    if (!best || (Date.parse(t.lastActivityAt ?? '') || 0) > (Date.parse(best.lastActivityAt ?? '') || 0)) best = t
+    const known = isKnownHomeTitle(t.title)
+    if (bestKnown && !known) continue
+    if (!best || (known && !bestKnown) || (Date.parse(t.lastActivityAt ?? '') || 0) > (Date.parse(best.lastActivityAt ?? '') || 0)) {
+      best = t
+      bestKnown = known
+    }
   }
   return best
 }
