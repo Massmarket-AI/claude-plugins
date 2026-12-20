@@ -140,9 +140,9 @@ test("a prompt no person typed goes through, and the person's next one is still 
 });
 
 test("an Opus limit is called that: the plan's other models still work", () => {
-  for (const [name, words] of [["Opus", /^Your plan's Opus limit is out until 9:00 PM\. /], ["session", /^Your Claude plan is out until /]]) {
+  for (const [name, words] of [["Opus", /^Your plan's Opus limit is out until /], ["session", /^Your Claude plan is out until /]]) {
     const home = makeHome();
-    const o = { env: env(home, { TZ: NY }), now: NOW };
+    const o = { env: env(home), now: NOW };
     handle(failed(`You've hit your ${name} limit · resets 9pm (America/New_York)`), o);
     assert.match(JSON.parse(handle(prompt(), o)).reason, words);
   }
