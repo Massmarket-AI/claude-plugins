@@ -3566,7 +3566,7 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
     // (0.7.73) the You section first (Rob 2026-11-24: "at the top of the side pane"), then this thread's part: only a reply package
     // drawn here comes before it
     expect((await lines(ui)).slice(0, 2)).toEqual(['Nothing needs you right now.', 'This thread: Massmarket AI'])
-    expect((await ui.find({ type: 'Markdown' }))?.text).toBe(`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\nThis thread ${SOON}.\n\n${QUEUE_PART}`)
+    expect((await ui.find({ type: 'Markdown' }))?.text).toBe(`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\n${QUEUE_PART}`)
     // (0.7.5) in the thread it points at, the client part above lists the queue: no row and no `Your build queue` part here
     expect((await lines(ui)).filter(l => l.includes('internal queue') || l.startsWith('Your build queue'))).toEqual([])
     expect(JSON.stringify(await lines(ui))).not.toMatch(CLOCK)
@@ -3595,26 +3595,38 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
     expect(w.prompts).toEqual([])
   })
 
-  test('linked to another thread: the queue goes there by itself once, with no clock; the total or a ticket below the top changes nothing; a new top ticket goes once more', LONG, async ($, on) => {
-    // ((0.7.101) the queue alone goes only into a thread whose prompt cache still holds, `quietNews`: this one was used half an hour ago)
+  test('⛔ (0.7.151) linked to another thread: the queue alone never goes there; it rides along with an ask, and a new top ticket after that changes nothing', LONG, async ($, on) => {
+    const ask = (n: number) => ({
+      ask_id: `a${n}000000-0000-4000-8000-00000000000${n}`, project_id: OPS, project_name: 'Massmarket AI', internal: true, asker_name: 'Shezan', asker_email: 'shezan@massmarket.ai', asked_email: ME,
+      asked_at: new Date(NOW - HOUR).toISOString(), due_at: new Date(NOW + 23 * HOUR).toISOString(), snippet: `Ask ${n}`, has_draft: false, draft_sha256: null,
+    })
     const w = world(on, { feed: queueFeed(), threads: [thread('local_ops', 'Tracker', 0.5, { pinned: true })], store: { 'mm.links': { [OPS]: 'local_ops' } } })
     await tickOnce($, w)
-    await after(w, 11)
-    await w.clock.advance(3_000)
-    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_ops', markerFirst(`New since this thread last worked on this client: 40 tickets in the internal queue.\n${QUEUE_KICKOFF}`)]])
-    expect(String(sends(w)[0]?.args.message)).not.toMatch(CLOCK)
+    await after(w, 14)
+    expect(sends(w)).toEqual([])
     // its name says what it is, with no clock; the person's own pin stays (R18)
     expect(w.threads.get('local_ops')).toMatchObject({ title: '🟡 Massmarket AI · internal queue', pinned: true })
-    // more tickets below the top: nothing new for the thread
-    w.setFeed(queueFeed([qt(2), qt(1)], 41))
-    await after(w, 20)
+    // a new ticket at the top: still nothing
+    w.setFeed(queueFeed([qt(2), qt(1), qt(3, { queue_rank: 0 })], 41))
+    await after(w, 16)
+    expect(sends(w)).toEqual([])
+    // an ask: one update, with the queue as it stands
+    w.setFeed({ ...queueFeed([qt(2), qt(1), qt(3, { queue_rank: 0 })], 41), asks: [ask(1)] })
+    await after(w, 16)
     expect(sends(w).length).toBe(1)
-    // a ticket ranked to the top: something new, sent once it has been seen for 10 minutes
-    w.setFeed(queueFeed([qt(2), qt(1), qt(3, { queue_rank: 0 })], 42))
+    expect(String(sends(w)[0]?.args.message)).toContain('(ask a1000000,')
+    expect(String(sends(w)[0]?.args.message)).toContain('\n1. now · Ticket 3 (ticket 00000003) · reason 3\n')
+    // the same ask with another ticket at the top, then with one resolved: nothing new for the thread
+    w.setFeed({ ...queueFeed([qt(2), qt(1), qt(3, { queue_rank: 0 }), qt(4, { queue_rank: -1 })], 42), asks: [ask(1)] })
+    await after(w, 16)
+    w.setFeed({ ...queueFeed([qt(2)], 39), asks: [ask(1)] })
+    await after(w, 16)
+    expect(sends(w).length).toBe(1)
+    // a second ask: one more
+    w.setFeed({ ...queueFeed([qt(2)], 39), asks: [ask(1), ask(2)] })
     await after(w, 16)
     expect(sends(w).length).toBe(2)
-    expect(String(sends(w)[1]?.args.message)).toContain('\n1. now · Ticket 3 (ticket 00000003) · reason 3\n')
-    // the queue emptied: the thread gets its own name back and keeps the person's pin
+    // the queue emptied and the asks answered: the thread gets its own name back and keeps the person's pin
     w.setFeed(queueFeed([], 0))
     await after(w, 6)
     expect(w.threads.get('local_ops')).toMatchObject({ title: 'Tracker', pinned: true })
@@ -3679,14 +3691,14 @@ describe('(0.7.56, internal queue) the pane: newest first, then the closed Older
     expect(await mm($, '')).toBe('Nothing needs you right now.')
     expect(w.threads.get(SELF)).toMatchObject({ title: '🟡 Massmarket AI · internal queue', pinned: false })
     const ui = await pane($)
-    expect(await markdowns(ui)).toEqual([`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\nThis thread ${SOON}.\n\n${QUEUE_PART}`])
+    expect(await markdowns(ui)).toEqual([`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\n${QUEUE_PART}`])
     // closed: its button alone, dimmed as a closed group's is, and none of its tickets anywhere on the pane
     const older = (await ui.findAll({ type: 'Button' })).find(b => b.key === 'mm-fold:queueOlder')
     expect(older?.props).toMatchObject({ label: 'Older: 2 with no activity in 3 weeks', dimColor: true })
     expect(JSON.stringify(await ui.findAll({}))).not.toContain('00000007')
     // pressed: its lines, in the queue's format, under the button; pressed again: closed
     await ui.press({ key: 'mm-fold:queueOlder' })
-    expect(await markdowns(ui)).toEqual([`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\nThis thread ${SOON}.\n\n${QUEUE_PART}`, OLDER_PART])
+    expect(await markdowns(ui)).toEqual([`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\n${QUEUE_PART}`, OLDER_PART])
     expect((await ui.findAll({ type: 'Button' })).find(b => b.key === 'mm-fold:queueOlder')?.props).toMatchObject({ dimColor: false })
     await ui.press({ key: 'mm-fold:queueOlder' })
     expect((await markdowns(ui)).length).toBe(1)
@@ -3700,7 +3712,7 @@ describe('(0.7.56, internal queue) the pane: newest first, then the closed Older
     await mm($, '')
     const ui = await pane($)
     expect((await buttons(ui)).filter(([k]) => k === 'mm-fold:queueOlder')).toEqual([])
-    expect(await markdowns(ui)).toEqual([`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\nThis thread ${SOON}.\n\n${QUEUE_PART}`])
+    expect(await markdowns(ui)).toEqual([`## Massmarket AI\n🟡 Massmarket AI · internal queue\n\n${QUEUE_PART}`])
     expect(sends(none)).toEqual([])
     await ui.unmount()
   })

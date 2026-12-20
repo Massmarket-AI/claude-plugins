@@ -264,7 +264,8 @@ export async function departmentUpdates(parts: readonly DeptPart[] | undefined, 
   const had = await d.get()
   let n = 0
   for (const p of list) {
-    const sig = signatureOf(p.item)
+    // the tickets routed here are this thread's news, the undated ones too: the queue stays in what is compared
+    const sig = signatureOf(p.item, { queue: true })
     const was = had[p.dept]
     if (was && was.sid === p.sid && was.sig === sig) {
       if (was.since !== undefined) await d.patch(all => void (all[p.dept] && delete all[p.dept].since)).catch(() => {})

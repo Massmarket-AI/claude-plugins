@@ -114,6 +114,21 @@ describe('0.7.145: internal items reach their department thread in one send', ()
     expect(into(w, SALES)).toHaveLength(0)
   })
 
+  test('(0.7.151) an undated ticket routed to a department is that thread\'s news by itself; a second one goes too, an hour on', LONG, async ($, on) => {
+    const q = (n: number) => ({ ticket_id: `b${n}000000-0000-4000-8000-00000000000${n}`, project_id: INTERNAL_OPS, project_name: NAME, title: `Held skill change ${n}`, severity: 'low', assignee_email: ME, internal: true, subkind: 'skill_proposals_held', queue_tier: 'now', queue_rank: n, queue_reason: 'held' }) as unknown as FeedQueueTicket
+    const f = (rows: FeedQueueTicket[]): Feed => ({ ...internalFeed([]), role: 'founder', tickets: { internal_queue: rows }, summary: { internal_queue_total: rows.length } }) as Feed
+    const w = world(on, { feed: f([q(1)]), threads: [thread(SALES, SALES_TITLE, 2), thread(TEAM, TEAM_TITLE, 3)], store: { 'mm.links': { [INTERNAL_OPS]: SALES } } })
+    await tickOnce($, w)
+    await minutes(w, 70)
+    expect(into(w, TEAM).length).toBe(1)
+    expect(String(into(w, TEAM)[0]?.args.message)).toContain('Held skill change 1')
+    w.setFeed(f([q(1), q(2)]))
+    await minutes(w, 80)
+    expect(into(w, TEAM).length).toBe(2)
+    expect(String(into(w, TEAM)[1]?.args.message)).toContain('Held skill change 2')
+    expect(into(w, SALES)).toEqual([])
+  })
+
   test('an item whose fields settle no owner still goes to Sales and outreach, and Team, IT and security gets nothing', LONG, async ($, on) => {
     const w = deptWorld(on, [ask(2)])
     await tickOnce($, w)

@@ -2086,13 +2086,37 @@ describe('(0.7.3, internal queue) the kickoff and Update text for the internal q
     expect(kickoffText(it, { update: true, auto: true })).not.toMatch(CLOCK)
   })
 
-  test('something new for the thread: a change to the top of the queue, never a ticket that comes or goes below it', async () => {
+  test('⛔ (0.7.151) the queue is never something new for the thread: the same due task with a new top ticket is the same signature; a due task more is not', async () => {
     const twelve = Array.from({ length: 12 }, (_, i) => qt(i + 1))
-    const base = signatureOf(itemOf(twelve, 300))
+    const due = (n: number) => ({ ticket_id: tid(900 + n), project_id: OPS, project_name: 'Massmarket AI', title: `Due ${n}`, due_at: '2026-10-29T21:00:00Z', due_source: 'commitment' as const, assignee_email: ROB })
+    const with1 = (rows: FeedQueueTicket[], total = 300): QueueItem => itemOf(rows, total, { tickets: { due_soon: [due(1)], internal_queue: rows } })
+    const base = signatureOf(with1(twelve))
+    // the total, a ticket below the top, a new one ranked first, one resolved, a re-rank, a new tier or reason, no queue at all
+    for (const rows of [
+      [...twelve.slice(0, 10), qt(40, { queue_rank: 40 })],
+      [qt(99, { queue_rank: 0 }), ...twelve],
+      twelve.slice(1),
+      [qt(1, { queue_rank: 3 }), qt(2, { queue_rank: 1 }), ...twelve.slice(2)],
+      [qt(1, { queue_tier: 'next' }), ...twelve.slice(1)],
+      [qt(1, { queue_reason: 'a new reason' }), ...twelve.slice(1)],
+      [],
+    ]) {
+      expect(signatureOf(with1(rows, 312))).toBe(base)
+      expect(hasWaiting(base, with1(rows, 299))).toBe(true)
+    }
+    // another due task is something new, and the queue goes along in the text it is sent with
+    const two = itemOf(twelve, 300, { tickets: { due_soon: [due(1), due(2)], internal_queue: twelve } })
+    expect(signatureOf(two)).not.toBe(base)
+    expect(kickoffText(two, { update: true, auto: true })).toContain('\n1. now · Ticket 1 (ticket 00000001) · reason 1\n')
+  })
+
+  test('(0.7.151) with `queue: true`, as a department thread is compared: a change to the top of the queue, never a ticket that comes or goes below it', async () => {
+    const sig = (it: QueueItem): string => signatureOf(it, { queue: true })
+    const twelve = Array.from({ length: 12 }, (_, i) => qt(i + 1))
+    const base = sig(itemOf(twelve, 300))
     // the total alone, or the 11th and 12th tickets, change nothing
-    expect(signatureOf(itemOf(twelve, 312))).toBe(base)
-    expect(signatureOf(itemOf([...twelve.slice(0, 10), qt(40, { queue_rank: 40 })], 300))).toBe(base)
-    expect(hasWaiting(base, itemOf(twelve, 299))).toBe(true)
+    expect(sig(itemOf(twelve, 312))).toBe(base)
+    expect(sig(itemOf([...twelve.slice(0, 10), qt(40, { queue_rank: 40 })], 300))).toBe(base)
     // a ticket resolved from the top 10, a new one ranked into it, a re-rank, a new tier or reason: something new
     for (const rows of [
       twelve.slice(1),
@@ -2100,12 +2124,12 @@ describe('(0.7.3, internal queue) the kickoff and Update text for the internal q
       [qt(1, { queue_rank: 3 }), qt(2, { queue_rank: 1 }), ...twelve.slice(2)],
       [qt(1, { queue_tier: 'next' }), ...twelve.slice(1)],
       [qt(1, { queue_reason: 'a new reason' }), ...twelve.slice(1)],
-    ]) expect(signatureOf(itemOf(rows, 300))).not.toBe(base)
+    ]) expect(sig(itemOf(rows, 300))).not.toBe(base)
   })
 
-  test('the Massmarket internal thread with a queue is updated by itself like a client\'s; its row has no clock', async () => {
+  test('the Massmarket internal thread is never updated by itself for its queue alone (0.7.151), and is with mail beside it; its row has no clock', async () => {
     const it = itemOf([qt(1)], 3)
-    expect(autoUpdatable(it, tue)).toBe(true)
+    expect(autoUpdatable(it, tue)).toBe(false)
     expect(autoUpdateDue({ sig: 'x', at: tue - AUTO_QUIET_MS, mail: 0 }, tue)).toBe(true)
     // no thread yet: a Start, with the item's own name and (0.7.5) ` · no thread`, never a clock: it is never due
     const row = rowFor(it, recommend([], undefined, tue), tue, { needsYou: true })

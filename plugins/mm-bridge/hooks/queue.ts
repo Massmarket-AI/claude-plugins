@@ -998,6 +998,14 @@ export const undatedOnly = (it: QueueItem): boolean =>
   (it.undatedTasks ?? 0) > 0 && !hasDue(it) && it.messages === 0 && !it.packageId && openAsks(it).length === 0 && queuedOf(it).length === 0
 
 /**
+ * (0.7.151) The internal-ops item listed by the viewer's internal queue alone: nothing dated, no client message, no package
+ * of theirs, no ask, no task but undated ones. Its thread is never updated by itself for it (`autoUpdatable`), as for a
+ * client's undated tickets (`undatedOnly`): the queue rides along with whatever does update it.
+ */
+export const queueOnly = (it: QueueItem): boolean =>
+  queuedOf(it).length > 0 && !hasDue(it) && it.messages === 0 && !it.packageId && openAsks(it).length === 0 && tasksBesidesUndated(it) === 0
+
+/**
  * (0.7.32, Rob 2026-11-06: "Panels: a ticket with no due date never pins and never asks for a date, for anyone. It goes back
  * under the closed No due date toggle, so it's still one press away."; "a ticket's age no longer matters if no-date tickets
  * never pin.") A client under the closed group `No due date`: undated tickets alone, whatever their age, and no pace row of
