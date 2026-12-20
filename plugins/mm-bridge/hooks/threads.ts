@@ -21,7 +21,7 @@ import type { MmRow, MmTeam } from '../types'
 import {
   ANSWER_LABEL, isAnswerType,
   MAY_NEED_OK, NOBODY, assignAsksOf, assignOnly, checkingTitle, cleanText, cleanTitle, clockAndDue, clockText, committedCount, decidesText, etaAsksOf, etaOnly, fastState, hasDue, heldInternal, holdSentence, isUuid, matesOf, openAsks,
-  checkNow, clientDueOf, internalBehindAt, leadDueOf, replyDueOf, soonerPartOf, newestFirst, olderTotal, ownPins, pinsFor, queueLine, queueMore, queueTotal, queuedOf, rowLine, shownDue, shownQueue, shownText, skillFor, stillOpenTitle, tasksBesidesUndated, titleNames, undatedCount, undatedOnly, whoseLate, withHolder, withTeammate,
+  checkNow, clientDueOf, internalBehindAt, leadDueOf, replyDueOf, soonerPartOf, newestFirst, olderTotal, ownPins, pinsFor, queueLine, queueMore, queueOnly, queueTotal, queuedOf, rowLine, shownDue, shownQueue, shownText, skillFor, stillOpenTitle, tasksBesidesUndated, titleNames, undatedCount, undatedOnly, whoseLate, withHolder, withTeammate,
   TEAM_BEHIND, TEAM_LATE, lateOnly, teamLate, teamLateCount, teamLateLine, teamLateSplit,
   goOf, goOnly, goWithMail, stepWord,
   NO_REPLY_WHAT, afterPackage, checkDot, noReplyNow, owesNoReply, paceOf, paceOnly, paceStatus, paceWord, statusOf,
@@ -692,15 +692,18 @@ export function titleSuggestion(client: string, links: Readonly<Record<string, s
  * What a thread must already hold to be up to date: the kickoff that would be sent now (without Update's
  * first line), and the package's `covers_through` and `updated_at` when the feed gives them. A new client
  * message, another package, a package that changed: each makes it a different text.
- * (0.7.3, internal queue) The queue is read as its listed tickets alone, without its total: a ticket that comes or goes
- * below the top QUEUE_SHOWN_MAX is not something new for the thread, a change to the top of the queue is.
- * (0.7.4) And without the tickets nobody dated: one that comes or goes is not something new for the thread either (Rob,
- * 2026-10-27: "It doesn't necessarily create the need for a new reply"). They ride along with what is.
+ * (0.7.4) Without the tickets nobody dated: one that comes or goes is not something new for the thread (Rob, 2026-10-27:
+ * "It doesn't necessarily create the need for a new reply"). They ride along with what is.
+ * (0.7.151) And without the internal queue, which has no due dates either. Until 0.7.151 a change to its top QUEUE_SHOWN_MAX
+ * counted as something new, so on 2026-12-19 the Sales and outreach thread got three near-identical updates in 50 minutes
+ * with nothing due changed. The queue goes along with an update sent for a due task, an ask, mail or a package.
+ * `queue: true` keeps it in: a department thread (departments.ts) is given the tickets routed to it, at most once an hour,
+ * and one of those may be its only news. There the total and the words of a ticket's activity are still left out.
  * (0.7.39) And in the words from before 0.7.39 where only the words changed: the page's name (`PAGE_WORDS`), and a package that owes
  * no reply, with nothing from the client after it. A thread that has the package already has that, so a change of words
  * updates nobody's thread: every thread with an open package would get a turn for nothing, one waiting on its person too.
  */
-export function signatureOf(it: QueueItem): string {
+export function signatureOf(it: QueueItem, opts: { queue?: boolean } = {}): string {
   const o = it.open ?? null
   const mine = o?.state === 'held_by_me'
   // A package is read as it was before anyone picked it up, and without how many of its drafts are left:
@@ -708,7 +711,9 @@ export function signatureOf(it: QueueItem): string {
   const unpicked: QueueItem = mine ? { ...it, open: null } : o ? { ...it, open: { ...o, unsent: 0 } } : it
   // (0.7.3) the queue's total is not something new; (0.7.56) neither are the words of a ticket's activity (`new today` is
   // `new yesterday` after midnight) nor the tickets under the Older toggle (never in a kickoff): its order and its top are
-  const queuedPlain: QueueItem = queuedOf(it).length
+  const queuedPlain: QueueItem = !opts.queue
+    ? { ...unpicked, queue: undefined }
+    : queuedOf(it).length
     ? { ...unpicked, queue: newestFirst(it) ? { tickets: queuedOf(it).map(q => ({ ...q, when: '' })), total: 0, newest: true } : { tickets: queuedOf(it), total: 0 } }
     : unpicked
   const nodate = undatedCount(it)
@@ -790,16 +795,18 @@ export const asksForPrep = (it: QueueItem): boolean => it.messages > 0 && !it.pa
  * `theirs`), never one whose package someone else holds (`withHolder`), never one whose reply the server is
  * checking or found still open (R8: Claim is the person's press), and never an internal project's (as no thread
  * is started by itself for one). (0.5.28, internal asks) Except the Massmarket internal thread's while it has an open
- * ask (`heldInternal`): it is updated like a client's. (0.7.3) So it is while the viewer has an internal queue.
+ * ask (`heldInternal`): it is updated like a client's. (0.7.3) So it is while the viewer has an internal queue, (0.7.151)
+ * never for that queue alone.
  */
 export function autoUpdatable(it: QueueItem, now: number): boolean {
   const o = it.open ?? null
   // (0.7.4) never for the viewer's undated client tickets alone (`undatedOnly`): they ride along with what does update it
+  // (0.7.151) nor for the viewer's internal queue alone (`queueOnly`), for the same reason
   // (0.7.27) nor for its pace row alone: quoted work left is nothing new for its thread
   // ⛔ (0.7.123) booked calls alone: only once the client pins (24 business hours before the call), when the call-prep job has
   // written the run book (two business hours before the pin), never earlier, so the thread never preps by hand days ahead
   if (prepOnly(it) && !pinsNow(it, now)) return false
-  return !heldInternal(it) && !it.theirs && !withTeammate(it) && !(o && withHolder(o)) && fastState(it, now) === null && !undatedOnly(it) && !paceOnly(it)
+  return !heldInternal(it) && !it.theirs && !withTeammate(it) && !(o && withHolder(o)) && fastState(it, now) === null && !undatedOnly(it) && !queueOnly(it) && !paceOnly(it)
 }
 
 /**

@@ -2946,16 +2946,19 @@ describe('(0.7.56, internal queue) newest first: the feed\'s order, the words of
     expect(waitingText(it)).toBe('2 internal asks, 6 open tickets in the internal queue')
   })
 
-  test('something new for the thread: the order or the top 10, never the words of activity, the counts or the older tickets', async () => {
-    const base = signatureOf(itemOf(newFeed()))
+  test('something new for a department thread (`queue: true`): the order or the top 10, never the words of activity, the counts or the older tickets', async () => {
+    const sig = (it: QueueItem): string => signatureOf(it, { queue: true })
+    const base = sig(itemOf(newFeed()))
     // after midnight every line's words move (`new today` is `new yesterday`): nothing new
-    expect(signatureOf(itemOf(newFeed(), Date.parse('2026-11-14T05:30:00Z')))).toBe(base)
+    expect(sig(itemOf(newFeed(), Date.parse('2026-11-14T05:30:00Z')))).toBe(base)
     // more or fewer older tickets, or a new count: nothing new
-    expect(signatureOf(itemOf(newFeed(ACTIVE, OLDER.slice(0, 1), { older: 12, total: 99, active: 40 })))).toBe(base)
-    expect(signatureOf(itemOf(newFeed(ACTIVE, [])))).toBe(base)
+    expect(sig(itemOf(newFeed(ACTIVE, OLDER.slice(0, 1), { older: 12, total: 99, active: 40 })))).toBe(base)
+    expect(sig(itemOf(newFeed(ACTIVE, [])))).toBe(base)
     // a new ticket at the top, one gone from the top, or the order changed: something new
     for (const active of [[g(20, '2026-11-13T14:50:00Z', 'recent', 'new'), ...ACTIVE], ACTIVE.slice(1), [ACTIVE[1], ACTIVE[0], ...ACTIVE.slice(2)] as FeedQueueTicket[]]) {
-      expect(signatureOf(itemOf(newFeed(active)))).not.toBe(base)
+      expect(sig(itemOf(newFeed(active)))).not.toBe(base)
+      // (0.7.151) and nothing new for the Massmarket internal thread itself: the queue rides along
+      expect(signatureOf(itemOf(newFeed(active)))).toBe(signatureOf(itemOf(newFeed())))
     }
   })
 
