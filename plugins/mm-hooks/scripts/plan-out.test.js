@@ -13,7 +13,7 @@ const path = require("path");
 const { spawnSync } = require("child_process");
 
 const SCRIPT = path.join(__dirname, "plan-out.js");
-const { handle, resetAt, timeWords } = require("./plan-out.js");
+const { handle, quoted, resetAt, timeWords } = require("./plan-out.js");
 const ID = "11111111-2222-4333-8444-555555555555";
 const NY = "America/New_York";
 const at = (iso) => Date.parse(iso);
@@ -45,15 +45,32 @@ test("the reset time, in every wording seen on real machines", () => {
   assert.equal(r("You've hit your 5-hour limit · resets 1:10am (America/New_York)"), "2026-12-20T06:10:00.000Z");
   assert.equal(r("You've hit your weekly limit · resets Dec 22 at 11am (America/New_York)"), "2026-12-22T16:00:00.000Z");
   assert.equal(r("You've hit your weekly limit · resets Dec 22 at 9pm (America/Denver) · out of usage credits"), "2026-12-23T04:00:00.000Z");
-  assert.equal(r("You've hit your weekly limit · resets Jan 2 at 12am (America/New_York)"), "2027-01-02T05:00:00.000Z");
+  assert.equal(r("You've hit your weekly limit · resets Jan 2 at 12am (America/New_York)", at("2026-12-30T12:00:00-05:00")), "2027-01-02T05:00:00.000Z");
+  assert.equal(r("You've hit your Opus limit · resets 9pm (America/New_York)"), "2026-12-20T02:00:00.000Z");
+  // a weekday: Dec 19, 2026 is a Saturday
+  assert.equal(r("You've hit your weekly limit · resets Mon 12:00am (America/New_York)"), "2026-12-21T05:00:00.000Z");
+  assert.equal(r("You've hit your weekly limit · resets Sat 9pm (America/New_York)"), "2026-12-20T02:00:00.000Z");
+  assert.equal(r("You've hit your weekly limit · resets Sat 9am (America/New_York)"), "2026-12-26T14:00:00.000Z");
   assert.equal(r("You've hit your session limit · resets 12pm (Asia/Dhaka)"), "2026-12-20T06:00:00.000Z");
   // the night the clocks go forward (Mar 14, 2027) and the last day of a month
   assert.equal(r("You've hit your session limit · resets 4am (America/New_York)", at("2027-03-13T23:00:00-05:00")), "2027-03-14T08:00:00.000Z");
   assert.equal(r("You've hit your session limit · resets 1am (America/New_York)", at("2026-12-31T22:00:00-05:00")), "2027-01-01T06:00:00.000Z");
 });
 
+test("a message read moments after the reset it names, or long after, is not a limit", () => {
+  for (const [text, now] of [
+    [LIMIT, "2026-12-19T21:00:00-05:00"],
+    [LIMIT, "2026-12-19T21:00:04-05:00"],
+    ["You've hit your weekly limit · resets Dec 22 at 11am (America/New_York)", "2026-12-22T11:00:30-05:00"],
+    ["You've hit your weekly limit · resets Dec 22 at 11am (America/New_York)", "2026-12-23T11:00:00-05:00"],
+    ["You've hit your weekly limit · resets Mon 12:00am (America/New_York)", "2026-12-21T00:05:00-05:00"],
+  ]) {
+    assert.equal(resetAt(text, at(now)), null, `${text} at ${now}`);
+  }
+});
+
 test("a throttle, a spend limit and any other words are not a plan limit", () => {
-  for (const text of ["API Error: Rate limit reached", "You've hit your org's monthly spend limit · run /usage-credits to raise it", "429 Too Many Requests", "", undefined]) {
+  for (const text of ["API Error: Rate limit reached", "You've hit your org's monthly spend limit · run /usage-credits to raise it", "429 Too Many Requests", "You've hit your Sonnet limit · resets 3:45pm", "You've hit your weekly limit · resets Foo 9pm", "", undefined]) {
     assert.equal(resetAt(text, NOW), null);
   }
 });
@@ -66,13 +83,13 @@ test("the time is said on the person's own clock, with the day only when it is a
 
 test("a plan limit, then the next message: held once with the command, and the same message again goes through", () => {
   const home = makeHome();
-  const o = { env: env(home), now: NOW };
+  const o = { env: env(home), now: NOW, platform: "darwin" };
   assert.equal(handle(prompt(), o), null);
   assert.equal(handle(failed(LIMIT), o), null);
   const out = JSON.parse(handle(prompt(), o));
   assert.equal(out.decision, "block");
   const script = path.join(home, ".claude", "skills", "gpt-delegation", "scripts", "credit-thread.mjs");
-  assert.ok(out.reason.includes(`\n\nnode "${script}" --resume ${ID} --dir "/work/my project" --until 2026-12-20T02:00:00.000Z\n\n`));
+  assert.ok(out.reason.includes(`\n\nnode '${script}' --resume ${ID} --dir '/work/my project' --until 2026-12-20T02:00:00.000Z\n\n`));
   assert.equal(handle(prompt(), o), null);
   // the second message met the same limit: still said only once
   handle(failed(LIMIT), { ...o, now: NOW + 60000 });
@@ -81,6 +98,37 @@ test("a plan limit, then the next message: held once with the command, and the s
   const later = at("2026-12-20T09:00:00-05:00");
   handle(failed("You've hit your session limit · resets 1pm (America/New_York)"), { ...o, now: later });
   assert.ok(handle(prompt(), { ...o, now: later }));
+});
+
+test("a folder's name is never run: one argument in a real shell, and by PowerShell's rules", () => {
+  for (const name of ["/a/it's here", "/a/$(touch x)", "/a/`id`", '/a/say "hi"', "/a/$HOME", "/a/back\\slash", "/a/100% ünï"]) {
+    for (const shell of ["/bin/sh", "/bin/zsh", "/bin/bash"].filter((s) => fs.existsSync(s))) {
+      const r = spawnSync(shell, ["-c", `printf %s ${quoted(name, "linux")}`], { encoding: "utf8" });
+      assert.deepEqual([r.stdout, r.stderr], [name, ""]);
+    }
+  }
+  const win = (s) => quoted(s, "win32");
+  assert.equal(win("C:\\Users\\José (work)\\my project"), '"C:\\Users\\José (work)\\my project"');
+  assert.equal(win("D:\\"), '"D:\\\\"');
+  assert.equal(win("C:\\$(calc)"), "'C:\\$(calc)'");
+  assert.equal(win("C:\\`a` %PATH%"), "'C:\\`a` %PATH%'");
+  assert.equal(win("C:\\it's \u2019 \u201cx\u201d"), "'C:\\it''s \u2019\u2019 \u201cx\u201d'");
+  for (const platform of ["darwin", "win32"]) assert.equal(quoted("/a/two\nlines", platform), null);
+  const home = makeHome();
+  const o = { env: env(home, { CLAUDE_PROJECT_DIR: "/a/two\nlines" }), now: NOW };
+  handle(failed(LIMIT), o);
+  assert.equal(handle(prompt(), o), null);
+});
+
+test("a prompt no person typed goes through, and the person's next one is still told", () => {
+  const home = makeHome();
+  const o = { env: env(home), now: NOW };
+  handle(failed(LIMIT), o);
+  const note = "<system-reminder>\nnow\n</system-reminder>\n\n";
+  for (const text of ["<task-notification>\n<task-id>a", "<side-sessions-event>x", '<cross-session-message from="a">', "<ci-monitor-event>", '<scheduled-task name="a" file="b">', "[SYSTEM NOTIFICATION - NOT USER INPUT]", `${note}${note}<task-notification>`]) {
+    assert.equal(handle(prompt(text), o), null, text);
+  }
+  assert.ok(handle(prompt(`${note}carry on`), o));
 });
 
 test("silent: the plan is back, a slash command, another thread, no credits for this person, no skill", () => {

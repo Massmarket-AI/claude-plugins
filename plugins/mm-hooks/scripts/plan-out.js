@@ -15,7 +15,8 @@
 //   - UserPromptSubmit: the next message in that thread, while the plan is still out. `credit-thread.mjs --check` says
 //     whether this person may use the credits (a plan-only account, no share or a used-up share may not). When they may,
 //     that one message is held and its reason gives the command. It is said once per thread per reset: the same message
-//     sent again goes through. On every other prompt this is one look for a file that is not there.
+//     sent again goes through. A prompt no person typed (a background task, a scheduled task, another session) is let
+//     through and does not count. On every other prompt this is one look for a file that is not there.
 //
 // What it never does: start the credits itself, spend, send anything anywhere, or stop a prompt twice. An unattended run
 // and a thread already on the credits are left alone, and every error means silence.
@@ -28,8 +29,12 @@ const path = require("path");
 const CHECK_MS = 10000;
 const KEEP_MS = 9 * 24 * 60 * 60 * 1000;
 const SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LIMIT_RE = /hit your (?:session|weekly|\d+-hour) limit · resets (?:([A-Z][a-z]{2}) (\d{1,2}) at )?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([A-Za-z0-9_+\-/]+)\))?/;
+const JUST_BACK_MS = 10 * 60 * 1000;
+// "resets 9pm", "resets Dec 22 at 11am", "resets Mon 12:00am". A Sonnet limit leaves the thread's Opus alone.
+const LIMIT_RE = /hit your (?:session|weekly|Opus|\d+-hour) limit · resets (?:([A-Z][a-z]{2}) (?:(\d{1,2}) at )?)?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([A-Za-z0-9_+\-/]+)\))?/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const NOT_TYPED_RE = /^(?:<(?:task-notification|side-sessions-event|cross-session-message|ci-monitor-event|scheduled-task)[\s>]|\[SYSTEM NOTIFICATION)/;
 
 function paths(env = process.env) {
   const claude = path.join(env.MM_HOOK_HOME || os.homedir(), ".claude");
@@ -59,22 +64,44 @@ function instantOf(y, mo, d, h, mi, zone) {
   return at;
 }
 
-/** When the plan is back (ms), read from Claude Code's own limit message, or null when it is not one. PURE. */
+/**
+ * When the plan is back (ms), read from Claude Code's own limit message, or null when it is not one, or when that time
+ * has just passed: the message can be read moments after the reset it names. PURE.
+ */
 function resetAt(text, now) {
   const m = LIMIT_RE.exec(String(text || ""));
   if (!m) return null;
+  const [, word, date] = m;
   const zone = m[6] || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const hour = (Number(m[3]) % 12) + (m[5] === "pm" ? 12 : 0);
-  const minute = Number(m[4] || 0);
+  const at = (y, mo, d) => instantOf(y, mo, d, hour, Number(m[4] || 0), zone);
   const today = wallClock(now, zone);
-  if (!m[1]) {
-    const at = instantOf(today.y, today.mo, today.d, hour, minute, zone);
-    return at > now ? at : instantOf(today.y, today.mo, today.d + 1, hour, minute, zone);
+  let first; // this year's date, this week's day or today
+  let next; // the one after
+  if (date) {
+    const month = MONTHS.indexOf(word);
+    if (month < 0) return null;
+    first = at(today.y, month, Number(date));
+    next = at(today.y + 1, month, Number(date));
+  } else {
+    const day = word ? DAYS.indexOf(word) : 0;
+    if (day < 0) return null;
+    const ahead = word ? (day - new Date(Date.UTC(today.y, today.mo, today.d)).getUTCDay() + 7) % 7 : 0;
+    first = at(today.y, today.mo, today.d + ahead);
+    next = at(today.y, today.mo, today.d + ahead + (word ? 7 : 1));
   }
-  const month = MONTHS.indexOf(m[1]);
-  if (month < 0) return null;
-  const at = instantOf(today.y, month, Number(m[2]), hour, minute, zone);
-  return at > now ? at : instantOf(today.y + 1, month, Number(m[2]), hour, minute, zone);
+  if (first <= now && now - first < JUST_BACK_MS) return null;
+  const until = first > now ? first : next;
+  return until - now < KEEP_MS ? until : null; // no plan window is longer
+}
+
+/** A path as one argument of the person's terminal, with nothing in it run; null when it cannot be one line. PURE. */
+function quoted(text, platform) {
+  if (/[\x00-\x1f\x7f]/.test(text)) return null;
+  if (platform !== "win32") return `'${text.replace(/'/g, "'\\''")}'`;
+  const s = text.replace(/\\$/, "\\\\"); // a last backslash would take the quote with it
+  if (/^[\p{L}\p{N} _.:\\/()&+,@=~#-]+$/u.test(s)) return `"${s}"`; // safe in both of Windows' terminals
+  return `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`; // PowerShell
 }
 
 /** `9:00 PM`, or `Tue, Dec 22, 9:00 PM` on another day, on the person's own clock. PURE. */
@@ -126,7 +153,7 @@ function mayUseCredits(script, env) {
 }
 
 /** One hook event. Returns the line to print, or null. */
-function handle(payload, { env = process.env, now = Date.now(), check = mayUseCredits } = {}) {
+function handle(payload, { env = process.env, now = Date.now(), check = mayUseCredits, platform = process.platform } = {}) {
   const id = payload && payload.session_id;
   if (!SESSION_RE.test(id || "") || env.MM_UNATTENDED === "1" || env.MM_CREDIT_THREAD === "1") return null;
   const p = paths(env);
@@ -144,11 +171,16 @@ function handle(payload, { env = process.env, now = Date.now(), check = mayUseCr
 
   if (payload.hook_event_name !== "UserPromptSubmit") return null;
   const rec = readJson(file);
-  if (!rec || rec.told || !(rec.until > now) || String(payload.prompt || "").trimStart().startsWith("/")) return null;
+  if (!rec || rec.told || !(rec.until > now)) return null;
+  const typed = String(payload.prompt || "").replace(/^(?:\s*<system-reminder>[\s\S]*?<\/system-reminder>)+/, "").trimStart();
+  if (typed.startsWith("/") || NOT_TYPED_RE.test(typed)) return null;
   writeJson(file, { until: rec.until, told: true });
   if (!fs.existsSync(p.script) || !check(p.script, env)) return null;
   const dir = env.CLAUDE_PROJECT_DIR || payload.cwd;
-  const command = `node "${p.script}" --resume ${id}${dir ? ` --dir "${dir}"` : ""} --until ${new Date(rec.until).toISOString()}`;
+  const script = quoted(p.script, platform);
+  const folder = dir ? quoted(dir, platform) : "";
+  if (script === null || folder === null) return null;
+  const command = `node ${script} --resume ${id}${folder && ` --dir ${folder}`} --until ${new Date(rec.until).toISOString()}`;
   return JSON.stringify({ decision: "block", reason: reasonText({ when: timeWords(rec.until, now), command }) });
 }
 
@@ -161,4 +193,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { handle, reasonText, resetAt, timeWords };
+module.exports = { handle, quoted, reasonText, resetAt, timeWords };
