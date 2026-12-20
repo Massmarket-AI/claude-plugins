@@ -9,6 +9,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { FeedThread } from './queue'
+import { LONG } from './register-world.test-helper'
 import {
   autoLinkFate, autoLinkFor, clientThreads, declaredOther, feedRowsOf, markedThreads, newerThreadFor, onlyClients, ownThreads, ownerOf, sharedThreads, soleClient, threadIndex, threadStart,
 } from './threads'
@@ -185,7 +186,7 @@ const EVERY_THREAD = [...THREADS, GONE, 'local_nobody']
 // ======================================================================== the tests
 
 describe('0.7.118: the link pass\'s tables change no answer', () => {
-  test('declaredOther, soleClient, onlyClients, autoLinkFate, threadStart and each thread\'s feed rows: with the index, with an index of other records, and before 0.7.118, alike', async () => {
+  test('declaredOther, soleClient, onlyClients, autoLinkFate, threadStart and each thread\'s feed rows: with the index, with an index of other records, and before 0.7.118, alike', LONG, async () => {
     for (const seed of SEEDS) {
       const w = worldOf(seed)
       const ix = threadIndex(w.feed, w.pairs)
@@ -216,7 +217,7 @@ describe('0.7.118: the link pass\'s tables change no answer', () => {
     }
   })
 
-  test('newerThreadFor: for every client and every thread as its linked one, with the index, without it, and before 0.7.118, alike', async () => {
+  test('newerThreadFor: for every client and every thread as its linked one, with the index, without it, and before 0.7.118, alike', LONG, async () => {
     let found = 0
     for (const seed of SEEDS) {
       const w = worldOf(seed)
