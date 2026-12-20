@@ -51,7 +51,7 @@ test("the reset time, in every wording seen on real machines", () => {
   assert.equal(r("You've hit your weekly limit · resets Mon 12:00am (America/New_York)"), "2026-12-21T05:00:00.000Z");
   assert.equal(r("You've hit your weekly limit · resets Sat 9pm (America/New_York)"), "2026-12-20T02:00:00.000Z");
   assert.equal(r("You've hit your weekly limit · resets Sat 9am (America/New_York)"), "2026-12-26T14:00:00.000Z");
-  assert.equal(r("You've hit your session limit · resets 12pm (Asia/Dhaka)"), "2026-12-20T06:00:00.000Z");
+  assert.equal(r("You've hit your session limit · resets 11am (Asia/Dhaka)"), "2026-12-20T05:00:00.000Z");
   // the night the clocks go forward (Mar 14, 2027) and the last day of a month
   assert.equal(r("You've hit your session limit · resets 4am (America/New_York)", at("2027-03-13T23:00:00-05:00")), "2027-03-14T08:00:00.000Z");
   assert.equal(r("You've hit your session limit · resets 1am (America/New_York)", at("2026-12-31T22:00:00-05:00")), "2027-01-01T06:00:00.000Z");
@@ -64,6 +64,12 @@ test("a message read moments after the reset it names, or long after, is not a l
     ["You've hit your weekly limit · resets Dec 22 at 11am (America/New_York)", "2026-12-22T11:00:30-05:00"],
     ["You've hit your weekly limit · resets Dec 22 at 11am (America/New_York)", "2026-12-23T11:00:00-05:00"],
     ["You've hit your weekly limit · resets Mon 12:00am (America/New_York)", "2026-12-21T00:05:00-05:00"],
+    // read just after midnight, the reset just before it
+    ["You've hit your session limit · resets 11:58pm (America/New_York)", "2026-12-20T00:03:00-05:00"],
+    ["You've hit your weekly limit · resets Sat 11:58pm (America/New_York)", "2026-12-20T00:03:00-05:00"],
+    ["You've hit your weekly limit · resets Dec 31 at 11:58pm (America/New_York)", "2027-01-01T00:03:00-05:00"],
+    // a session limit runs five hours at most: this one was read hours late
+    ["You've hit your session limit · resets 9am (America/New_York)", "2026-12-19T19:30:00-05:00"],
   ]) {
     assert.equal(resetAt(text, at(now)), null, `${text} at ${now}`);
   }
@@ -111,6 +117,8 @@ test("a folder's name is never run: one argument in a real shell, and by PowerSh
   assert.equal(win("C:\\Users\\José (work)\\my project"), '"C:\\Users\\José (work)\\my project"');
   assert.equal(win("D:\\"), '"D:\\\\"');
   assert.equal(win("C:\\$(calc)"), "'C:\\$(calc)'");
+  assert.equal(win("C:\\R&D"), '"C:\\R&D"');
+  assert.equal(win("C:\\it's R&calc"), null);
   assert.equal(win("C:\\`a` %PATH%"), "'C:\\`a` %PATH%'");
   assert.equal(win("C:\\it's \u2019 \u201cx\u201d"), "'C:\\it''s \u2019\u2019 \u201cx\u201d'");
   for (const platform of ["darwin", "win32"]) assert.equal(quoted("/a/two\nlines", platform), null);
@@ -125,10 +133,19 @@ test("a prompt no person typed goes through, and the person's next one is still 
   const o = { env: env(home), now: NOW };
   handle(failed(LIMIT), o);
   const note = "<system-reminder>\nnow\n</system-reminder>\n\n";
-  for (const text of ["<task-notification>\n<task-id>a", "<side-sessions-event>x", '<cross-session-message from="a">', "<ci-monitor-event>", '<scheduled-task name="a" file="b">', "[SYSTEM NOTIFICATION - NOT USER INPUT]", `${note}${note}<task-notification>`]) {
+  for (const text of ["<task-notification>\n<task-id>a", "<side-sessions-event>x", '<cross-session-message from="a">', "<ci-monitor-event>", '<scheduled-task name="a" file="b">', "[SYSTEM NOTIFICATION - NOT USER INPUT]", `[mm-link ${ID}] x`, "[mm-bridge] x", "Another Claude session sent a message:\nx", `${note}${note}<task-notification>`]) {
     assert.equal(handle(prompt(text), o), null, text);
   }
   assert.ok(handle(prompt(`${note}carry on`), o));
+});
+
+test("an Opus limit is called that: the plan's other models still work", () => {
+  for (const [name, words] of [["Opus", /^Your plan's Opus limit is out until 9:00 PM\. /], ["session", /^Your Claude plan is out until /]]) {
+    const home = makeHome();
+    const o = { env: env(home, { TZ: NY }), now: NOW };
+    handle(failed(`You've hit your ${name} limit · resets 9pm (America/New_York)`), o);
+    assert.match(JSON.parse(handle(prompt(), o)).reason, words);
+  }
 });
 
 test("silent: the plan is back, a slash command, another thread, no credits for this person, no skill", () => {

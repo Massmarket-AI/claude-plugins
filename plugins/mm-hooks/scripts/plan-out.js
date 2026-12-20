@@ -30,11 +30,12 @@ const CHECK_MS = 10000;
 const KEEP_MS = 9 * 24 * 60 * 60 * 1000;
 const SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const JUST_BACK_MS = 10 * 60 * 1000;
+const SESSION_MS = 5 * 60 * 60 * 1000; // the longest a session limit can still run
 // "resets 9pm", "resets Dec 22 at 11am", "resets Mon 12:00am". A Sonnet limit leaves the thread's Opus alone.
 const LIMIT_RE = /hit your (?:session|weekly|Opus|\d+-hour) limit · resets (?:([A-Z][a-z]{2}) (?:(\d{1,2}) at )?)?(\d{1,2})(?::(\d{2}))?(am|pm)(?: \(([A-Za-z0-9_+\-/]+)\))?/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const NOT_TYPED_RE = /^(?:<(?:task-notification|side-sessions-event|cross-session-message|ci-monitor-event|scheduled-task)[\s>]|\[SYSTEM NOTIFICATION)/;
+const NOT_TYPED_RE = /^(?:<(?:task-notification|side-sessions-event|cross-session-message|ci-monitor-event|scheduled-task)[\s>]|\[SYSTEM NOTIFICATION|\[mm-(?:link|bridge)\b|\[Massmarket bridge\b|Another Claude session sent a message:)/;
 
 function paths(env = process.env) {
   const claude = path.join(env.MM_HOOK_HOME || os.homedir(), ".claude");
@@ -76,23 +77,28 @@ function resetAt(text, now) {
   const hour = (Number(m[3]) % 12) + (m[5] === "pm" ? 12 : 0);
   const at = (y, mo, d) => instantOf(y, mo, d, hour, Number(m[4] || 0), zone);
   const today = wallClock(now, zone);
-  let first; // this year's date, this week's day or today
+  let before; // last year's date, last week's day or yesterday
+  let first; // this year's, this week's or today
   let next; // the one after
   if (date) {
     const month = MONTHS.indexOf(word);
     if (month < 0) return null;
+    before = at(today.y - 1, month, Number(date));
     first = at(today.y, month, Number(date));
     next = at(today.y + 1, month, Number(date));
   } else {
     const day = word ? DAYS.indexOf(word) : 0;
     if (day < 0) return null;
     const ahead = word ? (day - new Date(Date.UTC(today.y, today.mo, today.d)).getUTCDay() + 7) % 7 : 0;
+    const step = word ? 7 : 1;
+    before = at(today.y, today.mo, today.d + ahead - step);
     first = at(today.y, today.mo, today.d + ahead);
-    next = at(today.y, today.mo, today.d + ahead + (word ? 7 : 1));
+    next = at(today.y, today.mo, today.d + ahead + step);
   }
-  if (first <= now && now - first < JUST_BACK_MS) return null;
+  if ([before, first].some((t) => t <= now && now - t < JUST_BACK_MS)) return null;
   const until = first > now ? first : next;
-  return until - now < KEEP_MS ? until : null; // no plan window is longer
+  const longest = /hit your session limit/.test(m[0]) ? SESSION_MS : KEEP_MS; // no plan window is longer
+  return until - now <= longest ? until : null;
 }
 
 /** A path as one argument of the person's terminal, with nothing in it run; null when it cannot be one line. PURE. */
@@ -101,6 +107,7 @@ function quoted(text, platform) {
   if (platform !== "win32") return `'${text.replace(/'/g, "'\\''")}'`;
   const s = text.replace(/\\$/, "\\\\"); // a last backslash would take the quote with it
   if (/^[\p{L}\p{N} _.:\\/()&+,@=~#-]+$/u.test(s)) return `"${s}"`; // safe in both of Windows' terminals
+  if (s.includes("&")) return null; // in cmd.exe single quotes hold nothing, and what follows would run
   return `'${s.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`; // PowerShell
 }
 
@@ -112,9 +119,9 @@ function timeWords(at, now, zone) {
 }
 
 /** What the person reads. Opus-authored: place it, never edit it. PURE. */
-function reasonText({ when, command }) {
+function reasonText({ when, command, opus }) {
   return [
-    `Your Claude plan is out until ${when}. You can carry this thread on now with your share of the team's Claude credits, up to $10 a day.`,
+    `${opus ? "Your plan's Opus limit is" : "Your Claude plan is"} out until ${when}. You can carry this thread on now with your share of the team's Claude credits, up to $10 a day.`,
     "Open the Terminal panel and paste this line:",
     command,
     "If the limit card has Auto-continue turned on, turn it off first, so the thread does not run in two places.",
@@ -165,7 +172,8 @@ function handle(payload, { env = process.env, now = Date.now(), check = mayUseCr
     fs.mkdirSync(p.stateDir, { recursive: true });
     sweep(p.stateDir, now);
     const had = readJson(file);
-    if (!had || had.until !== until) writeJson(file, { until, told: false });
+    const opus = /hit your Opus limit/.test(`${payload.last_assistant_message || ""} ${payload.error_details || ""}`);
+    if (!had || had.until !== until) writeJson(file, { until, told: false, ...(opus ? { opus } : {}) });
     return null;
   }
 
@@ -181,7 +189,7 @@ function handle(payload, { env = process.env, now = Date.now(), check = mayUseCr
   const folder = dir ? quoted(dir, platform) : "";
   if (script === null || folder === null) return null;
   const command = `node ${script} --resume ${id}${folder && ` --dir ${folder}`} --until ${new Date(rec.until).toISOString()}`;
-  return JSON.stringify({ decision: "block", reason: reasonText({ when: timeWords(rec.until, now), command }) });
+  return JSON.stringify({ decision: "block", reason: reasonText({ when: timeWords(rec.until, now), command, opus: rec.opus }) });
 }
 
 if (require.main === module) {
