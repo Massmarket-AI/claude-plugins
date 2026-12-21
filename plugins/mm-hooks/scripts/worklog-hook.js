@@ -126,6 +126,10 @@
  * window as it was (`compact_skip`), only when the window it reports is not
  * 300000 (see THE COMPACTION WINDOW IN settings.json).
  *
+ * 0.17.2 (2026-12-21): a skill may be 3 MB (3,145,728 B) in all, up from 2 MB;
+ * one file stays at most 256 KB. The control tower's sync raises its own cap
+ * only once every active machine runs this hook.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -255,7 +259,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.17.1";
+const HOOK_VERSION = "0.17.2";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -9057,7 +9061,7 @@ const SKILL_MARKER_SOURCE = "massmarket-registry";
  * this accepts, so a served skill always passes; these checks stay here as
  * defence in depth:
  *   - each file, SKILL.md and every helper alike, at most 262,144 bytes;
- *   - the whole skill, SKILL.md plus its helpers, at most 2,097,152 bytes;
+ *   - the whole skill, SKILL.md plus its helpers, at most 3,145,728 bytes;
  *   - every path: each segment non-empty, none starting with ".", no "..", no
  *     backslash, not absolute, and nothing Windows cannot name (see
  *     safeSkillPathParts).
@@ -9065,7 +9069,7 @@ const SKILL_MARKER_SOURCE = "massmarket-registry";
  * never asked for again until the registry changes it (L1, below).
  */
 const SKILL_FILE_MAX_BYTES = 262144;
-const SKILL_TOTAL_MAX_BYTES = 2097152;
+const SKILL_TOTAL_MAX_BYTES = 3145728;
 /**
  * ⛔ A SKILL THAT CANNOT BE WRITTEN DOES NOT HOLD THE SLOTS (2026-09-30, HOOK fix
  * round 1, Opus decision L1). A run asks for at most 10 skills in list order, so
@@ -9084,7 +9088,7 @@ const SKILL_TOTAL_MAX_BYTES = 2097152;
 const SKILL_PERMANENT_OUTCOMES = ["invalid", "too_large", "linked"];
 /** At most this many remembered failures, newest kept: skills-sync.json stays small. */
 const SKILL_FAILED_MAX = 100;
-/** One response carries at most 10 skills of 2 MB each, plus JSON. */
+/** A bundle response is held near 3.5 MB by OW's route (SKILL_BUNDLE_MAX_BYTES), a lone 3 MB skill included; 24 MB is only a guard. */
 const SKILLS_RESPONSE_MAX_CHARS = 24 * 1024 * 1024;
 /**
  * A registry key is one plain folder name — never a path, never hidden, never
@@ -10772,7 +10776,7 @@ const SKILL_CHECK_TRANSCRIPT_HEAD = 8 * 1024 * 1024;
 
 /** The registry's limits (skill-registry-sync.mjs): per file, per skill, files per skill. */
 const REG_MAX_FILE_BYTES = 256 * 1024;
-const REG_MAX_SKILL_BYTES = 2 * 1024 * 1024;
+const REG_MAX_SKILL_BYTES = 3 * 1024 * 1024;
 const REG_MAX_SKILL_FILES = 500;
 const REG_MAX_HELPER_PATH = 300;
 
