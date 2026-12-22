@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+const PERSON = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
+
 // Only the person's messages have a box, rounded with a thin edge (Rob, 2026-11-25; rounded 2026-11-27): Claude's words and tool rows have none. The box is the
 // page's own color (match, the default) or the reverse (flip), chosen with /look boxes.
 
@@ -29,7 +31,7 @@ test("your box is the page's color by default, the reverse with /look boxes flip
   on('theme.set', (_, e) => {
     looks.push(e as Look)
 
-    return { value: { isDrawn: true } }
+    return { value: { isDrawn: true, requestId: 'r' } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
@@ -53,7 +55,7 @@ test("your box is the page's color by default, the reverse with /look boxes flip
   // box, and its fill named so the app can judge the words' contrast over the mesh (Rob, 2026-11-27).
   expect(match.style!.UserMessage).toEqual(BOX)
 
-  const flipped = await $.command.run({ command: 'look', args: 'boxes flip' })
+  const flipped = await $.command.run({ command: 'look', args: 'boxes flip', ...PERSON })
   const flip = looks.at(-1)!
 
   expect(flip.colors!.inputs!.light['bg-user-message']).toBe('#0a0a0a')
@@ -68,11 +70,11 @@ test("your box is the page's color by default, the reverse with /look boxes flip
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   expect(looks.at(-1)!.colors!.inputs!.light['bg-user-message']).toBe('#0a0a0a')
 
-  await $.command.run({ command: 'look', args: 'boxes match' })
+  await $.command.run({ command: 'look', args: 'boxes match', ...PERSON })
   expect(looks.at(-1)!.colors!.inputs!.light['bg-user-message']).toBe('#f7f5ef')
 
   // A word it doesn't know changes nothing and says how the look stands.
-  const said = JSON.stringify(await $.command.run({ command: 'look', args: 'boxes purple' }))
+  const said = JSON.stringify(await $.command.run({ command: 'look', args: 'boxes purple', ...PERSON }))
   expect(said).toContain("paper by day and black at night")
   expect(looks.at(-1)!.colors!.inputs!.light['bg-user-message']).toBe('#f7f5ef')
 })
