@@ -1852,9 +1852,14 @@ export function withTopLevelStep(text: string): string {
  * itself when that client has something due now, opened pinned and idle, within each machine's thread cap; ops.decision_log
  * 704f14d8) The paragraph a thread the bridge started by itself carries right after TOP_LEVEL_STEP: it moves itself to the top
  * level and waits for the person. The bridge pins it once it links. Verbatim.
+ *
+ * ⛔ (0.7.157; Rob, 2026-12-22, on a teammate's late threads: "I bet a lot of these threads don't need to be actually pinned, and he's
+ * actually completed the task for. It's partly because he's behind. I'm not quite sure how to fix it." The fix is Claude's
+ * recommendation, not his words) When something in it is past its date, the thread's one line asks whether it is already done, so
+ * finished work nobody closed goes in one answer. ⛔ The thread checks the proof first and closes one ticket at a time, never in bulk.
  */
 export function autoStartStep(client: string): string {
-  return `The bridge opened this thread by itself: ${client} has something due now and had no thread here. On this turn do only the step above. Then end the turn with one line saying what waits for ${client}, and stop. Everything else in this message, its first paragraph included, waits until the person writes in this thread.`
+  return `The bridge opened this thread by itself: ${client} has something due now and had no thread here. On this turn do only the step above. Then end the turn with one line saying what waits for ${client}, and stop. When any of it is past its date, that line says since when and ends with: Already done? Say so and I'll check it and close it. When the person says it is done, look for the proof (the message that went out, the live page, the build itself) and close that ticket with it, one ticket at a time; with no proof, say what is missing and leave it open. Everything else in this message, its first paragraph included, waits until the person writes in this thread.`
 }
 
 /**

@@ -36,6 +36,9 @@ describe('0.7.141: the idle prompt of a thread the bridge starts', () => {
     expect(p.indexOf(TOP_LEVEL_STEP)).toBeLessThan(p.indexOf(autoStartStep('Cedar Dental')))
     expect(autoStartStep('Cedar Dental')).toContain('On this turn do only the step above')
     expect(autoStartStep('Cedar Dental')).toContain('waits until the person writes in this thread')
+    // (0.7.157) late work: the line asks whether it is already done; nothing closes without its proof, and never in bulk
+    expect(autoStartStep('Cedar Dental')).toContain("When any of it is past its date, that line says since when and ends with: Already done? Say so and I'll check it and close it.")
+    expect(autoStartStep('Cedar Dental')).toContain('one ticket at a time; with no proof, say what is missing and leave it open')
   })
 
   test('a kickoff with more paragraphs keeps them after the two steps', () => {
