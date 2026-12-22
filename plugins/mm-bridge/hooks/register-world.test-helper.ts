@@ -106,6 +106,10 @@ export type WorldOptions = {
   sendTakesMs?: number
   /** Withdrawing a chip fails. */
   dismissFails?: boolean
+  /** (0.7.153) What the app answers `dismiss_task` for this card, when it is not that it withdrew it. */
+  dismissSays?: (taskId: string) => string | undefined
+  /** (0.7.153) How long the app takes over a `dismiss_task`. */
+  dismissTakesMs?: number
   /** No tracker token on this computer. */
   noToken?: boolean
   /**
@@ -455,7 +459,12 @@ export function world(on: On, opts: WorldOptions = {}) {
       threads.set(sid, { sessionId: sid, title: String(e.args.title), pinned: false, isArchived: false, lastActivityAt: new Date(clock.now()).toISOString() })
       return text(`Started session "${String(e.args.title)}" (session_id: ${opts.startNoId ? '' : sid}, name: started-${sessionsStarted}). It runs on its own; you get a note here when its turn ends.`)
     }
-    if (e.tool === 'dismiss_task') return opts.dismissFails ? refused('Could not dismiss.') : text('Dismissed.')
+    // (0.7.153) word for word as the app answers a card it withdrew (Claude.app 19.46022.0), unless the test says otherwise
+    if (e.tool === 'dismiss_task') {
+      if (opts.dismissFails) return refused('Could not dismiss.')
+      if (opts.dismissTakesMs) await clock.sleep(opts.dismissTakesMs)
+      return text(opts.dismissSays?.(String(e.args.task_id)) ?? `Task ${String(e.args.task_id)} withdrawn — the chip is no longer shown to the user. Continue your current work.`)
+    }
     if (e.tool === 'send_message') {
       // delivering a message can take time: a test holds it here while it presses again
       if (opts.sendTakesMs) await clock.sleep(opts.sendTakesMs)
