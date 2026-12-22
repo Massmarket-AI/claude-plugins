@@ -209,6 +209,44 @@ describe('0.7.155: a question whose thread is not in this app comes here', () =>
     expect(pinned(w, SELF)).toBe(false)
   })
 
+  test('⛔ (the review of OW PR 1309) back in the profile the question began in: the thread that asked it has it again, pinned, and none is opened', LONG, async ($, on) => {
+    const ASKER = 'local_asker1'
+    const w = here(on, {
+      files: { ...awayFiles, ...profileRec(PROFILE_B, ASKER, { title: 'Fix the intake' }) }, threads: [thread(ASKER, 'Fix the intake', 1)],
+      waits: [row({ app_session_id: AWAY_SID, moved_from: ASKER, cli_session_id: CLI })],
+    })
+    await tickOnce($, w)
+    await minutesOn(w, 12)
+    expect(w.waitRows[0]).toMatchObject({ id: W1, app_session_id: ASKER })
+    expect(pinned(w, ASKER)).toBe(true)
+    expect(waiting(w)[ASKER]).toMatchObject({ ask: ASK, ow: W1, loose: true })
+    expect([...starts(w), ...proposals(w)]).toEqual([])
+  })
+
+  test('⛔ and one that took it over here before a second switch has it again', LONG, async ($, on) => {
+    const MIDDLE = 'local_middle1'
+    const w = here(on, {
+      files: { ...awayFiles, ...profileRec(PROFILE_B, MIDDLE, { title: 'Fix the intake: waits on you' }) }, threads: [thread(MIDDLE, 'Fix the intake: waits on you', 1)],
+      waits: [row({ app_session_id: AWAY_SID, moved_from: 'local_first1', cli_session_id: CLI })], store: { 'mm.waitHeld': { [W1]: { at: NOW - 3_600_000, sids: [MIDDLE, AWAY_SID] } } },
+    })
+    await tickOnce($, w)
+    await minutesOn(w, 12)
+    expect(w.waitRows[0]).toMatchObject({ app_session_id: MIDDLE, moved_from: AWAY_SID })
+    expect(pinned(w, MIDDLE)).toBe(true)
+    expect(starts(w)).toEqual([])
+    expect((w.stored['mm.waitHeld'] as Record<string, { sids: string[] }>)[W1]?.sids).toEqual([AWAY_SID, MIDDLE])
+  })
+
+  test('the thread here that had it is archived: a new one opens', LONG, async ($, on) => {
+    const w = here(on, {
+      files: awayFiles, threads: [thread('local_middle1', 'Fix the intake: waits on you', 1, { isArchived: true })], waits: structuredClone(waits),
+      store: { 'mm.waitHeld': { [W1]: { at: NOW - 3_600_000, sids: ['local_middle1', AWAY_SID] } } },
+    })
+    await tickOnce($, w)
+    await minutesOn(w, 2)
+    expect(starts(w).length).toBe(1)
+  })
+
   test('⛔ the person is on another computer: nothing is started, carded or moved here', LONG, async ($, on) => {
     const dev = (id: string, over: Record<string, unknown>) => ({ name: 'Builder A', machine_id: id, label: `Mac ${id.slice(0, 6)}`, role: null, platform: 'darwin', state: 'in_use', reported_at: ago(0.1), bridge_version: '0.7.155', items: [], extra: [], ...over })
     const w = here(on, {
