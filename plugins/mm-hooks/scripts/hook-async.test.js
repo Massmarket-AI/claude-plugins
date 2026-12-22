@@ -210,3 +210,57 @@ test("sync-hook.js leaves settings.json alone where the hook is not installed", 
   assert.equal(r.status, 0);
   assert.equal(fs.readFileSync(settingsFile(home), "utf8"), text);
 });
+
+const hookFile = (home) => path.join(home, ".claude", "mm-hooks", "worklog-hook.js");
+const statusOf = (home) => JSON.parse(fs.readFileSync(path.join(home, ".claude", "mm-hooks", "plugin-sync.json"), "utf8"));
+
+test("sync-hook.js never puts an older hook back: a session from before an update leaves the newer one", () => {
+  const home = homeWith({});
+  fs.writeFileSync(settingsFile(home), JSON.stringify(installed(home), null, 2) + "\n");
+  fs.writeFileSync(hookFile(home), '#!/usr/bin/env node\nconst HOOK_VERSION = "0.17.1";\n');
+  assert.equal(runSync(pluginWithHook("0.17.10"), home).status, 0);
+  const before = fs.readFileSync(hookFile(home), "utf8");
+  const wrote = statusOf(home);
+  assert.equal(wrote.action, "updated");
+  // The older session starts, resumes or compacts: numbers are compared, not text (0.17.9 < 0.17.10).
+  const r = runSync(pluginWithHook("0.17.9"), home);
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, "");
+  assert.equal(fs.readFileSync(hookFile(home), "utf8"), before);
+  const after = statusOf(home);
+  assert.equal(after.action, "updated", "the record of the release that wrote the hook stays");
+  assert.equal(after.hook_sha256, wrote.hook_sha256);
+  assert.equal(after.older_session.version, "9.9.9");
+  assert.equal(fs.readdirSync(path.dirname(hookFile(home))).filter((f) => f.includes(".new-")).length, 0);
+  // The next current session clears the note; a newer release still updates.
+  assert.equal(runSync(pluginWithHook("0.17.10"), home).status, 0);
+  assert.equal(statusOf(home).action, "current");
+  assert.equal(statusOf(home).older_session, undefined);
+  assert.equal(runSync(pluginWithHook("0.18.0"), home).status, 0);
+  assert.match(fs.readFileSync(hookFile(home), "utf8"), /0\.18\.0/);
+});
+
+test("sync-hook.js with no earlier record still says what it found when it keeps a newer hook", () => {
+  const home = homeWith({});
+  fs.writeFileSync(hookFile(home), '#!/usr/bin/env node\nconst HOOK_VERSION = "0.18.0";\n');
+  assert.equal(runSync(pluginWithHook("0.17.3"), home).status, 0);
+  assert.match(fs.readFileSync(hookFile(home), "utf8"), /0\.18\.0/);
+  const s = statusOf(home);
+  assert.equal(s.action, "kept-newer");
+  assert.equal(s.installed_hook_version, "0.18.0");
+  assert.equal(s.async_post_tool_use, undefined);
+});
+
+test("sync-hook.js keeps every other step's record, one it has never heard of included", () => {
+  const home = homeWith({});
+  fs.writeFileSync(hookFile(home), "// an older hook\n");
+  const others = { extension: { a: 1 }, self_update: { b: 2 }, approval_prompts: { at: "2026-12-21T00:00:00.000Z" }, a_later_step: { c: 3 } };
+  fs.writeFileSync(path.join(home, ".claude", "mm-hooks", "plugin-sync.json"), JSON.stringify(Object.assign({ plugin: "mm-hooks", version: "1.0.1", error: "old", replaced_sha256: "x" }, others)));
+  assert.equal(runSync(pluginWithHook("0.17.3"), home).status, 0);
+  const s = statusOf(home);
+  for (const k of Object.keys(others)) assert.deepEqual(s[k], others[k], k);
+  assert.equal(s.version, "9.9.9");
+  assert.equal(s.error, undefined, "its own old fields do not linger");
+  assert.equal(runSync(pluginWithHook("0.17.3"), home).status, 0);
+  assert.equal(statusOf(home).replaced_sha256, undefined);
+});

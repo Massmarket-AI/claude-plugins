@@ -12,6 +12,10 @@
 //     release's, hook-async.js sets "async": true on the hook's own PostToolUse entry in the user-level
 //     settings.json (1.0.45, 2026-12-05; see that file). Nothing else in any settings.json.
 //   - replace a symlink (someone pointing the hook at a working copy keeps their link).
+//   - put an older hook back (1.0.59, 2026-12-21). A session keeps the plugin release it started with and runs this
+//     again when it resumes or compacts, so one left open from before an update replaced the newer hook with its own:
+//     mm-hel1 went 0.17.2 -> 0.17.1 that way on 2026-12-21. The two files' HOOK_VERSION decide; a copy with no readable
+//     version is replaced as before. Taking a hook release back means a new release with a higher HOOK_VERSION.
 //   - undo an uninstall. `setup.js --uninstall` leaves a two-line stub in place of the hook so a
 //     leftover registration does nothing; that stub means "not installed" and stays as it is.
 //   - print anything. SessionStart output is shown to the model, so this hook stays silent and records
@@ -33,6 +37,19 @@ const UNINSTALLED_MARK = "// Massmarket worklog hook: uninstalled.";
 
 function sha(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
+}
+
+/** The HOOK_VERSION a hook file names, as three numbers; null when it names none. */
+function hookVersion(buf) {
+  const m = /\nconst HOOK_VERSION = "(\d+)\.(\d+)\.(\d+)";/.exec(buf.toString("utf8"));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+
+/** True when both versions are known and `a` is higher than `b`. */
+function newer(a, b) {
+  if (!a || !b) return false;
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
 }
 
 function version() {
@@ -57,6 +74,10 @@ function sync() {
   if (have.toString("utf8").replace(/^\uFEFF/, "").startsWith(UNINSTALLED_MARK)) return Object.assign(out, { action: "uninstalled" });
   out.hook_sha256 = sha(want);
   if (sha(have) === out.hook_sha256) return Object.assign(out, { action: "current" });
+  const installed = hookVersion(have);
+  if (newer(installed, hookVersion(want))) {
+    return Object.assign(out, { action: "kept-newer", hook_sha256: sha(have), installed_hook_version: installed.join(".") });
+  }
   const tmp = TARGET + ".new-" + process.pid;
   fs.writeFileSync(tmp, want, { mode: 0o644 });
   try {
@@ -79,13 +100,18 @@ try {
 } catch (err) {
   result = { plugin: "mm-hooks", version: version(), at: new Date().toISOString(), action: "error", error: String((err && err.message) || err).slice(0, 300) };
 }
-// The status file is a convenience; never fail the session over it. sync-extension.js keeps its own record
-// in the same file, under `extension`, update-plugins.js under `self_update`, revision-insights-notice.js under
-// `revision_insights_notice`, sync-codex.js under `codex`, sync-gates.js under `team_gates` and codex-heal.js under
-// `codex_heal`; this step carries them all over.
+// The status file is a convenience; never fail the session over it. The other SessionStart steps keep their records in
+// the same file, each under its own key (see plugin-status.js), so this one replaces only the keys it writes itself. (A
+// list of the others' keys, until 1.0.59, left out `approval_prompts`, so prompt-count.js's once-a-day claim was wiped at
+// every session start and it sent its counts each time.)
+const OWN_KEYS = ["plugin", "version", "at", "hook_sha256", "action", "replaced_sha256", "async_post_tool_use", "error", "installed_hook_version", "older_session"];
 updateStatus(HOOK_DIR, (current) => {
-  const kept = {};
-  for (const key of ["extension", "self_update", "revision_insights_notice", "codex", "team_gates", "codex_heal"]) if (current[key]) kept[key] = current[key];
+  // The release that wrote the newer hook stays on record: the hook reads `version` from here for its X-MM-Plugin header.
+  if (result.action === "kept-newer" && current.version) {
+    return Object.assign({}, current, { older_session: { version: result.version, at: result.at } });
+  }
+  const kept = Object.assign({}, current);
+  for (const key of OWN_KEYS) delete kept[key];
   return Object.assign({}, result, kept);
 });
 process.exit(0);
