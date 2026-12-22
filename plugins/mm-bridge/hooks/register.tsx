@@ -539,7 +539,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const listed = await sessions($)
   const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
   // (0.7.160) and to a lane's own thread; the thread linked to the internal project is Sales and outreach's
-  const { lists, depts, lanes } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[], lanes: [] as DeptPart[] } : routeSync(feed, now, live.values(), await storeGet<Record<string, string>>($, 'mm.links', {}))
+  const { lists, depts, lanes } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[], lanes: [] as DeptPart[] } : routeSync(feed, now, live.values(), await storeGet<Record<string, string>>($, 'mm.links', {}), await storeGet<Record<string, string>>($, 'mm.marked', {}))
   // ⛔ (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") the clients the cut alone
   // cleared: their threads clear as any other's, but a pin the person put there stays. Used for that and nothing else.
   const pastCut = pastCutClients(feed, now)
@@ -2827,7 +2827,7 @@ import type { Ow } from './waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverHostOf } from './room'
-import { departmentUpdates, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
+import { departmentUpdates, isSalesOwn, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { RcEntry, RcRecord, RcWait } from './rc'
 import { stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
@@ -7152,7 +7152,7 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
   // With no thread list there is nothing to act on: a thread remembered from an earlier sync may be gone.
   if (!pass.listed) return { said: NO_THREAD_LIST }
   // (0.7.145) pressed or typed: each department part with something new goes now, never held for the hour (departments.ts)
-  const flushed = it.projectId === INTERNAL_OPS && partsOf(pass.last).length ? await departmentUpdates(partsOf(pass.last), deptDeps($, (await selfId($)) ?? '', await $.clock.now()), true).catch(() => 0) : 0
+  const flushed = it.projectId === INTERNAL_OPS && partsOf(pass.last).length ? await departmentUpdates(partsOf(pass.last).filter(p => !isSalesOwn(p)), deptDeps($, (await selfId($)) ?? '', await $.clock.now()), true).catch(() => 0) : 0
   const target = pass.last.recs[it.projectId]?.target
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   // The same for a client whose linked thread the app's list left out and the app did not answer for.
@@ -7220,6 +7220,11 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
   // opened for them. Every other guard above and below still holds.
   const again = !how.typed && how.again === true
   if (!again && ((!pass.stored && pass.last.recs[it.projectId]?.state === 'current') || has)) {
+    // (0.7.160) that is asked without the queue: a ticket that names this thread and it was never given goes now
+    const own = it.projectId === INTERNAL_OPS ? partsOf(pass.last).filter(p => isSalesOwn(p) && p.sid === target.sid) : []
+    if (own.length && (await departmentUpdates(own, deptDeps($, (await selfId($)) ?? '', await $.clock.now()), true).catch(() => 0))) {
+      return { said: `${flushed ? `Sent to ${flushed} department thread(s). ` : ''}Sent ${it.client}'s thread the new tickets in its queue.` }
+    }
     return { said: `${flushed ? `Sent to ${flushed} department thread(s). ` : ''}${it.client}'s thread already has this. Open "${cleanTitle(pass.live.get(target.sid)?.title ?? target.title)}" under Pinned.` }
   }
   const here = target.sid === (await selfId($))
@@ -8479,6 +8484,11 @@ async function linkFromMarker($: EngineInterface, text: string, origin: string |
   // and the client has mail and no package), that it did (`Sent.prep`): the package the new thread then builds is its
   // own work, never sent to it as new (as `updateThread` records a press)
   const has: Sent | undefined = sig === undefined ? undefined : { sid: me, sig, at: now, ...(it && sig === signatureOf(it) && asksForPrep(it) ? { prep: true as const } : {}) }
+  // (0.7.160) the queued tickets that kickoff names are given to this thread (departments.ts)
+  const givenIt = () =>
+    projectId === INTERNAL_OPS
+      ? noteKickoffGiven([...(it ? [it] : []), ...partsOf(last).filter(isSalesOwn).map(p => p.item)], prompt, me, deptDeps($, me, at).patch).catch(() => {})
+      : undefined
   /** The thread the client had, when this one takes it by the chip rule. */
   let had: string | undefined
   /** Whether this thread is the client's once the link is written (it may have been already). */
@@ -8534,6 +8544,7 @@ async function linkFromMarker($: EngineInterface, text: string, origin: string |
     if (!again) return
     await claim($, projectId, me)
     if (has && !(await storeGet<Record<string, Sent>>($, 'mm.sent', {}))[projectId]) await putSent($, projectId, has)
+    await givenIt()
   })
   await link()
   if (!ours) {
@@ -8560,6 +8571,7 @@ async function linkFromMarker($: EngineInterface, text: string, origin: string |
   // the person started this: the link is theirs, not one the bridge made by itself
   await claim($, projectId, me)
   if (has) await putSent($, projectId, has)
+  await givenIt()
   if (chip) {
     // The person started it: the chip is spent. Every chip for the client is superseded, this one's copies in
     // other threads too (they share its prompt: which copy was clicked cannot be told), for each thread that

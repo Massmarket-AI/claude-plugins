@@ -428,7 +428,7 @@ export type QueueRef = { id: string; title: string; tier: string; reason: string
  * order, newest activity first, `total` counting the active tickets alone, and `older` the tickets with no activity in 3
  * weeks, listed only under the pane's closed Older toggle. Neither key on a feed without the groups: as before.
  */
-export type InternalQueue = { tickets: QueueRef[]; total: number; newest?: true; older?: { tickets: QueueRef[]; total: number } }
+export type InternalQueue = { tickets: QueueRef[]; total: number; newest?: true; all?: true; older?: { tickets: QueueRef[]; total: number } }
 
 /** (0.7.27) OW's word for a client's pace (src/lib/team-ops/pace-load.ts). `behind`: it needs more hours a day than the client pays for; `overbooked`: behind, and the holder's needed hours a day across their clients are more than a workday. */
 export type PaceState = 'late' | 'behind' | 'overbooked' | 'on_track'
@@ -539,6 +539,8 @@ export type Feed = {
    * founder's feed alone sends it; (0.7.32) nothing here reads it as the founder's.
    * (0.7.56) `internal_queue_older`: the internal queue's tickets with no activity in 3 weeks, in OW's order, at most 500.
    */
+  /** (0.7.160) The bridge's own mark on a part it routed to the thread that owns it (departments.ts, `partFeed`): never OW's. */
+  queue_part?: true
   tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[]; build_runs?: FeedBuildRun[]; scope_stops?: FeedScopeStop[] }
   /**
    * ⛔ (0.7.130, build runs) Not OW's: the bridge stamps it on the feed it read (`fetchFeed`), the latest 9 AM raise at or before
@@ -2104,6 +2106,11 @@ export function internalProjects(feed: Feed): Set<string> {
 
 /** (0.7.3, internal queue) The most queued tickets the internal-ops item lists, the kickoff carries and the pane draws: the feed's own cap. */
 export const QUEUE_SHOWN_MAX = 10
+/**
+ * (0.7.160) The same for a part of the queue routed to the thread that owns it (departments.ts): every ticket the feed gave it, up to
+ * this. ⛔ Never cut to ten: a part's tickets are listed nowhere else, so one left out reached nobody.
+ */
+export const QUEUE_PART_MAX = 50
 /** (0.7.56) The most tickets with no activity in 3 weeks the internal-ops item keeps and the Older toggle lists: OW's own cap (`INTERNAL_QUEUE_OLDER_CAP`). */
 export const QUEUE_OLDER_MAX = 500
 /** (0.7.56) The groups OW gives a queued ticket. A feed whose queue carries one of them is in OW's order, newest activity first. */
@@ -3496,21 +3503,25 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     // a count the feed gives: a whole number, else none
     const whole = (n: unknown): number => (typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0)
     const s = feed.summary ?? null
+    // (0.7.160) a part routed to its owner's thread lists them all
+    const every = feed.queue_part === true ? { all: true as const } : {}
+    const listed = feed.queue_part === true ? QUEUE_PART_MAX : QUEUE_SHOWN_MAX
     if (newest) {
       const older = ownOlderRows(feed).filter(q => !counting.has(q.ticket_id))
       const olderTotal = Math.max(older.length, whole(s?.internal_queue_older_total))
       // the active count OW gives (else its total less the older ones), never fewer than the tickets it listed
       const active = whole(s?.internal_queue_active_total) || Math.max(0, whole(s?.internal_queue_total) - olderTotal)
       it.queue = {
-        tickets: queued.slice(0, QUEUE_SHOWN_MAX).map(q => queueRefOf(q, now)),
+        tickets: queued.slice(0, listed).map(q => queueRefOf(q, now)),
         total: Math.max(queued.length, active),
         newest: true,
+        ...every,
         ...(olderTotal > 0 ? { older: { tickets: older.map(q => queueRefOf(q, now)), total: olderTotal } } : {}),
       }
     } else {
-      const shown = byRank(queued.map(q => queueRefOf(q))).slice(0, QUEUE_SHOWN_MAX)
+      const shown = byRank(queued.map(q => queueRefOf(q))).slice(0, listed)
       // the feed's total, a whole number, never fewer than the tickets it listed
-      it.queue = { tickets: shown, total: Math.max(queued.length, whole(s?.internal_queue_total)) }
+      it.queue = { tickets: shown, total: Math.max(queued.length, whole(s?.internal_queue_total)), ...every }
     }
   }
 
@@ -4284,7 +4295,7 @@ export function noteText(it: QueueItem, member: string): string {
 
 /** (0.7.3, internal queue) The queued tickets an item lists, each checked again (an item an older version stored, or a store edited by hand, is read as data). */
 export function shownQueue(it: Pick<QueueItem, 'queue'>): QueueRef[] {
-  return checkedRefs(queuedOf(it), QUEUE_SHOWN_MAX)
+  return checkedRefs(queuedOf(it), it.queue?.all === true ? QUEUE_PART_MAX : QUEUE_SHOWN_MAX)
 }
 
 /** (0.7.56) The tickets with no activity in 3 weeks an item lists under the Older toggle, each checked again as `shownQueue`'s are. */

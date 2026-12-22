@@ -91,8 +91,8 @@ export type DeptPart = { dept: Department; lane?: Lane; sid: string; item: Queue
  * queue in, as before 0.7.160: an older bridge still running on this computer reads it.
  */
 export type DeptSent = { sid?: string; sig?: string; core?: string; ids?: string[]; at?: number; since?: number; claim?: number; by?: string }
-/** How many queued tickets a thread was given are remembered: ten list at a time. */
-const GIVEN_MAX = 100
+/** How many queued tickets a thread was given are remembered: the ones listed now (at most QUEUE_PART_MAX) always among them. */
+const GIVEN_MAX = 200
 
 export const routeOf = (p: Pick<DeptPart, 'dept' | 'lane'>): Route => (p.lane ? `lane:${p.lane}` : p.dept)
 /** What a part's thread is called in its message and in the notice log. */
@@ -170,12 +170,14 @@ export function departmentThreads(live: Iterable<AppThread>): DeptThreads {
 /**
  * (0.7.160) The lanes' own threads in the app's list: found as a department's is, by a title that begins with the lane's
  * (`Dialer`, `Dialer: Ryan's list`, `Massmarket · Dialer`), the title ending there or going on after a `:` or a ` · `. ⛔ Never a
- * thread linked to a client (`mm.links`), or to the internal project: that one is Sales and outreach's.
+ * thread linked to a client (`mm.links`), or to the internal project: that one is Sales and outreach's. Nor one marked for a
+ * client (`mm.marked`, by thread): a client's second thread is linked to nothing, and "Ads: <client>" is not the ads lane's.
  */
-export function laneThreads(live: Iterable<AppThread>, links: Readonly<Record<string, string>> = {}): DeptThreads {
+export function laneThreads(live: Iterable<AppThread>, links: Readonly<Record<string, string>> = {}, marked: Readonly<Record<string, string>> = {}): DeptThreads {
   const out: DeptThreads = {}
   const taken = new Set(Object.entries(links).flatMap(([pid, sid]) => (pid === SELF_FUNNEL ? [] : [sid])))
-  const all = [...live].filter(s => s && !taken.has(s.sessionId))
+  const ours = (pid: string | undefined): boolean => pid === undefined || pid === SELF_FUNNEL || pid === INTERNAL_OPS
+  const all = [...live].filter(s => s && !taken.has(s.sessionId) && ours(marked[s.sessionId]))
   for (const lane of Object.keys(LANES) as Lane[]) {
     const sid = onlyThread(all, new RegExp(`^(?:massmarket\\s*·\\s*)?(?:${anyOf(LANES[lane].titles)})(?=$|\\s*[:·])`))
     if (sid) out[`lane:${lane}`] = sid
@@ -276,7 +278,7 @@ const named = (route: Route): { dept: Department; lane?: Lane } => {
   return { dept: LANES[lane].dept, lane }
 }
 
-/** A feed of one part's rows alone, its queue totals the rows it has. */
+/** A feed of one part's rows alone, its queue totals the rows it has, and every one of them listed (`queue_part`). */
 function partFeed(feed: Feed, p: { asks: FeedAsk[]; tickets: TicketLists; active: number; older: number }): Feed {
   const sum = feed.summary
   return {
@@ -285,6 +287,7 @@ function partFeed(feed: Feed, p: { asks: FeedAsk[]; tickets: TicketLists; active
     projects: (feed.projects ?? []).filter(x => x && x.project_id === INTERNAL_OPS),
     asks: p.asks,
     tickets: p.tickets,
+    queue_part: true,
     ...(sum
       ? {
           summary: {
@@ -317,9 +320,9 @@ export function routedLists(feed: Feed, now: number, depts: DeptThreads): Lists 
  * `lanes`: each lane's part, and Sales and outreach's own (`salesOwn`), for the thread linked to the internal project while the
  * app lists it. Its tickets stay in `lists` too: its row and its pins are as they were.
  */
-export function routeSync(feed: Feed, now: number, live: Iterable<AppThread>, links: Readonly<Record<string, string>> = {}): { lists: Lists; depts: DeptPart[]; lanes: DeptPart[] } {
+export function routeSync(feed: Feed, now: number, live: Iterable<AppThread>, links: Readonly<Record<string, string>> = {}, marked: Readonly<Record<string, string>> = {}): { lists: Lists; depts: DeptPart[]; lanes: DeptPart[] } {
   const all = [...live]
-  const split = splitFeed(feed, { ...departmentThreads(all), ...laneThreads(all, links) })
+  const split = splitFeed(feed, { ...departmentThreads(all), ...laneThreads(all, links, marked) })
   const sales = split ? split.sales : feed
   const depts: DeptPart[] = []
   const lanes: DeptPart[] = []
@@ -361,16 +364,34 @@ function isNews(has: Has, sid: string, was: DeptSent | undefined): boolean {
   return (was.core !== undefined && was.core !== has.core) || has.ids.some(id => !given.has(id))
 }
 
-const givenNow = (was: DeptSent | undefined, sid: string, ids: readonly string[]): string[] =>
-  [...new Set([...(was && was.sid === sid && Array.isArray(was.ids) ? was.ids : []), ...ids])].slice(-GIVEN_MAX)
+/** ⛔ The ones given now go last, one given before too: the cap drops the oldest that no longer list, never one still in the queue. */
+const givenNow = (was: DeptSent | undefined, sid: string, ids: readonly string[]): string[] => {
+  const now = new Set(ids)
+  const before = was && was.sid === sid && Array.isArray(was.ids) ? was.ids : []
+  return [...before.filter(id => !now.has(id)), ...now].slice(-GIVEN_MAX)
+}
 
 /**
  * (0.7.160) An ordinary update went into the thread linked to the internal project, and carried its queue: those tickets are
  * given, so Sales and outreach's own part never sends one of them again.
  */
-export async function noteSalesGiven(it: QueueItem, sid: string, patch: DeptDeps['patch']): Promise<void> {
-  const ids = queuedOf(it).map(q => q.id)
-  if (it.projectId !== INTERNAL_OPS || !ids.length) return
+export const noteSalesGiven = async (it: QueueItem, sid: string, patch: DeptDeps['patch']): Promise<void> =>
+  it.projectId === INTERNAL_OPS ? noteGiven(queuedOf(it).map(q => q.id), sid, patch) : undefined
+
+/** Sales and outreach's own part of the sync record (`salesOwn`), or none. */
+export const isSalesOwn = (p: Pick<DeptPart, 'dept' | 'lane'>): boolean => routeOf(p) === DEFAULT_DEPARTMENT
+
+/**
+ * (0.7.160) The same for a new thread linked to the internal project by the kickoff it opened with. ⛔ Only the tickets that
+ * kickoff names (`(ticket <short id>)`, as `queueLine` writes it): its chip may be older than a ticket in the queue now.
+ */
+export async function noteKickoffGiven(items: readonly QueueItem[], prompt: string, sid: string, patch: DeptDeps['patch']): Promise<void> {
+  const ids = items.filter(i => i.projectId === INTERNAL_OPS).flatMap(i => queuedOf(i).map(q => q.id))
+  await noteGiven([...new Set(ids)].filter(id => prompt.includes(`(ticket ${id.slice(0, 8)})`)), sid, patch)
+}
+
+async function noteGiven(ids: readonly string[], sid: string, patch: DeptDeps['patch']): Promise<void> {
+  if (!ids.length) return
   await patch(all => {
     const was = all[DEFAULT_DEPARTMENT]
     all[DEFAULT_DEPARTMENT] = { ...(was && was.sid === sid ? was : {}), sid, ids: givenNow(was, sid, ids) }
@@ -395,7 +416,7 @@ export type DeptDeps = {
  * since the first update still waiting, or at once when the person pressed. Claimed first in `mm.deptSent` with this thread's
  * mark, and sent 1 to 3 seconds later only while that claim is still the one on record (two running threads never both send).
  * Never into the thread choosing (`me`). Returns how many were sent (a pressed one) or claimed (by itself). (0.7.160) What is new
- * is `isNews`'s; and a press sends no part of Sales and outreach's own: the update pressed carries its queue.
+ * is `isNews`'s. A press gives Sales and outreach's own (`isSalesOwn`) only when the update pressed has nothing to send itself.
  */
 export async function departmentUpdates(parts: readonly DeptPart[] | undefined, d: DeptDeps, pressed = false): Promise<number> {
   const list = (Array.isArray(parts) ? parts : []).filter(p => p && typeof p.sid === 'string' && p.item && p.sid !== d.me)
@@ -405,18 +426,20 @@ export async function departmentUpdates(parts: readonly DeptPart[] | undefined, 
   for (const p of list) {
     const key = routeOf(p)
     const name = routeName(p)
-    if (pressed && key === DEFAULT_DEPARTMENT) continue
     // the tickets routed here are this thread's news, the undated ones too
     const has = hasOf(p.item)
     const was = had[key]
     if (was && !isNews(has, p.sid, was)) {
       // nothing waits, and an older bridge that reads the whole signature finds nothing new either
-      if (was.since !== undefined || was.sig !== has.full) {
+      // (0.7.160) nor does this one: a record an older bridge wrote gets the tickets its signature says it was given
+      if (was.since !== undefined || was.sig !== has.full || was.core === undefined || !Array.isArray(was.ids)) {
         await d.patch(all => {
           const cur = all[key]
           if (!cur || isNews(has, p.sid, cur)) return false
           delete cur.since
           cur.sig = has.full
+          cur.core = has.core
+          cur.ids = givenNow(cur, p.sid, has.ids)
         }).catch(() => {})
       }
       continue
@@ -438,21 +461,21 @@ export async function departmentUpdates(parts: readonly DeptPart[] | undefined, 
       if (d.room && (await d.room()) <= 0) continue
     }
     const text = departmentText(p)
-    const go = async (): Promise<void> => {
+    const go = async (): Promise<boolean> => {
       const why = await d.send(name, p.sid, text)
       if (why !== null) {
         await d.log(`not updated ${name} thread ${p.sid}: ${typeof why === 'object' ? why.busy : why}`)
         await d.patch(all => void (all[key] && (delete all[key].claim, delete all[key].by))).catch(() => {})
-        return
+        return false
       }
       await d.patch(all => {
         all[key] = { sid: p.sid, sig: has.full, core: has.core, ids: givenNow(all[key], p.sid, has.ids), at: d.now }
       })
       await d.log(`updated ${name} thread ${p.sid}${pressed ? ' (pressed)' : ''}: internal items routed by their fields`)
+      return true
     }
     if (pressed) {
-      await go()
-      n += 1
+      if (await go()) n += 1
       continue
     }
     let mine = false

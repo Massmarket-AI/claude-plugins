@@ -5,10 +5,11 @@
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Feed, FeedAsk, FeedQueueTicket, FeedTicket } from './queue'
-import { INTERNAL_OPS, SELF_FUNNEL, buildLists } from './queue'
-import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, routeSync, splitFeed, ticketDepartment } from './departments'
+import { INTERNAL_OPS, SELF_FUNNEL, buildLists, queueMore, queuedOf, shownQueue } from './queue'
+import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, noteKickoffGiven, noteSalesGiven, routeSync, splitFeed, ticketDepartment } from './departments'
+import type { DeptSent } from './departments'
 import type { AppThread } from './threads'
-import { NOW, HOUR, LONG, ME, ago, feed, world, sends, thread, tickOnce, mm } from './register-world.test-helper'
+import { NOW, HOUR, LONG, ME, SELF, ago, feed, world, sends, thread, tickOnce, mm } from './register-world.test-helper'
 
 const NAME = 'Massmarket AI'
 const SALES = 'local_s'
@@ -382,5 +383,125 @@ describe('0.7.160: Sales and outreach is woken for a queued ticket that names it
     w.stored['mm.deptSent'] = { 'Team, IT and security': old }
     await minutes(w, 130)
     expect(into(w, TEAM)).toHaveLength(1)
+  })
+})
+
+// ⛔ (0.7.160, its review) What each of these would have done: a ticket past the tenth reached nobody, a ticket still queued was
+// forgotten and sent again, a new thread was sent what it opened with, and a client's "Ads: ..." thread got our tickets.
+describe('0.7.160: a routed part loses no ticket and repeats none', () => {
+  // ids whose first eight characters tell them apart: the text names a ticket by those
+  const many = (n: number, over: Record<string, unknown>) => {
+    const id = `c${String(n).padStart(7, '0')}-0000-4000-8000-000000000000`
+    return queued(1, { ticket_id: id, id, title: `Item no. ${n}.`, queue_rank: n, ...over })
+  }
+  const upTo = (n: number, over: Record<string, unknown> = {}) => Array.from({ length: n }, (_, i) => many(i + 1, over))
+  const route = (rows: FeedQueueTicket[], over: Record<string, unknown> = {}) => routeSync(queueFeed(rows, over), NOW, threadsNow(), { [INTERNAL_OPS]: SALES })
+  const hub = (r: ReturnType<typeof route>) => r.lists.queue.find(i => i.projectId === INTERNAL_OPS)
+
+  test("⛔ fourteen of a lane's tickets are all in its thread's part, by rank and by OW's groups; the hub's own list stays at ten", () => {
+    for (const groups of [{}, { queue_group: 'active' }]) {
+      const r = route(upTo(14, { ...DIALER_ROW, ...groups }))
+      const part = r.lanes.find(p => p.lane === 'dialer')
+      expect(part?.sid).toBe(DIALER)
+      expect(shownQueue(part!.item)).toHaveLength(14)
+      expect(queuedOf(part!.item)).toHaveLength(14)
+      expect(queueMore(part!.item)).toBe('')
+      const own = hub(route(upTo(14, groups)))
+      expect(shownQueue(own!)).toHaveLength(10)
+      expect(queueMore(own!)).toBe('4 more in the queue.')
+    }
+  })
+
+  test('and all fourteen are in the one message it gets', LONG, async ($, on) => {
+    const w = queueWorld(on, upTo(14, DIALER_ROW))
+    await tickOnce($, w)
+    await minutes(w, 70)
+    expect(into(w, DIALER)).toHaveLength(1)
+    for (let n = 1; n <= 14; n++) expect(said(w, DIALER)[0]).toContain(`Item no. ${n}.`)
+  })
+
+  const store = (all: Record<string, DeptSent> = {}) => ({ all, patch: async (f: (a: Record<string, DeptSent>) => unknown) => void f(all) })
+  const itemOf = (rows: FeedQueueTicket[]) => hub(route(rows))!
+
+  test('⛔ a ticket still in the queue is never forgotten, however many were given before it left the end of the record', async () => {
+    const s = store()
+    const first = many(1, {})
+    await noteSalesGiven(itemOf([first]), SALES, s.patch as never)
+    for (let n = 2; n <= 400; n++) await noteSalesGiven(itemOf([first, many(n, {})]), SALES, s.patch as never)
+    const ids = s.all['Sales and outreach']?.ids ?? []
+    expect(ids).toHaveLength(200)
+    expect(ids).toContain(first.ticket_id)
+    expect(new Set(ids).size).toBe(ids.length)
+  })
+
+  test("⛔ a new thread's kickoff counts only the tickets it names, and only of the internal project", async () => {
+    const s = store()
+    const items = [itemOf([many(1, {}), many(2, {})])]
+    await noteKickoffGiven(items, `[mm-link ${INTERNAL_OPS}] ... 1. Item no. 1. (ticket c0000001) · said`, 'local_new', s.patch as never)
+    expect(s.all['Sales and outreach']).toEqual({ sid: 'local_new', ids: [many(1, {}).ticket_id] })
+    const none = store()
+    await noteKickoffGiven(items, 'nothing named', 'local_new', none.patch as never)
+    await noteKickoffGiven(items.map(i => ({ ...i, projectId: SELF_FUNNEL })), '(ticket c0000001)', 'local_new', none.patch as never)
+    expect(none.all).toEqual({})
+  })
+
+  test('the thread that opens with it has them on record at once', LONG, async ($, on) => {
+    const w = world(on, { feed: queueFeed([queued(1, SALES_ROW), queued(2, SALES_ROW)]), threads: [thread(TEAM, TEAM_TITLE, 3)] })
+    await tickOnce($, w)
+    await $.prompt.submit({ text: `[mm-link ${INTERNAL_OPS}] ${NAME}: 1. Meeting item 1 (ticket ${ticketId(1).slice(0, 8)})`, wait: false, origin: { kind: 'composer' } } as never)
+    expect((w.stored['mm.links'] as Record<string, string>)[INTERNAL_OPS]).toBe(SELF)
+    expect((w.stored['mm.deptSent'] as Record<string, DeptSent>)['Sales and outreach']).toMatchObject({ sid: SELF, ids: [ticketId(1)] })
+  })
+
+  test("⛔ a thread marked for a client is never a lane's, though nothing is linked to it; one marked for us still is", () => {
+    const acme = '11111111-1111-1111-1111-111111111111'
+    expect(laneThreads([app('a', 'Ads: Acme spring campaign')], {}, { a: acme })).toEqual({})
+    expect(laneThreads([app('a', 'Ads: Acme spring campaign'), app('b', 'Ads: our own')], {}, { a: acme })).toEqual({ 'lane:ads': 'b' })
+    expect(laneThreads([app('d', DIALER_TITLE), app('l', 'LinkedIn')], {}, { d: SELF_FUNNEL, l: INTERNAL_OPS })).toEqual({ 'lane:dialer': 'd', 'lane:linkedin': 'l' })
+  })
+
+  test('⛔ and the sync reads those marks: its ticket stays with Sales and outreach', LONG, async ($, on) => {
+    const w = world(on, {
+      feed: queueFeed([queued(1, DIALER_ROW)]), threads: threadsNow(),
+      store: { 'mm.links': { [INTERNAL_OPS]: SALES }, 'mm.marked': { [DIALER]: '11111111-1111-1111-1111-111111111111' } },
+    })
+    await tickOnce($, w)
+    await minutes(w, 75)
+    expect(into(w, DIALER)).toEqual([])
+    expect(said(w, SALES)[0]).toContain('Meeting item 1')
+  })
+
+  test('⛔ a record an older bridge wrote learns its tickets with no send, so one leaving the queue later wakes nothing', LONG, async ($, on) => {
+    const it = (n: number) => queued(n, { department: 'Team, IT and security' })
+    const w = queueWorld(on, [it(1), it(2)])
+    await tickOnce($, w)
+    await minutes(w, 70)
+    const key = 'Team, IT and security'
+    const { ids: _ids, core: _core, ...old } = (w.stored['mm.deptSent'] as Record<string, DeptSent>)[key] ?? {}
+    w.stored['mm.deptSent'] = { [key]: old }
+    await minutes(w, 10)
+    const now = (w.stored['mm.deptSent'] as Record<string, DeptSent>)[key]
+    expect([...(now?.ids ?? [])].sort()).toEqual([ticketId(1), ticketId(2)])
+    expect(typeof now?.core).toBe('string')
+    w.setFeed(queueFeed([it(2)]))
+    await minutes(w, 130)
+    expect(into(w, TEAM)).toHaveLength(1)
+  })
+
+  test("⛔ an update pressed gives a new ticket that names Sales and outreach, though nothing else is new there; pressed again, nothing", LONG, async ($, on) => {
+    const w = queueWorld(on, [queued(1, SALES_ROW)])
+    await tickOnce($, w)
+    await mm($, 'update Massmarket AI')
+    expect(into(w, SALES)).toHaveLength(1)
+    w.setFeed(queueFeed([queued(1, SALES_ROW), queued(2, SALES_ROW)]))
+    await minutes(w, 10)
+    expect(into(w, SALES)).toHaveLength(1)
+    const answer = await mm($, 'update Massmarket AI')
+    expect(answer).toContain('new tickets in its queue')
+    expect(into(w, SALES)).toHaveLength(2)
+    expect(said(w, SALES)[1]).toContain('Meeting item 2')
+    expect(await mm($, 'update Massmarket AI')).toContain('already has this')
+    await minutes(w, 130)
+    expect(into(w, SALES)).toHaveLength(2)
   })
 })
