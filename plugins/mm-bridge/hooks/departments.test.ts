@@ -5,8 +5,8 @@
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Feed, FeedAsk, FeedQueueTicket, FeedTicket } from './queue'
-import { INTERNAL_OPS } from './queue'
-import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, splitFeed, ticketDepartment } from './departments'
+import { INTERNAL_OPS, SELF_FUNNEL, buildLists } from './queue'
+import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, routeSync, splitFeed, ticketDepartment } from './departments'
 import type { AppThread } from './threads'
 import { NOW, HOUR, LONG, ME, ago, feed, world, sends, thread, tickOnce, mm } from './register-world.test-helper'
 
@@ -190,5 +190,197 @@ describe('0.7.145: one automatic update per department thread per hour; a presse
     // and nothing more by itself for the hour after: the department thread has it
     await minutes(w, 90)
     expect(into(w, TEAM).length).toBe(1)
+  })
+})
+
+// ⛔ (0.7.160; Rob, 2026-12-22, as the dialer thread relayed it: "everything said in the meeting needs to be added to the
+// appropriate project table and routed to the right person in the right thread") A lane's ticket reaches the lane's own thread, the
+// self-funnel's tickets reach Sales and outreach, and Sales and outreach is woken for a ticket that names it, once per ticket.
+
+const DIALER = 'local_d'
+const DIALER_TITLE = "Dialer: Ryan's list, Don's pay, lead reload"
+const ticketId = (n: number) => `b${n}000000-0000-4000-8000-00000000000${n}`
+const queued = (n: number, over: Record<string, unknown> = {}) =>
+  ({ ticket_id: ticketId(n), id: ticketId(n), project_id: INTERNAL_OPS, project_name: NAME, title: `Meeting item ${n}`, severity: 'low', assignee_email: ME, internal: true, queue_tier: 'now', queue_rank: n, queue_reason: 'said', ...over }) as unknown as FeedQueueTicket
+const SALES_ROW = { department: 'Sales and outreach', lane: 'sales' }
+const DIALER_ROW = { department: 'Sales and outreach', lane: 'dialer' }
+const FUNNEL_ROW = { project_id: SELF_FUNNEL, project_name: 'Massmarket AI self-funnel', internal: false }
+const queueFeed = (rows: FeedQueueTicket[], over: Record<string, unknown> = {}): Feed =>
+  ({ ...internalFeed([]), role: 'founder', tickets: { internal_queue: rows }, summary: { internal_queue_total: rows.length }, ...over }) as Feed
+const threadsNow = () => [thread(SALES, SALES_TITLE, 2), thread(TEAM, TEAM_TITLE, 3), thread(DIALER, DIALER_TITLE, 4)]
+const queueWorld = (on: On, rows: FeedQueueTicket[], threads = threadsNow(), links: Record<string, string> = {}) =>
+  world(on, { feed: queueFeed(rows), threads, store: { 'mm.links': { [INTERNAL_OPS]: SALES, ...links } } })
+const app = (sessionId: string, title: string, over: Partial<AppThread> = {}): AppThread => ({ sessionId, title, ...over })
+const said = (w: W, sid: string) => into(w, sid).map(c => String(c.args.message))
+
+describe('0.7.160: a lane is read from its own field, and its thread by its title', () => {
+  test('a lane with a thread of its own is read however it is written; a whole department, an unknown one and a seat failure are none', () => {
+    expect(laneOf(queued(1, { lane: 'dialer' }))).toBe('dialer')
+    expect(laneOf(queued(1, { lane: 'Cold email' }))).toBe('cold_email')
+    expect(laneOf(queued(1, { lane: 'cold_email' }))).toBe('cold_email')
+    for (const lane of ['sales', 'team_it', 'client_delivery', 'claude_build', 'dial', '', null, 7]) expect(laneOf(queued(1, { lane }))).toBeNull()
+    expect(laneOf(queued(1, { lane: 'linkedin', seat_failure: true }))).toBeNull()
+    expect(laneOf(undefined)).toBeNull()
+  })
+
+  test("a lane's thread is the one top-level thread whose title begins with the lane; none, two, an archived one or a side session is no thread", () => {
+    expect(laneThreads([app('d', DIALER_TITLE), app('l', 'LinkedIn: our seats, replies, quote-form test'), app('o', 'Outbound channels: Upwork, Freelancer, Fiverr')])).toEqual({ 'lane:dialer': 'd', 'lane:linkedin': 'l', 'lane:marketplaces': 'o' })
+    expect(laneThreads([app('d', '📌 Massmarket · Dialer · 2 asks')])).toEqual({ 'lane:dialer': 'd' })
+    expect(laneThreads([app('d', 'Dialer', { parentSessionId: 'p', detached: true })])).toEqual({ 'lane:dialer': 'd' })
+    expect(laneThreads([app('d', 'Dialer'), app('e', 'Dialer: another')])).toEqual({})
+    expect(laneThreads([app('d', 'Dialer', { isArchived: true }), app('e', 'Dialer', { parentSessionId: 'p' })])).toEqual({})
+    // begins with the word and goes on: not the lane's
+    expect(laneThreads([app('d', 'Dialer campaign for Roofers'), app('e', 'Dialers'), app('f', 'Fix the dialer'), app('g', 'Ads for Acme')])).toEqual({})
+  })
+
+  test('⛔ a thread linked to a client is never a lane\'s, nor is the one linked to the internal project', () => {
+    expect(laneThreads([app('d', 'Dialer: Acme Roofing')], { '11111111-1111-1111-1111-111111111111': 'd' })).toEqual({})
+    expect(laneThreads([app('d', 'Dialer')], { [INTERNAL_OPS]: 'd' })).toEqual({})
+    // and the client's own does not make the lane's thread one of two
+    expect(laneThreads([app('d', 'Dialer: Acme Roofing'), app('e', 'Dialer')], { '11111111-1111-1111-1111-111111111111': 'd' })).toEqual({ 'lane:dialer': 'e' })
+  })
+})
+
+describe('0.7.160: the self-funnel project\'s tickets are in the queue', () => {
+  test('they are Sales and outreach\'s unless a field names another department', () => {
+    expect(ticketDepartment(queued(1, FUNNEL_ROW))).toBe('Sales and outreach')
+    expect(ticketDepartment(queued(1, { ...FUNNEL_ROW, department: 'Team, IT and security' }))).toBe('Team, IT and security')
+  })
+
+  test('a self-funnel ticket is on the internal project\'s item, and makes the self-funnel no internal project', () => {
+    const l = buildLists(queueFeed([queued(1, FUNNEL_ROW), queued(2)]), NOW)
+    const all = [...l.queue, ...l.teammate, ...l.checking]
+    expect(all.map(i => i.projectId)).toEqual([INTERNAL_OPS])
+    expect(all[0]?.queue?.tickets.map(t => t.id)).toEqual([ticketId(1), ticketId(2)])
+  })
+
+  test('⛔ a dated self-funnel ticket is never routed to a part: it stays on its own project\'s item', () => {
+    const due = queued(3, { ...FUNNEL_ROW, department: 'Team, IT and security', due_at: new Date(NOW + 2 * HOUR).toISOString() })
+    const f = queueFeed([queued(1, { department: 'Team, IT and security' })], { tickets: { due_today: [due], internal_queue: [queued(1, { department: 'Team, IT and security' })] } })
+    const split = splitFeed(f, { 'Team, IT and security': TEAM })
+    expect(split?.sales.tickets?.due_today?.map(t => t.ticket_id)).toEqual([ticketId(3)])
+    expect(split?.parts.map(p => [p.feed.tickets?.due_today ?? [], p.feed.tickets?.internal_queue?.map(t => t.ticket_id)])).toEqual([[[], [ticketId(1)]]])
+  })
+
+  test('a client\'s ticket in the queue is still nobody\'s', () => {
+    const l = buildLists(queueFeed([queued(1, { project_id: '11111111-1111-1111-1111-111111111111' })]), NOW)
+    expect([...l.queue, ...l.teammate, ...l.checking]).toEqual([])
+  })
+})
+
+describe('0.7.160: a lane\'s ticket goes to the lane\'s thread, else to its department', () => {
+  const live = threadsNow().map(t => t as unknown as AppThread)
+  test('the dialer\'s to the dialer thread, off Sales and outreach\'s row; with no such thread, with Sales and outreach', () => {
+    const rows = [queued(1, DIALER_ROW), queued(2)]
+    const has = routeSync(queueFeed(rows), NOW, live, { [INTERNAL_OPS]: SALES })
+    expect(has.lanes.map(p => [p.dept, p.lane, p.sid, p.item.queue?.tickets.map(t => t.id)])).toEqual([['Sales and outreach', 'dialer', DIALER, [ticketId(1)]]])
+    expect(has.depts).toEqual([])
+    expect(has.lists.queue[0]?.queue?.tickets.map(t => t.id)).toEqual([ticketId(2)])
+    const none = routeSync(queueFeed(rows), NOW, live.filter(t => t.sessionId !== DIALER), { [INTERNAL_OPS]: SALES })
+    expect(none.lanes.map(p => [p.dept, p.lane, p.sid, p.item.queue?.tickets.map(t => t.id)])).toEqual([['Sales and outreach', undefined, SALES, [ticketId(1)]]])
+    expect(none.lists.queue[0]?.queue?.tickets.map(t => t.id)).toEqual([ticketId(1), ticketId(2)])
+  })
+
+  test('a lane of another department with no thread goes to that department\'s; a seat failure stays with Sales and outreach', () => {
+    const delivery = [...live, app('local_c', 'Massmarket · Client delivery systems')]
+    const r = routeSync(queueFeed([queued(1, { department: 'Client delivery systems', lane: 'highlevel_builds' }), queued(2, { ...DIALER_ROW, seat_failure: true })]), NOW, delivery, { [INTERNAL_OPS]: SALES })
+    expect(r.depts.map(p => [p.dept, p.lane, p.sid, p.item.queue?.tickets.map(t => t.id)])).toEqual([['Client delivery systems', undefined, 'local_c', [ticketId(1)]]])
+    expect(r.lanes).toEqual([])
+  })
+
+  test('it reaches the dialer thread in one send, an hour on, under the self-funnel\'s skill; Sales and outreach gets nothing', LONG, async ($, on) => {
+    const w = queueWorld(on, [queued(1, DIALER_ROW)])
+    await tickOnce($, w)
+    await minutes(w, 59)
+    expect(sends(w)).toEqual([])
+    await minutes(w, 5)
+    expect(into(w, DIALER)).toHaveLength(1)
+    const text = said(w, DIALER)[0] ?? ''
+    expect(text.startsWith('[mm-bridge] New for Dialer, Sales and outreach')).toBe(true)
+    expect(text).toContain('Meeting item 1')
+    expect(text).toContain('Load massmarket-self-funnel first')
+    expect(text).not.toContain('massmarket-internal-ops')
+    expect(text).not.toContain('[mm-link')
+    await minutes(w, 130)
+    expect(into(w, DIALER)).toHaveLength(1)
+    expect(into(w, SALES)).toEqual([])
+    expect((w.stored['mm.links'] as Record<string, string>)[INTERNAL_OPS]).toBe(SALES)
+  })
+})
+
+describe('0.7.160: Sales and outreach is woken for a queued ticket that names it, once per ticket', () => {
+  test('a ticket that names it, and a self-funnel one, go in one send an hour on; one that names nobody wakes nothing', LONG, async ($, on) => {
+    const w = queueWorld(on, [queued(3)])
+    await tickOnce($, w)
+    await minutes(w, 130)
+    // (0.7.151) still: its queue alone, naming nobody, is no news
+    expect(sends(w)).toEqual([])
+    w.setFeed(queueFeed([queued(3), queued(1, SALES_ROW), queued(2, FUNNEL_ROW)]))
+    await minutes(w, 75)
+    expect(into(w, SALES)).toHaveLength(1)
+    const text = said(w, SALES)[0] ?? ''
+    expect(text.startsWith('[mm-bridge] New for Sales and outreach')).toBe(true)
+    expect(text).toContain('Meeting item 1')
+    expect(text).toContain('Meeting item 2')
+    expect(text).not.toContain('Meeting item 3')
+    expect(text).not.toContain('[mm-link')
+  })
+
+  test('⛔ never again for a new order, a new wording, or a ticket that left and came back; once more for a ticket it was never given', LONG, async ($, on) => {
+    const a = queued(1, SALES_ROW)
+    const b = queued(2, SALES_ROW)
+    const w = queueWorld(on, [a, b])
+    await tickOnce($, w)
+    await minutes(w, 65)
+    expect(into(w, SALES)).toHaveLength(1)
+    w.setFeed(queueFeed([queued(2, { ...SALES_ROW, queue_rank: 1 }), queued(1, { ...SALES_ROW, queue_rank: 2, queue_reason: 'said again', title: 'Meeting item 1, reworded' })]))
+    await minutes(w, 80)
+    w.setFeed(queueFeed([b]))
+    await minutes(w, 80)
+    w.setFeed(queueFeed([a, b]))
+    await minutes(w, 80)
+    expect(into(w, SALES)).toHaveLength(1)
+    w.setFeed(queueFeed([a, b, queued(4, SALES_ROW)]))
+    await minutes(w, 80)
+    expect(into(w, SALES)).toHaveLength(2)
+    expect(said(w, SALES)[1]).toContain('Meeting item 4')
+  })
+
+  test('⛔ the same holds for a department\'s thread and a lane\'s', LONG, async ($, on) => {
+    const it = (n: number, over: Record<string, unknown> = {}) => queued(n, { department: 'Team, IT and security', lane: 'team_it', ...over })
+    const w = queueWorld(on, [it(1), it(2), queued(3, DIALER_ROW), queued(4, DIALER_ROW)])
+    await tickOnce($, w)
+    await minutes(w, 70)
+    expect([into(w, TEAM).length, into(w, DIALER).length]).toEqual([1, 1])
+    w.setFeed(queueFeed([it(2, { queue_rank: 1 }), it(1, { queue_rank: 2 }), queued(4, { ...DIALER_ROW, queue_rank: 3 }), queued(3, { ...DIALER_ROW, queue_rank: 4 })]))
+    await minutes(w, 130)
+    expect([into(w, TEAM).length, into(w, DIALER).length]).toEqual([1, 1])
+  })
+
+  test('⛔ a ticket an update of the thread already carried is not sent to it again by itself', LONG, async ($, on) => {
+    const w = queueWorld(on, [queued(1, SALES_ROW), queued(5, DIALER_ROW)])
+    await tickOnce($, w)
+    await mm($, 'update Massmarket AI')
+    // one message into Sales and outreach, the update pressed; the dialer's part went at once too
+    expect(into(w, SALES)).toHaveLength(1)
+    expect(said(w, SALES)[0]).toContain('Meeting item 1')
+    expect(into(w, DIALER)).toHaveLength(1)
+    await minutes(w, 130)
+    expect(into(w, SALES)).toHaveLength(1)
+    expect(into(w, DIALER)).toHaveLength(1)
+  })
+
+  test('a record an older bridge wrote is read by its whole signature: nothing new, nothing sent', LONG, async ($, on) => {
+    const row = queued(1, { department: 'Team, IT and security' })
+    const w = queueWorld(on, [row])
+    await tickOnce($, w)
+    await minutes(w, 70)
+    expect(into(w, TEAM)).toHaveLength(1)
+    const all = w.stored['mm.deptSent'] as Record<string, Record<string, unknown>>
+    const { ids: _ids, core: _core, ...old } = all['Team, IT and security'] ?? {}
+    expect(typeof old.sig).toBe('string')
+    w.stored['mm.deptSent'] = { 'Team, IT and security': old }
+    await minutes(w, 130)
+    expect(into(w, TEAM)).toHaveLength(1)
   })
 })

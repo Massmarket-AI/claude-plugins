@@ -405,6 +405,13 @@ export type FeedQueueTicket = {
   last_activity_at?: string | null
   queue_group?: string | null
   activity_kind?: string | null
+  /**
+   * (0.7.160; OW #1314) Whose the ticket is, in OW's own words: its department, the lane inside it (a key of the control
+   * tower's internal-lanes list, such as `dialer`) and `details.subkind`. departments.ts alone reads them. Null or absent: no word.
+   */
+  department?: string | null
+  lane?: string | null
+  subkind?: string | null
 }
 
 /**
@@ -897,6 +904,15 @@ export const INTERNAL_DISCORD = 'e2c165f0-4020-4a4b-a2cf-19d2a653fdcc'
 
 /** (0.7.4) The two internal projects the founder's internal queue and his teammates' ETA asks come from. */
 export const INTERNAL_TICKET_PROJECTS: ReadonlySet<string> = new Set([INTERNAL_OPS, INTERNAL_DISCORD])
+
+/** (0.7.160) Massmarket's own marketing and sales, OW's "self-funnel" project: Sales and outreach's work. */
+export const SELF_FUNNEL = 'd9fe5433-96fe-4e4b-8538-b94de6aeea6f'
+
+/**
+ * (0.7.160) The projects the founder's internal queue lists tickets from: the two internal ones and the self-funnel. ⛔ Only
+ * the queue: the self-funnel is no internal project anywhere else (its own item, its skill and its dated tickets are as before).
+ */
+export const QUEUE_PROJECTS: ReadonlySet<string> = new Set([...INTERNAL_TICKET_PROJECTS, SELF_FUNNEL])
 
 /** (0.5.28, internal asks) A client's open asks as its item holds them: none on an item an older version stored. */
 export const openAsks = (it: Pick<QueueItem, 'asks'>): AskRef[] => (Array.isArray(it.asks) ? it.asks : [])
@@ -2078,7 +2094,11 @@ export function internalProjects(feed: Feed): Set<string> {
   for (const a of Array.isArray(feed.asks) ? feed.asks : []) if (a && a.internal === true && isUuid(a.project_id)) out.add(a.project_id)
   // (0.7.3, internal queue) the same for the viewer's own queued tickets: additive, never deciding L9. (0.7.4) The queue
   // lists on the internal-ops item whichever internal project a ticket is on, so that item is internal too.
-  for (const q of ownQueueRows(feed)) if (q.internal === true) out.add(q.project_id).add(INTERNAL_OPS)
+  // (0.7.160) A self-funnel ticket makes that item internal too, never the self-funnel project itself.
+  for (const q of ownQueueRows(feed)) {
+    if (q.project_id === SELF_FUNNEL) out.add(INTERNAL_OPS)
+    else if (q.internal === true) out.add(q.project_id).add(INTERNAL_OPS)
+  }
   return out
 }
 
@@ -2257,12 +2277,12 @@ export const teamLateSegment = (counts: number | TeamSplit): string => {
 
 /**
  * (0.7.3, internal queue) The viewer's own queued tickets the feed gives, each once: the row's ticket id a lower-case uuid,
- * its project the internal-ops project (INTERNAL_OPS: the only item the queue lists on) with a name left once cleaned, a
+ * its project one of QUEUE_PROJECTS (the queue lists on one item alone, INTERNAL_OPS) with a name left once cleaned, a
  * title left once cleaned, and its assignee the viewer (any case). ⛔ Anything else is dropped: a teammate's ticket is
  * theirs, and a viewer with no queue of their own sees no change at all.
  * (0.7.4; Rob, 2026-10-27: "Mine is the only one that should work in a queue") The founder's feed alone: any other
- * viewer's internal tickets owe an ETA and list with a due time. And either internal project's ticket
- * (INTERNAL_TICKET_PROJECTS): the queue is one list, on the internal-ops item.
+ * viewer's internal tickets owe an ETA and list with a due time. And either internal project's ticket, and (0.7.160) the
+ * self-funnel's (QUEUE_PROJECTS): the queue is one list, on the internal-ops item.
  */
 export function ownQueueRows(feed: Feed): FeedQueueTicket[] {
   return ownRowsOf(feed, (feed.tickets ?? {}).internal_queue)
@@ -2287,7 +2307,7 @@ function ownRowsOf(feed: Feed, rows: unknown): FeedQueueTicket[] {
   const out: FeedQueueTicket[] = []
   for (const q of rows) {
     if (!q || typeof q !== 'object' || !isUuid(q.ticket_id) || seen.has(q.ticket_id)) continue
-    if (!INTERNAL_TICKET_PROJECTS.has(q.project_id) || cleanName(q.project_name) === '' || queueTitle(q.title) === '') continue
+    if (!QUEUE_PROJECTS.has(q.project_id) || cleanName(q.project_name) === '' || queueTitle(q.title) === '') continue
     if (typeof q.assignee_email !== 'string' || q.assignee_email.toLowerCase() !== me) continue
     seen.add(q.ticket_id)
     out.push(q)
