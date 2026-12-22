@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.161'
+export const VERSION = '0.7.162'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2832,7 +2832,7 @@ import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAsk
 import type { Ow } from './waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
-import { noteOnServer, ranOnServer, roomPass, serverHostOf } from './room'
+import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
 import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { RcEntry, RcRecord, RcWait } from './rc'
@@ -10555,6 +10555,8 @@ export const register: Register = on => {
       // (0.7.88, Rob 2026-11-27: "threads should chase them for eta.") an open handoff of the person's on this thread's client
       // with no ETA yet: one sentence, at most once a handoff a day here. ⛔ Never on the person's go, and never beside another line.
       if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await handoffNote($, text, origin).catch(() => undefined)
+      // (0.7.162) a thread a teammate opened on the server by hand, with no client on record: client work only there
+      if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await serverClientNote($, origin).catch(() => undefined)
     } catch {
       // a marker that cannot be acted on never holds a prompt back
     }
