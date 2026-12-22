@@ -2124,6 +2124,8 @@ export function serverRoomOfStored(v: unknown): ReturnType<typeof serverRoomOf> 
 /** (0.7.142) What a satellite answers to every command but help and status. */
 export const SATELLITE_TEXT =
   'This thread runs on a server, not on your computer, so the bridge here is a satellite: it pins, names, links, updates and starts nothing, and keeps no record of yours. The bridge on your computer keeps this thread\'s link and pin, and links a thread it started here by itself. Run this command in a thread on your computer.'
+/** ⛔ (0.7.154) What the pane says there in place of the list, the dots and Start missing threads: a satellite never syncs, so what it has stored is old. */
+export const SATELLITE_PANE = 'This thread runs on the server. Your client list is in the threads on your computer.'
 
 // ---------------------------------------------------------------- (0.6.0) every client thread linked, the pane always open with tracked time
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.

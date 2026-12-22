@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.153'
+export const VERSION = '0.7.154'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2677,6 +2677,8 @@ async function clearRefreshFailed($: EngineInterface): Promise<void> {
  * its thread's name never disagree (Rob saw `1d late` on a row and `2d late` on its thread).
  */
 async function drawStored($: EngineInterface, last: Last, now: number): Promise<void> {
+  // ⛔ (0.7.154) never on a server: a satellite does not sync, so the list stored there is as old as the day it became one
+  if (await satelliteHere($)) return
   const list = (v: unknown): QueueItem[] => (Array.isArray(v) ? (v as QueueItem[]) : [])
   const at = Number.isFinite(last.at) ? last.at : now
   // (0.7.9, Rob 10-29) worded at the sync's own moment too, as the rest of the row is (R16)
@@ -2753,7 +2755,7 @@ import {
   PULSE_KNOWN_MS, PULSE_MISSING_MS, PULSE_MS, QUERY_MAX, RAN_HERE_MS, RC_CUT_SLACK_MS, RC_MAX_CALLS, RC_WAIT_MS, rcThread, rcWhy, refusalText, REMEMBER_MAX,
   replaceCouldApply, replacesThread, requeuedOf, RESULT_HINT, RESULT_HINT_BELOW, REVIVALS_PER_SYNC, roomBusy, ROUTE_MISSING_MS, ROW_AGAIN, ROW_BELOW,
   ROW_GONE, ROW_LEFT, ROW_OF_MESSAGE, ROW_REPLACED, ROW_REPLACED_PANE, ROW_UUID, rowText, RUN_READS_MAX, sameChip, sameNeed, sameSwitchPlan, sameValue,
-  sameVersion, SATELLITE_TEXT, SCHEDULED_RUN, seenOf, SERVER_ROOM_KEY, serverRoomOfStored, SESSION_ID, settleMs, severalClients, SHARED_NO_FOLDER,
+  sameVersion, SATELLITE_PANE, SATELLITE_TEXT, SCHEDULED_RUN, seenOf, SERVER_ROOM_KEY, serverRoomOfStored, SESSION_ID, settleMs, severalClients, SHARED_NO_FOLDER,
   SHARED_NOT_SYNCED, short, SHOWN_WAIT_MS, sigHash, SIGNED_GO, SKILLS_EVERY_MS, SKILLS_MAX, SKILLS_RETRY_MS, STALE_SYNC_MS, START_BACKGROUND,
   START_MISSING_KEY, STARTED_TASK_ORIGIN, startTitle, startTldr, STATS_EVERY_MS, STATS_MISSING_MS, STILL_GOING, stillAway, storedRec, SWITCH_PINS_UPGRADE_MS,
   SWITCH_PLAN_KEY, SWITCH_PLAN_RUN_MS, SWITCH_SAME_MS, SYNC_MS, TAIL_READS, taskIdIn, TEAM_CLOSED_MS, TEAM_MISSING, TEAM_OPEN_MS, TEAM_SLACK_MS,
@@ -2792,7 +2794,7 @@ import {
 export {
   ALERTS_OFF_SAID, ALERTS_ON_SAID, AUTO_START_PAUSE_MS, CARD_NOT_SHOWN, computersIn, DRAW_FAILED, EARLIER_WAIT_MS, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, MENU_LINK,
   MENU_LINK_DRAFT, MENU_LINK_SUB, MENU_LINK_TYPE, MENU_UPDATE, MENU_UPDATE_SUB, MENU_VIEW, MENU_VIEW_SUB, OPEN_FAILED_OFFER, RESULT_HINT, RESULT_HINT_BELOW,
-  ROW_AGAIN, ROW_BELOW, ROW_FAILURES_MAX, ROW_GONE, ROW_LEFT, ROW_REPLACED, ROW_REPLACED_PANE, sameVersion, SATELLITE_TEXT, SHARED_NO_FOLDER, SHARED_NOT_HERE,
+  ROW_AGAIN, ROW_BELOW, ROW_FAILURES_MAX, ROW_GONE, ROW_LEFT, ROW_REPLACED, ROW_REPLACED_PANE, sameVersion, SATELLITE_PANE, SATELLITE_TEXT, SHARED_NO_FOLDER, SHARED_NOT_HERE,
   SHARED_NOT_SYNCED, SHARED_REPAIR_FROM, SHARED_REPAIR_TO, SHOWN_WAIT_MS, withViewer,
 } from './register-pure'
 export { firstRowFailure } from './register-state'
@@ -10419,7 +10421,12 @@ export const register: Register = on => {
     const Select = PICKER_SURFACES.has(String(e.surface)) ? ($.ui.resolve(e) as Partial<Pick<Elements['desktop'], 'Select'>>).Select : undefined
     // (0.7.66) and its search field, where the surface draws the picker
     const Input = Select ? ($.ui.resolve(e) as Partial<Pick<Elements['desktop'], 'Input'>>).Input : undefined
-    const { value: queue } = await $.state.get(QUEUE)
+    // ⛔ (0.7.154; Rob, 2026-12-21, of a thread on mm-hel1: "Why is the bridge showing me there are 18 threads not started?") A
+    // satellite's list is the one stored there before it was one (Dec 15), with no links: every client on it with a thread on the
+    // person's computer counted as not started, with a Start. So there the list, its count, its Starts and the dots are not drawn.
+    const away = await satelliteHere($)
+    const { value: listed } = await $.state.get(QUEUE)
+    const queue = away ? undefined : listed
     const { value: notice } = await $.state.get(NOTICE)
     // (0.7.80) the row a failed Open thread offered its one press for: only while it still reads Open thread for that thread
     const openOffer = notice?.text ? notice.offer : undefined
@@ -10495,10 +10502,10 @@ export const register: Register = on => {
       return usageBand ? (
         <Box flexDirection="column">
           {usageBand}
-          <Text dimColor>{CHECKING}</Text>
+          <Text dimColor>{away ? SATELLITE_PANE : CHECKING}</Text>
         </Box>
       ) : (
-        <Text dimColor>{CHECKING}</Text>
+        <Text dimColor>{away ? SATELLITE_PANE : CHECKING}</Text>
       )
     // (0.5.5) the thread drawing this pane, as the timer already learnt it: a row says "this thread" only of it
     const here = await knownSelf($)
@@ -10698,8 +10705,8 @@ export const register: Register = on => {
     }
     // (0.7.73) the "You" section: the strip's dots (each press opens its line under them), then the clients that need the person
     const { value: you } = await $.state.get(YOU)
-    if (!you) void youPass($)
-    const youShown = you && Array.isArray(you.dots) ? you.dots : []
+    if (!you && !away) void youPass($)
+    const youShown = !away && you && Array.isArray(you.dots) ? you.dots : []
     const youOpen = youShown.find(d => d.key === you?.open)
     // (0.7.85) today's numbers: the person's own line under the dots (a press says what it counts), and the team's for Team now
     const { value: statsView } = await $.state.get(STATS)
@@ -10789,7 +10796,7 @@ export const register: Register = on => {
             {offer > 0 ? <Button key="mm-start-all" label={START_MISSING} variant="primary" onPress={() => void pressStartAll($)} /> : null}
           </Box>
         ) : (
-          <Text dimColor>{CHECKING}</Text>
+          <Text dimColor>{away ? SATELLITE_PANE : CHECKING}</Text>
         )}
         {notice?.text ? <Text>{notice.text}</Text> : null}
         {/* (0.7.80) a failed Open thread's one press, while that row still reads Open thread for that same thread (`pressAgain`) */}
