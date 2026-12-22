@@ -30,6 +30,7 @@ import {
 } from './queue'
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
+import { buildKickoff } from './build-runs'
 
 const TZ = 'America/New_York'
 
@@ -718,7 +719,8 @@ export function signatureOf(it: QueueItem, opts: { queue?: boolean } = {}): stri
     : unpicked
   const nodate = undatedCount(it)
   const plain: QueueItem = nodate ? { ...queuedPlain, tasks: it.tasks - nodate, undatedTitles: [], undatedTasks: 0 } : queuedPlain
-  const said = owesNoReply(plain) && afterPackage(it) === 0 ? withoutNoReply(plain) : plain
+  // (0.7.155) nor what a build run needs (`buildKickoff`): the thread's band and pin follow the run, so no update goes in for it
+  const { buildRun: _run, ...said }: QueueItem = owesNoReply(plain) && afterPackage(it) === 0 ? withoutNoReply(plain) : plain
   return [kickoffText(said).split(PAGE_WORDS).join(PAGE_WORDS_BEFORE), it.coversThrough ?? '', mine ? `held:${o.newer}` : (it.packageUpdatedAt ?? '')].join('\n')
 }
 
@@ -1529,7 +1531,8 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
   // (0.7.4, ETA asks) then the tickets that owe an ETA (`etaParagraph`); (0.7.15, owner asks) then the tickets to give an
   // owner (`assignParagraph`); (0.7.3, internal queue) then the queue, in rank order (`queueParagraph`). (0.7.88, handoffs) A
   // handoff's paragraph asks for the ETA, never a reply (`askParagraphOf`)
-  const body = [lead, ...asks.map(askParagraphOf), etaParagraph(it), assignParagraph(it), goOnly(it) || goWithMail(it) ? '' : goParagraph(it), queue].filter(Boolean).join('\n\n')
+  // (0.7.155) and first of them, in a new thread, what a run on the server needs of the person (`buildKickoff`): never in an update, whose thread shows it
+  const body = [lead, opts.update ? '' : buildKickoff(it.buildRun), ...asks.map(askParagraphOf), etaParagraph(it), assignParagraph(it), goOnly(it) || goWithMail(it) ? '' : goParagraph(it), queue].filter(Boolean).join('\n\n')
   const news = `New since this thread last worked on this client: ${waitingText(it)}.`
   // ⛔ (0.5.11, review of PR #15, F4) sent by itself: the marker first, at the very start of the text, as every hook
   // that tells the person's time from the bridge's reads it (a time-tracking hook too old to read the app's own
@@ -1760,6 +1763,19 @@ export const rowPinsOf = (report: Pick<PinReport, 'items'>): Record<string, RowP
   Object.fromEntries(report.items.map(i => [i.project_id, i.pinned ? { pinned: true } : { pinned: false, ...(i.why_not ? { why: i.why_not } : {}) }]))
 
 /**
+ * ⛔ (0.7.155, Rob 2026-12-22: "it should be showing it something in the side panel and on the bar above my command bar if something needs to
+ * be pinned that's not pinned on this profile") The band's sentence for the clients that need the person and have a thread that is not
+ * pinned here, each with why. '' for none. A pin the next sync still has to make (`write_cap`) is not said.
+ */
+export function notPinnedNote(rows: readonly { client: string; pin: RowPin | undefined }[]): string {
+  const said = rows
+    .filter(r => r.client && r.pin && r.pin.pinned !== true && r.pin.why !== 'write_cap')
+    .map(r => `${r.client} (${r.pin?.why === 'no_thread' ? 'its thread is in another Claude profile' : rowPinWords(r.pin as RowPin).replace(/^not pinned(?::\s*)?/, '') || 'no reason on record'})`)
+  if (!said.length) return ''
+  return `Not pinned here: ${said.slice(0, 3).join(', ')}${said.length > 3 ? ` and ${said.length - 3} more` : ''}.`
+}
+
+/**
  * ⛔ (0.7.59, Rob 2026-11-16: "Yes, build it") The pane's line under `Needs you now` when the app refused `n` of the rows' pins:
  * the reason the person can act on. The app's `set_pinned` asks the person first for a thread other than the caller (or one it
  * started) unless the session runs in Bypass permissions mode; asked from the bridge, nobody answers, and the pin is refused.
@@ -1970,7 +1986,17 @@ export function recordLooksFinished(record: unknown): boolean {
  * the client's items (`waiting`), used only in the person's own morning email and DM; OW strips the question from every other
  * reader. Nothing else of it leaves this computer.
  */
-export type Declared = { type: AnswerType; ask: string; at: number }
+export type Declared = {
+  type: AnswerType
+  ask: string
+  at: number
+  /** ⛔ (0.7.155) The question's id in OW (waits.ts), once OW has it: it then goes when OW says it was answered somewhere else. */
+  ow?: string
+  /** (0.7.155) Declared in a thread linked to no client, or to a project of our own: pinned for this alone, and never renamed. */
+  loose?: true
+  /** (0.7.155) Taken over from a thread that is not in this app: what this thread's Claude is told of it on the person's next prompt. */
+  via?: string
+}
 
 /** (0.7.68) The most characters of a thread's question the bridge keeps, cut on a word boundary. */
 export const ASK_MAX = 140
@@ -1995,9 +2021,9 @@ export function declaredOf(raw: unknown): Record<string, Declared> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [sid, d] of Object.entries(raw as Record<string, unknown>)) {
     if (!THREAD_ID.test(sid) || !d || typeof d !== 'object') continue
-    const { type, ask, at } = d as { type?: unknown; ask?: unknown; at?: unknown }
+    const { type, ask, at, ow, loose, via } = d as { type?: unknown; ask?: unknown; at?: unknown; ow?: unknown; loose?: unknown; via?: unknown }
     if (!isAnswerType(type) || typeof ask !== 'string' || ask === '' || typeof at !== 'number' || !Number.isFinite(at)) continue
-    out[sid] = { type, ask, at }
+    out[sid] = { type, ask, at, ...(typeof ow === 'string' && isUuid(ow) ? { ow } : {}), ...(loose === true ? { loose: true as const } : {}), ...(typeof via === 'string' && via ? { via } : {}) }
   }
   return out
 }
@@ -2006,15 +2032,20 @@ export function declaredOf(raw: unknown): Record<string, Declared> {
  * ⛔ (0.7.68) The mm tool's own words for `waiting`, verbatim as the coordinator gave them for Rob's approved recommendation:
  * when a thread may say it waits on the person, and the never-list.
  */
-export const ANSWER_TOOL_TEXT = `"waiting <send|money|only-you|risk> -- <question>" says this thread's work stops until the person answers that question, and pins the thread until they answer: send = a go on something that reaches a client, prospect or the team (email, text, LinkedIn, follow-up schedule, reply package, Discord post); money = a price off the price book, a discount, credit or refund that needs them, or spend over $10; only-you = something only they can do (sign in, a fact or promise only they have, a call only they take); risk = a client relationship at risk, client data or privacy, or a security problem. Never for a go to merge, migrate or deploy our own code, housekeeping, a choice you can make yourself, or anything that can wait. "waiting clear" takes it back.`
+export const ANSWER_TOOL_TEXT = `"waiting <send|money|only-you|risk> -- <question>" says this thread's work stops until the person answers that question, and pins the thread until they answer, in the app they use, server threads too: send = a go on something that reaches a client, prospect or the team (email, text, LinkedIn, follow-up schedule, reply package, Discord post); money = a price off the price book, a discount, credit or refund that needs them, or spend over $10; only-you = something only they can do (sign in, a fact or promise only they have, a call only they take); risk = a client relationship at risk, client data or privacy, or a security problem. Never for a go to merge, migrate or deploy our own code, housekeeping, a choice you can make yourself, or anything that can wait. "waiting clear" takes it back.`
 
 /** (0.7.68) What `mm waiting` answers for a kind it does not know, or no question: one line, naming the four kinds. */
 export const ANSWER_REFUSED = 'Not recorded: say "waiting <type> -- <question>" with type send, money, only-you or risk and the question itself, or "waiting clear".'
-/** (0.7.68) What it answers in a thread that is no client's linked thread here: nothing is stored. */
-export const ANSWER_CLIENTS_ONLY = "Not recorded: the bridge pins client threads only, and this thread is not linked to a client's project here."
+/** (0.7.68; 0.7.155: any thread may say it now) What it answers when this thread's own id cannot be had, and nothing is stored. */
+export const ANSWER_NO_THREAD = 'Not recorded: the app did not say which thread this is, so nothing would be pinned. Ask the person here, and try again once.'
+/** ⛔ (0.7.155) What it answers in a server thread when OW did not take the question: nothing else can carry it to the person's app. */
+export const ANSWER_NOT_SENT = 'Not recorded: this thread runs on the server, and Onboarding Wizard did not take the question, so nothing would be pinned. Ask the person here, and call this again in a minute.'
 /** (0.7.68) What it answers once the declaration is on record. */
 export const answerNoted = (type: AnswerType): string =>
   `Recorded: this thread waits on the person's answer (${ANSWER_LABEL[type]}). The bridge pins it at its next sync and keeps it pinned until they answer here or you call "waiting clear".`
+/** (0.7.155) The same in a thread on the server: the bridge in the person's own app pins it. */
+export const answerNotedThere = (type: AnswerType): string =>
+  `Recorded: this thread waits on the person's answer (${ANSWER_LABEL[type]}). It runs on the server, so the bridge in the app they are using pins it there within a few minutes, and keeps it pinned until they answer here or you call "waiting clear".`
 /** (0.7.68) What `waiting clear` answers, whether there was a declaration or not. */
 export const ANSWER_CLEARED = 'Cleared: this thread no longer says it waits on the person. Its pin follows the usual rules from the next sync.'
 
@@ -3465,7 +3496,20 @@ export type PinReportItem = {
    * question from every other reader.
    */
   waiting?: { kind: AnswerType; question: string }
+  /** ⛔ (0.7.155) With `no_thread` alone: why the bridge has not started one (`StartWhy`). OW before it ignores the key. */
+  start_why?: StartWhy
 }
+
+/**
+ * ⛔ (0.7.155) Why a client with something due and no thread here has none started by the bridge: OW and the person can then tell a start
+ * on its way from one that cannot happen. `starting`: one is opening. `no_tool`: the app gives this session no start_session. `off`: `/mm
+ * autostart off`. `paused`: a start failed in the last 6 hours. `refused`: the start for this item failed. `not_linked`: a thread was
+ * started and never linked. `no_room`: this computer is full, and the server has no room or no connection here. `other_device`: the
+ * client's thread is on another computer of theirs. `not_in_use`: they are on another computer. `folder`: no client folder is known.
+ * `card`: its card is up, for any other reason.
+ */
+export const START_WHYS = ['starting', 'card', 'no_tool', 'off', 'paused', 'refused', 'not_linked', 'no_room', 'other_device', 'not_in_use', 'folder'] as const
+export type StartWhy = (typeof START_WHYS)[number]
 
 /** (0.7.23) A client thread that is pinned though its client is not in the report's items: who pinned it. */
 export type PinReportExtra = { project_id: string | null; client: string | null; by: 'bridge' | 'person' }
@@ -3510,7 +3554,7 @@ export const PIN_REPORT_BYTES_MAX = 60_000
 const REPORT_TONE: Record<StatusDot, PinReportItem['tone']> = { '🔴': 'red', '🟡': 'yellow', '🟢': 'green', '🚧': 'yellow', '📦': 'yellow', '🔨': 'green', '📐': 'yellow', '🛑': 'yellow' }
 
 /** (0.7.23) A text cut to `max` characters (by code point), as the report's contract caps its strings. */
-const capText = (text: string, max: number): string => [...text].slice(0, max).join('')
+export const capText = (text: string, max: number): string => [...text].slice(0, max).join('')
 
 /** (0.7.124) How many bytes a text takes in UTF-8, as the report goes to OW. */
 function utf8Bytes(text: string): number {
@@ -3615,6 +3659,10 @@ export function pinReport(o: {
   sessions?: Iterable<{ lastActivityAt?: string; isArchived?: boolean }>
   /** (0.7.148) This bridge's version, for `bridge_version`. */
   version?: string
+  /** (0.7.155) Why a client's missing thread was not started, by project id. */
+  startWhy?: (projectId: string) => StartWhy | undefined
+  /** ⛔ (0.7.155) When the person last typed on this computer: `last_active_at` in place of the app's own activity, once known. */
+  typed?: number | null
 }): PinReport {
   const seen = new Set<string>()
   const items: PinReportItem[] = []
@@ -3653,8 +3701,10 @@ export function pinReport(o: {
     const reply = part ? replyDueOf(it) : NaN
     // ⛔ (0.7.124) why it is pinned: its package, tickets and asks, and the declaration standing on its linked thread
     const waits = waitingRef(sid ? o.declared?.(sid) : undefined)
+    const startWhy = whyNot === 'no_thread' ? o.startWhy?.(it.projectId) : undefined
+    const started = startWhy ? { start_why: startWhy } : {}
     if (part && Number.isFinite(reply)) {
-      const one = { project_id: it.projectId, client: capText(cleanText(it.client, 80), 80), pinned, why_not: whyNot, ...(whyText ? { why_text: whyText } : {}) }
+      const one = { project_id: it.projectId, client: capText(cleanText(it.client, 80), 80), pinned, why_not: whyNot, ...(whyText ? { why_text: whyText } : {}), ...started }
       // (0.7.124) the reply's item carries the package (and the declaration, on the first of the two); the sooner part's, the
       // tickets and asks
       items.push({ ...one, kind: capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client', ...packageRef(it), ...waits })
@@ -3685,6 +3735,7 @@ export function pinReport(o: {
       pinned,
       why_not: whyNot,
       ...(whyText ? { why_text: whyText } : {}),
+      ...started,
       clock: internal ? 'internal' : 'client',
       ...packageRef(it),
       ...partRefs(it),
@@ -3737,7 +3788,8 @@ export function pinReport(o: {
     extra.push({ project_id: isUuid(pid) ? pid : null, client: name ? capText(name, 80) : null, by: o.byUs(sid) ? 'bridge' : 'person' })
   }
   // (0.7.124) and never more bytes than OW takes: ids come off before anything else (`fitPinReport`)
-  const active = lastActiveOf(o.sessions ?? [])
+  // ⛔ (0.7.155) the person's own typing here, once known: threads that run by themselves move the app's activity
+  const active = typeof o.typed === 'number' && Number.isFinite(o.typed) ? new Date(o.typed).toISOString() : lastActiveOf(o.sessions ?? [])
   return fitPinReport({ at: new Date(o.now).toISOString(), items: items.slice(0, PIN_REPORT_ITEMS_MAX), extra: extra.slice(0, PIN_REPORT_EXTRA_MAX), ...(active ? { last_active_at: active } : {}), ...(o.version ? { bridge_version: o.version } : {}) })
 }
 

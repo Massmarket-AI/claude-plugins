@@ -598,6 +598,22 @@ export function buildWhy(v: BuildVerdict, client: string, now: number, when: (t:
 }
 
 /**
+ * ⛔ (0.7.155; Rob, 2026-12-22, of a build run that needs the teammate: "it's better if a new thread is spawned in their app that can
+ * help with login or asking them the question that needs answering") What a client's new thread is told of the run that opened it, in the
+ * person's words. The run stays on the server and goes on by itself: the thread gets it the one thing it waits for. No times here: they
+ * change by the minute. '' for a run that needs nobody.
+ */
+export function buildKickoff(v: BuildVerdict | null | undefined): string {
+  if (!buildPins(v)) return ''
+  if (v.kind === 'scope_ready') return 'The scope for this client is ready for me to review: that is what this thread is for. Show it to me first.'
+  if (v.kind === 'delivered') return `The build run for this client is finished, and its delivery packet${v.delivery?.url ? ` (${v.delivery.url})` : ''} is mine to read, check and send. Show it to me first.`
+  const run = v.plan ? 'plan run' : 'build run'
+  if (v.kind === 'stopped') return `The ${run} for this client stopped on the server and needs a person to look. What failed: ${v.failed}. Show me that first, with what you recommend.`
+  const one = v.asks.length === 1
+  return `The ${run} for this client works on the server and waits on me for ${one ? 'one thing' : `${v.asks.length} things`}: ${numbered(v.asks.map(a => a.what))} That is what this thread is for: show me ${one ? 'it' : 'them'} first and help me get ${one ? 'it' : 'them'} done (open the page where I sign in, or ask me the question). Never ask me to type a password here. Leave the rest of the work to the run: it goes on by itself once it sees ${one ? 'this' : 'these'} done.`
+}
+
+/**
  * The line the pane lists for a pinning run, among the client's tasks: `Build blocked: <the first ask> (and 2 more)`; (0.7.133)
  * `Review the scope: Proceed, or say what to change`, `Plan blocked: ...`, `Plan stopped: ...`.
  */

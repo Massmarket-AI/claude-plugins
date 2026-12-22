@@ -98,9 +98,11 @@ describe('0.7.148 BR-5: this computer\'s reading to OW', () => {
   })
 
   test('Windows: the disk fields are left out', LONG, async ($, on) => {
-    const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', OS: 'Windows_NT', HOME: 'C:\\Users\\someone' }, feed: feed() })
+    const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', OS: 'Windows_NT', HOME: 'C:\\Users\\someone', NUMBER_OF_PROCESSORS: '12' }, feed: feed() })
     await tickOnce($, w)
     expect(w.roomPosts.length).toBe(1)
+    // (0.7.155) its cores go, which Windows gives every program; it keeps no load average
+    expect([w.roomPosts[0]?.body.cores, w.roomPosts[0]?.body.load5]).toEqual([12, null])
     expect(Object.keys(w.roomPosts[0]?.body ?? {}).filter(k => k.startsWith('disk_'))).toEqual([])
   })
 

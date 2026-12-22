@@ -216,6 +216,13 @@ export type WorldOptions = {
    */
   deviceRoom?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /**
+   * (0.7.155) OW's `/thread-waits`, kept in `waitRows` as OW keeps it: `waits` are the questions open at the start, `threadWaits` and
+   * `waitPost` answer in its place when they answer at all (a status alone: an OW without the route, or down). Every change is in `waitPosts`.
+   */
+  waits?: Array<Record<string, unknown>>
+  threadWaits?: () => { status: number; body?: unknown } | 'network' | undefined
+  waitPost?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network' | undefined
+  /**
    * (0.7.148) This computer's disk, as `df -k` reads it (kept in `loadReads` with the memory and load readers): its free and total
    * bytes, or `unread`. Left out, 400 GB free of 1 TB.
    */
@@ -552,6 +559,32 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
+    // (0.7.155) the questions waiting on the person
+    if (e.url.endsWith('/api/ext/thread-waits')) {
+      const posting = String(e.init?.method ?? 'GET') === 'POST'
+      const body = posting ? (JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>) : {}
+      if (posting) waitPosts.push(body)
+      const kept = (): { status: number; body?: unknown } => {
+        const at = new Date(clock.now()).toISOString()
+        const of = (sid: unknown) => waitRows.find(r => r.app_session_id === sid)
+        const { action, id: _id, app_session_id: sid, how: _how, ...rest } = body
+        if (action === 'open') {
+          const had = of(sid)
+          const row = had ?? { id: waitId(waitRowsMade++), app_session_id: sid, on_server: false, machine_id: e.init?.headers?.['X-MM-Machine'] ?? null, title: null, project_id: null, cli_session_id: null, profile_key: null, opened_at: at }
+          Object.assign(row, rest, { updated_at: at })
+          if (!had) waitRows.push(row)
+          return { status: 200, body: { ok: true, stored: true, id: row.id } }
+        }
+        const row = action === 'move' ? waitRows.find(r => r.id === body.id) : of(sid)
+        if (!row) return { status: 200, body: { ok: true, stored: false } }
+        if (action === 'move') Object.assign(row, { on_server: false, cli_session_id: null }, rest, { app_session_id: sid, moved_from: row.app_session_id, machine_id: e.init?.headers?.['X-MM-Machine'] ?? null, updated_at: at })
+        else waitRows.splice(waitRows.indexOf(row), 1)
+        return { status: 200, body: { ok: true, stored: true, id: row.id } }
+      }
+      const answer = posting ? (opts.waitPost?.(body) ?? kept()) : (opts.threadWaits?.() ?? { status: 200, body: { ok: true, waits: waitRows } })
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
     if (e.url.endsWith('/api/ext/team-now')) {
       const answer = opts.teamNow ? opts.teamNow() : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
@@ -620,6 +653,10 @@ export function world(on: On, opts: WorldOptions = {}) {
   let psCalls = 0
   /** (0.7.148) Every room this computer posted to OW (`POST /device-room`). */
   const roomPosts: Array<{ headers: Record<string, string>; body: Record<string, unknown> }> = []
+  /** (0.7.155) Every change to a question sent to OW (`POST /thread-waits`). */
+  const waitPosts: Array<Record<string, unknown>> = []
+  const waitRows: Array<Record<string, unknown>> = [...(opts.waits ?? [])]
+  let waitRowsMade = 0
   /** (0.7.78) Every path the bridge stat'ed. */
   const stats: string[] = []
   const hookReads: string[] = []
@@ -882,7 +919,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   /** The chips this session asked the app for. */
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
-    mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns, reapRuns, roomPosts,
+    mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns, reapRuns, roomPosts, waitPosts, waitRows,
     clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
@@ -1110,7 +1147,7 @@ export const GONE = 'That thread is no longer available. The list has been refre
 /** Everything the store holds, as one string: for "nothing was written". */
 /** The store as it stands, but for (0.5.4, C3) the record of which threads run and where the person last wrote: every prompt of theirs writes it. */
 /** What the store holds, less what any running thread writes for itself: its tick (`mm.seen`), and (0.6.0) OW's skill map as it read it. */
-export const snapshot = (w: { stored: Record<string, unknown> }) => JSON.stringify({ ...w.stored, 'mm.seen': undefined, 'mm.skills': undefined })
+export const snapshot = (w: { stored: Record<string, unknown> }) => JSON.stringify({ ...w.stored, 'mm.seen': undefined, 'mm.skills': undefined, 'mm.typed': undefined, 'mm.here': undefined })
 
 // ======================================================================== one action a row, the band, long threads, chips
 // Rob, 2026-10-12, on seeing 0.4.0: "it should be 'update thread', 'open thread', or 'start thread'... depending
@@ -1351,8 +1388,10 @@ export const trackPart = (drawn: string[]): string[] => {
 // (0.7.76) and the drafts pulse (`/drafts-pulse`): a key, nothing else
 // (0.7.85) and today's numbers (`/day-stats`), read-only
 // (0.7.148) and this computer's reading (`/device-room`): like the pin report, its own state, never a pickup, a hold or a claim
+/** (0.7.155) The id OW gives the nth question it keeps. */
+export const waitId = (n: number): string => `eeeeeeee-eeee-4eee-8eee-${String(n).padStart(12, '0')}`
 export const onlyReads = (w: { fetched: string[] }) =>
-  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|team-now$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
+  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|thread-waits$|team-now$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
 export const skill = async ($: Engine, name: string, over: Record<string, unknown> = {}) => $.tool.call({ tool: 'Skill', skill: name, ...over } as never)
 export const person = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
 /** Everything a mounted drawing shows, in order: each Text, and each Button as `[label]`. */

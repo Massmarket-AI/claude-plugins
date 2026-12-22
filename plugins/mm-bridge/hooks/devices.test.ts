@@ -6,12 +6,12 @@
 // Every client, person and device below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
-import { deviceCall, devicesOf, isServer, roleOf, withCardLine } from './devices'
+import { deviceCall, deviceInUse, devicesOf, isServer, roleOf, withCardLine } from './devices'
 import type { PinDevice } from './devices'
 import { VERSION, computersIn } from './register'
 import { teamFrom, teamText } from './team'
 import { lastActiveOf, pinReport } from './threads'
-import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, ago, cedarAlone, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
+import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, ago, cedarAlone, person, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
 
 const HOUR = 3_600_000
 const MINE = 'aaaaaaaaaaa1'
@@ -106,6 +106,21 @@ describe('0.7.148 BR-2: the device rule, pure', () => {
   })
 })
 
+describe('0.7.155: the computer the person is on now (deviceInUse)', () => {
+  const me = { name: 'A', id: MINE, label: 'Mac', server: false, current: false, reportedAt: NOW, threads: [] }
+  const other = { ...me, id: WIN, label: 'Windows PC', current: true, activeAt: NOW - HOUR }
+  test('the other one, only when OW holds it as current, says when they were active there, and they have not typed here since', () => {
+    expect(deviceInUse([me, other], MINE, null)?.id).toBe(WIN)
+    expect(deviceInUse([me, other], MINE, NOW - 2 * HOUR)?.id).toBe(WIN)
+    expect(deviceInUse([me, other], MINE, NOW)).toBeNull()
+    expect(deviceInUse([{ ...me, current: true }, other], MINE, null)).toBeNull()
+    expect(deviceInUse([me, { ...other, activeAt: undefined }] as never, MINE, null)).toBeNull()
+    // a server is never where they sit
+    expect(deviceInUse([me, { ...other, server: true }], MINE, null)).toBeNull()
+    expect(deviceInUse([me], MINE, null)).toBeNull()
+  })
+})
+
 describe('0.7.148 BR-2: the bridge starts a missing thread per device', () => {
   test('the person on one device: the bridge starts the thread', LONG, async ($, on) => {
     const w = devWorld(on, { pinsRead: () => answer(dev()) })
@@ -132,8 +147,28 @@ describe('0.7.148 BR-2: the bridge starts a missing thread per device', () => {
     expect(proposals(w)[0]?.args.prompt).toBe(`${stepped(CEDAR_KICKOFF)}\n\n${LINE_THREAD}`)
   })
 
-  test('⛔ the other computer is current: the card, with its line, and no start', LONG, async ($, on) => {
+  // ⛔ (0.7.155, Rob 2026-12-22: "nothing should be served to profiles or devices not currently in use") Until 0.7.154 the card went up here.
+  test('⛔ (0.7.155) the other computer is the one in use: no start and no card here, and OW is told why', LONG, async ($, on) => {
+    const w = devWorld(on, { pinsRead: () => answer(dev({ current: false }), win({ current: true })), bridgePins: () => ({ status: 200, body: { ok: true } }) })
+    await tickOnce($, w)
+    await minutes(w, 12)
+    expect(starts(w)).toEqual([])
+    expect(proposals(w)).toEqual([])
+    expect(w.pinPosts.at(-1)?.body.items.find(i => i.project_id === CEDAR)).toMatchObject({ why_not: 'no_thread', start_why: 'not_in_use' })
+  })
+
+  test('(0.7.155) and the person types here since: this computer is theirs again, and the thread starts', LONG, async ($, on) => {
     const w = devWorld(on, { pinsRead: () => answer(dev({ current: false }), win({ current: true })) })
+    await tickOnce($, w)
+    await minutes(w, 3)
+    expect(starts(w)).toEqual([])
+    await person($, 'Morning.')
+    await minutes(w, 3)
+    expect(starts(w).length).toBe(1)
+  })
+
+  test('⛔ the other computer is current, on an OW that does not say when they were active: the card, with its line, and no start', LONG, async ($, on) => {
+    const w = devWorld(on, { pinsRead: () => answer(dev({ current: false }), win({ current: true, last_active_at: null })) })
     await tickOnce($, w)
     await minutes(w, 3)
     expect(starts(w)).toEqual([])

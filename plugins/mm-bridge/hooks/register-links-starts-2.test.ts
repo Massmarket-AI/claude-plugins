@@ -585,7 +585,8 @@ describe('one pane: this thread\'s client on top, the list under it', () => {
     await mm($, 'resume')
     const then = w.fetched.length
     await mm($, 'view')
-    expect(w.fetched.slice(then).filter(u => !u.includes('/reply-package')).length).toBe(1)
+    // ((0.7.155) and the person's open questions, read by the same sync)
+    expect(w.fetched.slice(then).filter(u => !u.includes('/reply-package') && !u.endsWith('/thread-waits')).length).toBe(1)
   })
 
   test('(0.6.0) the pane opens by itself once, for the thread\'s client, and two hours of the timer open nothing more', LONG, async ($, on) => {

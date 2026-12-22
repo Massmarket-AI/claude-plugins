@@ -28,7 +28,7 @@ import {
   awayHandoverText, awayPromptLine, awaySorted, carryKickoff, switchPromptLine, transcriptPath,
   DETACH_SELF_NOTE, isChildThread, withTopLevelStep, withoutTopLevelStep, autoStartPrompt,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
-  ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, answerArgs, answerNoted, declaredOf,
+  ANSWER_CLEARED, ANSWER_NO_THREAD, ANSWER_NOT_SENT, answerArgs, answerNoted, answerNotedThere, declaredOf, notPinnedNote,
   RUN_WAIT_NO_THREAD, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitsOf,
   HANDOFF_TOLD_MAX, handoffNoteFor,
   CARDS_BACKGROUND, CARDS_MAX, CARD_SELF_STEP, cardPrompt, cardsAnswer, readCardsFile, switchPlanFiles, switchPlanScript,
@@ -39,7 +39,7 @@ import type { SwitchPrepRec } from './switch-prep'
 import type { CardResult, RunState, RunWait, SwitchPlanFiles } from './threads'
 // (0.7.106) the mm tool's short description, and `mm help` with the formats and detail it used to carry
 import { MM_TOOL_TEXT, helpText, unknownCommand } from './help'
-import type { OpenWhy, RowPin, AppThread, AwayClient, Declared, Fold, Kickoff, LookupSeen, Pairs, PinReport, Recommendation, Row, RowButton, RowState, FirstSeen, Sent } from './threads'
+import type { StartWhy, OpenWhy, RowPin, AppThread, AwayClient, Declared, Fold, Kickoff, LookupSeen, Pairs, PinReport, Recommendation, Row, RowButton, RowState, FirstSeen, Sent } from './threads'
 import {
   INTERNAL_NOTE, NUDGE_AFTER, NUDGE_INTERNAL, NUDGE_NONE, NUDGE_TEXT, SKILL_KEY, afterPersonClose, clientName, kindOf, mergeTime, opensBySelf,
   parseClientTime, parseSkillMap, pressNote, secondLine, skillName, taskFrom, thisThread, titleForClaude, trackLabel, trackLines, trackStatus, weekIsDue,
@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.154'
+export const VERSION = '0.7.155'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -597,7 +597,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const recs: Record<string, Recommendation> = {}
     for (const it of [...items, ...quiet, ...checking]) recs[it.projectId] = quietened(it, carried(it, true))
     // (0.7.11) with no list, where each client's thread is cannot be told: the away clients the last sync found are kept
-    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(Array.isArray(before?.away) && before.away.length ? { away: before.away } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
+    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(Array.isArray(before?.away) && before.away.length ? { away: before.away } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     // (0.7.21) a client listed by the founder's teammates' late tickets alone is Team · late's, not With a teammate's
@@ -652,6 +652,15 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    */
   const declared = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
   const declaredWas = copyOf(declared)
+  /** ⛔ (0.7.155) A client's thread (what a declaration in it pins by the client's name), as against a non-client one. */
+  const clientOfThread = (sid: string): string | undefined => {
+    const pid = ownerOf(sid, links)
+    return pid !== undefined && isUuid(pid) && !nonClientProject(pid) && !internalPin(pins[sid]) ? pid : undefined
+  }
+  // ⛔ (0.7.155, Rob 2026-12-22: "it doesn't really matter where the session is running from. If it needs the team member, it needs to be
+  // pinned on the device they're on") and the person's open questions in OW, whichever computer, server or profile asked them (waits.ts).
+  // One this computer holds that OW says is over goes; one OW has not got yet is sent.
+  const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }))) ?? []
   /**
    * ⛔ (0.7.70, Rob 2026-11-24: "it should probably unpin and then only repin after the run goes or it fails") What each linked
    * thread said it waits on: scheduled runs (`mm waiting scheduled`), as this pass read it, with each due run's report looked
@@ -724,7 +733,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // a thread whose pin record is the bridge's first, unless a lookup since found it not pinned, then every other one, the
   // one asked longest ago first. Still at most LOOKUPS_PER_SYNC in all; what each answer means is unchanged.
   /** (0.7.23) The threads in play here: what `mm.lookups` keeps a record for. */
-  const tracked = new Set([...Object.values(links), ...Object.keys(pins), ...released])
+  const tracked = new Set([...Object.values(links), ...Object.keys(pins), ...released, ...Object.keys(declared), ...owWaits.map(w => w.sid)])
   const lookedUp = await storeGet<Record<string, LookupSeen>>($, 'mm.lookups', {})
   /** (0.7.23) The record of each thread this pass asked the app for. */
   const askedNow: Record<string, LookupSeen> = {}
@@ -1468,9 +1477,51 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   // ⛔ (0.7.68) A DECLARATION GOES with its thread: archived or gone (the app said so, by its list or asked by id), or no client's
   // linked thread any more (unlinked, or its client moved to another thread). One this pass cannot see is kept, as its link is.
+  const ended = new Set<string>()
   for (const sid of Object.keys(declared)) {
-    if (gone.has(sid) || live.get(sid)?.isArchived === true || records.said(sid)?.archived === true || ownerOf(sid, links) === undefined) delete declared[sid]
+    // (0.7.155) a non-client thread's (`loose`) stands with no link; and the end of one goes to OW, so no other computer pins it
+    const over = gone.has(sid) || live.get(sid)?.isArchived === true || records.said(sid)?.archived === true
+    if (!over && (ownerOf(sid, links) !== undefined || declared[sid]?.loose)) continue
+    // (one whose thread the app here does not have, while OW still holds it, is placed below: it may be on another computer)
+    if (notHere.has(sid) && owWaits.some(w => w.sid === sid)) continue
+    if (declared[sid]?.ow) await clearWait($, owOf($), sid, over ? 'archived' : 'cleared')
+    delete declared[sid]
+    ended.add(sid)
   }
+  // ⛔ (0.7.155) and each question OW holds, by where its thread is: pinned here, taken over by its client's thread here, or on the list
+  // of what waits on the person and is not in this app (`Last.asks`)
+  const askHome = owWaits.length ? await home($) : ''
+  const placed = owWaits.length
+    ? await placeAsks($, {
+        ow: owOf($), rows: owWaits.filter(w => !ended.has(w.sid)), declared, now, machine: (await machineIdOf($)) ?? '', profile: await profileKeyOf($),
+        // (the member of this pass's own feed: at a first sync none is on record yet, and the person may well be on another computer)
+        personHere: async () => !(await inUseElsewhere($, { ...owOf($, now), member: async () => member.toLowerCase() }, await typedAt($))),
+        place: sid => {
+          const s = live.get(sid)
+          if (s?.isArchived === true || archivedHere.has(sid) || records.said(sid)?.archived === true) return 'archived'
+          if (away.has(sid)) return 'elsewhere'
+          if (notHere.has(sid)) return 'gone'
+          return s && !unseen.has(sid) && !gone.has(sid) ? 'here' : 'unknown'
+        },
+        clientOf: clientOfThread,
+        client: pid => {
+          if (nonClientProject(pid)) return undefined
+          const it = listedNow.get(pid)
+          const name = cleanName(it?.client ?? '') || cleanName(shortName(String(feed.projects?.find(p => p && p.project_id === pid)?.name ?? '')))
+          if (!name) return undefined
+          const sid = links[pid]
+          const s = sid ? live.get(sid) : undefined
+          const holder = !sid || away.has(sid) || gone.has(sid) || notHere.has(sid) ? undefined : s && !s.isArchived && !unseen.has(sid) ? sid : 'unknown'
+          return { name, holder, starts: holder === undefined && it !== undefined && canStart(it) && pinsFor(it, now) }
+        },
+        said: sid => {
+          const r = records.said(sid)
+          return { transcript: r ? transcriptPath(askHome, r.cwd, r.cli) : undefined, title: titles[sid] }
+        },
+      })
+    : { fromOw: {}, adopt: {}, asks: [] }
+  /** (0.7.155) Every question whose thread is in this app: this computer's own record, and OW's word of a server thread's. */
+  const asksHere: Record<string, Declared> = { ...placed.fromOw, ...placed.adopt, ...declared }
   // ⛔ (0.7.70) and so does a scheduled wait
   // (a linked thread's goes once it is no longer that project's; one linked to none stays until its runs reported)
   for (const [sid, w] of Object.entries(runWaits)) {
@@ -1482,7 +1533,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   for (const { pid, sid, s } of clientThreadsHere()) {
     const pin = pins[sid]
     if (s.pinned) {
-      if (!listedNow.has(pid) && (declared[sid] || pin?.waiting)) delete unpinned[sid]
+      if (!listedNow.has(pid) && (asksHere[sid] || pin?.waiting)) delete unpinned[sid]
       continue
     }
     if (pin?.waiting && pin.projectId === pid && !(sid in unpinned)) {
@@ -1665,7 +1716,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /** (0.7.68) The name of each client a declaration pins or would pin, for the pin report. */
   const askNames = new Map<string, string>()
   for (const { pid, sid, s } of clientThreadsHere()) {
-    const d = declared[sid]
+    const d = asksHere[sid]
     if (!d || want.has(sid)) continue
     // (the name in its pin record: the client's as listed, else on record, else as the feed names its project anywhere)
     const fromProjects = feed.projects?.find(p => p && p.project_id === pid)?.name
@@ -2052,6 +2103,35 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (st.kind === 'done') delete runWaits[sid]
   }
 
+  // ⛔ (0.7.155, Rob 2026-12-22: "If it needs the team member, it needs to be pinned on the device they're on") A NON-CLIENT THREAD THAT
+  // WAITS ON THE PERSON (`mm waiting` there; until 0.7.154 it was refused) is pinned once for that question (`mm.waitPins`), never
+  // renamed. ⛔ Only the person unpins it (0.7.140): their unpin stands, and a newer question pins it again.
+  const waitPins = await storeGet<Record<string, { key: string }>>($, 'mm.waitPins', {})
+  const waitPinned: Record<string, { key: string }> = {}
+  for (const [sid, d] of Object.entries(asksHere)) {
+    if (clientOfThread(sid) !== undefined) continue
+    const key = waitingSig(d.type, d.at)
+    const s = live.get(sid)
+    if (!s || s.isArchived || away.has(sid) || unseen.has(sid) || gone.has(sid) || waitPins[sid]?.key === key) continue
+    if (!s.pinned) {
+      if (writes >= MAX_WRITES || heldBack(sid, true) || (await isRun(sid)) || !(await setPin(sid, true))) continue
+      s.pinned = true
+      writes++
+      newPins.push({ pid: sid, sid, client: askName(undefined, s.title ?? ''), sig: key, text: waitingAlertText(cleanTitle(s.title ?? ''), d.ask) })
+      await logAuto($, `thread ${sid}: it waits on the person's answer (${d.type}); pinned`)
+    }
+    waitPinned[sid] = { key }
+  }
+  if (Object.keys(waitPinned).length) {
+    await patchStore<Record<string, { key: string }>>($, 'mm.waitPins', {}, fresh => {
+      for (const [sid, p] of Object.entries(waitPinned)) {
+        delete fresh[sid]
+        fresh[sid] = p
+      }
+      capped(fresh)
+    }).catch(() => {})
+  }
+
   // Named, never pinned: the thread whose pin the person took off, the thread of a client whose drafts a
   // teammate holds (its name says who, where the clock would be), the thread of a client whose only items
   // are older than the window. The bridge takes its OWN pin off the last two, never the person's. The
@@ -2246,6 +2326,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
   // the pass already holds: no app call, no write, and a failure here costs the report alone.
   let report: PinReport | undefined
+  // (0.7.155) why a client's thread was not started here, and when the person last typed on this computer
+  const startWhy = await startWhyNow($, now)
+  const typed = await typedAt($)
   try {
     const listedNow = [...items, ...quiet, ...checking]
     report = pinReport({
@@ -2269,7 +2352,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
       // standing on each linked thread, as this pass holds it: its kind and question go to OW on the client's items (`waiting`),
       // used only in the person's own morning email and DM; OW strips the question from every other reader
-      declared: sid => (Object.hasOwn(declared, sid) ? declared[sid] : undefined),
+      declared: sid => (Object.hasOwn(asksHere, sid) ? asksHere[sid] : undefined),
+      startWhy,
+      typed,
       byUs: sid => pins[sid]?.byUs === true,
       client: (pid, sid) => listedNow.find(i => i.projectId === pid)?.client ?? pins[sid]?.client ?? askNames.get(pid),
       // (0.7.148) for `last_active_at`: the app's open sessions
@@ -2371,6 +2456,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   await patchStore<Record<string, number>>($, 'mm.cleared', {}, fresh => applyChanges(fresh, was.cleared, cleared))
   // (0.7.68) the declarations this pass let go (archived, gone, unlinked): only those, over a fresh copy
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => applyChanges(fresh, declaredWas, declared))
+  // (0.7.155) and the questions OW holds for threads here with nothing on this computer's record
+  await adoptWaits($, placed.adopt)
   // (0.7.70) and the scheduled waits: the reports this pass found, and the waits it ended or let go
   // ⛔ (0.7.84) each wait as `runWaitsOf` reads it back, its keys in one order: the store takes a change only where its copy is the
   // same text as the one the pass read (`applyChanges`), and a wait written in another order (`{ ...w, repinned }`) never was,
@@ -2455,6 +2542,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       }).catch(err => noteFailure($, 'the profile links', err))
     }
   }
+  // ⛔ (0.7.155) what waits on the person and is not in this app, for the band, the pane and `bringHere`; and the server threads' questions here
+  if (placed.asks.length) last.asks = placed.asks
+  const there = Object.entries(placed.fromOw).map(([sid, d]) => {
+    const pid = clientOfThread(sid)
+    return { sid, type: d.type, ask: d.ask, name: askName(pid ? askNames.get(pid) : undefined, live.get(sid)?.title ?? ''), ...(pid ? { projectId: pid } : {}) }
+  })
+  if (there.length) last.serverAsks = there
   // (0.6.0) each thread's current project, from what this pass read and the links it wrote (once per feed)
   // (0.7.28) a scheduled task's run is `gone` to the links and pins alone: its current project is left as it is
   if (!known) await currentPass($, { now, links, was: was.links, moved: moves, live, gone: new Set([...gone].filter(sid => !Object.hasOwn(runs, sid))), feedThreads, pairs, complete: listed.complete, lookups: asked }).catch(() => {})
@@ -2632,11 +2726,12 @@ async function refreshFailed($: EngineInterface, err: unknown = 'no reason given
  * than the store holds draws them again from it: on every tick and every chips pass, before anything that waits on
  * the app. A refresh-failed line older than that sync goes with it; one from this thread's own refresh that failed
  * after it stays. No feed call and no app call.
+ * (0.7.155) Answers when the sync on record was made, or null: the tick asks the store no second time.
  */
-async function catchUp($: EngineInterface): Promise<void> {
+async function catchUp($: EngineInterface): Promise<number | null> {
   try {
     const last = await storeGet<Last | null>($, 'mm.last', null)
-    if (!last || !Number.isFinite(last.at)) return
+    if (!last || !Number.isFinite(last.at)) return null
     const { value: queue } = await $.state.get(QUEUE)
     const { value: band } = await $.state.get(BAND)
     const listBehind = Boolean(
@@ -2644,8 +2739,9 @@ async function catchUp($: EngineInterface): Promise<void> {
     )
     if (listBehind) await drawStored($, last, await $.clock.now())
     if (listBehind || !(Number(band?.at) >= last.at)) await refreshBand($)
+    return last.at
   } catch {
-    // the next tick, or the next pass, tries again
+    return null // the next tick, or the next pass, tries again
   }
 }
 
@@ -2721,8 +2817,13 @@ import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText } from './you'
 import { RC_FIX_LABEL, RC_FIX_SAYS, RC_KEPT, RC_ON_SAID, RC_STALE_MS, RC_TEAM_ON_SAID, rcAdopt, rcBoxWhy, rcDone, rcForNeeded, rcNowOf, rcPlan, rcStale } from './rc'
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
-import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, notePinAnswerOf } from './machine'
-import { deviceStartOf, withCardLine } from './devices'
+import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
+import { deviceStartOf, inUseElsewhere, withCardLine } from './devices'
+// (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
+import { keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleProfile, typedAt } from './here'
+import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
+import type { Ow } from './waits'
+import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverHostOf } from './room'
 import { departmentUpdates, routeSync, routedLists, threadsOf } from './departments'
@@ -2738,7 +2839,7 @@ import type { MmStopped } from '../types'
 import {
   ACTIVITY_MAX, ALERTS_OFF_SAID, ALERTS_ON_SAID, ALIVE_MS, alreadyHas, answeredKept, APP_WAIT_MS, applyChanges, applyLinkChanges, applyListChanges,
   ARCHIVE_AGAIN_MS, ARCHIVE_DEPTH, ARCHIVE_EVERY_MS, ARCHIVE_IDLE_MS, ARCHIVE_LIST, ARCHIVE_PER_SYNC, ARCHIVE_REASON, ARCHIVED_MAX, ASK_PAGES_MAX,
-  ASK_WAIT_MS, asThread, AUTO_IDLE_MS, AUTO_START_KEEP_MS, AUTO_START_PAUSE_KEY, AUTO_START_PAUSE_MS, AUTO_STARTS_KEY, AUTO_STARTS_PER_TICK,
+  ASK_WAIT_MS, asThread, AUTO_IDLE_MS, AUTO_START_KEEP_MS, AUTO_START_PAUSE_KEY, AUTO_START_PAUSE_MS, AUTO_START_TRIES, AUTO_STARTS_KEY, AUTO_STARTS_PER_TICK,
   AUTO_UPDATES_PER_DAY, AUTO_UPDATES_PER_HOUR, AUTO_UPDATES_PER_SYNC, autoSig, autoStartsOf, awayOffList, awayThread, BRIDGE_MARKS, BROWSER_EVERY_MS,
   BROWSER_LINE_MS, BROWSER_NO_ANSWER, BUILD_RAISE_KEY, capExemptKeys, capOf, capped, CARD_DRAW_WAIT_S, CARD_NOT_SHOWN, CARD_READY_HEAD, CARD_SAMPLE_NOT_BUILT,
   CARD_TAKEN_BACK, CARD_WHOLE_ID, cardAskOf, cardKey, cardNotReady, cardReady, cardReadyOffScreen, CARDS_KEEP_MS, CARDS_UP_KEY, CARDS_USAGE, CHECKING, CHIP_GEN, CHIP_KEEP_MS,
@@ -3774,6 +3875,17 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   const chips = await chipsOf($, now)
   /** (0.5.4) Where a chip is, by the band's name for its thread: the one it was minted with, else here or elsewhere. */
   const placeOf = (c: Chip): string => c.place || (c.threadId === me ? 'this thread' : 'another thread')
+  // ⛔ (0.7.155, Rob 2026-12-22: "it should be showing it something in the side panel and on the bar above my command bar if something
+  // needs to be pinned that's not pinned on this profile") the clients whose thread should be pinned here and is not, with why, and the
+  // questions whose threads are not in this app
+  const asks = Array.isArray(last.asks) ? last.asks : []
+  const unpinnedHere = notPinnedNote(
+    items
+      .filter(i => links[i.projectId] !== undefined && pinsFor(i, now))
+      .map(i => ({ client: cleanName(i.client), pin: last.rowPins?.[i.projectId], id: i.projectId }))
+      // (one linked since the last sync still reads `no_thread` there: only a thread the sync found in another profile is said)
+      .filter(r => r.pin?.why !== 'no_thread' || last.away?.some(a => a.projectId === r.id)),
+  )
   // (C3) each no-thread client's one chip, wherever it is
   const chipIn = (pid: string): string | undefined => {
     const c = liveChip(chips, pid)
@@ -3799,7 +3911,7 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   const text = bandText({
     pinned: Number(last.pinned) || 0,
     // (fix round 1, L7) anything due within the window, with a thread or not, says Needs you
-    pinsNow: items.some(i => pinsFor(i, now)),
+    pinsNow: asks.length > 0 || items.some(i => pinsFor(i, now)),
     noThread: noThread.map(i => ({ client: cleanName(i.client), due: clockText(i.dueAt, now), chipIn: chipIn(i.projectId), chipHere: Boolean(me) && liveChip(chips, i.projectId)?.threadId === me })),
     chipsElsewhere: [...elsewhere.values()],
     stillOpen: stillOpen ? cleanName(stillOpen.client) : undefined,
@@ -3808,7 +3920,10 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
     // (0.5.5) what this session's last look found (`checkVersions`): no call from here
     newer: newerMod.get(await instanceId($))?.version || undefined,
     // (0.5.7) the notes of the last NOTE_SHOW_MS
-    notes: (await storeGet<BandNote[]>($, 'mm.notes', [])).filter(n => n && typeof n.text === 'string' && now - n.at < NOTE_SHOW_MS).map(n => n.text),
+    notes: [
+      ...[unpinnedHere, asksNote(asks)].filter(Boolean),
+      ...(await storeGet<BandNote[]>($, 'mm.notes', [])).filter(n => n && typeof n.text === 'string' && now - n.at < NOTE_SHOW_MS).map(n => n.text),
+    ],
   })
   if (!text) return { text: '', at: last.at }
   // (0.5.14) the Start missing threads button, always on the band: how many clients a press of it would start now, as
@@ -4552,12 +4667,18 @@ async function youPass($: EngineInterface): Promise<void> {
     const running = Math.max(1, Object.entries(seen).filter(([sid, s]) => THREAD_ID.test(sid) && (sid === me || now - (Number(s?.tick) || -Infinity) <= ALIVE_MS)).length)
     const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
     const declared = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
-    const waiting = Object.keys(declared).map(sid => cleanName(pins[sid]?.client ?? '') || 'a thread')
+    // (0.7.155) the questions of threads that are not in this app, and of server threads that are, which this computer's record lacks
+    const asks = Array.isArray(last?.asks) ? last.asks : []
+    const onServer = (Array.isArray(last?.serverAsks) ? last.serverAsks : []).filter(a => !Object.hasOwn(declared, a.sid))
+    for (const a of asks) delete declared[a.sid]
+    const waiting = [...Object.keys(declared).map(sid => cleanName(pins[sid]?.client ?? '') || 'a thread'), ...onServer.map(a => a.name), ...asks.map(a => a.name)]
     // (0.7.73) and each such thread for the You section: its client (from its pin record), its question, and the thread a press opens
     const waits: MmYouWait[] = Object.entries(declared).map(([sid, d]) => {
       const pid = pins[sid]?.projectId
       return { sid, ...(typeof pid === 'string' && isUuid(pid) ? { projectId: pid } : {}), client: cleanName(pins[sid]?.client ?? '') || 'a thread', question: d.ask, type: d.type }
     })
+    for (const a of onServer) waits.push({ sid: a.sid, ...(a.projectId ? { projectId: a.projectId } : {}), client: a.name, question: a.ask, type: a.type })
+    for (const a of asks) waits.push({ sid: a.sid, ...(a.projectId ? { projectId: a.projectId } : {}), client: a.name, question: a.ask, type: a.type, where: whereWords(a.where) })
     // 5. (0.7.73) pace: whether each client that needs the person is on pace to finish on time (you.ts `youPace`)
     const pace = items.filter(needsYouNow).map(it => ({ client: cleanName(it.client) || 'a client', ...youPace(it, now) }))
     // 6. the plan's usage, from the status line's own figures
@@ -4677,18 +4798,24 @@ async function tick($: EngineInterface): Promise<void> {
     if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
     // (0.5.4) first, before anything that waits on the app: a band and a list drawn from an older sync than the
     // store holds are drawn again from it
-    await catchUp($)
+    const lastAt = await catchUp($)
     await recordSelf($)
     // (0.7.130) a build run's pin on this thread came off since: the person is told here, once
     await tellBuildUnpinned($).catch(() => {})
     // (0.7.144) an idle computer asks OW, every 5 minutes, whether it reported again (`idleCheck`), and is quiet until then
     await idleCheck($)
     if (await pausedHere($)) {
+      // (0.7.155) on the server: a question answered there that OW has not been told is over yet
+      if (await satelliteHere($)) await flushClears($, owOf($))
       await refreshBand($) // paused: the band goes with the pins
       return
     }
     // (0.5.4, C3) this thread is running
     await noteSeen($, false).catch(() => {})
+    // (0.7.155) and so is a thread of its profile, when that is the one in use
+    // ⛔ (Rob 2026-12-22: "Everything should be routed only to the profile that I'm in right now") `stale`: a thread of the profile the
+    // person left, while one of the profile in use runs (`staleBy`)
+    const stale = await keepHere($, await $.clock.now())
     // (0.7.117) and its run of ticks goes on (a pause above, or a sleep, ends one): what `stoppedPass` measures from
     noteAwake(await instanceId($), await $.clock.now())
     // (0.5.5) a later mod installed on this machine than the one this thread runs
@@ -4700,7 +4827,8 @@ async function tick($: EngineInterface): Promise<void> {
     // ⛔ (0.7.19) the newest bridge on this machine holds the sync: a session behind a later one that has run here
     // (`behindBy`) neither takes nor renews the lease, and syncs nothing (its band says to restart); every other takes the
     // lease when it is free, run out, its own, or an older bridge's (`mayTakeLease`), and writes its version on it
-    const behind = Boolean(behindBy(id))
+    // ⛔ (0.7.155) and so is a `stale` thread. A switch frees the lease itself (`noteHere`), so `renewLease` renews none after one
+    const behind = Boolean(behindBy(id)) || stale
     const lease = behind ? null : await storeGet<unknown>($, 'mm.lease', null)
     if (!behind && mayTakeLease(lease, id, now)) {
       /** (0.7.19) The lease on record was not this session's: it takes it now (from an older bridge, or one that ran out). */
@@ -4741,19 +4869,22 @@ async function tick($: EngineInterface): Promise<void> {
       // ⛔ (0.7.136) the cap on threads at once: this computer read again every few minutes, whatever is due (`loadNow`)
       const held = await loadNow($, now).catch(err => noteFailure($, 'threads at once', err).then(() => null))
       // ⛔ (0.7.148) each new reading to OW (room.ts), then orphaned Claude shells reaped (reap.ts): never from a satellite, which stops above
-      if (held) await roomPass($, held, { now, ext: EXT, headers: () => authHeaders($), after: () => reapPass($, { now, log: l => logAuto($, l) }) })
+      if (held) await roomPass($, held, { now, ext: EXT, headers: () => authHeaders($), fields: () => profileFields($), after: () => reapPass($, { now, log: l => logAuto($, l) }) })
       // R15: the thread list's view, once on this machine
       await setViewOnce($).catch(() => {})
     } else leaseHeld.delete(id)
     // (0.5.11, Rob 10-15) in every running thread, once for each sync on record: the clients' threads to update by
     // themselves (the thread that synced, at once; every other, on its next tick)
-    await autoUpdates($).catch(err => noteFailure($, 'auto update', err))
+    // (0.7.155) not asked again about a sync this thread has chosen from (`autoChosen`): four store reads a minute in every open thread
+    if (!stale && (synced || lastAt === null || !((autoChosen.get(id) ?? -Infinity) >= lastAt))) await autoUpdates($).catch(err => noteFailure($, 'auto update', err))
     // (0.7.44, Rob 2026-11-10: "The bridge should probably know when it pins a client thread to make sure it's top level") after
     // the sync this thread made, and the updates it chose from it: the housekeeping notes (`topLevelPass`)
     // ⛔ (0.7.90, Rob 2026-11-27: "this should be how the bridge handles any pinned parent threads children") first, the finished
     // threads under a pinned thread are archived (`archivePass`): the top-level pass's note never wakes one of those
     if (synced) await archivePass($, synced).catch(err => noteFailure($, 'archive', err))
     if (synced) await topLevelPass($, synced).catch(err => noteFailure($, 'top level', err))
+    // (0.7.155) the questions whose threads are not in this app, each brought here once
+    if (synced) await bringHere($, synced.last, now).catch(err => noteFailure($, 'questions elsewhere', err))
     await refreshSelf($, false)
     // (0.6.0) this thread's Tracking part, status line and band line, from the store; the pane opens for a new project
     await drawTrack($, 'tick')
@@ -4762,7 +4893,7 @@ async function tick($: EngineInterface): Promise<void> {
     // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
     // R5: this thread's own chips: the ones no longer wanted withdrawn, the missing ones minted
-    await chipsTick($).catch(() => {})
+    await chipsTick($, false, stale).catch(() => {})
     await refreshBand($)
     // (0.7.53) this thread's Working manually in browser part, from the store (after the chips: their order is as before 0.7.53)
     await drawBrowser($)
@@ -4799,6 +4930,36 @@ async function tick($: EngineInterface): Promise<void> {
  *     is already on record (the poller got there first), and while the bridge is paused.
  * ⛔ Sends nothing, starts nothing, and knows nothing of the call but that it was made.
  */
+/** (0.7.155) What a call to OW about the person's questions and computers needs (waits.ts, devices.ts). */
+const owOf = ($: EngineInterface, now = 0): Ow & { member: () => Promise<string | null>; now: number } => ({ ext: EXT, headers: () => authHeaders($), member: () => currentMember($), now })
+
+/**
+ * ⛔ (0.7.155, Rob 2026-12-22: "a profile switch should trigger the system to know that I've changed profiles") The person is in this
+ * thread: its Claude profile is the one in use, and with `typed` this computer is too (here.ts). A change of profile syncs at once, here.
+ */
+async function noteInUse($: EngineInterface, typed: boolean): Promise<void> {
+  if (await satelliteHere($)) return
+  const now = await $.clock.now()
+  if (typed) await noteTyped($, now)
+  if (!(await noteHere($, now))) return
+  await logAuto($, 'the person is in this Claude profile now: the sync, the starts and the cards are its threads\' from here')
+  await askSync($)
+}
+
+/** ⛔ (0.7.155) The questions that wait on the person in threads this app does not have, brought here (waits.ts `bringAsks`), by the thread that synced. */
+async function bringHere($: EngineInterface, last: Last, now: number): Promise<void> {
+  const asks = Array.isArray(last.asks) ? last.asks : []
+  if (!asks.some(a => !a.feed)) return
+  const me = await knownSelf($)
+  if (!me) return
+  const folder = await pickFolder($)
+  const paused = Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now
+  await bringAsks($, {
+    ow: owOf($), me, asks, now, tools: await sessionTools($), mayStart: (await startMissingOn($)) && !paused && !(folder.shared && !folder.dir), room: (await roomNow($, now)).room,
+    cwd: folder.dir, host: (await serverHost($))?.name ?? null, onServer: (sid, prompt) => linkStartedThere($, sid, prompt),
+  })
+}
+
 async function askSync($: EngineInterface): Promise<void> {
   await $.store.set('mm.ask', await $.clock.now())
   askTimer?.cancel()
@@ -4814,7 +4975,8 @@ async function syncAsked($: EngineInterface): Promise<void> {
     if (await pausedHere($)) return
     // ⛔ (0.7.19) a session behind a later bridge that has run here syncs nothing: the request stays in the store, and the
     // lease's holder syncs at its next tick (`asked > last.at`), as for a terminal session
-    if (behindBy(await instanceId($))) return
+    // (0.7.155) and so does one of the profile the person left
+    if (behindBy(await instanceId($)) || (await staleProfile($))) return
     const asked = Number(await storeGet<number>($, 'mm.ask', 0)) || 0
     const last = await storeGet<Last | null>($, 'mm.last', null)
     // (a sync made in the very millisecond of the request may have read the store before the change it is for)
@@ -4957,32 +5119,54 @@ async function computersSeen($: EngineInterface, now: number): Promise<number | 
  * (0.7.141; 0.7.153: on its own, so a card already up is asked the same) Whether the bridge can start this client's thread now: the folder
  * it starts in, else 'starting' (one is opening) or 'card'. Reads only: starts nothing, and puts nothing up.
  */
-async function startReady($: EngineInterface, n: Need, now: number, tools: { start: boolean; spawn: boolean }): Promise<{ dir: string } | 'starting' | 'card'> {
-  if (n.kind !== 'nothread' || n.need !== 'start' || !tools.start || !pinsFor(n.it, now)) return 'card'
+async function startReady($: EngineInterface, n: Need, now: number, tools: { start: boolean; spawn: boolean }): Promise<{ dir: string; room: boolean; host?: string } | 'starting' | 'card'> {
+  if (n.kind !== 'nothread' || n.need !== 'start' || !pinsFor(n.it, now)) return 'card'
   const pid = n.it.projectId
+  /** (0.7.155) No start now, and why: it goes to OW with the pin report (start-why.ts). */
+  const no = async <T extends 'starting' | 'card'>(as: T, why: StartWhy): Promise<T> => {
+    await noteStartWhy($, [pid], why, now)
+    return as
+  }
+  if (!tools.start) return no('card', 'no_tool')
   const client = cleanName(n.it.client)
   const sig = sigHash(n.signature)
   const had = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
   // a thread the bridge started for this client less than KICKOFF_PENDING_MS ago, for this item or an older one: still starting,
   // so no second thread and no card yet (a new message meanwhile changes the item, never the thread that is opening)
-  if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return 'starting'
-  // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card
-  if (had && had.sig === sig) return 'card'
-  if (!(await startMissingOn($))) return 'card'
-  if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
+  if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return no('starting', 'starting')
+  // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card. ⛔ (0.7.155) A start the app refused or did not
+  // answer is tried again once the pause it set is over, AUTO_START_TRIES times in all: one bad minute of the app's left a teammate's
+  // client a card for as long as the item stood. One the app made and that never linked stays a card, so no second thread opens.
+  if (had && had.sig === sig && (had.ok || now - had.at < AUTO_START_PAUSE_MS || (had.n ?? 1) >= AUTO_START_TRIES)) return no('card', had.ok ? 'not_linked' : 'refused')
+  if (!(await startMissingOn($))) return no('card', 'off')
+  if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return no('card', 'paused')
   const room = await roomNow($, now)
-  if (room.room <= 0) return 'card'
+  // ⛔ (0.7.155, Rob 2026-12-22: "manage resources and keep everybody's machine from crashing, and start the threads either on the server or
+  // on their device, depending on resources") a computer that is short or full starts the client's thread on the server, when the server
+  // has room and the person's app has its connection; it shows, is linked and is pinned in their app like any other
+  const host = computerShort(room.held, room.room) ? await serverForStart($, now, room) : undefined
+  if (room.room <= 0 && !host) return no('card', 'no_room')
   // ⛔ (0.7.148) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
-  const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client)
-  if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return 'card'
+  const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client, await typedAt($))
+  if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return no('card', 'other_device')
   // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
   // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
   const folder = await pickFolder($)
-  if (folder.shared && !folder.dir) return 'card'
+  if (folder.shared && !folder.dir) return no('card', 'folder')
   // a start the person asked for, in flight in another thread (`kickoffs`): the card as before
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
-  if ((await pendingKickoffs($, links, now)).has(pid)) return 'card'
-  return { dir: folder.dir }
+  if ((await pendingKickoffs($, links, now)).has(pid)) return no('card', 'starting')
+  return { dir: folder.dir, room: room.room > 0, ...(host ? { host } : {}) }
+}
+
+/** (0.7.155) How long the bridge's own starts leave the server alone after one there failed; this computer's own go on (`AUTO_START_PAUSE_KEY` is theirs). */
+const SERVER_START_PAUSE_KEY = 'mm.serverStartPause'
+
+/** (0.7.155) The person's saved server connection, when a start may go there now: room on the server (`routeNow`), and none failed there lately. */
+async function serverForStart($: EngineInterface, now: number, room: Room): Promise<string | undefined> {
+  if (Number((await storeGet<{ until?: unknown } | null>($, SERVER_START_PAUSE_KEY, null))?.until) > now) return undefined
+  const route = await routeNow($, undefined, now, room)
+  return route.where === 'server' ? route.host?.name : undefined
 }
 
 /**
@@ -4999,13 +5183,21 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
     if (typeof ready === 'string') return ready
     const folder = ready
     const prompt = autoStartPrompt(n.prompt, client)
-    // (0.7.143) always on this computer: a thread routed to the server opens there on the person's one Enter ("Start <client>'s
-    // thread on mm-hel1", `startFor`), since a refused start there would hold this computer's own starts for AUTO_START_PAUSE_MS
+    /** (0.7.155) How many times this item's start was tried, this one included. */
+    const before = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
+    const tries = before && before.sig === sig ? (before.n ?? 1) + 1 : 1
     const record = (r: AutoStart): Promise<void> =>
       patchStore<Record<string, AutoStart>>($, AUTO_STARTS_KEY, {}, fresh => {
         for (const [k, v] of Object.entries(fresh)) if (!v || typeof v !== 'object' || !(now - Number((v as AutoStart).at) < AUTO_START_KEEP_MS)) delete fresh[k]
-        fresh[pid] = r
+        fresh[pid] = tries > 1 ? { ...r, n: tries } : r
       })
+    // ⛔ (0.7.155) on the server first, when this computer is short (`startReady`). One that fails there holds only the server's starts for
+    // AUTO_START_PAUSE_MS: the thread starts here when there is room, else its card goes up and this computer tries once it has room.
+    if (ready.host) {
+      const there = await startOnServer($, { host: ready.host, title: n.title, prompt, pid, client, sig, signature: n.signature, me, now, record })
+      if (there !== 'refused') return there
+      if (!ready.room) return 'card'
+    }
     const stop = async (why: string, keepHanded: boolean): Promise<void> => {
       if (!keepHanded) await dropHanded($, pid, prompt).catch(() => {})
       await record({ at: now, sig, by: me, ok: false, why: why.slice(0, 300) }).catch(() => {})
@@ -5051,6 +5243,60 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
   } catch (err) {
     await noteFailure($, 'auto start', err).catch(() => {})
     return 'card'
+  }
+}
+
+/**
+ * ⛔ (0.7.155) The bridge's own start of a client's thread on the server, over the person's saved connection: linked here at once
+ * (`linkStartedThere`; its own bridge there is a satellite). 'refused': nothing opened, and the server is left alone for
+ * AUTO_START_PAUSE_MS. An answer the app has not given yet is 'starting': the thread may still open, so no second one and no card meanwhile.
+ */
+async function startOnServer(
+  $: EngineInterface,
+  o: { host: string; title: string; prompt: string; pid: string; client: string; sig: string; signature: string; me: string; now: number; record: (r: AutoStart) => Promise<void> },
+): Promise<'started' | 'starting' | 'refused'> {
+  const opened = async (r: Mcp, late: boolean): Promise<void> => {
+    const sid = /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(r))?.[1]
+    if (sid) await linkStartedThere($, sid, o.prompt)
+    await o.record({ at: o.now, sig: o.sig, by: o.me, ok: true, ...(sid ? { sid } : {}), ...(late ? { why: 'answered late' } : {}) })
+    await logAuto($, `auto start for ${o.client} (${o.pid}) sig ${o.sig}: this computer is short, so started ${sid ?? 'a thread (the app gave no id)'} on ${o.host}${late ? ' (the app answered late)' : ''}`)
+  }
+  const failed = async (why: string): Promise<'refused'> => {
+    await dropHanded($, o.pid, o.prompt).catch(() => {})
+    // (off the record: this computer may still try the item itself)
+    await patchStore<Record<string, AutoStart>>($, AUTO_STARTS_KEY, {}, fresh => {
+      if (!Object.hasOwn(fresh, o.pid)) return false
+      delete fresh[o.pid]
+    }).catch(() => {})
+    await $.store.set(SERVER_START_PAUSE_KEY, { at: o.now, until: o.now + AUTO_START_PAUSE_MS, why: why.slice(0, 300) }).catch(() => {})
+    await logAuto($, `auto start for ${o.client} (${o.pid}) sig ${o.sig} on ${o.host}: ${why}; none there for ${AUTO_START_PAUSE_MS / 3_600_000} hours`)
+    return 'refused'
+  }
+  await handOut($, { projectId: o.pid, signature: o.signature, prompt: o.prompt, threadId: o.me, at: o.now })
+  await o.record({ at: o.now, sig: o.sig, by: o.me, ok: true })
+  let call: Promise<Mcp>
+  try {
+    call = $.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked', title: o.title, prompt: o.prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, target: 'ssh', host: o.host }) as Promise<Mcp>
+    const answered = await within($, call)
+    if (!answered.ok) {
+      void call
+        .then(
+          async r => {
+            if (r.isError) await failed(`the app refused the start late (${textOf(r).slice(0, 200)})`)
+            else await opened(r, true)
+          },
+          async err => {
+            await failed(errorText(err).slice(0, 200))
+          },
+        )
+        .catch(() => undefined)
+      return 'starting'
+    }
+    if (answered.value.isError) return await failed(`the app refused the start (${textOf(answered.value).slice(0, 200)})`)
+    await opened(answered.value, false)
+    return 'started'
+  } catch (err) {
+    return failed(`the app refused the start (${errorText(err).slice(0, 200)})`)
   }
 }
 
@@ -5651,7 +5897,9 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
       // (0.7.14) a long thread is also asked to put up a card for a fresh one (`freshNote`)
       const fresh = await freshNote($, sid, found, cur)
       // (0.7.14) the follow-up that asks for prep is case 6 sent by itself, with no "New since" line: nothing new came
-      const text = kickoffText(cur, prep ? { auto: true } : { update: true, auto: true, wait })
+      // (0.7.155) (a prep goes into the thread the client has: what a build run needs is on its band, and `buildKickoff` is for a new one)
+      const { buildRun: _run, ...plainCur }: QueueItem = cur
+      const text = prep ? kickoffText(plainCur, { auto: true }) : kickoffText(cur, { update: true, auto: true, wait })
       const body = fresh ? `${text}\n\n${fresh}` : text
       // (0.7.44) the step is the update's second paragraph. Nothing it is on record by changes: what it carried is `signature`,
       // the item's, as before.
@@ -6449,11 +6697,19 @@ async function pressStartAll($: EngineInterface): Promise<void> {
  * ⛔ Mints nothing while the bridge is paused, in a thread that does not know its own id, or (R10) while a mint
  * the app did not answer, or refused, is less than MINT_PAUSE_MS old.
  */
-async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
+async function chipsTick($: EngineInterface, atTurn = false, left?: boolean): Promise<void> {
   const me = await knownSelf($)
   if (!me || (await pausedHere($))) return
   const now = await $.clock.now()
-  const needs = await storedNeeds($, now)
+  // ⛔ (0.7.155, Rob 2026-12-22: "nothing should be served to profiles or devices not currently in use") a thread of the profile the person
+  // left, or on a computer of theirs they are not on, starts nothing and keeps no card up
+  const stale = left ?? (await staleProfile($))
+  const needs = stale ? [] : await storedNeeds($, now, false)
+  if (!stale) await dropAskCards($, me)
+  if (needs?.length && (await inUseElsewhere($, owOf($, now), await typedAt($)))) {
+    await noteStartWhy($, needs.filter(n => n.kind === 'nothread').map(n => n.it.projectId), 'not_in_use', now)
+    needs.length = 0
+  }
   await withdrawChips($, needs)
   // (0.7.72) the claims to this thread's cards, renewed, and those it no longer uses given up
   await keepClaims($, me, now).catch(err => noteFailure($, 'card claims', err))
@@ -7675,7 +7931,8 @@ async function openDrafts($: EngineInterface): Promise<void> {
 
 // ⛔ (0.7.143; Rob, 2026-12-15: "build the chip routing") `routeFor` (load.ts) has the rule. A thread routed to the server is started
 // there (start_session target "ssh", host the saved connection's name) by `kickoffs` on the person's typed turn, whose Start button
-// fills "Start <client>'s thread on mm-hel1" for one Enter. The bridge's own start (`autoStart`) stays on this computer. A card cannot name a host
+// fills "Start <client>'s thread on mm-hel1" for one Enter. ⛔ (0.7.155) The bridge's own start (`autoStart`) goes there too when this
+// computer is short of memory or threads (`serverForStart`), never for long work alone. A card cannot name a host
 // (the app opens a card only on the person's computer), so a client whose start does not happen there gets its card here, as before.
 // The thread opened there is linked here at once (`linkStartedThere`).
 
@@ -7779,7 +8036,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   // (0.7.106) reads nothing: every command, or one command's formats and detail (what the tool's description no longer carries)
   if (verb === 'help') return helpText(arg)
   // ⛔ (0.7.142) a satellite keeps no record of the person's: every command but help and status says where it is kept
-  if (verb !== 'status' && (await satelliteHere($))) return SATELLITE_TEXT
+  // (0.7.155) and `waiting`: a server thread's question goes to OW, and the bridge in the person's app pins it (`answerCommand`)
+  if (verb !== 'status' && verb !== 'waiting' && (await satelliteHere($))) return SATELLITE_TEXT
   // (0.5.25) starts nothing: what starts each thread, for the model on the person's own words (`kickoffs`)
   if (verb === 'kickoffs') return kickoffs($, arg)
   // (0.7.100) starts nothing: the switch routine's starts as cards, all at once (the path as typed: it may hold spaces)
@@ -7969,7 +8227,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       // The link is dropped, and so is the note that the person took our pin off it: it is no client's thread now.
       await pinAgain($, me)
       // (0.7.68) and what it said it waits on: an unlinked thread is never pinned for it
-      await dropDeclared($, me)
+      if (await dropDeclared($, me)) await clearWait($, owOf($), me, 'cleared')
       // (0.7.70) nor held unpinned for a scheduled run
       await dropRunWait($, me)
     }
@@ -9459,35 +9717,57 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
  * recommended four kinds, the approved recommendation: "Yes, build it".) `mm waiting <type> -- <question>`: this client's thread
  * says its work stops until the person answers that question (`ANSWER_TYPES`: send, money, only-you, risk), and the bridge pins
  * it from its next sync until they answer (`reconcile`). `mm waiting clear` takes it back. A newer declaration replaces the one
- * before. ⛔ Only a client's linked thread here may say it: in any other thread nothing is stored (ANSWER_CLIENTS_ONLY), as the
- * bridge pins client threads only. ⛔ Stored on this computer alone (`mm.waiting`): the question and its kind are never sent.
+ * before. ⛔ (0.7.155, Rob 2026-12-22: "it doesn't really matter where the session is running from. If it needs the team member, it needs
+ * to be pinned on the device they're on") Any thread may say it: a client's, a non-client one (`loose`: pinned once for the question, never
+ * renamed, never unpinned by the bridge), and one on the server. It is stored on this computer (`mm.waiting`) and in OW under the
+ * person's own token (waits.ts), which is how the bridge in the app they are using finds it.
  */
 async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   // (0.7.70) a thread that waits on a scheduled run, not on the person. (0.7.115) The Queued state: `queued`, or the older `scheduled`
-  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return runWaitCommand($, arg)
+  const there = await satelliteHere($)
+  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return there ? SATELLITE_TEXT : runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
-  const me = await selfId($)
+  const me = there ? await serverSelf($) : await selfId($)
   if ('clear' in asked) {
     if (me) {
       // (0.7.70) both: what it said it waits on, a question or a run
       const had = await dropDeclared($, me)
       const hadRun = await dropRunWait($, me)
-      if (had || hadRun) await askSync($).catch(() => {})
+      if (had || there) await clearWait($, owOf($), me, 'cleared')
+      if (!there && (had || hadRun)) await askSync($).catch(() => {})
     }
     return ANSWER_CLEARED
   }
-  if (!me || !THREAD_ID.test(me)) return ANSWER_CLIENTS_ONLY
-  const pid = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
-  if (!pid || !isUuid(pid) || INTERNAL_PROJECTS.has(pid)) return ANSWER_CLIENTS_ONLY
-  // (an internal project the last sync flagged, or the pin record says is one: the bridge never pins such a thread for this)
+  if (!me || !THREAD_ID.test(me)) return ANSWER_NO_THREAD
+  // the client the thread is linked to; on the server, where no link is kept, the one it loaded the skill or opened with the marker of
+  const linkedTo = there ? currentIn(await currents($), {}, me)?.pid ?? currentIn(await currents($), {}, `cli:${await instanceId($)}`)?.pid : ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {}))
   const last = await storeGet<Last | null>($, 'mm.last', null)
-  if (listedIn(last).some(i => i && i.projectId === pid && i.internal === true) || (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]?.internal === true) return ANSWER_CLIENTS_ONLY
+  // (an internal project the last sync flagged, or the pin record says is one, is no client's)
+  const internal = linkedTo !== undefined && (INTERNAL_PROJECTS.has(linkedTo) || listedIn(last).some(i => i && i.projectId === linkedTo && i.internal === true) || (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]?.internal === true)
+  const pid = linkedTo !== undefined && isUuid(linkedTo) && !internal ? linkedTo : undefined
   const at = await $.clock.now()
+  const said: Declared = { type: asked.type, ask: asked.ask, at, ...(pid ? {} : { loose: true as const }) }
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-    fresh[me] = { type: asked.type, ask: asked.ask, at }
+    fresh[me] = said
     capped(fresh)
   })
+  // ⛔ (0.7.155) and to OW, under this thread: the person may be on another computer or in another profile, or this thread on the server
+  const mine = there ? undefined : await lookup($, me)
+  const ow = await openWait($, owOf($), me, said, { projectId: pid, title: (typeof mine === 'object' ? mine.title : '') || ((await declaredTask($)) ?? '') })
+  if (there && !ow) {
+    // nothing else reads this server's own record: it is not kept as if someone would
+    await dropDeclared($, me)
+    return ANSWER_NOT_SENT
+  }
+  if (ow) {
+    await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
+      const d = fresh[me]
+      if (!d || d.at !== at) return false
+      fresh[me] = { ...d, ow }
+    })
+  }
+  if (there) return answerNotedThere(asked.type)
   // (0.7.70) a question for the person replaces a wait on a run: the thread waits on them now
   await dropRunWait($, me)
   // (the pin goes on at the sync this asks for, within the minute, not at the next five-minute one)
@@ -9525,7 +9805,7 @@ async function runWaitCommand($: EngineInterface, arg: string): Promise<string> 
     fresh[me] = runWaitsOf({ [me]: wait })[me] ?? wait
     capped(fresh)
   })
-  await dropDeclared($, me)
+  if (await dropDeclared($, me)) await clearWait($, owOf($), me, 'cleared')
   // (the pin comes off at the sync this asks for, within the minute)
   await askSync($).catch(() => {})
   // ⛔ (0.7.140) a thread of an internal project keeps its pin while it is Queued, as a thread linked to no project does
@@ -9576,12 +9856,18 @@ async function ticketNotes($: EngineInterface, ticket: string): Promise<string |
  * ⛔ (0.7.68) The person's own prompt in this thread (`PERSON_ORIGINS`), at or after its declaration: they answered, so the
  * declaration goes, and the sync it asks for takes the bridge's pin off when the feed does not pin the thread. Nothing is read
  * from the prompt. A bridge update, another session's message or a schedule never answers it.
+ * (0.7.155) On the server too, and OW is told, so no app of theirs goes on pinning it. Answers what Claude is told of a question this
+ * thread took over from another (`Declared.via`), or undefined. ⛔ A press on a card (SIGNED_GO) leaves such a question standing: the
+ * line cannot ride on it.
  */
-async function answeredHere($: EngineInterface): Promise<void> {
-  const held = await storeGet<unknown>($, 'mm.waiting', {})
-  if (!held || typeof held !== 'object' || Array.isArray(held) || !Object.keys(held).length) return
-  const me = (await knownSelf($)) || (await selfId($))
-  if (!me || !Object.hasOwn(held, me)) return
+async function answeredHere($: EngineInterface, text: string): Promise<string | undefined> {
+  const held = await storeGet<Record<string, Declared>>($, 'mm.waiting', {})
+  if (!held || typeof held !== 'object' || Array.isArray(held) || !Object.keys(held).length) return undefined
+  const there = await satelliteHere($)
+  const me = there ? await serverSelf($) : (await knownSelf($)) || (await selfId($))
+  if (!me || !Object.hasOwn(held, me)) return undefined
+  const via = held[me]?.via
+  if (via && SIGNED_GO.test(text.trim())) return undefined
   const now = await $.clock.now()
   let dropped = false
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
@@ -9590,7 +9876,29 @@ async function answeredHere($: EngineInterface): Promise<void> {
     delete fresh[me]
     dropped = true
   })
-  if (dropped) await askSync($).catch(() => {})
+  if (!dropped) return undefined
+  // (not waited for: the prompt goes in now, and a clear OW did not take is sent again)
+  void clearWait($, owOf($), me, 'answered')
+  if (!there) await askSync($).catch(() => {})
+  return via ? `[mm-bridge] ${via}` : undefined
+}
+
+/**
+ * ⛔ (0.7.155) A thread that opened with a question another thread asked (`waitKickoff`: the bridge started it, or the person pressed its
+ * card): the question is this thread's from now, here and in OW, so it is pinned and the person's answer here ends it. Read from its first
+ * prompt alone, under `linkFromMarker`'s rule of whose prompt counts. Answers what Claude is told when the question is over already.
+ */
+async function waitFromMarker($: EngineInterface, text: string, origin: string | undefined): Promise<string | undefined> {
+  const { prompt, task } = promptOf(text)
+  const w = waitOfKickoff(prompt)
+  if (!w || !origin || !(PERSON_ORIGINS.has(origin) || (origin === STARTED_TASK_ORIGIN && task))) return undefined
+  const there = await satelliteHere($)
+  const me = there ? await serverSelf($) : await selfId($)
+  if (!me) return undefined
+  const took = await takeWait($, owOf($), w.id, me, await $.clock.now(), { type: w.type, ask: w.ask, loose: !w.client, anyway: true, own: true })
+  if (took === false) return WAIT_OVER
+  if (!there) await askSync($).catch(() => {})
+  return undefined
 }
 
 /** (0.6.0) The band's line for a thread not tracked to a client yet: shown, with its offers worked out once, or hidden. */
@@ -9992,6 +10300,8 @@ export const register: Register = on => {
     // (0.7.120, H4) this computer's press key, made once and offered to OW until it takes it: on its own, after the first tick
     $.clock.after(PRESS_KEY_AFTER_MS, () => void ensurePressKey($))
     if (entry === 'claude-desktop') {
+      // ⛔ (0.7.155) a thread opens in this Claude profile: it is the one in use. After a switch, its first tick (4 s) syncs at once
+      void noteInUse($, false).catch(() => {})
       $.clock.after(4_000, () => void tick($))
       $.clock.every(TICK_MS, () => void tick($))
       // (0.5.3) a chip no longer wanted goes within 15 seconds, not at the next minute's tick
@@ -10160,8 +10470,11 @@ export const register: Register = on => {
       // (before the marker is read: a kickoff never claims, and the link is as it was)
       await claimInPlace($, text, origin).catch(() => {})
       // ⛔ (0.7.68) the person's own prompt here answers what this thread said it waits on (`mm waiting`): the declaration goes
-      if (origin && PERSON_ORIGINS.has(origin)) await answeredHere($).catch(() => {})
+      const took = origin && PERSON_ORIGINS.has(origin) ? await answeredHere($, text).catch(() => undefined) : undefined
       sentence = await linkFromMarker($, text, origin)
+      // (0.7.155) and the question this thread opened with, or took over and is answered now
+      const asked = await waitFromMarker($, text, origin).catch(() => undefined)
+      if (!sentence) sentence = asked ?? took
       // (0.6.0) the person's prompts, for the band; a SINGLE-SESSION run is known by its first
       await countPrompt($, text, origin).catch(() => {})
       // (0.7.11) the first prompt the person types after a switch of Claude profiles: one line for Claude, once a switch
@@ -10188,6 +10501,8 @@ export const register: Register = on => {
     // write ahead of every prompt. In order: (0.5.4, C3) the person is working in this thread now; (0.6.0) the Tracking part, the
     // status line and the band.
     void (async () => {
+      // (0.7.155) this profile is the one in use, and what they typed (here or from their phone) says this computer is too
+      if (origin && PERSON_ORIGINS.has(origin)) await noteInUse($, origin !== 'sdk').catch(() => {})
       if (origin && PERSON_ORIGINS.has(origin)) await noteSeen($, true).catch(() => {})
       await drawTrack($, 'prompt').catch(() => {})
     })()
@@ -10223,7 +10538,9 @@ export const register: Register = on => {
     const args = String(e.args ?? '')
     let text: string
     try {
-      text = await runCommand($, args, PERSON_ORIGINS.has(String((e.origin as { kind?: string } | undefined)?.kind)) ? 'person' : 'other')
+      const by = PERSON_ORIGINS.has(String((e.origin as { kind?: string } | undefined)?.kind)) ? 'person' : 'other'
+      if (by === 'person') await noteInUse($, true).catch(() => {})
+      text = await runCommand($, args, by)
     } catch (err) {
       text = await didNotFinish($, args, err)
     }

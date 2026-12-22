@@ -31,6 +31,7 @@ import type { RcView } from './rc'
 import { serverRoomOf } from './load'
 import type { CapHeld } from './load'
 import { serverRow } from './devices'
+import type { AwayAsk } from './waits'
 import type { DeptPart } from './departments'
 
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
@@ -444,6 +445,13 @@ export type Last = {
    * a switch, and `kickoffs`. Absent: none.
    */
   away?: AwayClient[]
+  /**
+   * (0.7.155) The questions waiting on the person whose threads are not in this app (waits.ts): on another computer, in another Claude
+   * profile, or on the server under one. The band and the pane list them, and `bringAsks` opens a thread here for each. Absent: none.
+   */
+  asks?: AwayAsk[]
+  /** (0.7.155) The questions of server threads in this app (pinned from OW's word: their own record is on the server), for the You section. */
+  serverAsks?: Array<Pick<AwayAsk, 'sid' | 'type' | 'ask' | 'name' | 'projectId'>>
   /**
    * (0.7.19) The mm-bridge that made this sync (`storeLast`). Up to 0.7.18 a sync carried none: the lease's holder syncs
    * again at its next tick when the sync on record is an older bridge's (`olderSync`).
@@ -1534,7 +1542,13 @@ export const AUTO_STARTS_PER_TICK = 2
 export const AUTO_START_KEEP_MS = 7 * DAY_MS
 
 /** (0.7.141) One start the bridge made itself: when, for which item (`sig`, its signature's hash), from which thread, and how it went. */
-export type AutoStart = { at: number; sig: string; by: string; ok: boolean; sid?: string; why?: string }
+export type AutoStart = { at: number; sig: string; by: string; ok: boolean; sid?: string; why?: string; /** (0.7.155) Tries that started nothing, for this item. */ n?: number }
+/**
+ * ⛔ (0.7.155, Rob 2026-12-22: "the chips should automatically start, if possible, with the chip being presented as a fallback for every
+ * missing thread") How many times a start that made no thread is tried for one item: once each time the pause it set runs out
+ * (AUTO_START_PAUSE_MS). Until 0.7.154 one refusal left that client a card for good.
+ */
+export const AUTO_START_TRIES = 3
 
 /**
  * ⛔ (0.7.153) The app's one answer to `dismiss_task` that means the card is gone and nothing was started from it: "Task task_… withdrawn —
@@ -1548,7 +1562,7 @@ export function autoStartsOf(v: unknown): Record<string, AutoStart> {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return out
   for (const [pid, r] of Object.entries(v as Record<string, Partial<AutoStart> | null>)) {
     if (!isUuid(pid) || !r || typeof r !== 'object' || typeof r.at !== 'number' || typeof r.sig !== 'string' || typeof r.ok !== 'boolean') continue
-    out[pid] = { at: r.at, sig: r.sig, by: typeof r.by === 'string' ? r.by : '', ok: r.ok, ...(typeof r.sid === 'string' ? { sid: r.sid } : {}), ...(typeof r.why === 'string' ? { why: r.why } : {}) }
+    out[pid] = { at: r.at, sig: r.sig, by: typeof r.by === 'string' ? r.by : '', ok: r.ok, ...(typeof r.sid === 'string' ? { sid: r.sid } : {}), ...(typeof r.why === 'string' ? { why: r.why } : {}), ...(typeof r.n === 'number' && r.n > 0 ? { n: r.n } : {}) }
   }
   return out
 }

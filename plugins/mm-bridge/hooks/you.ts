@@ -373,6 +373,7 @@ const WAIT_WORDS: Readonly<Record<string, string>> = { send: 'a go to send', mon
 /**
  * The threads that declared `mm waiting` (MmYouWait), into the rows: beside the client's own row when the thread is that client's (its
  * why ends with the question), else a row of its own whose ask is the question, pinned (the declaration pins it), with no due date.
+ * (0.7.155) A question whose thread is not in this app (`where`: "on another computer") says so, needs a pin, and has nothing to open.
  */
 export function withWaits(rows: readonly YouRow[], waits: readonly MmYouWait[] | undefined): YouRow[] {
   const out = rows.map(r => ({ ...r }))
@@ -382,11 +383,11 @@ export function withWaits(rows: readonly YouRow[], waits: readonly MmYouWait[] |
     const question = `${cleanText(w.question, 120)}${/\?\s*$/.test(w.question) ? '?' : ''}`
     const mine = w.projectId ? out.find(r => r.projectId === w.projectId) : undefined
     if (mine) {
-      if (!mine.why.includes('waiting on you')) mine.why = [mine.why, `waiting on you: ${question}`].filter(Boolean).join(' · ')
-      if (!mine.target) mine.target = w.sid
+      if (!mine.why.includes('waiting on you')) mine.why = [mine.why, `waiting on you${w.where ? ` (${w.where})` : ''}: ${question}`].filter(Boolean).join(' · ')
+      if (!mine.target && !w.where) mine.target = w.sid
       continue
     }
-    if (out.some(r => r.target === w.sid)) continue
+    if (!w.where && out.some(r => r.target === w.sid)) continue
     out.push({
       projectId: w.projectId ?? w.sid,
       client: cleanName(w.client) || 'a thread',
@@ -399,8 +400,7 @@ export function withWaits(rows: readonly YouRow[], waits: readonly MmYouWait[] |
       why: `waiting on you for ${WAIT_WORDS[w.type] ?? 'an answer'}`,
       pace: 'amber',
       paceWords: 'waiting on you',
-      pin: 'pinned',
-      target: w.sid,
+      ...(w.where ? { pin: 'needs_pin' as const, pinWhy: `its thread is ${w.where}` } : { pin: 'pinned' as const, target: w.sid }),
     })
   }
   return out.sort(youSort)

@@ -104,16 +104,17 @@ export function accountOf(usage: unknown): string | null {
  * (0.7.148) Each new reading of this computer (`loadNow`, every LOAD_EVERY_MS), once: marked sent on the reading (`sent`, in
  * `mm.load`) first, so a failed POST waits for the next reading and is never tried sooner; then posted, then `after` (the reaper,
  * reap.ts). The caller is the poller's tick, which a satellite or paused bridge never reaches. The app's working and loaded threads
- * are its last list's (`mm.working`), null when that list is older than the reading interval. Never throws.
+ * are its last list's (`mm.working`), null when that list is older than the reading interval. (0.7.155) `fields`: what else goes with the
+ * reading, the Claude profile in use on this computer (here.ts `profileFields`). Never throws.
  */
-export async function roomPass($: EngineInterface, held: CapHeld, o: { now: number; ext: string; headers: () => Promise<Record<string, string>>; after: () => Promise<unknown> }): Promise<void> {
+export async function roomPass($: EngineInterface, held: CapHeld, o: { now: number; ext: string; headers: () => Promise<Record<string, string>>; after: () => Promise<unknown>; fields?: () => Promise<Record<string, string>> }): Promise<void> {
   if (held.sent === held.at) return
   try {
     await $.store.set('mm.load', { ...held, sent: held.at })
     const w = (await $.store.get('mm.working')) as { at?: unknown; sids?: unknown; live?: unknown } | null
     const fresh = w && finite(w.at) && o.now - w.at >= 0 && o.now - w.at < LOAD_EVERY_MS
     const body = roomBody(held, { working: fresh && Array.isArray(w.sids) ? w.sids.length : null, live: fresh && finite(w.live) ? w.live : null, account: accountOf(await $.store.get('mm.usage')) })
-    await $.http.fetch(`${o.ext}/device-room`, { method: 'POST', headers: { ...(await o.headers()), 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeoutMs: 15_000 })
+    await $.http.fetch(`${o.ext}/device-room`, { method: 'POST', headers: { ...(await o.headers()), 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, ...(o.fields ? await o.fields() : {}) }), timeoutMs: 15_000 })
   } catch {
     // the next reading sends it
   }
