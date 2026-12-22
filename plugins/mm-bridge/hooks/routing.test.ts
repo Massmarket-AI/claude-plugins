@@ -5,6 +5,7 @@
 
 import { describe, expect, test } from 'claude-code/testing'
 import { SERVER_FRESH_MS, SERVER_MAX_LOAD, SERVER_MINE_MAX, SERVER_MIN_FREE, computerShort, routeFor, serverRoomNow, serverRoomOf } from './load'
+import { serverRoomOfStored } from './register-pure'
 import { CEDAR, LONG, NOW, feed, kickoffsOf, mm, world } from './register-world.test-helper'
 
 const GIB = 2 ** 30
@@ -27,6 +28,10 @@ describe('0.7.143: the rule (load.ts)', () => {
     expect(full(room({ load: SERVER_MAX_LOAD })).where).toBe('server')
     expect(full(room({ mine: SERVER_MINE_MAX + 1 })).where).toBe('here')
     expect(full(room({ mine: SERVER_MINE_MAX })).where).toBe('server')
+    // (0.7.158) OW lends more while the server has room, and says less when it does not
+    expect(full(room({ mine: 7 * GIB, mineMax: 10 * GIB })).where).toBe('server')
+    expect(full(room({ mine: 10 * GIB + 1, mineMax: 10 * GIB })).where).toBe('here')
+    expect(serverRoomNow(room({ mine: 7 * GIB, mineMax: 6 * GIB }), NOW).why).toBe('server full: your account uses 7.0 GB there, over 6')
     expect(full(room({ at: NOW - SERVER_FRESH_MS })).where).toBe('here')
     expect(full(null).where).toBe('here')
     for (const r of [room({ free: GIB }), room({ load: 40 }), room({ mine: 7 * GIB }), null]) expect(full(r).why).toMatch(/^server full/)
@@ -38,6 +43,10 @@ describe('0.7.143: the rule (load.ts)', () => {
     expect(serverRoomOf({ at: NOW, free_bytes: -1, load5: 3 })).toBeNull()
     expect(serverRoomOf({ at: 'soon', free_bytes: 1, load5: 1 })).toBeNull()
     expect(serverRoomOf(null)).toBeNull()
+    // (0.7.158) what OW allows this account now, kept through the store; anything else is left out
+    expect(serverRoomOf({ at: NOW, free_bytes: 40 * GIB, load5: 3, mine_bytes: 7 * GIB, mine_max_bytes: 10 * GIB })).toEqual({ at: NOW, free: 40 * GIB, load: 3, mine: 7 * GIB, mineMax: 10 * GIB })
+    expect(serverRoomOfStored({ at: NOW, free: 40 * GIB, load: 3, mine: 7 * GIB, mineMax: 10 * GIB })).toEqual({ at: NOW, free: 40 * GIB, load: 3, mine: 7 * GIB, mineMax: 10 * GIB })
+    for (const v of [0, -1, '10', null]) expect(serverRoomOf({ at: NOW, free_bytes: GIB, load5: 3, mine_max_bytes: v })).toEqual({ at: NOW, free: GIB, load: 3 })
     expect(computerShort(null, 0)).toBe(true)
     expect(computerShort(null, 2)).toBe(false)
     expect(computerShort({ cap: 3, base: 3, level: 'warning', at: NOW, read: true, kernel: 2 } as never, 2)).toBe(true)

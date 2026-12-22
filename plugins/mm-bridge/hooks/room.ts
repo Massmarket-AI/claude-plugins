@@ -10,12 +10,41 @@ import type { EngineInterface } from 'claude-code'
 import type { CapHeld, LoadRead } from './load'
 import { LOAD_EVERY_MS, memoryLevel } from './load'
 import type { Platform } from './threads'
+import { instanceId } from './register-engine'
 
 /** (0.7.148) A Mac's disk: the data volume, else the root. */
 export const DISK_MAC = ['/bin/df', '-k', '/System/Volumes/Data']
 export const DISK_MAC_ROOT = ['/bin/df', '-k', '/']
-/** (0.7.148) Linux's disk. Windows: no disk fields. */
+/** (0.7.148) Linux's disk. */
 export const DISK_LINUX = ['df', '-k', '/']
+/** (0.7.158) A Windows computer's disk: the size of its system drive and what is free on it, in bytes. Apart from the memory question, so a slow one never costs that reading. */
+export const DISK_WINDOWS = ['powershell', '-NoProfile', '-NonInteractive', '-Command', '$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID=\'$env:SystemDrive\'"; "$($d.Size) $($d.FreeSpace)"']
+/** (0.7.158) It starts PowerShell, and a disk fills slowly: read this often, in this session. */
+export const DISK_WINDOWS_EVERY_MS = 30 * 60_000
+/** (0.7.158) The last one, by session. */
+const windowsDisk = new Map<string, { at: number; read: Pick<LoadRead, 'diskTotal' | 'diskFree'> }>()
+
+/** (0.7.158) `<size> <free>` as bytes, or null. */
+export function diskOfWindows(text: string): Pick<LoadRead, 'diskTotal' | 'diskFree'> | null {
+  const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(String(text ?? ''))
+  const total = Number(m?.[1])
+  return m && total > 0 ? { diskTotal: total, diskFree: Number(m[2]) } : null
+}
+
+async function readWindowsDisk($: EngineInterface): Promise<Pick<LoadRead, 'diskTotal' | 'diskFree'>> {
+  try {
+    const id = await instanceId($)
+    const now = await $.clock.now()
+    const last = windowsDisk.get(id)
+    if (last && now - last.at < DISK_WINDOWS_EVERY_MS) return last.read
+    const r = await $.process.run(DISK_WINDOWS, { timeoutMs: 10_000 })
+    const read = (r.exitCode === 0 ? diskOfWindows(String(r.stdout ?? '')) : null) ?? last?.read ?? {}
+    windowsDisk.set(id, { at: now, read })
+    return read
+  } catch {
+    return {}
+  }
+}
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -32,7 +61,7 @@ export function diskOfDf(text: string): Pick<LoadRead, 'diskTotal' | 'diskFree'>
   return total > 0 && free >= 0 ? { diskTotal: total, diskFree: free } : null
 }
 
-/** (0.7.148) This computer's disk, read with the rest of the reading: nothing on Windows, or when it cannot be read. Never throws. */
+/** (0.7.148) This computer's disk, read with the rest of the reading: nothing when it cannot be read. Never throws. */
 export async function readDisk($: EngineInterface, platform: Platform | undefined): Promise<Pick<LoadRead, 'diskTotal' | 'diskFree'>> {
   const df = async (which: 'data' | 'root' | 'linux') => {
     try {
@@ -45,6 +74,7 @@ export async function readDisk($: EngineInterface, platform: Platform | undefine
   }
   if (platform === 'mac') return (await df('data')) ?? (await df('root')) ?? {}
   if (platform === 'linux') return (await df('linux')) ?? {}
+  if (platform === 'windows') return readWindowsDisk($)
   return {}
 }
 
@@ -68,7 +98,7 @@ export type DeviceRoom = {
 
 /**
  * (0.7.148) The body from the reading held (`mm.load`), the app's thread counts and the account. A figure not read is null; the
- * disk fields are left out when the disk was not read (always on Windows). The plan: the tier and percentages the reading holds
+ * disk fields are left out when the disk was not read. The plan: the tier and percentages the reading holds
  * (`$.session.usage()`), all null when it holds no percentage (the tier is then only the default, not a reading).
  */
 export function roomBody(h: CapHeld, o: { working: number | null; live: number | null; account: string | null }): DeviceRoom {

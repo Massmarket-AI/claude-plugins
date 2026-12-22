@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.157'
+export const VERSION = '0.7.158'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -276,6 +276,8 @@ const BAND = { plugin: 'mm-bridge', key: 'band' } as const
 const FOLDS = { plugin: 'mm-bridge', key: 'folds' } as const
 /** (0.7.34) The pane's Team now, from the store (`drawTeam`). */
 const TEAMNOW = { plugin: 'mm-bridge', key: 'teamNow' } as const
+/** (0.7.158) The pane's System health, from the store (`drawHealth`). */
+const HEALTH = { plugin: 'mm-bridge', key: 'health' } as const
 /** (0.7.53) The pane's Working manually in browser part, from the store (`drawBrowser`). */
 const BROWSER = { plugin: 'mm-bridge', key: 'browser' } as const
 /** (New people) This thread's own presses on `New people`: the open picker, presses in flight, what OW refused. */
@@ -2794,6 +2796,8 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 }
 
 // (0.7.26) The reply-package card: prepared on arrival, drawn natively above the page (card.tsx).
+import { HEALTH_KEY, HEALTH_MISSING, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
+import type { HealthKept } from './syshealth'
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import { portionsFrom, usageLines } from './usage'
@@ -4873,6 +4877,8 @@ async function tick($: EngineInterface): Promise<void> {
       }
       // (0.7.34) Team now, for every thread here
       await teamPass($)
+      // (0.7.158) System health, for every thread here
+      await healthRead($)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
       // (0.7.103) the usage portions, when a thread wants them: not waited for
@@ -4905,6 +4911,7 @@ async function tick($: EngineInterface): Promise<void> {
     // (0.6.0) this thread's Tracking part, status line and band line, from the store; the pane opens for a new project
     await drawTrack($, 'tick')
     await drawTeam($)
+    await drawHealth($)
     await drawStats($)
     // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
@@ -6898,6 +6905,7 @@ async function chipsPass($: EngineInterface): Promise<void> {
       await refreshBand($)
     }
     await drawTeam($)
+    await drawHealth($)
     await drawStats($)
     await drawBrowser($)
   } catch {
@@ -7847,6 +7855,7 @@ async function togglePanel($: EngineInterface, key: keyof Panel, wasOpen: boolea
       panel[key] = !wasOpen
     }).catch(() => {})
     if (key === 'teamNow' && !wasOpen) await teamPass($, true)
+    if (key === 'health' && !wasOpen) await healthRead($, true)
   } catch {
     // a part that does not open is not worth an error
   }
@@ -8912,6 +8921,23 @@ async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
   } catch {
     // the next tick draws it
   }
+}
+
+/** (0.7.158) This thread's pane catches up with the store's System health: a redraw only when it says something else. */
+async function drawHealth($: EngineInterface): Promise<void> {
+  try {
+    const next = healthShown(await storeGet<HealthKept>($, HEALTH_KEY, {}), await $.clock.now())
+    const { value: was } = await $.state.get(HEALTH)
+    if (!sameValue(was ?? null, next)) await $.state.set(HEALTH, next)
+  } catch {
+    // the next pass draws it
+  }
+}
+
+/** (0.7.158) The read (`healthPass`), then this thread's drawing of it. */
+async function healthRead($: EngineInterface, force = false): Promise<void> {
+  await healthPass($, { ext: EXT, headers: () => authHeaders($) }, force)
+  await drawHealth($)
 }
 
 /** (0.7.34) This thread's pane catches up with the store's Team now: a redraw only when a newer read is there. */
@@ -10773,6 +10799,8 @@ export const register: Register = on => {
     const needsOpen = folds?.needs ?? panel.needs ?? true
     const teamOpen = folds?.teamNow ?? panel.teamNow ?? false
     const { value: teamNow } = await $.state.get(TEAMNOW)
+    const healthOpen = folds?.health ?? panel.health ?? false
+    const { value: health } = await $.state.get(HEALTH)
     const teamClock = await $.clock.now()
     // (0.7.53) Working manually in browser: the lines (each beside its client's row, else in one short block), the one open
     // question and the end-of-day list. ⛔ Never a question in the founder's pane, whatever is stored.
@@ -11211,6 +11239,19 @@ export const register: Register = on => {
                     {l.text}
                   </Text>
                 </Box>
+              ))
+            : null}
+        </Box>
+        {/* (0.7.158, Rob 2026-12-22: "details that are available in a dropdown in the side panel. This probably makes the most sense.") */}
+        <Box key="mm-health" flexDirection="column" marginTop={1}>
+          <Button key="mm-health-toggle" plain label={`${healthHeading(health)}  ${healthOpen ? '▾' : '▸'}`} onPress={() => void togglePanel($, 'health', healthOpen)} />
+          {healthOpen && health?.missing ? <Text dimColor>{HEALTH_MISSING}</Text> : null}
+          {healthOpen && !health?.missing && !health?.read && !health?.fail ? <Text dimColor>{CHECKING}</Text> : null}
+          {healthOpen && !health?.missing
+            ? healthLines(health).map((l, n) => (
+                <Text key={`mm-health-line:${n}`} dimColor={l.dim === true} {...(l.color ? { color: l.color } : {})}>
+                  {l.text}
+                </Text>
               ))
             : null}
         </Box>

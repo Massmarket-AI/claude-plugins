@@ -1281,6 +1281,10 @@ export const RC_CUT_SLACK_MS = 10_000
 /** (0.7.87) A Windows reading of memory starts PowerShell, so it is reused for this long, in this session. */
 export const WINDOWS_MEMORY_EVERY_MS = 5 * 60_000
 
+/** (0.7.158) The system's own name, and one of its own files, for a computer whose environment or app reader does not give them. */
+export const SYSTEM_NAME = ['uname', '-s']
+export const PROC_CAT = { mem: ['cat', '/proc/meminfo'], load: ['cat', '/proc/loadavg'], cpu: ['cat', '/proc/cpuinfo'] } as const
+
 /** (0.7.87) How long one reading of this computer's memory is given. */
 export const MEM_READ_MS = 5_000
 /** (0.7.91) A Mac's memory: the pages vm_stat counts, and the size (hw.memsize). By their full paths: the app's PATH may leave /usr/sbin out. */
@@ -2101,7 +2105,7 @@ export function refusalText(r: { status: number; text: string }): string {
 }
 
 /** (0.7.34) What each of the pane's two folding parts was last left as on this computer: a new thread opens it the same way. */
-export type Panel = { needs?: boolean; teamNow?: boolean }
+export type Panel = { needs?: boolean; teamNow?: boolean; health?: boolean }
 
 // ---------------------------------------------------------------- (0.7.71) the right-click menu's rows
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
@@ -2131,8 +2135,8 @@ export const longWork = (it: QueueItem | undefined): boolean => Boolean(it && (i
 /** (0.7.143) The stored reading back (`serverRoomOf` writes ms in `at`). */
 export function serverRoomOfStored(v: unknown): ReturnType<typeof serverRoomOf> {
   if (!v || typeof v !== 'object') return null
-  const r = v as { at?: unknown; free?: unknown; load?: unknown; mine?: unknown; cores?: unknown }
-  return serverRoomOf({ at: r.at, free_bytes: r.free, load5: r.load, ...(r.mine !== undefined ? { mine_bytes: r.mine } : {}), cores: r.cores })
+  const r = v as { at?: unknown; free?: unknown; load?: unknown; mine?: unknown; mineMax?: unknown; cores?: unknown }
+  return serverRoomOf({ at: r.at, free_bytes: r.free, load5: r.load, ...(r.mine !== undefined ? { mine_bytes: r.mine } : {}), mine_max_bytes: r.mineMax, cores: r.cores })
 }
 
 // ---------------------------------------------------------------- (0.7.142) satellite mode: a thread on a server

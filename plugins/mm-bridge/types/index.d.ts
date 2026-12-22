@@ -245,6 +245,8 @@ export type MmFolds = {
   /** (0.7.34) `Needs you now` and `Team now`, this thread's press. Absent: this computer's last one (`mm.panel`). */
   needs?: boolean
   teamNow?: boolean
+  /** (0.7.158) `System health`. */
+  health?: boolean
   /** (0.7.5) The Tracking part, closed to its one line until opened; `more`: its further numbers. */
   track?: boolean
   more?: boolean
@@ -316,6 +318,11 @@ export type MmTeamPerson = { name: string; me: boolean; reportedAt: number | nul
 export type MmTeamRead = { at: number; partial: string[]; people: MmTeamPerson[] }
 /** (0.7.34) The pane's `Team now`: OW's last read; `missing` while OW has no such route. */
 export type MmTeamNow = { team?: MmTeamRead; got?: number; missing?: boolean }
+
+/** (0.7.158) One line of the pane's System health, as OW's `GET /api/ext/system-health` answers it (checked). */
+export type MmHealthItem = { label: string; detail: string; state: 'ok' | 'warn' | 'down' | 'unknown' }
+/** (0.7.158) System health: the last read, what does not answer now, or `missing` while OW has no such route. */
+export type MmHealth = { read?: MmHealthItem[]; fail?: 'database' | 'ow' | 'unreachable'; missing?: boolean }
 
 /** (0.7.85) One person's numbers for today, as OW's `GET /api/ext/day-stats` answers them (checked): the 9 AM team image's figures. */
 export type MmStatsPerson = { name: string; me: boolean; hours: number; workHours: number; parallel: number | null; tokens: number | null; sessions: number | null }
