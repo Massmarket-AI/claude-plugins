@@ -115,7 +115,7 @@ describe('0.7.73: Time tracking, Remote Control, and the band\'s one line', () =
     expect(rcDot(true, { app: true })).toMatchObject({ level: 'green', short: 'on' })
     expect(rcDot(true, { app: false, now: { on: 4, cap: 10 } })).toMatchObject({ level: 'green', short: '4/10' })
     expect(rcDot(true, { app: null, now: { on: 12, cap: 10 } })).toMatchObject({ level: 'amber', short: '12/10' })
-    expect(rcDot(true, { now: { on: 1, cap: 4 } }).says).toBe('Remote Control follows the pin on this computer: 1 thread have it on now, and this computer allows 4. Your most recently used pinned threads keep it.')
+    expect(rcDot(true, { now: { on: 1, cap: 4 } }).says).toBe('Remote Control follows the pin on this computer: 1 thread have it on now, and this computer allows 4. The threads that need you most keep it.')
     expect(rcDot(false, { app: false, now: { on: 4, cap: 10 } })).toMatchObject({ level: 'amber', short: 'off' })
     expect(compactLine([rcDot(false, { app: true })])).toBe('You: 🔴 Remote Control every new thread')
   })

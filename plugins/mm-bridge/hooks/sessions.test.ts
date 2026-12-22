@@ -2387,7 +2387,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(w.stored('mm.rccap')).toMatchObject({ n: 10, read: true, total: 48 * 2 ** 30, reserve: Math.floor(48 * 2 ** 30 * 0.15) })
     const hub = w.session('local_rc_hub')
     const status = await mm(hub, 'status')
-    expect(status).toContain('remote control follows the pin: on · 10 on now, this computer allows 10 · the 10 most recently used pinned threads (')
+    expect(status).toContain('remote control follows the pin: on · 10 on now, this computer allows 10 · the 10 that need you most, then your pinned threads by last use (')
     expect(status).toMatch(/GB available now, 7\.2 GB kept back, 520 MB a thread: memory allows 10, the app's ceiling 10\) · 10 on the bridge's record\nremote control on, from the bridge: "local_rc_cap1", /)
   })
 
@@ -2874,7 +2874,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
       { sessionId: 'local_rc_own', remoteControlActive: true, isRunning: true, lastActivityAt: ago(0.2) },
     ])
     expect(w.stored('mm.rcnow')).toMatchObject({ on: 4, cap: 10, app: true })
-    expect(await mm(hub, 'status')).toContain('remote control follows the pin: on · 4 on now, this computer allows 10 · the 10 most recently used pinned threads (')
+    expect(await mm(hub, 'status')).toContain('remote control follows the pin: on · 4 on now, this computer allows 10 · the 10 that need you most, then your pinned threads by last use (')
   })
 
   // ======================================================================== 0.7.132
@@ -2914,7 +2914,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
       expect(thread(w, 'local_rc_ap1').remoteControlActive).toBe(true)
       expect(Object.keys(w.stored('mm.rc') as object)).toEqual(['local_rc_ap1'])
       // E, verbatim, in the Remote Control part
-      expect(await mm(hub, 'status')).toContain(`\nremote control follows the pin: on · 1 on now, this computer allows 2 · the 2 most recently used pinned threads (`)
+      expect(await mm(hub, 'status')).toContain(`\nremote control follows the pin: on · 1 on now, this computer allows 2 · the 2 that need you most, then your pinned threads by last use (`)
       expect(await mm(hub, 'status')).toContain(`\n${SETTING_OFF}\n`)
       // the person turns the setting on: the next pass switches it on, and /mm status no longer says it
       Object.assign(w.appConfig, { rcDefault: true, none: false, raw: undefined })

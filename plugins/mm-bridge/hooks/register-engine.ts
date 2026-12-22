@@ -1236,8 +1236,9 @@ export async function rcStatusLines($: EngineInterface): Promise<string[]> {
   const liveCount = `${counted ? counted.on : 'not counted yet'} on now, this computer allows ${held?.n ?? 0}`
   // ⛔ (0.7.136) a teammate's computer: only the threads that need them
   const head = mode.team ? 'remote control follows the threads that need you: on' : 'remote control follows the pin: on'
-  const which = mode.team ? `thread${held?.n === 1 ? '' : 's'} that need you` : `pinned thread${held?.n === 1 ? '' : 's'}`
-  const lines = [!held ? `${head} · memory not checked yet · ${own.length} on the bridge's record` : `${head} · ${liveCount} · the ${held.n} most recently used ${which} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
+  // (0.7.156) and anywhere else, those first, then the pinned ones by last use (`rcPlan`)
+  const which = mode.team ? `the ${held?.n} most recently used thread${held?.n === 1 ? '' : 's'} that need you` : `the ${held?.n} that need you most, then your pinned threads by last use`
+  const lines = [!held ? `${head} · memory not checked yet · ${own.length} on the bridge's record` : `${head} · ${liveCount} · ${which} (${memory})${held.cand !== undefined ? ` · ${held.cand} is waiting for a second pass to agree` : ''} · ${own.length} on the bridge's record`]
   if (mode.team && !mode.ons && mode.appDefault === true) lines.push(RC_TEAM_NO_ONS_SAID)
   // ⛔ (0.7.132) E: the app's default not on (off, left out, or its file unreadable): the bridge switches no thread on
   if ((await appRcDefault($)) !== true) lines.push(RC_SETTING_OFF_SAID)
