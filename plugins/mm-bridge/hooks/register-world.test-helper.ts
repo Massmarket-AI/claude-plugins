@@ -223,6 +223,8 @@ export type WorldOptions = {
   procs?: (call: number) => string
   /** (0.7.144) What `MACHINE_ID` prints on this pretend computer. Left out, node cannot be started: OW is asked without X-MM-Machine. */
   machineId?: string
+  /** (0.7.152) The id before 0.7.152 that `MACHINE_ID` prints after it (`<id> <legacy>`). Left out, it prints the id alone. */
+  machineLegacy?: string
   /** (0.7.59) Threads the app refuses to pin or unpin, with its words (as outside Bypass permissions mode). Read at each call. */
   refusePins?: Record<string, string>
   /**
@@ -710,7 +712,8 @@ export function world(on: On, opts: WorldOptions = {}) {
     if (argv[0] === 'node' && argv[1] === '-e' && (argv[2] ?? '').includes('createHash("sha256")')) {
       idRuns.push(argv.join(' '))
       if (!opts.machineId) return { deny: 'spawn node ENOENT' }
-      return { value: { exitCode: 0, stdout: opts.machineId, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+      const stdout = opts.machineLegacy ? `${opts.machineId} ${opts.machineLegacy}` : opts.machineId
+      return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // (0.7.148) the disk, with the memory and load readers: 400 GB free of 1 TB unless the test says otherwise
     if ((argv[0] === '/bin/df' || argv[0] === 'df') && argv[1] === '-k') {
