@@ -182,10 +182,10 @@ export function rcDot(on: boolean, more: { app?: boolean | null; now?: { on: num
   if (on && more.now) {
     const { on: n, cap } = more.now
     const over = n > cap
-    const says = `Remote Control follows the pin on this computer: ${n} thread${n === 1 ? '' : 's'} have it on now, and this computer allows ${cap}. Your most recently used pinned threads keep it.${over ? ' More are on than it allows: the ones the bridge did not switch on are yours to switch off.' : ''}`
+    const says = `Remote Control follows the pin on this computer: ${n} thread${n === 1 ? '' : 's'} have it on now, and this computer allows ${cap}. The threads that need you most keep it.${over ? ' More are on than it allows: the ones the bridge did not switch on are yours to switch off.' : ''}`
     return { key: 'rc', level: over ? 'amber' : 'green', short: `${n}/${cap}`, says }
   }
-  if (on) return { key: 'rc', level: 'green', short: 'on', says: 'Remote Control follows the pin on this computer: your most recently used pinned threads reach your phone, as many as its memory and the app allow.' }
+  if (on) return { key: 'rc', level: 'green', short: 'on', says: 'Remote Control follows the pin on this computer: the threads that need you most, then your most recently used pinned ones, reach your phone, as many as its memory and the app allow.' }
   return { key: 'rc', level: 'amber', short: 'off', says: 'Remote Control does not follow the pin on this computer, so a pinned thread does not reach your phone. Type /mm rc on.' }
 }
 

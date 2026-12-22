@@ -1311,7 +1311,7 @@ export const RC_DEFAULT_PREF = 'ccRemoteControlDefaultEnabled'
  * for a thread it never recorded a pin for: not pinned.
  */
 export function rcThread(raw: unknown): RcThread | null {
-  const t = raw as { sessionId?: unknown; pinned?: unknown; remoteControlActive?: unknown; lastActivityAt?: unknown; isArchived?: unknown; isRunning?: unknown; title?: unknown } | null | undefined
+  const t = raw as { sessionId?: unknown; pinned?: unknown; remoteControlActive?: unknown; lastActivityAt?: unknown; isArchived?: unknown; isRunning?: unknown; title?: unknown; state?: unknown } | null | undefined
   if (!t || typeof t !== 'object' || typeof t.sessionId !== 'string' || !SESSION_ID.test(t.sessionId) || t.isArchived) return null
   if (typeof t.remoteControlActive !== 'boolean') return null
   return {
@@ -1321,6 +1321,8 @@ export function rcThread(raw: unknown): RcThread | null {
     activity: typeof t.lastActivityAt === 'string' ? t.lastActivityAt : '',
     running: t.isRunning === true,
     title: typeof t.title === 'string' ? t.title : '',
+    // (0.7.156) the app's own mark on its row: an approval or a question waits for the person in it
+    ...(t.state === 'needs_input' ? { asks: true } : {}),
   }
 }
 

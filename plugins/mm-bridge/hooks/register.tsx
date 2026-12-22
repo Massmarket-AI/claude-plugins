@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.155'
+export const VERSION = '0.7.156'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2815,7 +2815,7 @@ import type { Overdue, RateWindow } from './health'
 import { clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText } from './you'
-import { RC_FIX_LABEL, RC_FIX_SAYS, RC_KEPT, RC_ON_SAID, RC_STALE_MS, RC_TEAM_ON_SAID, rcAdopt, rcBoxWhy, rcDone, rcForNeeded, rcNowOf, rcPlan, rcStale } from './rc'
+import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE_MS, RC_TEAM_ON_SAID, rcAdopt, rcBoxWhy, rcDone, rcForNeeded, rcNowOf, rcPlan, rcStale } from './rc'
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
 import { deviceStartOf, inUseElsewhere, withCardLine } from './devices'
@@ -2876,7 +2876,7 @@ import {
   forgetOpenFailed, forgetUnlink, freshNote, handedFor, handOut, home, installedVersions, instanceId, isFounder, keepPace, keepStops, lastIsHolders, logAuto,
   lookup, machineHeldNote, markerRecordsOf, markUpdated, mcpJson, mcpJsonWithin, menuLinkWords, nameOfId, nameOfStored, nobodyWatches, noteBuildPins,
   noteCost, noteDetachAsked, noteFolder, noteForClaude, noteUserPlaced, noteWorking, offTheLists, ownPlace, pageGoBefore, patchChips, patchStore,
-  pendingKickoffs, peopleShown, pickFolder, pinAgain, plansRead, pressRcFix, projectName, proposeCall, putSent, queuedStatusLines, rcCall, rcLowThreads,
+  pendingKickoffs, peopleShown, pickFolder, pinAgain, plansRead, pressRcFix, projectName, proposeCall, putSent, queuedStatusLines, rcCall, rcLowThreads, rcNeedsNow,
   rcModeOf, rcNeededNow, rcNowWrite, rcPinOn, rcStatusLines, recordReader, recordSeen, repairShared, replaced, replacedChecked, restoreThread,
   revealNewPackages, revive, satelliteHere, satelliteLines, schemeHandler, sessions, sessionsOf, sessOf, setSess, settledAfter, settleLater,
   sharedStartRefusal, skillList, skillStore, stamp, startMissingOn, stillTheClients, stopsOfClient, storedPass, storeGet, tellWaiting, threadDir, timeMeta,
@@ -4069,7 +4069,9 @@ async function setViewOnce($: EngineInterface): Promise<void> {
  *      after reading otherwise;
  *   E. /mm status says when the default is not on (RC_SETTING_OFF_SAID);
  *   F. the cap is as before (`rcCapNow`, `rcPlan`, `rcLowThreads`, RC_MAX_CALLS).
- * ⛔ Load only ever turns Remote Control off, on the least needed pinned threads (`rcPlan`: the most recently used keep it, a
+ *   G. ⛔ (0.7.156, Rob 2026-12-22: "with just the things that need me most having remote control turned on") the threads that need the
+ *      person come first, pinned or not, the late ones and those due today before the rest (`rcNeedsNow`, `rcPlan`).
+ * ⛔ Load only ever turns Remote Control off, on the least needed threads (`rcPlan`: after those, the most recently used keep it, a
  * client's thread with no clock ranks last): nothing here calls set_pinned or changes a pin.
  */
 async function rcFollowsPin($: EngineInterface): Promise<void> {
@@ -4148,8 +4150,10 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         })
       }
     }
-    // ⛔ (0.7.132) D: a box refusal (`box`) comes off once a pass sees its thread unpinned (unpinned and pinned again, it is asked
-    // again), once the default reads true after a pass read it otherwise (`unset`: the person turned the setting on, so the app asks
+    // (0.7.156) how much each thread needs the person now: what the plan ranks by first
+    const needBy = await rcNeedsNow($, threads, now)
+    // ⛔ (0.7.132) D: a box refusal (`box`) comes off once a pass sees its thread unpinned and in no need of the person (unpinned and
+    // pinned again, it is asked again), once the default reads true after a pass read it otherwise (`unset`: the person turned the setting on, so the app asks
     // no box now), or once the pass has not seen its thread for RC_STALE_MS since the refusal. A pass that reads the default not true
     // marks each (`unset`). Never because time passed, or because the thread was used: either would bring the box back.
     const lift: string[] = []
@@ -4157,7 +4161,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
     for (const [sid, w] of Object.entries(waits)) {
       if (!boxWait(w)) continue
       const t = byId.get(sid)
-      if ((t && !t.pinned) || (appDefault === true && w.unset === true) || (!t && now - (Number(w.until) - RC_WAIT_MS) > RC_STALE_MS)) lift.push(sid)
+      if ((t && !t.pinned && !needBy.has(sid)) || (appDefault === true && w.unset === true) || (!t && now - (Number(w.until) - RC_WAIT_MS) > RC_STALE_MS)) lift.push(sid)
       else if (appDefault !== true && w.unset !== true) mark.push(sid)
     }
     if (lift.length || mark.length) {
@@ -4220,10 +4224,13 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
     // items on the Needs-you list: `needsYouNow`) ranks after every other pinned thread (`low`): the person's own lanes keep Remote
     // Control first. Internal and self-funnel projects are never a client's (the skill map's kind, and INTERNAL_PROJECTS).
     const lows = await rcLowThreads($)
-    const lowered = lows.size ? ranked.map(t => (lows.has(t.sid) ? { ...t, low: true } : t)) : ranked
+    const lowered = ranked.map(t => {
+      const need = needBy.get(t.sid)
+      return { ...t, ...(lows.has(t.sid) ? { low: true } : {}), ...(need ? { need } : {}) }
+    })
     // ⛔ (0.7.136, Rob 2026-12-15) a teammate's computer: a pinned thread that does not need them is, for Remote Control alone, as one
     // not pinned (`rcForNeeded`), so the plan switches off what the bridge or the app's default put on it. Its pin stays as it is
-    const plan = rcPlan(mode.team ? rcForNeeded(lowered, await rcNeededNow($)) : lowered, record, cap, now, { refused, by: `${id} ${RC_PROCESS}` })
+    const plan = rcPlan(mode.team ? rcForNeeded(lowered, await rcNeededNow($)) : lowered, record, cap, now, { refused, by: `${id} ${RC_PROCESS}`, grace: !mode.team })
     // what needs no call, in one write: off the record, the person's switch-offs, the threads seen on now and those found off
     if (plan.forget.length || plan.person.length || plan.seen.length || plan.dropped.length) {
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
@@ -4244,7 +4251,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
             const title = byId.get(sid)?.title
             // (0.7.92) a kept switch-on seen on has been carried out: from now on it can drop like any other
             const { kept: _kept, ...entry } = (fresh[sid] ?? {}) as RcEntry
-            fresh[sid] = { ...entry, seen: now, act: byId.get(sid)?.activity ?? '', by: `${id} ${RC_PROCESS}`, ...(title ? { title: short(title, 80) } : {}) } as RcEntry
+            fresh[sid] = { ...entry, seen: now, act: byId.get(sid)?.activity ?? '', by: `${id} ${RC_PROCESS}`, ...(needBy.has(sid) ? { needed: now } : {}), ...(title ? { title: short(title, 80) } : {}) } as RcEntry
             changed = true
           }
         }
@@ -4275,6 +4282,8 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
       let kept = false
       /** (0.7.132) A switch-on put to the person as the app's box and left off: its why (`rcBoxWhy`). */
       let box: string | null = null
+      /** (0.7.156) A switch-off the app refuses for good: the person started it from their phone. */
+      let phone = false
       try {
         const answered = await within($, rcCall($, sid, enabled))
         ok = answered.ok && rcDone(answered.value, enabled)
@@ -4282,17 +4291,24 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         if (!ok) {
           why = rcWhy(answered)
           kept = answered.ok && typeof answered.value === 'string' && RC_KEPT.test(answered.value)
+          phone = !enabled && answered.ok && RC_FROM_PHONE.test(typeof answered.value === 'string' ? answered.value : JSON.stringify(answered.value ?? ''))
           if (enabled && answered.ok && typeof answered.value === 'string') box = rcBoxWhy(answered.value)
         }
       } catch (err) {
         ok = false // refused
         why = rcWhy(null, err)
         kept = RC_KEPT.test(String((err as Error)?.message ?? err))
+        phone = !enabled && RC_FROM_PHONE.test(String((err as { said?: unknown } | null)?.said ?? (err as Error)?.message ?? err))
         // (0.7.132) the app's words whole (`rcCall`): the box's come after the thread's name
         if (enabled) box = rcBoxWhy(String((err as { said?: unknown } | null)?.said ?? (err as Error)?.message ?? err))
         if (box) why = box
       }
       const at = await $.clock.now()
+      if (phone) {
+        // it stays on whatever the bridge does: from the next pass it uses a place, and it is not asked again while it is on (`rcPlan`)
+        await patchStore<RcRecord>($, 'mm.rc', {}, fresh => void (fresh[sid] = { ...((fresh[sid] ?? { at }) as RcEntry), phone: true }))
+        return false
+      }
       if (!ok) {
         await patchStore<RcWait>($, 'mm.rcwait', {}, fresh => {
           fresh[sid] = { until: at + RC_WAIT_MS, activity: t.activity, why, ...(t.title ? { title: short(t.title, 80) } : {}), ...(box ? { box: true as const } : {}) }

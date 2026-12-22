@@ -152,8 +152,19 @@ export function memOfWindows(stdout: string): MemRead {
  * off meanwhile is not a drop, so when the app carries it out the thread is still the bridge's, never the person's.
  * (0.7.104) `app`, Remote Control the app's own default turned on ("Connect new sessions to Remote Control", read while it is
  * on): the bridge did not switch it on, but it is the bridge's to switch off like its own, since the person never chose it.
+ * (0.7.156) `phone`, the app said its Remote Control was started from the person's phone and cannot be switched off: it keeps a place.
+ * `needed`, the last pass that saw the thread need the person (`RcView.need`).
  */
-export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string; kept?: true; app?: true }
+export type RcEntry = { at: number; seen?: number; act?: string; by?: string; dropped?: number; person?: true; title?: string; kept?: true; app?: true; phone?: true; needed?: number }
+
+/**
+ * (0.7.156) A thread that is not pinned and needed the person keeps its place, by its last use, for this long after: they may be
+ * answering it from their phone, and would lose it in the middle of its reply.
+ */
+export const RC_NEEDED_MS = 30 * 60_000
+
+/** (0.7.156) The app's refusal of a switch-off for Remote Control the person started on their phone or at claude.ai. */
+export const RC_FROM_PHONE = /\bstarted from your phone\b/i
 
 /**
  * (0.7.104) An entry not heard of for this long, for a thread the pass cannot see (not in the app's list, not found by id), comes
@@ -191,9 +202,30 @@ export type RcRecord = Record<string, RcEntry>
 /**
  * A thread as the plan reads it: (0.7.87) `running`, the app says a turn is going in it. ⛔ (0.7.119, 12-03 switch fix 8) `low`: a
  * client's thread the bridge pinned whose client has no clock now (nothing on the Needs-you list): it ranks after every other
- * pinned thread, so a pinned lane of the person's own keeps Remote Control before it.
+ * pinned thread, so a pinned lane of the person's own keeps Remote Control before it. ⛔ (0.7.156) `need`: how much it needs the
+ * person now (`rcNeedOf`), which ranks before all of that; left out for a thread that does not. `asks`: the app shows it waiting for
+ * their input.
  */
-export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean; low?: boolean }
+export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean; low?: boolean; need?: RcNeed; asks?: boolean }
+/** (0.7.156) 2: its client is late or due today. 1: it waits on the person, by the app, by its own word, or by its client's place on the Needs-you list. */
+export type RcNeed = 1 | 2
+
+/**
+ * ⛔ (0.7.156, Rob 2026-12-22, to the team, IT and security thread: "we're good to leave remote control on only in the number of threads
+ * manageable (without slowing my computer down or the server), with just the things that need me most having remote control turned
+ * on.") How much each thread needs the person. Up to 0.7.155 the pinned threads ranked by last use alone: that day the ten places went
+ * mostly to department threads with nothing waiting, while a client 18 hours late and a thread with a question on screen lost theirs.
+ * `red` and `needs`: the projects of the clients that are late or due today, and of all that need the person; `projects`: each thread's
+ * projects (its pin's and its link's); `waiting`: the threads that said they wait on the person's answer (`mm waiting`).
+ */
+export function rcNeedOf(
+  t: Pick<RcView, 'sid' | 'asks'>,
+  by: { red: ReadonlySet<string>; needs: ReadonlySet<string>; projects: ReadonlyMap<string, readonly string[]>; waiting: ReadonlySet<string> },
+): RcNeed | undefined {
+  const mine = by.projects.get(t.sid) ?? []
+  if (mine.some(p => by.red.has(p))) return 2
+  return t.asks === true || by.waiting.has(t.sid) || mine.some(p => by.needs.has(p)) ? 1 : undefined
+}
 /**
  * (0.7.87) What one pass does. `off` and `on` are calls to make, in that order (switching off first frees memory first), `on`
  * most recently used first: the caller leaves out one switch-on from its end for each switch-off that did not happen, so a
@@ -205,9 +237,10 @@ export type RcView = { sid: string; pinned: boolean; on: boolean; activity: stri
 export type RcPlan = { on: string[]; off: string[]; forget: string[]; person: string[]; seen: string[]; dropped: string[]; top: string[]; held: number }
 /**
  * (0.7.87) What else the plan reads: `refused`, the threads the app refused or did not answer and that have not been used
- * since (`mm.rcwait`, its activity still theirs); `by`, this bridge process.
+ * since (`mm.rcwait`, its activity still theirs); `by`, this bridge process. (0.7.156) `grace`: a thread that is not pinned and
+ * needed the person keeps its place for RC_NEEDED_MS after. Left out on a teammate's computer, where a thread loses it once answered.
  */
-export type RcPass = { refused: ReadonlySet<string>; by: string }
+export type RcPass = { refused: ReadonlySet<string>; by: string; grace?: boolean }
 
 /** Newest first; a thread with no time last. */
 const newestFirst = (a: RcView, b: RcView): number => (b.activity || '').localeCompare(a.activity || '')
@@ -224,7 +257,9 @@ const newestFirst = (a: RcView, b: RcView): number => (b.activity || '').localeC
  *     switched on again;
  *   - past the top, on record: switched off, or, already off, taken off the record (so it gets Remote Control again
  *     once it is back in the top). Not on record: nothing.
- * An unpinned thread on record is switched off, or taken off the record when already off.
+ * An unpinned thread on record is switched off, or taken off the record when already off. ⛔ (0.7.156) Unless it needs the person
+ * (`need`), or did within RC_NEEDED_MS: then it ranks with the pinned ones. The threads that need the person rank before the rest,
+ * late or due today first. Remote Control started from their phone (`phone`) uses a place while it is on: the app switches none off.
  */
 export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, cap: number, now: number, pass: RcPass): RcPlan {
   const plan: RcPlan = { on: [], off: [], forget: [], person: [], seen: [], dropped: [], top: [], held: 0 }
@@ -243,7 +278,12 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
       if (e) plan.forget.push(t.sid)
       continue
     }
-    if (!t.pinned) {
+    if (t.on && e?.phone === true) {
+      plan.held++
+      continue
+    }
+    const lately = pass.grace === true && typeof e?.needed === 'number' && now - e.needed <= RC_NEEDED_MS
+    if (!t.pinned && !t.need && !(t.on && lately)) {
       if (e && t.on) plan.off.push(t.sid)
       else if (e) plan.forget.push(t.sid)
       continue
@@ -262,7 +302,8 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
   // ⛔ (0.7.119, 12-03 switch fix 8: with 17 pins the Claude build kit lane lost Remote Control to client threads used more recently,
   // and on the phone it looked archived) a pinned lane, or a client's thread with a clock, before a client's thread with none; then
   // most recently used first, as before
-  const ranked = [...candidates].sort((a, b) => Number(a.low === true) - Number(b.low === true) || newestFirst(a, b))
+  // ⛔ (0.7.156) and before all of it, the threads that need the person, the late ones and those due today first (`rcNeedOf`)
+  const ranked = [...candidates].sort((a, b) => (b.need ?? 0) - (a.need ?? 0) || Number(a.low === true) - Number(b.low === true) || newestFirst(a, b))
   const waiting = (t: RcView) => !t.on && pass.refused.has(t.sid)
   const top = new Set<string>()
   let room = Math.max(0, cap - plan.held)
@@ -292,8 +333,9 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
     else if (e) plan.forget.push(t.sid)
   }
   // (0.7.91) Switch-offs run least recently used first: when N shrinks, those are the ones that lose Remote Control first (a call limit then cuts the most recent).
-  const used = new Map(threads.map(t => [t.sid, t.activity || '']))
-  plan.off.sort((a, b) => (used.get(a) ?? '').localeCompare(used.get(b) ?? ''))
+  // (0.7.156) A thread that needs the person after every one that does not
+  const byId = new Map(threads.map(t => [t.sid, t]))
+  plan.off.sort((a, b) => (byId.get(a)?.need ?? 0) - (byId.get(b)?.need ?? 0) || (byId.get(a)?.activity || '').localeCompare(byId.get(b)?.activity || ''))
   return plan
 }
 
@@ -354,7 +396,7 @@ export const RC_TEAM_NO_ONS_SAID = 'you typed /mm rc off, so the bridge switches
 /** ⛔ (0.7.136) What /mm rc on says on a teammate's computer. */
 export const RC_TEAM_ON_SAID = 'Remote Control follows the threads that need you on this computer: a thread pinned for a client who needs you now, or one waiting on your answer, gets it, as many as this computer\'s memory and the app allow (/mm status shows the number), and loses it once you have answered, if the bridge or the app\'s default turned it on. It needs the app\'s setting "Connect new sessions to Remote Control" on (Settings → Code).'
 /** (0.7.87) What /mm rc on says. */
-export const RC_ON_SAID = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
+export const RC_ON_SAID = 'Remote Control follows what needs you on this computer: first the clients that are late or due today, then every thread that waits on you, pinned or not, then your other pinned threads, most recently used first, as many as this computer\'s memory and the app allow (/mm status shows the number). A thread past that number loses it again, if the bridge or the app\'s default turned it on. One you started from your phone keeps it and uses a place.'
 /**
  * (0.5.19) The threads the app refused or did not answer (`mm.rcwait`): skipped before `until` while their last activity is still `activity`.
  * (0.7.87) `why`, the app's own words (or that it did not answer), and `title`, the thread's name then: /mm status shows both.

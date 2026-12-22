@@ -20,7 +20,7 @@ const MOVED: Record<string, string[]> = {
   view: ["this thread's client in the side pane"],
   team: ["the pane's Team now as text: what each teammate has running, was just assigned and has pinned"],
   link: ["make this thread that client's: a name or project id of any client in the feed"],
-  rc: ['whether Remote Control follows the pin on this computer'],
+  rc: ['whether Remote Control follows what needs the person on this computer'],
   alerts: ['whether a new pin raises one notification and a quiet sound on this computer'],
   kickoffs: [
     'starts and sends nothing: the exact start_session arguments for each client thread to start, every missing one at most 8 at a time, or the one named',
