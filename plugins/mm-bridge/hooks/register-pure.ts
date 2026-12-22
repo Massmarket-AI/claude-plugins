@@ -544,6 +544,8 @@ export type Chip = {
   superseded?: true
   /** Withdrawals that failed so far. */
   tries?: number
+  /** (0.7.153) The bridge tried to take it back to start the thread itself, and the app did not (`takeCardBack`): not tried again. */
+  stays?: true
   /** (0.5.2, R5) Minted by the thread itself, not from a press: withdrawn once the need it was minted for is gone. */
   auto?: true
   /**
@@ -1533,6 +1535,13 @@ export const AUTO_START_KEEP_MS = 7 * DAY_MS
 
 /** (0.7.141) One start the bridge made itself: when, for which item (`sig`, its signature's hash), from which thread, and how it went. */
 export type AutoStart = { at: number; sig: string; by: string; ok: boolean; sid?: string; why?: string }
+
+/**
+ * ⛔ (0.7.153) The app's one answer to `dismiss_task` that means the card is gone and nothing was started from it: "Task task_… withdrawn —
+ * the chip is no longer shown to the user." (Claude.app 19.46022.0). Its other answers (no longer pending, being started right now, already
+ * left the queue, expired, "Not withdrawn", no pending task) never match, and neither would new words for this one: the card then stays.
+ */
+export const CARD_TAKEN_BACK = /^\s*Task \S+ withdrawn\b/
 
 export function autoStartsOf(v: unknown): Record<string, AutoStart> {
   const out: Record<string, AutoStart> = {}

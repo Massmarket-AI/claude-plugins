@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.152'
+export const VERSION = '0.7.153'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2739,7 +2739,7 @@ import {
   ASK_WAIT_MS, asThread, AUTO_IDLE_MS, AUTO_START_KEEP_MS, AUTO_START_PAUSE_KEY, AUTO_START_PAUSE_MS, AUTO_STARTS_KEY, AUTO_STARTS_PER_TICK,
   AUTO_UPDATES_PER_DAY, AUTO_UPDATES_PER_HOUR, AUTO_UPDATES_PER_SYNC, autoSig, autoStartsOf, awayOffList, awayThread, BRIDGE_MARKS, BROWSER_EVERY_MS,
   BROWSER_LINE_MS, BROWSER_NO_ANSWER, BUILD_RAISE_KEY, capExemptKeys, capOf, capped, CARD_DRAW_WAIT_S, CARD_NOT_SHOWN, CARD_READY_HEAD, CARD_SAMPLE_NOT_BUILT,
-  CARD_WHOLE_ID, cardAskOf, cardKey, cardNotReady, cardReady, cardReadyOffScreen, CARDS_KEEP_MS, CARDS_UP_KEY, CARDS_USAGE, CHECKING, CHIP_GEN, CHIP_KEEP_MS,
+  CARD_TAKEN_BACK, CARD_WHOLE_ID, cardAskOf, cardKey, cardNotReady, cardReady, cardReadyOffScreen, CARDS_KEEP_MS, CARDS_UP_KEY, CARDS_USAGE, CHECKING, CHIP_GEN, CHIP_KEEP_MS,
   chipKey, CHIPS_PASS_MS, CLAIM_MS, claimedBy, claimHolds, claimMarks, CLAIMS_KEY, clientsNamed, clientThread, COMPUTERS_KEY, COMPUTERS_READ_MS,
   COMPUTERS_RETRY_MS, computersIn, copyOf, countedUpdates, CURRENT_MAX, currentIn, DAY_MS, desktopOnly, DISMISS_TRIES, EARLIER_WAIT_MS, errorText, exemptUsed,
   exemptWords, EXT, FEED_REUSE_MS, feedProjects, FeedReadError, feedThreadsOf, flat, heldUnread, isCard, isClientProject, isFresh, isOurTitle,
@@ -4920,6 +4920,10 @@ async function mintChip($: EngineInterface, spec: MintSpec): Promise<Minted> {
 // same client and item. One try per client and item (`mm.autoStarts`): a thread that has not linked KICKOFF_PENDING_MS after its start
 // gets the card too. A refusal, a failure or no answer turns the starts off on this computer for AUTO_START_PAUSE_MS
 // (`mm.autoStartPause`), so a device whose app cannot start one shows cards with no try in between.
+// ⛔ (0.7.153) A card that went up with no start tried (no room under the cap, the person's computers not known yet, the pause) is not the
+// end of it: on each later tick the thread that holds the card asks again (`startReady`), and once the start can be made it takes its card
+// back and starts the thread (`takeCardBack`). Found 2026-12-21 on a teammate's 16 GB Mac: room for two threads at once, six clients with
+// something due, one thread started and the other clients left as cards, which nothing ever tried again once room was free.
 // ⛔ The bridge's own start is the only one: a Claude turn still never starts a client thread on its own (the mm tool's text).
 // Measured 2026-12-15 23:17Z on Claude.app 19.30245.0: a start_session `user_asked` made by a plugin started a session, from a tool
 // call inside a turn and from a timer between turns (the app lets installed code start one: `turnMayStart`).
@@ -4948,36 +4952,50 @@ async function computersSeen($: EngineInterface, now: number): Promise<number | 
 }
 
 /**
+ * (0.7.141; 0.7.153: on its own, so a card already up is asked the same) Whether the bridge can start this client's thread now: the folder
+ * it starts in, else 'starting' (one is opening) or 'card'. Reads only: starts nothing, and puts nothing up.
+ */
+async function startReady($: EngineInterface, n: Need, now: number, tools: { start: boolean; spawn: boolean }): Promise<{ dir: string } | 'starting' | 'card'> {
+  if (n.kind !== 'nothread' || n.need !== 'start' || !tools.start || !pinsFor(n.it, now)) return 'card'
+  const pid = n.it.projectId
+  const client = cleanName(n.it.client)
+  const sig = sigHash(n.signature)
+  const had = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
+  // a thread the bridge started for this client less than KICKOFF_PENDING_MS ago, for this item or an older one: still starting,
+  // so no second thread and no card yet (a new message meanwhile changes the item, never the thread that is opening)
+  if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return 'starting'
+  // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card
+  if (had && had.sig === sig) return 'card'
+  if (!(await startMissingOn($))) return 'card'
+  if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
+  const room = await roomNow($, now)
+  if (room.room <= 0) return 'card'
+  // ⛔ (0.7.148) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
+  const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client)
+  if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return 'card'
+  // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
+  // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
+  const folder = await pickFolder($)
+  if (folder.shared && !folder.dir) return 'card'
+  // a start the person asked for, in flight in another thread (`kickoffs`): the card as before
+  const links = await storeGet<Record<string, string>>($, 'mm.links', {})
+  if ((await pendingKickoffs($, links, now)).has(pid)) return 'card'
+  return { dir: folder.dir }
+}
+
+/**
  * ⛔ (0.7.141) THE BRIDGE'S OWN START of a no-thread client's thread, tried right before its Start card (`chipsTick`), under the
  * thread's claim to that client (`claimCards`). 'card' whenever no thread was started: the caller then puts the card up as before.
  * Never throws.
  */
 async function autoStart($: EngineInterface, n: Need, me: string, now: number, tools: { start: boolean; spawn: boolean }): Promise<AutoStarted> {
-  if (n.kind !== 'nothread' || n.need !== 'start' || !tools.start || !pinsFor(n.it, now)) return 'card'
   const pid = n.it.projectId
   const client = cleanName(n.it.client)
   const sig = sigHash(n.signature)
   try {
-    const had = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
-    // a thread the bridge started for this client less than KICKOFF_PENDING_MS ago, for this item or an older one: still starting,
-    // so no second thread and no card yet (a new message meanwhile changes the item, never the thread that is opening)
-    if (had && had.ok && now - had.at >= 0 && now - had.at < KICKOFF_PENDING_MS) return 'starting'
-    // one try for this item: refused, failed, or not linked in KICKOFF_PENDING_MS, the card
-    if (had && had.sig === sig) return 'card'
-    if (!(await startMissingOn($))) return 'card'
-    if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return 'card'
-    const room = await roomNow($, now)
-    if (room.room <= 0) return 'card'
-    // ⛔ (0.7.148) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
-    const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client)
-    if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return 'card'
-    // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
-    // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
-    const folder = await pickFolder($)
-    if (folder.shared && !folder.dir) return 'card'
-    // a start the person asked for, in flight in another thread (`kickoffs`): the card as before
-    const links = await storeGet<Record<string, string>>($, 'mm.links', {})
-    if ((await pendingKickoffs($, links, now)).has(pid)) return 'card'
+    const ready = await startReady($, n, now, tools)
+    if (typeof ready === 'string') return ready
+    const folder = ready
     const prompt = autoStartPrompt(n.prompt, client)
     // (0.7.143) always on this computer: a thread routed to the server opens there on the person's one Enter ("Start <client>'s
     // thread on mm-hel1", `startFor`), since a refused start there would hold this computer's own starts for AUTO_START_PAUSE_MS
@@ -5031,6 +5049,56 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
   } catch (err) {
     await noteFailure($, 'auto start', err).catch(() => {})
     return 'card'
+  }
+}
+
+/**
+ * ⛔ (0.7.153) This thread's own Start card, taken back so the bridge can start that client's thread itself. True ONLY when the app says it
+ * withdrew the card (CARD_TAKEN_BACK): the app withdraws a card or starts it, never both, so a card the person pressed in the same moment,
+ * wrote in or closed is an answer too, and then nothing is started. One try per card: after any other answer it stays as it is (`stays`).
+ * In turn with this thread's withdrawals (`withdrawing`). Never throws.
+ */
+async function takeCardBack($: EngineInterface, me: string, c: Chip): Promise<boolean> {
+  const run = (withdrawing.get(me) ?? Promise.resolve()).then(() => takeBackNow($, me, c)).catch(() => false)
+  const settled = run.then(() => undefined)
+  withdrawing.set(me, settled)
+  try {
+    return await run
+  } finally {
+    if (withdrawing.get(me) === settled) withdrawing.delete(me)
+  }
+}
+
+async function takeBackNow($: EngineInterface, me: string, c: Chip): Promise<boolean> {
+  const key = chipKey(c)
+  if (!c.taskId || withdrawnHere.has(key)) return false
+  const now = await $.clock.now()
+  const stays = async (): Promise<false> => {
+    const own = ownChips.get(key)
+    if (own) ownChips.set(key, { ...own, stays: true })
+    await patchChips($, now, fresh => (fresh.some(f => sameChip(f, c)) ? fresh.map(f => (sameChip(f, c) ? { ...f, stays: true as const } : f)) : false)).catch(() => {})
+    return false
+  }
+  const said = async (r: Mcp): Promise<boolean> => {
+    if (r.isError || !CARD_TAKEN_BACK.test(textOf(r))) return stays()
+    withdrawnHere.set(key, c.at)
+    ownChips.delete(key)
+    // a start that never links puts its card up again (KICKOFF_PENDING_MS), so this session forgets it put one up
+    mintedHere.delete(`${c.projectId}\n${me}\n${c.signature}`)
+    await patchChips($, now, fresh => (fresh.some(f => sameChip(f, c)) ? fresh.filter(f => !sameChip(f, c)) : false)).catch(() => {})
+    // (as `withdrawNow`) another thread's write that met this one can bring the record back: looked at again 1 to 3 seconds on
+    scheduleOwnCheck($, me)
+    return true
+  }
+  try {
+    const call = $.mcp.call('ccd_session', 'dismiss_task', { task_id: c.taskId }) as Promise<Mcp>
+    const answered = await within($, call)
+    if (answered.ok) return await said(answered.value)
+    // its answer may still come: a card it took back then is off the record, and the client is a fresh need on the next tick
+    void call.then(said).catch(() => undefined)
+    return await stays()
+  } catch {
+    return stays()
   }
 }
 
@@ -6391,10 +6459,10 @@ async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
   if (!needs || (!atTurn && now < (mintPause.get(id)?.until ?? 0))) return
   const chips = await ownChipsWritten($, me, now)
   const tools = await sessionTools($)
+  const cardOf = (n: Need): Chip | undefined => [...ownChips.values(), ...chips].find(c => c.threadId === me && c.projectId === n.it.projectId && sameNeed(c, n))
   const minted = (n: Need): boolean => {
     const key = `${n.it.projectId}\n${me}\n${n.signature}`
-    if (minting.has(key) || mintedHere.has(key)) return true
-    return [...chips, ...ownChips.values()].some(c => c.threadId === me && c.projectId === n.it.projectId && sameNeed(c, n))
+    return minting.has(key) || mintedHere.has(key) || Boolean(cardOf(n))
   }
   // (0.5.7) where the app gives only start_session, a client's kickoff run in its own thread has no chip: the pane's
   // Update does it there (`storedNeeds` holds none). (0.7.34) A client with no thread gets its card.
@@ -6409,6 +6477,17 @@ async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
     let place: string | undefined
     // (0.7.141) the bridge's own starts this tick (`autoStart`), at most AUTO_STARTS_PER_TICK
     let startedNow = 0
+    /** Puts this need's chip or card up: false when the app did not take it, and then this tick puts up no more. */
+    const putUp = async (n: Need): Promise<boolean> => {
+      if (n.place === undefined && place === undefined) place = await ownPlace($)
+      const made = await mintChip($, withCardLine({ ...n, auto: true, me, now, place: n.place ?? place }, now))
+      if (made.made) return true
+      // a card the app refused frees its claim at once; one it has not answered yet keeps it (`minting`), as its answer may still come
+      if (n.kind === 'nothread' && made.why !== 'no-answer') await dropClaims($, me, [n.it.projectId]).catch(() => {})
+      mintPause.set(id, { until: now + MINT_PAUSE_MS, atTurn: made.why === 'no-answer' })
+      await noteFailure($, 'auto chip', made.why === 'no-answer' ? `the app did not answer in ${APP_WAIT_MS / 1000} s` : made.text)
+      return false
+    }
     for (const n of todo) {
       if (n.kind === 'nothread' && !granted.has(n.it.projectId)) continue
       // ⛔ (0.7.141) a no-thread client's thread is started by the bridge first; whenever none was started, its card goes up as before
@@ -6418,14 +6497,28 @@ async function chipsTick($: EngineInterface, atTurn = false): Promise<void> {
         if (how === 'started') startedNow++
         if (how !== 'card') continue
       }
-      if (n.place === undefined && place === undefined) place = await ownPlace($)
-      const made = await mintChip($, withCardLine({ ...n, auto: true, me, now, place: n.place ?? place }, now))
-      if (made.made) continue
-      // a card the app refused frees its claim at once; one it has not answered yet keeps it (`minting`), as its answer may still come
-      if (n.kind === 'nothread' && made.why !== 'no-answer') await dropClaims($, me, [n.it.projectId]).catch(() => {})
-      mintPause.set(id, { until: now + MINT_PAUSE_MS, atTurn: made.why === 'no-answer' })
-      await noteFailure($, 'auto chip', made.why === 'no-answer' ? `the app did not answer in ${APP_WAIT_MS / 1000} s` : made.text)
-      return
+      if (!(await putUp(n))) return
+    }
+    // ⛔ (0.7.153) then the no-thread clients whose card this thread already has up: once the bridge can start one itself (room is free
+    // again, the person's computers are known, a pause ran out), its card is taken back and its thread started. Only under this thread's own
+    // claim, and only when the app says the card was taken back (`takeCardBack`); a start that still fails puts the card up again.
+    for (const n of needs) {
+      if (startedNow >= AUTO_STARTS_PER_TICK) break
+      const p = n.it.projectId
+      const c = n.kind === 'nothread' ? cardOf(n) : undefined
+      if (!c || !isCard(c) || c.stays || cardIds.includes(p)) continue
+      const ready = await startReady($, n, now, tools).catch(async err => {
+        await noteFailure($, 'auto start', err).catch(() => {})
+        return 'card' as const
+      })
+      if (typeof ready === 'string') continue
+      cardIds.push(p)
+      claimingHere.set(`${me}\n${p}`, now)
+      if (!(await claimCards($, me, [p], now)).has(p) || !(await takeCardBack($, me, c))) continue
+      await logAuto($, `room for ${cleanName(n.it.client)} (${p}) now: its Start card is taken back and its thread started instead`)
+      const how = await autoStart($, n, me, now, tools)
+      if (how === 'started') startedNow++
+      else if (how === 'card' && !(await putUp(n))) return
     }
   } finally {
     // a claim this tick made and did not use (the loop stopped) is given up on the next tick
