@@ -189,6 +189,12 @@ export type WorldOptions = {
   notNow?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /** (0.7.34) How OW answers `GET /team-now`. Left out, 404: an OW without the route yet. */
   teamNow?: () => { status: number; body?: unknown } | 'network'
+  /** (0.7.158) How OW answers `GET /system-health`. Left out, 404: an OW without the route yet. */
+  health?: () => { status: number; body?: unknown } | 'network'
+  /** (0.7.158) What `uname -s` answers; left out, the command is not there. */
+  uname?: string
+  /** (0.7.158) The app's reader cannot read /proc: `cat` can. */
+  procByCat?: boolean
   /** (0.7.141) How OW answers `GET /setup-report` (the person's computers). Left out, 404: an OW without the route (autostart: the card). */
   setupReport?: (url: string) => { status: number; body?: unknown } | 'network'
   /** (0.7.76) How OW answers `GET /drafts-pulse`. Left out, 404: an OW without the route yet. */
@@ -585,6 +591,11 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
+    if (e.url.endsWith('/api/ext/system-health')) {
+      const answer = opts.health ? opts.health() : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
     if (e.url.endsWith('/api/ext/team-now')) {
       const answer = opts.teamNow ? opts.teamNow() : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
@@ -682,7 +693,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       loadReads.push(e.path)
       const file = files[e.path]
       if (file) return { value: file.text }
-      return opts.machine === 'unread' ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: MACHINE_FILES[e.path] as string }
+      return opts.machine === 'unread' || opts.procByCat ? { deny: `ENOENT: no such file or directory, open '${e.path}'` } : { value: MACHINE_FILES[e.path] as string }
     }
     const path = asGiven(e.path)
     reads.push(path)
@@ -777,6 +788,18 @@ export function world(on: On, opts: WorldOptions = {}) {
       return { value: { exitCode: 0, stdout: out, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     }
     // (0.7.136) the memory and load readers, kept apart from `ran`: a quiet 48 GB computer unless the test says it cannot be read
+    // (0.7.158) which system this is, and /proc by cat: asked only when the home folder, or the app's reader, does not say
+    if (argv[0] === 'uname' || (argv[0] === 'cat' && (argv[1] ?? '') in MACHINE_FILES)) {
+      loadReads.push(argv.join(' '))
+      const out = argv[0] === 'uname' ? opts.uname : opts.machine === 'unread' ? undefined : (MACHINE_FILES as Record<string, string>)[argv[1] as string]
+      if (!out) return { deny: `spawn ${argv[0]} ENOENT` }
+      return { value: { exitCode: 0, stdout: `${out}\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
+    if (argv[0] === 'powershell' && argv.join(' ').includes('Win32_LogicalDisk')) {
+      loadReads.push('Win32_LogicalDisk')
+      if (opts.disk === 'unread' || opts.machine === 'unread') return { deny: 'spawn powershell ENOENT' }
+      return { value: { exitCode: 0, stdout: `${opts.disk?.total ?? 2 ** 40} ${opts.disk?.free ?? 400 * 2 ** 30}\r\n`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    }
     const said = machineRun(argv)
     if (said !== undefined) {
       loadReads.push(argv.join(' '))
@@ -1391,7 +1414,7 @@ export const trackPart = (drawn: string[]): string[] => {
 /** (0.7.155) The id OW gives the nth question it keeps. */
 export const waitId = (n: number): string => `eeeeeeee-eeee-4eee-8eee-${String(n).padStart(12, '0')}`
 export const onlyReads = (w: { fetched: string[] }) =>
-  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|thread-waits$|team-now$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
+  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|thread-waits$|team-now$|system-health$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
 export const skill = async ($: Engine, name: string, over: Record<string, unknown> = {}) => $.tool.call({ tool: 'Skill', skill: name, ...over } as never)
 export const person = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
 /** Everything a mounted drawing shows, in order: each Text, and each Button as `[label]`. */

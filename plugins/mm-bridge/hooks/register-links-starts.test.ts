@@ -264,6 +264,7 @@ describe('R3: the buttons on each row', () => {
         [`mm-you-more:${ACME}`, '  Details  ▸'],
         [`mm-you-more:${BOLT}`, '  Details  ▸'],
         ['mm-teamnow-toggle', 'Team now  ▸'],
+        ['mm-health-toggle', 'System health  ▸'],
       ])
       expect((await ui.findAll({ type: 'Button' })).filter(b => b.props.variant === 'primary').map(b => b.key)).toEqual([`start:${CEDAR}`])
       await ui.unmount()

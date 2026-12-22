@@ -9,8 +9,8 @@ import type { EngineInterface } from 'claude-code'
 import type { MmCardAsked, MmLineAsk, MmLineChoice, MmSession } from '../types'
 import { cleanName, INTERNAL_PROJECTS, isUuid, openAsks, threadTitleShort } from './queue'
 import type { Feed, QueueItem } from './queue'
-import { ownerOf, platformOf, replacedLine, THREAD_ID } from './threads'
-import type { AppThread, Pairs, Sent } from './threads'
+import { ownerOf, platformOf, platformOfUname, replacedLine, THREAD_ID } from './threads'
+import type { AppThread, Pairs, Platform, Sent } from './threads'
 import { cardAtOf, SWITCH_PREP_KEY } from './switch-prep'
 import type { SwitchPrepRec } from './switch-prep'
 import { askNote, asksForLine, asksInSession, bankLine, forClaude, kindOf, LINE_CHOICES, lineAskKey, mergeCurrent, offersPrepaid, taskLabel } from './track'
@@ -31,7 +31,7 @@ import type { StoppedKept } from './stopped'
 import {
   ALIVE_MS, awayOffList, CAP_LOG_EVERY_MS, capped, CARD_SHOWN_MAX, chipKey, CLAIM_MS, claimedBy, claimMark, claimMarks, CLAIMS_KEY, CURRENT_MAX, DAY_MS,
   desktopOnly, DRAW_FAILED, HOOK_CHECK_MS, INBOUND_KEPT, isCard, isClientProject, LINE_KEYS_MAX, listedIn, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, MAC_LOAD,
-  MAC_MEMSIZE, MAC_VM_STAT, MARKER, MEM_READ_MS, needingThreads, needsFor, PAIR_KEEP_MS, PICKUP_REUSE_MS, promptOf, pruneClaims, RC_LOOKUP_SKIP_MS,
+  MAC_MEMSIZE, MAC_VM_STAT, MARKER, MEM_READ_MS, PROC_CAT, SYSTEM_NAME, needingThreads, needsFor, PAIR_KEEP_MS, PICKUP_REUSE_MS, promptOf, pruneClaims, RC_LOOKUP_SKIP_MS,
   RC_LOOKUPS, rcThread, readShown, replaceCouldApply, replacedIn, ROW_FAILURES_MAX, ROWS_MAX, sameChip, sameValue, SESSION_ID, sigHash, STALE_SYNC_MS,
   stopPerson, storedRec, TAGS_TOLD_MAX, TOOLS_EVERY_MS, trimRows, WINDOWS_MEMORY, WINDOWS_MEMORY_EVERY_MS, WORKING_FRESH_MS,
 } from './register-pure'
@@ -429,14 +429,46 @@ export const rcAsked = new Map<string, { at: number; activity: string }>()
 const windowsRead = new Map<string, { at: number; read: MemRead }>()
 
 /**
+ * (0.7.158) Which system this computer runs, for its readings: from its environment (`platformOf`), else asked of the system itself. A
+ * teammate's Linux computer reported its threads and none of its memory, load or disk (12-22). A home folder that is not under /home/ is
+ * the likeliest reason (not seen on that computer): it told the bridge nothing, and nothing was read. Undefined when neither says.
+ */
+export async function platformHere($: EngineInterface): Promise<Platform | undefined> {
+  const said = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })
+  if (said) return said
+  try {
+    const r = await $.process.run(SYSTEM_NAME, { timeoutMs: MEM_READ_MS })
+    return r.exitCode === 0 ? platformOfUname(String(r.stdout ?? '')) : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** (0.7.158) One of the system's own files (/proc), by the app's reader, else by `cat`: '' when neither reads it. Never throws. */
+async function procText($: EngineInterface, which: keyof typeof PROC_CAT): Promise<string> {
+  try {
+    const text = String((await $.fs.read(PROC_CAT[which][1])) ?? '')
+    if (text.trim()) return text
+  } catch {
+    // by cat below
+  }
+  try {
+    const r = await $.process.run(PROC_CAT[which], { timeoutMs: MEM_READ_MS })
+    return r.exitCode === 0 ? String(r.stdout ?? '') : ''
+  } catch {
+    return ''
+  }
+}
+
+/**
  * (0.7.87, 0.7.91) This computer's memory, as its own system says it: a Mac by `vm_stat` (free + inactive + speculative pages; Node's
  * os.freemem() under-counts there) and `sysctl -n hw.memsize`, Linux by /proc/meminfo (MemAvailable), Windows by Win32_OperatingSystem.
  * Whatever cannot be read is left out (`rcSettle` then keeps the last N). Never throws.
  */
 async function readMemory($: EngineInterface): Promise<MemRead> {
   try {
-    const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })
-    if (platform === 'linux') return memOfMeminfo(String(await $.fs.read('/proc/meminfo')))
+    const platform = await platformHere($)
+    if (platform === 'linux') return memOfMeminfo(await procText($, 'mem'))
     if (platform === 'mac') {
       const vm = await $.process.run(MAC_VM_STAT, { timeoutMs: MEM_READ_MS })
       const size = await $.process.run(MAC_MEMSIZE, { timeoutMs: MEM_READ_MS })
@@ -475,24 +507,17 @@ export async function rcCapNow($: EngineInterface, now: number): Promise<number>
 async function readLoad($: EngineInterface): Promise<LoadRead> {
   const mem = await readMemory($)
   try {
-    const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') })
+    const platform = await platformHere($)
     if (platform === 'mac') {
       const r = await $.process.run(MAC_LOAD, { timeoutMs: MEM_READ_MS })
       return { ...mem, ...loadOfMac(String(r.stdout ?? '')), ...(await readDisk($, platform)) }
     }
     if (platform === 'linux') {
-      const text = async (path: string): Promise<string> => {
-        try {
-          return String(await $.fs.read(path))
-        } catch {
-          return ''
-        }
-      }
-      return { ...mem, ...loadOfLinux(await text('/proc/loadavg'), await text('/proc/cpuinfo')), ...(await readDisk($, platform)) }
+      return { ...mem, ...loadOfLinux(await procText($, 'load'), await procText($, 'cpu')), ...(await readDisk($, platform)) }
     }
     // (0.7.155) Windows keeps no load average: its cores, which every Windows program is given
     const cores = platform === 'windows' ? Number(await $.env.get('NUMBER_OF_PROCESSORS')) : NaN
-    if (Number.isInteger(cores) && cores >= 1) return { ...mem, cores }
+    if (platform === 'windows') return { ...mem, ...(Number.isInteger(cores) && cores >= 1 ? { cores } : {}), ...(await readDisk($, platform)) }
   } catch {
     // memory alone
   }

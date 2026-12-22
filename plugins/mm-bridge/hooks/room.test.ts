@@ -90,20 +90,46 @@ describe('0.7.148 BR-5: this computer\'s reading to OW', () => {
     expect(w.roomPosts.length).toBe(2)
   })
 
-  test('a Mac reads its data volume; Windows sends no disk fields', LONG, async ($, on) => {
+  test('a Mac reads its data volume', LONG, async ($, on) => {
     const m = world(on, { env: MAC, feed: feed() })
     await tickOnce($, m)
     expect(m.loadReads).toContain('/bin/df -k /System/Volumes/Data')
     expect(m.roomPosts[0]?.body.disk_free_bytes).toBe(400 * GIB)
   })
 
-  test('Windows: the disk fields are left out', LONG, async ($, on) => {
+  test('Windows: its cores, and (0.7.158) its system drive, asked once in 30 minutes', LONG, async ($, on) => {
     const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', OS: 'Windows_NT', HOME: 'C:\\Users\\someone', NUMBER_OF_PROCESSORS: '12' }, feed: feed() })
     await tickOnce($, w)
     expect(w.roomPosts.length).toBe(1)
     // (0.7.155) its cores go, which Windows gives every program; it keeps no load average
     expect([w.roomPosts[0]?.body.cores, w.roomPosts[0]?.body.load5]).toEqual([12, null])
+    expect([w.roomPosts[0]?.body.disk_total_bytes, w.roomPosts[0]?.body.disk_free_bytes]).toEqual([2 ** 40, 400 * GIB])
+    await minutes(w, 3 * (LOAD_EVERY_MS / MIN))
+    expect(w.roomPosts.length).toBeGreaterThan(2)
+    expect(w.loadReads.filter(l => l === 'Win32_LogicalDisk').length).toBe(1)
+    expect(w.roomPosts.at(-1)?.body.disk_free_bytes).toBe(400 * GIB)
+  })
+
+  test('Windows: a disk that cannot be read is left out, never a 0', LONG, async ($, on) => {
+    const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', OS: 'Windows_NT', HOME: 'C:\\Users\\someone' }, feed: feed(), disk: 'unread' })
+    await tickOnce($, w)
+    expect(w.roomPosts.length).toBe(1)
     expect(Object.keys(w.roomPosts[0]?.body ?? {}).filter(k => k.startsWith('disk_'))).toEqual([])
+    expect(w.roomPosts[0]?.body.mem_total_bytes).toBe(50331648 * 1024)
+  })
+
+  // (0.7.158) 12-22: a teammate's Linux computer sent its threads and no memory, load or disk
+  test('a home folder that names no system: the system is asked, and the whole reading goes', LONG, async ($, on) => {
+    const w = world(on, { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: '/data/home/someone' }, feed: feed(), uname: 'Linux' })
+    await tickOnce($, w)
+    expect(w.roomPosts[0]?.body).toMatchObject({ cores: 16, load5: 1.2, mem_total_bytes: 50331648 * 1024, disk_free_bytes: 400 * GIB })
+  })
+
+  test("/proc the app's reader cannot read is read by cat; a system that is not known sends no figure, never a guess", LONG, async ($, on) => {
+    const w = world(on, { feed: feed(), procByCat: true })
+    await tickOnce($, w)
+    expect(w.roomPosts[0]?.body).toMatchObject({ cores: 16, load5: 1.2, mem_free_bytes: 33554432 * 1024 })
+    expect(w.loadReads).toContain('cat /proc/meminfo')
   })
 
   test('⛔ never from a satellite: no room, no reaper', LONG, async ($, on) => {

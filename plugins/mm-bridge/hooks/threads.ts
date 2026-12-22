@@ -2871,6 +2871,9 @@ export function platformOf(env: { OS?: string | null | undefined; HOME?: string 
   return undefined
 }
 
+/** (0.7.158) The system's own name (`uname -s`), for a home folder that is under neither: another folder, a mounted one, or none given. */
+export const platformOfUname = (stdout: string): Platform | undefined => ({ Darwin: 'mac', Linux: 'linux' } as const)[String(stdout).trim() as 'Darwin' | 'Linux']
+
 /**
  * The one command that opens a thread, as an argument array: the platform's opener, then the thread's link
  * as its last argument, alone. Undefined when the thread has no link that is exactly its own (threadLink),
