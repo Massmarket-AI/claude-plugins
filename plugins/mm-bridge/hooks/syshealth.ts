@@ -12,7 +12,6 @@ import type { EngineInterface } from 'claude-code'
 import type { MmHealth, MmHealthItem } from '../types'
 import { patchStore, storeGet, within } from './register-engine'
 import { PIN_REPORT_MISSING_MS, TEAM_CLOSED_MS, TEAM_OPEN_MS, TEAM_SLACK_MS } from './register-pure'
-import type { Panel } from './register-pure'
 import type { TeamLine } from './team'
 import type { Ow } from './waits'
 
@@ -21,8 +20,11 @@ export const HEALTH_MISSING = 'System health is not available yet.'
 /** One miss may be this computer's own Wi-Fi for a second: this many in a row are said. */
 export const HEALTH_MISSES = 2
 
-/** What the bridge keeps (`mm.health`): the last read, what went wrong since, and until when not to ask an OW without the route. */
-export type HealthKept = { asked?: number; got?: number; read?: MmHealth['read']; fail?: MmHealth['fail']; misses?: number; missingUntil?: number }
+/** Opened, it is read every minute for this long; left open past it, every 5 minutes as when closed. */
+export const HEALTH_OPEN_FOR_MS = 30 * 60_000
+
+/** What the bridge keeps (`mm.health`): the last read, what went wrong since, when the person last opened it, and until when not to ask an OW without the route. */
+export type HealthKept = { asked?: number; got?: number; openedAt?: number; read?: MmHealth['read']; fail?: MmHealth['fail']; misses?: number; missingUntil?: number }
 
 const STATES = ['ok', 'warn', 'down', 'unknown'] as const
 const words = (v: unknown, max: number): string | null => {
@@ -70,6 +72,9 @@ export function healthLines(h: MmHealth | null | undefined): TeamLine[] {
     .map(i => ({ text: ` ${MARK[i.state]} ${i.label}: ${i.detail}`, ...(i.state === 'warn' || i.state === 'down' ? { color: COLOR[i.state] } : { dim: true }) }))
 }
 
+/** When a thread whose dropdown is closed looks again: in 5 minutes, or at its next tick while something does not answer. */
+export const healthAgain = (k: HealthKept, now: number): number => (k.misses || k.fail ? 0 : now + TEAM_CLOSED_MS - TEAM_SLACK_MS)
+
 /** What the pane draws from what is kept. */
 export function healthShown(k: HealthKept, now: number): MmHealth {
   if (Number(k.missingUntil) > now) return { missing: true }
@@ -77,36 +82,44 @@ export function healthShown(k: HealthKept, now: number): MmHealth {
 }
 
 /**
- * The read, for every thread here: on the lease holder's tick, every minute while the dropdown is open on this computer and every 5 while
- * it is closed; at once (`force`) when the person opens it. ⛔ Never throws into the tick; sends, pins and sounds nothing.
+ * The read, for every thread here: whichever thread looks first once 5 minutes are up asks for all of them, and every minute for
+ * HEALTH_OPEN_FOR_MS after the person opens the dropdown on this computer; at once (`force`) when they open it. ⛔ Never throws into the
+ * tick; sends, pins and sounds nothing.
+ * Its running cost (Rob, 2026-12-22: "I care about the ongoing cost of maintaining it"): no model call; one small request per computer
+ * each time, however many threads are open; and a thread whose dropdown is closed looks at the store every 5 minutes (`healthAgain`).
+ * What it read is handed back, so the caller's drawing does not read it again; undefined when it asked: the store has the newer one.
  */
-export async function healthPass($: EngineInterface, ow: Ow, force = false): Promise<void> {
+export async function healthPass($: EngineInterface, ow: Ow, force = false): Promise<HealthKept | undefined> {
   try {
     const now = await $.clock.now()
     const kept = await storeGet<HealthKept>($, HEALTH_KEY, {})
-    if (Number(kept.missingUntil) > now && !force) return
+    if (Number(kept.missingUntil) > now && !force) return kept
     // while something does not answer it is asked every minute, open or not: the line says when it is back
-    const open = kept.misses || kept.fail || (await storeGet<Panel>($, 'mm.panel', {})).health === true
-    if (!force && now - (Number(kept.asked) || 0) < (open ? TEAM_OPEN_MS : TEAM_CLOSED_MS) - TEAM_SLACK_MS) return
+    const often = kept.misses || kept.fail || now - (Number(kept.openedAt) || 0) < HEALTH_OPEN_FOR_MS
+    if (!force && now - (Number(kept.asked) || 0) < (often ? TEAM_OPEN_MS : TEAM_CLOSED_MS) - TEAM_SLACK_MS) return kept
     await patchStore<HealthKept>($, HEALTH_KEY, {}, t => {
       t.asked = now
+      if (force) t.openedAt = now
     })
-    const miss = (fail: NonNullable<MmHealth['fail']>, sure = false) =>
-      patchStore<HealthKept>($, HEALTH_KEY, {}, t => {
+    const miss = async (fail: NonNullable<MmHealth['fail']>, sure = false): Promise<undefined> => {
+      await patchStore<HealthKept>($, HEALTH_KEY, {}, t => {
         t.misses = (Number(t.misses) || 0) + 1
         if (sure || t.misses >= HEALTH_MISSES) t.fail = fail
         delete t.missingUntil
       })
+      return undefined
+    }
     const headers = await ow.headers()
     const asked = await within<{ status: number; text: string }>($, $.http.fetch(`${ow.ext}/system-health`, { headers })).catch(() => ({ ok: false as const }))
-    if (!asked.ok) return void (await miss('unreachable'))
+    if (!asked.ok) return await miss('unreachable')
     const r = asked.value
     if (r.status === 404 || r.status === 405) {
-      return void (await patchStore<HealthKept>($, HEALTH_KEY, {}, t => {
+      await patchStore<HealthKept>($, HEALTH_KEY, {}, t => {
         t.missingUntil = now + PIN_REPORT_MISSING_MS
         delete t.fail
         delete t.misses
-      }))
+      })
+      return
     }
     let body: unknown = null
     try {
@@ -115,11 +128,11 @@ export async function healthPass($: EngineInterface, ow: Ow, force = false): Pro
       // read as no answer below
     }
     // OW tried Supabase itself, for 5 seconds, so one such answer is enough
-    if (r.status === 503 && (body as { code?: unknown } | null)?.code === 'database_down') return void (await miss('database', true))
+    if (r.status === 503 && (body as { code?: unknown } | null)?.code === 'database_down') return await miss('database', true)
     // the person's own sign-in, which the rest of the pane already says
     if (r.status === 401 || r.status === 403) return
     const read = r.status >= 200 && r.status < 300 ? healthFrom(body) : null
-    if (!read) return void (await miss('ow'))
+    if (!read) return await miss('ow')
     await patchStore<HealthKept>($, HEALTH_KEY, {}, t => {
       t.got = now
       t.read = read

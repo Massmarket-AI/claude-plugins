@@ -276,8 +276,9 @@ const BAND = { plugin: 'mm-bridge', key: 'band' } as const
 const FOLDS = { plugin: 'mm-bridge', key: 'folds' } as const
 /** (0.7.34) The pane's Team now, from the store (`drawTeam`). */
 const TEAMNOW = { plugin: 'mm-bridge', key: 'teamNow' } as const
-/** (0.7.158) The pane's System health, from the store (`drawHealth`). */
+/** (0.7.158) The pane's System health, from the store (`healthRead`), and when this thread next looks at it. */
 const HEALTH = { plugin: 'mm-bridge', key: 'health' } as const
+const HEALTH_AGAIN = { plugin: 'mm-bridge', key: 'healthAgain' } as const
 /** (0.7.53) The pane's Working manually in browser part, from the store (`drawBrowser`). */
 const BROWSER = { plugin: 'mm-bridge', key: 'browser' } as const
 /** (New people) This thread's own presses on `New people`: the open picker, presses in flight, what OW refused. */
@@ -2796,7 +2797,7 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 }
 
 // (0.7.26) The reply-package card: prepared on arrival, drawn natively above the page (card.tsx).
-import { HEALTH_KEY, HEALTH_MISSING, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
+import { HEALTH_KEY, HEALTH_MISSING, healthAgain, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
 import type { HealthKept } from './syshealth'
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
@@ -4877,8 +4878,6 @@ async function tick($: EngineInterface): Promise<void> {
       }
       // (0.7.34) Team now, for every thread here
       await teamPass($)
-      // (0.7.158) System health, for every thread here
-      await healthRead($)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
       // (0.7.103) the usage portions, when a thread wants them: not waited for
@@ -4911,7 +4910,7 @@ async function tick($: EngineInterface): Promise<void> {
     // (0.6.0) this thread's Tracking part, status line and band line, from the store; the pane opens for a new project
     await drawTrack($, 'tick')
     await drawTeam($)
-    await drawHealth($)
+    await healthTick($)
     await drawStats($)
     // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
@@ -6905,7 +6904,6 @@ async function chipsPass($: EngineInterface): Promise<void> {
       await refreshBand($)
     }
     await drawTeam($)
-    await drawHealth($)
     await drawStats($)
     await drawBrowser($)
   } catch {
@@ -8923,21 +8921,25 @@ async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
   }
 }
 
-/** (0.7.158) This thread's pane catches up with the store's System health: a redraw only when it says something else. */
-async function drawHealth($: EngineInterface): Promise<void> {
-  try {
-    const next = healthShown(await storeGet<HealthKept>($, HEALTH_KEY, {}), await $.clock.now())
-    const { value: was } = await $.state.get(HEALTH)
-    if (!sameValue(was ?? null, next)) await $.state.set(HEALTH, next)
-  } catch {
-    // the next pass draws it
-  }
+/** (0.7.158) System health read (`healthPass`: at most one request per computer when it is due) and drawn in this thread: a redraw only when it says something else. */
+async function healthRead($: EngineInterface, force = false): Promise<void> {
+  const read = await healthPass($, { ext: EXT, headers: () => authHeaders($) }, force)
+  const kept = read ?? (await storeGet<HealthKept>($, HEALTH_KEY, {}))
+  const now = await $.clock.now()
+  await $.state.set(HEALTH_AGAIN, healthAgain(kept, now))
+  const next = healthShown(kept, now)
+  const { value: was } = await $.state.get(HEALTH)
+  if (!sameValue(was ?? null, next)) await $.state.set(HEALTH, next)
 }
 
-/** (0.7.158) The read (`healthPass`), then this thread's drawing of it. */
-async function healthRead($: EngineInterface, force = false): Promise<void> {
-  await healthPass($, { ext: EXT, headers: () => authHeaders($) }, force)
-  await drawHealth($)
+/** (0.7.158) On the tick: every minute in a thread whose dropdown is open, every 5 where it is closed, so an idle thread hardly reads for it. */
+async function healthTick($: EngineInterface): Promise<void> {
+  try {
+    if ((await $.state.get(FOLDS)).value?.health !== true && (await $.clock.now()) < (Number((await $.state.get(HEALTH_AGAIN)).value) || 0)) return
+    await healthRead($)
+  } catch {
+    // the next tick reads it
+  }
 }
 
 /** (0.7.34) This thread's pane catches up with the store's Team now: a redraw only when a newer read is there. */

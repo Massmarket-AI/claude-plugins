@@ -50,7 +50,7 @@ describe('the pane', () => {
     await ui.unmount()
   })
 
-  test('read every 5 minutes while closed, every minute while open', LONG, async ($, on) => {
+  test('read every 5 minutes; every minute for half an hour after it is opened, then every 5 again', LONG, async ($, on) => {
     const w = world(on, { feed: feed(), health: good })
     await tickOnce($, w)
     const n = asks(w)
@@ -59,9 +59,17 @@ describe('the pane', () => {
     expect(asks(w)).toBe(n)
     await w.clock.advance(MIN)
     expect(asks(w)).toBe(n + 1)
-    w.stored['mm.panel'] = { health: true }
-    await w.clock.advance(MIN)
+    const ui = await pane($)
+    await ui.press({ key: TOGGLE })
     expect(asks(w)).toBe(n + 2)
+    for (let i = 0; i < 3; i++) await w.clock.advance(MIN)
+    expect(asks(w)).toBe(n + 5)
+    // left open all day it costs what a closed one does
+    for (let i = 0; i < 30; i++) await w.clock.advance(MIN)
+    const later = asks(w)
+    for (let i = 0; i < 10; i++) await w.clock.advance(MIN)
+    expect(asks(w)).toBe(later + 2)
+    await ui.unmount()
   })
 
   test('Supabase down is said at once; OW out of reach only after two misses; asked every minute until it is back', LONG, async ($, on) => {

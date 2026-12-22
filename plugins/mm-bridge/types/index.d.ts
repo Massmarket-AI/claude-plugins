@@ -672,6 +672,8 @@ declare module 'claude-code' {
       teamNow: MmTeamNow
       /** (0.7.158) System health, as the pane last read it. */
       health: MmHealth
+      /** (0.7.158) When this thread next looks at it while its dropdown is closed. */
+      healthAgain: number
       /** (0.7.53) Working manually in browser: the lines, the open question and the end-of-day list. */
       browser: MmBrowser
       people: MmPeople
