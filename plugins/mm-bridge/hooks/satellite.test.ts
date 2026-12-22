@@ -7,8 +7,9 @@
 // Every client and thread below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
+import { SATELLITE_PANE } from './register-pure'
 import { SATELLITE_TEXT } from './register'
-import { ACME, BOLT, CEDAR, LONG, SELF, mm, thread, tickOnce, world } from './register-world.test-helper'
+import { ACME, BOLT, CEDAR, LONG, PANE, buttons, feed, lines, mm, skill, skillsOk, thread, tickOnce, world } from './register-world.test-helper'
 
 const START = 'mcp__ccd_session__start_session'
 const SERVER_SID = 'local_5e7e0000-0000-4000-8000-000000000001'
@@ -71,5 +72,43 @@ describe('0.7.142: a thread this computer starts on a server is linked here at o
     await $.tool.call({ tool: START, initiation: 'user_asked', target: 'ssh', host: 'mm-hel1-rob', title: 'Bolt', prompt: `Work on ${BOLT}`, context: 'fresh', background: 'x'.repeat(90) } as never)
     expect(w.stored['mm.links'] ?? {}).toEqual({})
     expect(w.stored['mm.marked'] ?? {}).toEqual({})
+  })
+})
+
+describe('0.7.154: the pane of a thread on a server never draws the list stored there', () => {
+  const pane = ($: Parameters<typeof mm>[0], surface: 'desktop' | 'mobile' = 'desktop') => $.ui.mount({ plugin: 'mm-bridge', surface, component: 'Pane', requestId: 'mm-queue', props: PANE })
+  // the list a sync stored, as the server still held one: two clients with something due, and no thread linked
+  let old: unknown
+
+  test('on the person\'s computer that list counts 2 threads not started, with the Start button', LONG, async ($, on) => {
+    const w = world(on, { tools: 'start', feed: feed({ drafts: [] }) })
+    await mm($, '')
+    const here = await pane($)
+    expect(await lines(here)).toContain('2 threads not started')
+    expect((await buttons(here)).map(b => b[0])).toContain('mm-start-all')
+    await here.unmount()
+    old = JSON.parse(JSON.stringify(w.stored['mm.last']))
+  })
+
+  test('on a server, with that same list stored: no count, no Start, no client, one line saying where the list is, and nothing is started or changed', LONG, async ($, on) => {
+    expect(old).toBeDefined()
+    const w = world(on, { env: onServer, tools: 'start', skillMap: skillsOk, store: { 'mm.last': old, 'mm.links': {} } })
+    await $.session.start({ cwd: '/home/robeason/Projects', surface: 'desktop', isInteractive: false })
+    await w.clock.advance(4_000)
+    // the thread's project is set, so its pane opens by itself, as Rob's did
+    await skill($, 'acme-roofing-project')
+    for (let i = 0; i < 3; i++) await w.clock.advance(60_000)
+    expect(w.opened.map(o => o.id)).toContain('mm-queue')
+    for (const surface of ['desktop', 'mobile'] as const) {
+      const there = await pane($, surface)
+      const text = await lines(there)
+      expect(text).toContain(SATELLITE_PANE)
+      expect(text.join('\n')).not.toMatch(/not started|Needs you|Cedar|Bolt|Checking/)
+      expect((await buttons(there)).map(b => b[0]).filter(k => /start|mm-you|mm-needs|mm-fold/.test(k))).toEqual([])
+      await there.unmount()
+    }
+    expect(w.stored['mm.last']).toEqual(old)
+    expect(w.stored['mm.links']).toEqual({})
+    expect(w.calls.filter(c => c.tool === 'start_session' || c.tool === 'spawn_task')).toEqual([])
   })
 })
