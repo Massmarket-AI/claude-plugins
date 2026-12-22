@@ -699,7 +699,8 @@ export function titleSuggestion(client: string, links: Readonly<Record<string, s
  * counted as something new, so on 2026-12-19 the Sales and outreach thread got three near-identical updates in 50 minutes
  * with nothing due changed. The queue goes along with an update sent for a due task, an ask, mail or a package.
  * `queue: true` keeps it in: a department thread (departments.ts) is given the tickets routed to it, at most once an hour,
- * and one of those may be its only news. There the total and the words of a ticket's activity are still left out.
+ * and one of those may be its only news. There the total and the words of a ticket's activity are still left out. (0.7.160) Since
+ * then a ticket it was never given is what counts there (`isNews`); this signature is kept on its record for an older bridge.
  * (0.7.39) And in the words from before 0.7.39 where only the words changed: the page's name (`PAGE_WORDS`), and a package that owes
  * no reply, with nothing from the client after it. A thread that has the package already has that, so a change of words
  * updates nobody's thread: every thread with an open package would get a turn for nothing, one waiting on its person too.
