@@ -19,7 +19,7 @@ export const ME = 'owner@example.com'
 export const pid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
 
 /** (0.7.87) `isRunning`: a turn is going in it, as the app's list says (left out: not running). */
-export type FakeThread = { sessionId: string; title: string; pinned: boolean; isArchived: boolean; lastActivityAt: string; remoteControlActive: boolean; isRunning?: boolean }
+export type FakeThread = { sessionId: string; title: string; pinned: boolean; isArchived: boolean; lastActivityAt: string; remoteControlActive: boolean; isRunning?: boolean; state?: string }
 type Hook = ($: unknown, e: Record<string, unknown>, next: (e: unknown) => unknown) => Promise<unknown>
 type Mcp = { content: Array<{ type: 'text'; text: string }>; isError: boolean }
 

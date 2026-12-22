@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_AGREE, RC_APP_SHARE, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
+  RC_AGREE, RC_APP_SHARE, RC_FROM_PHONE, RC_NEEDED_MS, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNeedOf, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
-import type { RcHeld, RcPass, RcRecord, RcView } from './rc'
+import type { RcHeld, RcNeed, RcPass, RcRecord, RcView } from './rc'
 
 // (0.7.91, Rob 2026-11-28: "it should hold as many as need the team member but only have remote control on for the most
 // recently used up to i think a number based on availbable memory on the device")
@@ -318,5 +318,62 @@ describe('0.7.119 a 17-pin tray keeps the Claude build kit lane on Remote Contro
     expect(plan.off).not.toContain('robs-own')
     expect(plan.held).toBe(1)
     expect(plan.top).toHaveLength(9)
+  })
+})
+
+describe('0.7.156 (Rob 2026-12-22: "with just the things that need me most having remote control turned on")', () => {
+  const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString()
+  const t = (sid: string, minutesAgo: number, more: Partial<RcView> = {}): RcView => ({ sid, pinned: true, on: false, activity: at(minutesAgo), running: false, ...more })
+  const P: RcPass = { refused: new Set<string>(), by: 'this process', grace: true }
+  const app = (sids: string[], more: object = {}): RcRecord => Object.fromEntries(sids.map(s => [s, { at: NOW, app: true as const, ...more }]))
+
+  test('how much a thread needs the person: a client late or due today first; then the app, its own word, or its client on the list', () => {
+    const by = { red: new Set(['p-late']), needs: new Set(['p-late', 'p-friday']), projects: new Map([['a', ['p-late']], ['b', ['p-friday']], ['c', ['p-other']], ['g', ['p-other', 'p-late']]]), waiting: new Set(['d']) }
+    const of = (sid: string, asks = false): RcNeed | undefined => rcNeedOf({ sid, ...(asks ? { asks } : {}) }, by)
+    expect([of('a'), of('b'), of('c'), of('d'), of('e', true), of('f'), of('g')]).toEqual([2, 1, undefined, 1, 1, undefined, 2])
+  })
+
+  test('the 12-22 tray: ten places, the department threads used minutes ago, a client 18 hours late and two questions; what needs him keeps it', () => {
+    const lanes = Array.from({ length: 12 }, (_, i) => t(`lane${i}`, i + 1, { on: i < 10 }))
+    const threads = [...lanes, t('late', 18 * 60, { need: 2 }), t('asks', 300, { pinned: false, on: true, need: 1 }), t('says', 400, { need: 1 })]
+    const plan = rcPlan(threads, app([...lanes.slice(0, 10).map(l => l.sid), 'asks']), 10, NOW, P)
+    expect(plan.top.slice(0, 3)).toEqual(['late', 'asks', 'says'])
+    expect(plan.top).toHaveLength(10)
+    expect(plan.on).toEqual(['late', 'says'])
+    // the least recently used lanes give way, and no thread that needs him does
+    expect(plan.off).toEqual(['lane9', 'lane8', 'lane7'])
+  })
+
+  test('fewer places than needs: the late ones first, then the most recently used; those that need him are switched off last', () => {
+    const threads = [t('lane', 1, { on: true }), t('q-new', 5, { on: true, need: 1 }), t('q-old', 50, { on: true, need: 1 }), t('late', 900, { need: 2 })]
+    const plan = rcPlan(threads, app(['lane', 'q-new', 'q-old']), 2, NOW, P)
+    expect(plan.top).toEqual(['late', 'q-new'])
+    expect(plan.off).toEqual(['lane', 'q-old'])
+  })
+
+  test('a question answered in a thread that is not pinned: it keeps its place half an hour, by its last use, then goes; never on a teammate\'s computer', () => {
+    const one = [t('x', 1, { pinned: false, on: true })]
+    expect(rcPlan(one, app(['x'], { needed: NOW - RC_NEEDED_MS }), 10, NOW, P).off).toEqual([])
+    expect(rcPlan(one, app(['x'], { needed: NOW - RC_NEEDED_MS - 1 }), 10, NOW, P).off).toEqual(['x'])
+    expect(rcPlan(one, app(['x'], { needed: NOW }), 10, NOW, { ...P, grace: false }).off).toEqual(['x'])
+    // off already: it is not switched on again for it
+    expect(rcPlan([t('x', 1, { pinned: false })], app(['x'], { needed: NOW }), 10, NOW, P)).toMatchObject({ on: [], forget: ['x'] })
+  })
+
+  test('started from the phone: it uses a place while it is on, pinned or not, and is asked nothing', () => {
+    const threads = [t('phone', 600, { pinned: false, on: true }), t('a', 1), t('b', 2), t('c', 3)]
+    const plan = rcPlan(threads, app(['phone'], { phone: true }), 3, NOW, P)
+    expect(plan).toMatchObject({ held: 1, top: ['a', 'b'], on: ['a', 'b'], off: [] })
+    expect(rcPlan([t('phone', 600, { pinned: false })], app(['phone'], { phone: true }), 3, NOW, P).forget).toEqual(['phone'])
+    expect(RC_FROM_PHONE.test('Remote Control was started from your phone or claude.ai and stays on for this session.')).toBe(true)
+    expect(RC_FROM_PHONE.test('Remote Control requires an active session. Send a message first.')).toBe(false)
+  })
+
+  test('nothing flaps: the second pass changes nothing', () => {
+    const threads = [...Array.from({ length: 12 }, (_, i) => t(`lane${i}`, i + 1)), t('late', 900, { need: 2 }), t('asks', 300, { pinned: false, need: 1 })]
+    const first = rcPlan(threads, {}, 10, NOW, P)
+    const record: RcRecord = Object.fromEntries(first.on.map(s => [s, { at: NOW }]))
+    const second = rcPlan(threads.map(x => (first.on.includes(x.sid) ? { ...x, on: true } : x)), record, 10, NOW + 60_000, P)
+    expect({ on: second.on, off: second.off }).toEqual({ on: [], off: [] })
   })
 })

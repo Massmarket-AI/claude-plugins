@@ -2079,7 +2079,7 @@ describe('0.5.13: the cap\'s line in the notice log, once per client per hour in
 // ======================================================================== 0.5.19
 
 describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer where /mm rc is on', () => {
-  const RC_ON = 'Remote Control follows the pin on this computer: the most recently used pinned threads get Remote Control, as many as this computer\'s memory and the app allow (/mm status shows the number), and lose it again, least recently used first, when they drop out of those or are unpinned, if the bridge turned it on.'
+  const RC_ON = 'Remote Control follows what needs you on this computer: first the clients that are late or due today, then every thread that waits on you, pinned or not, then your other pinned threads, most recently used first, as many as this computer\'s memory and the app allow (/mm status shows the number). A thread past that number loses it again, if the bridge or the app\'s default turned it on. One you started from your phone keeps it and uses a place.'
   const RC_OFF = 'Remote Control no longer follows the pin on this computer. Threads keep the Remote Control they have now.'
   const rcSays = (state: 'on' | 'off') => `Remote Control follows the pin: ${state} on this computer. Type /mm rc on or /mm rc off.`
   const HUB = 'local_rc_hub'
@@ -2105,8 +2105,8 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
    * ⛔ (0.7.132) The app's "Connect new sessions to Remote Control" is on unless `appDefault` says otherwise ('left out': not in
    * its file): with it off the bridge switches nothing on, since the app would ask the person in a box each time.
    */
-  async function running(threads: Array<Partial<FakeThread> & { sessionId: string }>, opts: { on?: boolean; hub?: Partial<FakeThread>; before?: (w: World) => void; unlisted?: string[]; appDefault?: boolean | 'left out' } = {}) {
-    const w = fakeApp(quiet(), [{ sessionId: HUB, ...opts.hub }, ...threads], opts.unlisted ?? [], { every: true })
+  async function running(threads: Array<Partial<FakeThread> & { sessionId: string }>, opts: { on?: boolean; hub?: Partial<FakeThread>; before?: (w: World) => void; unlisted?: string[]; appDefault?: boolean | 'left out'; feed?: Partial<Feed> } = {}) {
+    const w = fakeApp({ ...quiet(), ...opts.feed }, [{ sessionId: HUB, ...opts.hub }, ...threads], opts.unlisted ?? [], { every: true })
     const hub = w.session(HUB)
     if (opts.on !== false) w.put('mm.rcpin', { on: true })
     if (opts.appDefault !== 'left out') w.appConfig.rcDefault = opts.appDefault ?? true
@@ -2277,6 +2277,49 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     expect(Object.keys(w.stored('mm.rc') as object)).toEqual(['local_rc_r'])
     // and its wait is cleared
     expect(w.stored('mm.rcwait')).toEqual({})
+  })
+
+  // ⛔ (0.7.156, Rob 2026-12-22: "with just the things that need me most having remote control turned on")
+  test('(0.7.156) a full computer: a client late, a question on screen in a thread not pinned and a declared question keep Remote Control; the department threads used minutes ago give way', async () => {
+    const late = pid(77)
+    const lanes = Array.from({ length: 12 }, (_, i) => ({ sessionId: `local_lane${i}`, pinned: true, lastActivityAt: new Date(NOW - (i + 1) * 60_000).toISOString() }))
+    const old = new Date(NOW - 20 * 3_600_000).toISOString()
+    const { w } = await running([
+      ...lanes,
+      { sessionId: 'local_late', pinned: true, lastActivityAt: old },
+      { sessionId: 'local_asks', remoteControlActive: true, lastActivityAt: old, state: 'needs_input' },
+      { sessionId: 'local_says', pinned: true, lastActivityAt: old },
+    ], {
+      before: w => {
+        w.put('mm.waiting', { local_says: { type: 'only-you', ask: 'Sign in to the vendor?', at: NOW - 3_600_000, loose: true } })
+        w.put('mm.links', { [late]: 'local_late' })
+      },
+      feed: {
+        mail: [{
+          message_id_key: 'late1', received_at: ago(72), reply_due_at: ago(18), sender: 'client@example.com', subject: 'Question', snippet: 'hello',
+          project_id: late, project_name: 'Late Client', reply_status: 'unanswered', project_owner_email: ME,
+        }],
+      } as Partial<Feed>,
+    })
+    for (let i = 0; i < 6; i++) await tickOnce(w)
+    const on = [...w.app.values()].filter(t => t.remoteControlActive).map(t => t.sessionId)
+    expect(on).toHaveLength(10)
+    for (const sid of ['local_late', 'local_asks', 'local_says']) expect(on).toContain(sid)
+    // no pin moved for it
+    expect(thread(w, 'local_asks').pinned).not.toBe(true)
+    expect(lanes.every(l => thread(w, l.sessionId).pinned)).toBe(true)
+  })
+
+  test('(0.7.156) Remote Control started from the phone: asked to switch off once, then it uses a place and is not asked again', async () => {
+    const PHONE = 'Remote Control was started from your phone or claude.ai and stays on for this session.'
+    const lanes = Array.from({ length: 11 }, (_, i) => ({ sessionId: `local_lane${i}`, pinned: true, lastActivityAt: new Date(NOW - (i + 1) * 60_000).toISOString() }))
+    const { w } = await running([...lanes, { sessionId: 'local_phone', remoteControlActive: true, lastActivityAt: new Date(NOW - 5 * 3_600_000).toISOString() }], { before: w => w.refuseRc.set('local_phone', PHONE) })
+    for (let i = 0; i < 20; i++) await tickOnce(w)
+    expect(rcCalls(w).filter(([sid]) => sid === 'local_phone')).toEqual([['local_phone', false]])
+    expect((w.stored('mm.rc') as Record<string, { phone?: boolean }>).local_phone?.phone).toBe(true)
+    expect(thread(w, 'local_phone').remoteControlActive).toBe(true)
+    // ten in all, the phone's one of them
+    expect([...w.app.values()].filter(t => t.remoteControlActive)).toHaveLength(10)
   })
 
   test('a refusal: asked again once 15 minutes have passed, unused; refused again, it waits again', async () => {

@@ -6,7 +6,7 @@
 import type { EngineInterface } from 'claude-code'
 import type { MmCardAsked, MmPerson, MmSession } from '../types'
 import {
-  cleanName, cleanTitle, clientInTitle, clockText, goOf, INTERNAL_PROJECTS, isUuid, isVersion, keptPace, needsYouNow, shownText, sourceLink, threadTitleShort,
+  cleanName, cleanTitle, clientInTitle, clockText, goOf, INTERNAL_PROJECTS, isRed, isUuid, isVersion, keptPace, needsYouNow, shownText, sourceLink, threadTitleShort,
   threadWhy,
 } from './queue'
 import type { Feed, FeedThread, QueueItem } from './queue'
@@ -29,8 +29,8 @@ import { ALERT_GAP_MS, ALERT_TITLE, alertedOf, ALERTS_SWITCH, alertsOn, planAler
 import type { AlertPlan, NewPin } from './alerts'
 import { tierOf } from './health'
 import { needsYouSet } from './you'
-import { heldOf, RC_FIX_ASK, RC_PER_THREAD, RC_SETTING_OFF_SAID, RC_TEAM_NO_ONS_SAID, RC_TEAM_OFF_SAID, rcCeiling, rcMemoryN, rcNeeded, rcNowOf } from './rc'
-import type { RcMode, RcNow, RcRecord, RcWait } from './rc'
+import { heldOf, RC_FIX_ASK, RC_PER_THREAD, RC_SETTING_OFF_SAID, RC_TEAM_NO_ONS_SAID, RC_TEAM_OFF_SAID, rcCeiling, rcMemoryN, rcNeeded, rcNeedOf, rcNowOf } from './rc'
+import type { RcMode, RcNeed, RcNow, RcRecord, RcView, RcWait } from './rc'
 import { capWhy, founderWhy } from './load'
 import type { CapHeld } from './load'
 import {
@@ -1164,6 +1164,38 @@ export async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
     }
   } catch {
     // no record to read: every pinned thread ranks by its use alone, as before
+  }
+  return out
+}
+
+/**
+ * ⛔ (0.7.156) The threads that need the person now, each with how much (`rcNeedOf`): from the last sync's Needs-you
+ * list, this computer's pins and links, and what threads declared. ⛔ A teammate holding a client's drafts makes it no need of this
+ * person's (`needsYouSet`). Nothing on record: only what the app itself shows waiting.
+ */
+export async function rcNeedsNow($: EngineInterface, threads: readonly RcView[], now: number): Promise<Map<string, RcNeed>> {
+  const projects = new Map<string, string[]>()
+  let red = new Set<string>()
+  let needs = new Set<string>()
+  let waiting = new Set<string>()
+  try {
+    const last = await storeGet<Last | null>($, 'mm.last', null)
+    const items = last && Array.isArray(last.items) ? last.items : []
+    needs = last ? new Set(needsYouSet(items, last.rowPins, last.at)) : needs
+    red = new Set(items.filter(it => it && needs.has(it.projectId) && isRed(it, now)).map(it => it.projectId))
+    waiting = new Set(Object.keys(declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))))
+    const add = (sid: unknown, pid: unknown) => {
+      if (typeof sid === 'string' && isUuid(pid)) projects.set(sid, [...(projects.get(sid) ?? []), pid])
+    }
+    for (const [sid, p] of Object.entries(await storeGet<Record<string, Pin>>($, 'mm.pins', {}))) add(sid, p?.projectId)
+    for (const [pid, sid] of Object.entries(await storeGet<Record<string, string>>($, 'mm.links', {}))) add(sid, pid)
+  } catch {
+    // no record to read: what the app shows waiting still ranks first
+  }
+  const out = new Map<string, RcNeed>()
+  for (const t of threads) {
+    const need = rcNeedOf(t, { red, needs, projects, waiting })
+    if (need) out.set(t.sid, need)
   }
   return out
 }
