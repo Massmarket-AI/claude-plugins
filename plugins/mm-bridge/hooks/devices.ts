@@ -38,7 +38,13 @@ export type PinDevice = {
   activeAt?: number
 }
 
-const DAY_MS = 24 * 3_600_000
+/**
+ * ⛔ (0.7.159; Rob, 2026-12-22: "We don't want to be messing this up by bringing in their old machines ... Those are likely not on") How
+ * long after its last report another computer of theirs still counts as on. An open app sends an unchanged report every
+ * PIN_REPORT_EVERY_MS (30 minutes) and this list may be DEVICES_SHARED_MS old, so an hour of silence is a computer that is off,
+ * asleep or has the app closed. Until 0.7.159 it was a day: a client whose thread was on a computer switched off that morning got a card.
+ */
+export const COMPUTER_ON_MS = 3_600_000
 const ID_RE = /^[0-9a-f]{12}$/
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
@@ -75,24 +81,35 @@ export function devicesOf(body: unknown, myId: string): PinDevice[] | null {
   return me ? all.filter(d => d.name === me.name) : null
 }
 
+/** (0.7.159) The person's computers that count now: this one, their servers, and every other that reported within COMPUTER_ON_MS. Pure. */
+export function onNow(mine: readonly PinDevice[], myId: string, now: number): PinDevice[] {
+  return mine.filter(x => x.id === myId || x.server || Math.abs(now - x.reportedAt) < COMPUTER_ON_MS)
+}
+
 /** (0.7.148) What this device does about a client with no thread: start it, or put up its card with one added line (or none). */
 export type DeviceCall = { start: true } | { start: false; line: string | null }
 
 /**
  * ⛔ (0.7.148, BR-2) D: the person's devices in use or quiet that are not servers. At most one: start (0.7.141 with one computer).
- * Two or more: start only when (a) no other device in D has a report from the last 24 hours whose item for this client shows a
- * thread, and (b) this device is the `current` one. Otherwise the card, with its line, placed verbatim. Pure.
+ * Two or more: start only when (a) no other device in D shows a thread for this client, and (b) this device is the `current` one.
+ * Otherwise the card, with its line, placed verbatim. ⛔ (0.7.159) D holds only computers that are on now (`onNow`); with the
+ * `current` one off, the one of the rest they were active on last starts it. Pure.
  */
 export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number, typed: number | null = null): DeviceCall {
-  const d = mine.filter(x => !x.server)
+  const d = onNow(mine, myId, now).filter(x => !x.server)
   if (d.length <= 1) return { start: true }
   const pid = projectId.toLowerCase()
-  const has = d.find(x => x.id !== myId && now - x.reportedAt >= 0 && now - x.reportedAt < DAY_MS && x.threads.includes(pid))
+  const has = d.find(x => x.id !== myId && x.threads.includes(pid))
   if (has) return { start: false, line: `The thread for ${client} is on your ${has.label}.` }
   if (mine.find(x => x.id === myId)?.current) return { start: true }
   // (0.7.155) or they typed here since they were last active on the current one
-  if (typed !== null && mine.some(x => x.id !== myId && x.current && x.activeAt !== undefined) && !deviceInUse(mine, myId, typed)) return { start: true }
-  const cur = mine.find(x => x.id !== myId && x.current)
+  if (typed !== null && d.some(x => x.id !== myId && x.current && x.activeAt !== undefined) && !deviceInUse(d, myId, typed)) return { start: true }
+  const cur = d.find(x => x.id !== myId && x.current)
+  // (0.7.159) the current one is off: exactly one of those that are on starts it, the last they used (then the lowest id)
+  if (!cur && mine.some(x => x.current && !x.server)) {
+    const last = [...d].sort((a, b) => (b.activeAt ?? 0) - (a.activeAt ?? 0) || (a.id < b.id ? -1 : 1))[0]
+    if (last?.id === myId) return { start: true }
+  }
   return { start: false, line: cur ? `You're working on your ${cur.label} now, so the thread starts there.` : null }
 }
 
@@ -155,7 +172,7 @@ export async function inUseElsewhere(
   typed: number | null,
 ): Promise<PinDevice | null> {
   const seen = await devicesSeenOf($, o)
-  return seen ? deviceInUse(seen.mine, seen.id, typed) : null
+  return seen ? deviceInUse(onNow(seen.mine, seen.id, o.now), seen.id, typed) : null
 }
 
 /** (0.7.148) The line a client's card carries this tick, by project id, set where the device check put the card up (`deviceStartOf`). */
