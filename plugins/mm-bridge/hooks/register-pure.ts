@@ -418,6 +418,8 @@ export type Last = {
   items: QueueItem[]
   /** (0.7.145) Internal items routed to a department thread, one part each (departments.ts). Absent: none. */
   depts?: DeptPart[]
+  /** (0.7.160) The lanes' parts, and Sales and outreach's own, apart from `depts` for a bridge older than 0.7.160 (departments.ts `partsOf`). Absent: none. */
+  lanes?: DeptPart[]
   /** (0.7.71) What this computer has alerted for, or recorded quietly (alerts.ts `Alerted`): kept on the sync record, read as data. */
   alerted?: unknown
   /** Clients whose reply drafts a teammate holds: listed, never pinned, never counted. ((0.7.12) No `older` any more: a record an older version stored with one is read without it.) */

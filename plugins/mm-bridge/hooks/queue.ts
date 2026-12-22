@@ -405,6 +405,13 @@ export type FeedQueueTicket = {
   last_activity_at?: string | null
   queue_group?: string | null
   activity_kind?: string | null
+  /**
+   * (0.7.160; OW #1314) Whose the ticket is, in OW's own words: its department, the lane inside it (a key of the control
+   * tower's internal-lanes list, such as `dialer`) and `details.subkind`. departments.ts alone reads them. Null or absent: no word.
+   */
+  department?: string | null
+  lane?: string | null
+  subkind?: string | null
 }
 
 /**
@@ -421,7 +428,7 @@ export type QueueRef = { id: string; title: string; tier: string; reason: string
  * order, newest activity first, `total` counting the active tickets alone, and `older` the tickets with no activity in 3
  * weeks, listed only under the pane's closed Older toggle. Neither key on a feed without the groups: as before.
  */
-export type InternalQueue = { tickets: QueueRef[]; total: number; newest?: true; older?: { tickets: QueueRef[]; total: number } }
+export type InternalQueue = { tickets: QueueRef[]; total: number; newest?: true; all?: true; older?: { tickets: QueueRef[]; total: number } }
 
 /** (0.7.27) OW's word for a client's pace (src/lib/team-ops/pace-load.ts). `behind`: it needs more hours a day than the client pays for; `overbooked`: behind, and the holder's needed hours a day across their clients are more than a workday. */
 export type PaceState = 'late' | 'behind' | 'overbooked' | 'on_track'
@@ -532,6 +539,8 @@ export type Feed = {
    * founder's feed alone sends it; (0.7.32) nothing here reads it as the founder's.
    * (0.7.56) `internal_queue_older`: the internal queue's tickets with no activity in 3 weeks, in OW's order, at most 500.
    */
+  /** (0.7.160) The bridge's own mark on a part it routed to the thread that owns it (departments.ts, `partFeed`): never OW's. */
+  queue_part?: true
   tickets?: { overdue?: FeedTicket[]; due_today?: FeedTicket[]; due_soon?: FeedTicket[]; start_now?: FeedTicket[]; internal_queue?: FeedQueueTicket[]; internal_queue_older?: FeedQueueTicket[]; undated?: FeedTicket[]; build_runs?: FeedBuildRun[]; scope_stops?: FeedScopeStop[] }
   /**
    * ⛔ (0.7.130, build runs) Not OW's: the bridge stamps it on the feed it read (`fetchFeed`), the latest 9 AM raise at or before
@@ -897,6 +906,15 @@ export const INTERNAL_DISCORD = 'e2c165f0-4020-4a4b-a2cf-19d2a653fdcc'
 
 /** (0.7.4) The two internal projects the founder's internal queue and his teammates' ETA asks come from. */
 export const INTERNAL_TICKET_PROJECTS: ReadonlySet<string> = new Set([INTERNAL_OPS, INTERNAL_DISCORD])
+
+/** (0.7.160) Massmarket's own marketing and sales, OW's "self-funnel" project: Sales and outreach's work. */
+export const SELF_FUNNEL = 'd9fe5433-96fe-4e4b-8538-b94de6aeea6f'
+
+/**
+ * (0.7.160) The projects the founder's internal queue lists tickets from: the two internal ones and the self-funnel. ⛔ Only
+ * the queue: the self-funnel is no internal project anywhere else (its own item, its skill and its dated tickets are as before).
+ */
+export const QUEUE_PROJECTS: ReadonlySet<string> = new Set([...INTERNAL_TICKET_PROJECTS, SELF_FUNNEL])
 
 /** (0.5.28, internal asks) A client's open asks as its item holds them: none on an item an older version stored. */
 export const openAsks = (it: Pick<QueueItem, 'asks'>): AskRef[] => (Array.isArray(it.asks) ? it.asks : [])
@@ -2078,12 +2096,21 @@ export function internalProjects(feed: Feed): Set<string> {
   for (const a of Array.isArray(feed.asks) ? feed.asks : []) if (a && a.internal === true && isUuid(a.project_id)) out.add(a.project_id)
   // (0.7.3, internal queue) the same for the viewer's own queued tickets: additive, never deciding L9. (0.7.4) The queue
   // lists on the internal-ops item whichever internal project a ticket is on, so that item is internal too.
-  for (const q of ownQueueRows(feed)) if (q.internal === true) out.add(q.project_id).add(INTERNAL_OPS)
+  // (0.7.160) A self-funnel ticket makes that item internal too, never the self-funnel project itself.
+  for (const q of ownQueueRows(feed)) {
+    if (q.project_id === SELF_FUNNEL) out.add(INTERNAL_OPS)
+    else if (q.internal === true) out.add(q.project_id).add(INTERNAL_OPS)
+  }
   return out
 }
 
 /** (0.7.3, internal queue) The most queued tickets the internal-ops item lists, the kickoff carries and the pane draws: the feed's own cap. */
 export const QUEUE_SHOWN_MAX = 10
+/**
+ * (0.7.160) The same for a part of the queue routed to the thread that owns it (departments.ts): every ticket the feed gave it, up to
+ * this. ⛔ Never cut to ten: a part's tickets are listed nowhere else, so one left out reached nobody.
+ */
+export const QUEUE_PART_MAX = 50
 /** (0.7.56) The most tickets with no activity in 3 weeks the internal-ops item keeps and the Older toggle lists: OW's own cap (`INTERNAL_QUEUE_OLDER_CAP`). */
 export const QUEUE_OLDER_MAX = 500
 /** (0.7.56) The groups OW gives a queued ticket. A feed whose queue carries one of them is in OW's order, newest activity first. */
@@ -2257,12 +2284,12 @@ export const teamLateSegment = (counts: number | TeamSplit): string => {
 
 /**
  * (0.7.3, internal queue) The viewer's own queued tickets the feed gives, each once: the row's ticket id a lower-case uuid,
- * its project the internal-ops project (INTERNAL_OPS: the only item the queue lists on) with a name left once cleaned, a
+ * its project one of QUEUE_PROJECTS (the queue lists on one item alone, INTERNAL_OPS) with a name left once cleaned, a
  * title left once cleaned, and its assignee the viewer (any case). ⛔ Anything else is dropped: a teammate's ticket is
  * theirs, and a viewer with no queue of their own sees no change at all.
  * (0.7.4; Rob, 2026-10-27: "Mine is the only one that should work in a queue") The founder's feed alone: any other
- * viewer's internal tickets owe an ETA and list with a due time. And either internal project's ticket
- * (INTERNAL_TICKET_PROJECTS): the queue is one list, on the internal-ops item.
+ * viewer's internal tickets owe an ETA and list with a due time. And either internal project's ticket, and (0.7.160) the
+ * self-funnel's (QUEUE_PROJECTS): the queue is one list, on the internal-ops item.
  */
 export function ownQueueRows(feed: Feed): FeedQueueTicket[] {
   return ownRowsOf(feed, (feed.tickets ?? {}).internal_queue)
@@ -2287,7 +2314,7 @@ function ownRowsOf(feed: Feed, rows: unknown): FeedQueueTicket[] {
   const out: FeedQueueTicket[] = []
   for (const q of rows) {
     if (!q || typeof q !== 'object' || !isUuid(q.ticket_id) || seen.has(q.ticket_id)) continue
-    if (!INTERNAL_TICKET_PROJECTS.has(q.project_id) || cleanName(q.project_name) === '' || queueTitle(q.title) === '') continue
+    if (!QUEUE_PROJECTS.has(q.project_id) || cleanName(q.project_name) === '' || queueTitle(q.title) === '') continue
     if (typeof q.assignee_email !== 'string' || q.assignee_email.toLowerCase() !== me) continue
     seen.add(q.ticket_id)
     out.push(q)
@@ -3476,21 +3503,25 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     // a count the feed gives: a whole number, else none
     const whole = (n: unknown): number => (typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 0)
     const s = feed.summary ?? null
+    // (0.7.160) a part routed to its owner's thread lists them all
+    const every = feed.queue_part === true ? { all: true as const } : {}
+    const listed = feed.queue_part === true ? QUEUE_PART_MAX : QUEUE_SHOWN_MAX
     if (newest) {
       const older = ownOlderRows(feed).filter(q => !counting.has(q.ticket_id))
       const olderTotal = Math.max(older.length, whole(s?.internal_queue_older_total))
       // the active count OW gives (else its total less the older ones), never fewer than the tickets it listed
       const active = whole(s?.internal_queue_active_total) || Math.max(0, whole(s?.internal_queue_total) - olderTotal)
       it.queue = {
-        tickets: queued.slice(0, QUEUE_SHOWN_MAX).map(q => queueRefOf(q, now)),
+        tickets: queued.slice(0, listed).map(q => queueRefOf(q, now)),
         total: Math.max(queued.length, active),
         newest: true,
+        ...every,
         ...(olderTotal > 0 ? { older: { tickets: older.map(q => queueRefOf(q, now)), total: olderTotal } } : {}),
       }
     } else {
-      const shown = byRank(queued.map(q => queueRefOf(q))).slice(0, QUEUE_SHOWN_MAX)
+      const shown = byRank(queued.map(q => queueRefOf(q))).slice(0, listed)
       // the feed's total, a whole number, never fewer than the tickets it listed
-      it.queue = { tickets: shown, total: Math.max(queued.length, whole(s?.internal_queue_total)) }
+      it.queue = { tickets: shown, total: Math.max(queued.length, whole(s?.internal_queue_total)), ...every }
     }
   }
 
@@ -4264,7 +4295,7 @@ export function noteText(it: QueueItem, member: string): string {
 
 /** (0.7.3, internal queue) The queued tickets an item lists, each checked again (an item an older version stored, or a store edited by hand, is read as data). */
 export function shownQueue(it: Pick<QueueItem, 'queue'>): QueueRef[] {
-  return checkedRefs(queuedOf(it), QUEUE_SHOWN_MAX)
+  return checkedRefs(queuedOf(it), it.queue?.all === true ? QUEUE_PART_MAX : QUEUE_SHOWN_MAX)
 }
 
 /** (0.7.56) The tickets with no activity in 3 weeks an item lists under the Older toggle, each checked again as `shownQueue`'s are. */
