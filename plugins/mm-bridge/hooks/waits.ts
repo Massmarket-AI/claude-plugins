@@ -37,6 +37,8 @@ export type OwWait = {
   machine?: string
   profile?: string
   projectId?: string
+  /** The thread it was first asked in, when another holds it now. */
+  from?: string
 }
 
 /** A question whose thread is not in this app, as the band, the pane and the bridge's own start use it (`Last.asks`). */
@@ -81,6 +83,7 @@ export function owWaitsOf(body: unknown): OwWait[] | null {
       ...(typeof r.machine_id === 'string' && r.machine_id ? { machine: r.machine_id } : {}),
       ...(typeof r.profile_key === 'string' && PROFILE_KEY.test(r.profile_key) ? { profile: r.profile_key } : {}),
       ...(typeof r.project_id === 'string' && isUuid(r.project_id) ? { projectId: r.project_id } : {}),
+      ...(typeof r.moved_from === 'string' && THREAD_ID.test(r.moved_from) ? { from: r.moved_from } : {}),
     })
   }
   return out
@@ -292,6 +295,23 @@ export function waitStartsOf(v: unknown): Record<string, WaitStart> {
 }
 
 /**
+ * The threads on this computer that took a question over, oldest first, by its id. ⛔ Kept across a profile switch: with the switch back,
+ * the thread that had the question there takes it again, and no other is opened for it (every switch opened one more).
+ */
+type Held = { at: number; sids: string[] }
+const HELD = 'mm.waitHeld'
+const HELD_MAX = 6
+
+function heldOf(v: unknown): Record<string, Held> {
+  const out: Record<string, Held> = {}
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out
+  for (const [id, r] of Object.entries(v as Record<string, Partial<Held> | null>)) {
+    if (isUuid(id) && r && typeof r === 'object' && typeof r.at === 'number' && Array.isArray(r.sids)) out[id] = { at: r.at, sids: r.sids.filter(s => typeof s === 'string' && THREAD_ID.test(s)) }
+  }
+  return out
+}
+
+/**
  * The question is this thread's now: on record here, and in OW under this thread. False when it is over (answered or cleared
  * meanwhile); null when OW did not answer, and then it is on record here only with `anyway` (the next sync sends it again).
  */
@@ -299,6 +319,12 @@ export async function takeWait($: EngineInterface, ow: Ow, id: string, sid: stri
   await forgetClear($, sid)
   const said = await sendWait($, ow, { action: 'move', id, app_session_id: sid, ...(o.own ? await placeOf($) : await sentAs($, {})) })
   if (said && !said.stored) return false
+  if (said || o.anyway) await patchStore<Record<string, Held>>($, HELD, {}, fresh => {
+    const was = heldOf(fresh)[id]?.sids ?? []
+    if (was.at(-1) === sid) return false
+    for (const [k, v] of Object.entries(fresh)) if (!(now - Number(v?.at) < KEEP_MS)) delete fresh[k]
+    fresh[id] = { at: now, sids: [...was.filter(s => s !== sid), sid].slice(-HELD_MAX) }
+  }).catch(() => {})
   if (said || o.anyway) {
     const d: Declared = { type: o.type, ask: o.ask, at: now, ...(said?.stored ? { ow: id } : {}), ...(o.loose ? { loose: true as const } : {}), ...(o.via ? { via: o.via } : {}) }
     await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
@@ -316,7 +342,8 @@ export type AskPlace = 'here' | 'archived' | 'gone' | 'elsewhere' | 'unknown'
  *   here        a server thread's is pinned from OW's word (`fromOw`); another's goes on this computer's record (`adopt`), so the
  *               person's answer there ends it;
  *   archived    it is over;
- *   elsewhere   the client's own thread here takes it over (`takeWait`), and is told so on the person's next prompt; else it is one of
+ *   elsewhere   the client's own thread here takes it over (`takeWait`), and is told so on the person's next prompt; else the thread in
+ *               this app that had it before (asked it, or took it over) has it back; else it is one of
  *               `asks`: the band and the pane say it, and `bringAsks` brings it here.
  * ⛔ Nothing is brought to a computer the person is not on (`personHere`). `declared` loses a question that moved. Never throws.
  */
@@ -343,6 +370,7 @@ export async function placeAsks(
   const adopt: Record<string, Declared> = {}
   const asks: AwayAsk[] = []
   let here: boolean | undefined
+  let held: Record<string, Held> | undefined
   for (const w of o.rows) {
     const at = o.place(w.sid)
     const had = Object.hasOwn(o.declared, w.sid)
@@ -370,7 +398,21 @@ export async function placeAsks(
       ...(c && w.projectId ? { projectId: w.projectId } : {}), ...(w.cli ? { cli: w.cli } : {}), ...(said.transcript ? { transcript: said.transcript } : {}),
     }
     const holder = c?.holder
-    if (holder && ![o.declared, fromOw, adopt].some(m => Object.hasOwn(m, holder))) {
+    const free = (sid: string): boolean => ![o.declared, fromOw, adopt].some(m => Object.hasOwn(m, sid))
+    held ??= heldOf(await storeGet<unknown>($, HELD, {}).catch(() => ({})))
+    const carried = held[w.id]?.sids ?? []
+    const back = holder ? undefined : [...carried].reverse().concat(w.from ?? []).find(sid => sid !== w.sid && o.place(sid) === 'here' && free(sid))
+    if (back) {
+      const loose = o.clientOf(back) === undefined
+      const took = await takeWait($, o.ow, w.id, back, o.now, { type: w.type, ask: w.ask, loose })
+      if (took !== null) delete o.declared[w.sid]
+      if (took) {
+        fromOw[back] = { type: w.type, ask: w.ask, at: o.now, ow: w.id, ...(loose ? { loose: true as const } : {}) }
+        await logAuto($, `the question of ${w.sid} (${whereWords(ask.where)}) is back in the thread here that had it, ${back}`)
+      }
+      continue
+    }
+    if (holder && free(holder)) {
       const via = tookOverText(ask)
       const took = await takeWait($, o.ow, w.id, holder, o.now, { type: w.type, ask: w.ask, via })
       if (took !== null) delete o.declared[w.sid]
