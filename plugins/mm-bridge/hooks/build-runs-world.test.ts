@@ -11,7 +11,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { Feed } from './queue'
 import type { WorldOptions } from './register-world.test-helper'
-import { ACME, LONG, ME, NOW, SELF, bandLines, feed, minutesOn, tickOnce, tool, world } from './register-world.test-helper'
+import { ACME, LONG, ME, NOW, SELF, ago, bandLines, feed, minutesOn, starts, tickOnce, tool, world } from './register-world.test-helper'
 
 const MIN = 60_000
 const iso = (t: number) => new Date(t).toISOString()
@@ -70,6 +70,24 @@ describe('0.7.130 dry demo: a build run that needs a login', () => {
     // said once, not every sync
     await nextSync(w)
     expect(noticesHere(w).filter(t => t.startsWith('Unpinned')).length).toBe(1)
+  })
+
+  // ⛔ (0.7.155; Rob, 2026-12-22, of a build run that needs the teammate: "Maybe if something needs them, it's better if a new thread is
+  // spawned in their app that can help with login or asking them the question") the run stays on the server; its ask opens the client's thread here
+  test('with no thread for the client here, the one it needs is started, and is pinned once it links', LONG, async ($, on) => {
+    const w = world(on, {
+      feed: runFeed([runRow({ state: 'needs_person', updated_at: iso(NOW), asks: [login(NOW - 10 * MIN)] })]), tools: 'start', startMissing: true, bridgePins: () => ({ status: 200, body: { ok: true } }),
+      machineId: 'aaaaaaaaaaa1', setupReport: () => ({ status: 200, body: { ok: true, scope: ME, machines: [{ member_email: ME, machine_id: 'aaaaaaaaaaa1', platform: 'darwin', received_at: ago(1) }] } }),
+      store: { 'mm.folder': { dir: '/work' } },
+    })
+    await tickOnce($, w)
+    await minutesOn(w, 2)
+    expect(starts(w).length).toBe(1)
+    expect(String(starts(w)[0]?.args.prompt)).toContain(`[mm-link ${ACME}]`)
+    // and it opens with what the run waits for, not with "1 committed task" alone
+    expect(String(starts(w)[0]?.args.prompt)).toContain(`The build run for this client works on the server and waits on me for one thing: (1) ${LOGIN} That is what this thread is for`)
+    const sid = [...w.threads.keys()].find(k => k.startsWith('local_started')) as string
+    expect(sid).toBeDefined()
   })
 
   test('the delivery packet pins the thread for its holder (📦) until it is sent, and the thread is told when it goes', LONG, async ($, on) => {

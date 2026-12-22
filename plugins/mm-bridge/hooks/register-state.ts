@@ -25,6 +25,7 @@ import type { MemRead, RcRecord } from './rc'
 import { capFor, capHeldOf, capSettle, LOAD_EVERY_MS, loadOfLinux, loadOfMac, wakeRoom } from './load'
 import type { CapHeld, LoadRead } from './load'
 import { readDisk } from './room'
+import { staleProfile } from './here'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedOf } from './stopped'
 import type { StoppedKept } from './stopped'
 import {
@@ -489,6 +490,9 @@ async function readLoad($: EngineInterface): Promise<LoadRead> {
       }
       return { ...mem, ...loadOfLinux(await text('/proc/loadavg'), await text('/proc/cpuinfo')), ...(await readDisk($, platform)) }
     }
+    // (0.7.155) Windows keeps no load average: its cores, which every Windows program is given
+    const cores = platform === 'windows' ? Number(await $.env.get('NUMBER_OF_PROCESSORS')) : NaN
+    if (Number.isInteger(cores) && cores >= 1) return { ...mem, cores }
   } catch {
     // memory alone
   }
@@ -949,8 +953,8 @@ export async function keepClaims($: EngineInterface, me: string, now: number): P
   return out
 }
 
-/** The chips this thread is to hold now, from the sync on record when it is fresh and did not fail (null otherwise): store reads only. */
-export async function storedNeeds($: EngineInterface, now: number): Promise<Need[] | null> {
+/** The chips this thread is to hold now, from the sync on record when it is fresh and did not fail (null otherwise): store reads only. `left`: whether its profile is one the person left, when the caller knows. */
+export async function storedNeeds($: EngineInterface, now: number, left?: boolean): Promise<Need[] | null> {
   const me = await knownSelf($)
   const last = await storeGet<Last | null>($, 'mm.last', null)
   const fresh = Boolean(last && Array.isArray(last.items) && !last.error && Number.isFinite(last.at) && now - last.at <= STALE_SYNC_MS)
@@ -977,7 +981,8 @@ export async function storedNeeds($: EngineInterface, now: number): Promise<Need
       chips,
       seen: await storeGet<Seen>($, 'mm.seen', {}),
       poller,
-      home: await mayHoldCard($, where),
+      // ⛔ (0.7.155) and never a thread of a Claude profile the person left: its card would be in an app nobody is looking at
+      home: (await mayHoldCard($, where)) && !(left ?? (await staleProfile($))),
       cards: await storeGet<CardClaims>($, CLAIMS_KEY, {}),
     },
     now,
@@ -1003,7 +1008,7 @@ export async function noteSeen($: EngineInterface, human: boolean): Promise<void
   const mine = (await storeGet<Seen>($, 'mm.seen', {}))[me]
   // (the tick's word is needed only every couple of minutes: ALIVE_MS is five)
   if (!human && mine && now - mine.tick < ALIVE_MS / 2) return
-  const home = await mayHoldCard($)
+  const home = (await mayHoldCard($)) && !(await staleProfile($))
   const written: { entry?: Seen[string] } = {}
   await patchStore<Seen>($, 'mm.seen', {}, seen => {
     const was = seen[me]

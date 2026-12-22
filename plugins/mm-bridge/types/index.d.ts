@@ -614,8 +614,9 @@ export type MmYouDot = { key: 'pins' | 'late' | 'replies' | 'sessions' | 'pace' 
 /**
  * (0.7.73) A thread that declared `mm waiting` and so waits on the person: its client's project when it is linked to one, its name, the
  * question, and the thread (`target`) a press opens. The You section shows it beside that client's row, or as a row of its own.
+ * (0.7.155) `where`: the thread is not in this app, and where it is ("on another computer").
  */
-export type MmYouWait = { sid: string; projectId?: string; client: string; question: string; type: string }
+export type MmYouWait = { sid: string; projectId?: string; client: string; question: string; type: string; where?: string }
 /**
  * (0.7.73) The strip as this thread last worked it out, the band's one line, the dot whose line is open in the pane, and the threads that
  * wait on the person (`mm waiting`). ⛔ No `here` (this thread's client's pace for the theme's glow): Rob 2026-11-25, "i dont think i want

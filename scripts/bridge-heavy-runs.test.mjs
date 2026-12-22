@@ -98,17 +98,31 @@ test('every program it starts is a light one: memory and load readers, file hous
 // itself, ops.decision_log 704f14d8) The bridge's one start of its own is `autoStart`: a client with something due now and no
 // thread, in the client folder, idle, under the card's claim, and the card whenever it does not start. Every other start_session it
 // makes is a card (own_initiative), and every other client thread is handed to Claude for the person's own turn.
-test('the bridge starts by itself only a card the person presses, or (0.7.141) a missing client thread in autoStart; any other new thread is handed to Claude for the person\'s own turn', () => {
+// (0.7.155; Rob, 2026-12-22) Two more, on his words. "start the threads either on the server or on their device, depending on resources":
+// `startOnServer` is autoStart's own start, on the server when this computer is short, and nothing else calls it. "If it needs the team
+// member, it needs to be pinned on the device they're on", "the chips should automatically start, if possible, with the chip being
+// presented as a fallback for every missing thread": `bringAsks` opens a thread here for a question that waits in a thread this app
+// cannot show, once for each question, the card when it does not start.
+test('the bridge starts by itself only a card the person presses, (0.7.141) a missing client thread in autoStart, or (0.7.155) a question from a thread this app cannot show in bringAsks; any other new thread is handed to Claude for the person\'s own turn', () => {
   const all = Object.values(code).join('\n')
   const calls = [...all.matchAll(/'start_session',\s*\{\s*initiation:\s*'([a-z_]+)'/g)].map(x => x[1])
-  assert.deepEqual([...calls].sort(), ['own_initiative', 'user_asked'])
-  assert.equal((all.match(/\$\.mcp\.call\('ccd_session', 'start_session'/g) ?? []).length, 2)
-  // the user_asked start is autoStart's, and only there
+  assert.deepEqual([...calls].sort(), ['own_initiative', 'user_asked', 'user_asked', 'user_asked'])
+  assert.equal((all.match(/\$\.mcp\.call\('ccd_session', 'start_session'/g) ?? []).length, 4)
+  // each user_asked start is in one of the three, once, and nowhere else
+  const START = "$.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked'"
+  const inFn = []
+  for (const [m, c] of Object.entries(code)) {
+    for (let at = c.indexOf(START); at >= 0; at = c.indexOf(START, at + 1)) {
+      const fn = [...c.slice(0, at).matchAll(/^(?:export )?async function (\w+)\(/gm)].at(-1)
+      inFn.push(`${m} ${fn?.[1]}`)
+    }
+  }
+  assert.deepEqual(inFn.sort(), ['register.tsx autoStart', 'register.tsx startOnServer', 'waits.ts bringAsks'])
+  // and the start on the server is autoStart's alone
   const reg = code['register.tsx']
-  const at = reg.indexOf("$.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked'")
-  assert.ok(at > 0)
-  const fn = reg.lastIndexOf('\nasync function ', at)
-  assert.equal(reg.slice(fn + 1, fn + 1 + 'async function autoStart('.length), 'async function autoStart(')
+  const uses = [...reg.matchAll(/(?<!function )\bstartOnServer\(/g)]
+  assert.equal(uses.length, 1)
+  assert.equal([...reg.slice(0, uses[0].index).matchAll(/^(?:export )?async function (\w+)\(/gm)].at(-1)?.[1], 'autoStart')
   assert.ok(all.includes("initiation: 'user_asked'"), 'kickoffs hands Claude user_asked arguments')
 })
 

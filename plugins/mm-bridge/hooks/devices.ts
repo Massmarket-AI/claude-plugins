@@ -26,7 +26,17 @@ export function serverRow(m: Record<string, unknown>): boolean {
 }
 
 /** One of the person's devices, kept to what the start needs: the project ids its last report shows a thread for. */
-export type PinDevice = { name: string; id: string; label: string; server: boolean; current: boolean; reportedAt: number; threads: string[] }
+export type PinDevice = {
+  name: string
+  id: string
+  label: string
+  server: boolean
+  current: boolean
+  reportedAt: number
+  threads: string[]
+  /** (0.7.155) When the person was last active there, as that computer said it (its last typed prompt). Absent: not known. */
+  activeAt?: number
+}
 
 const DAY_MS = 24 * 3_600_000
 const ID_RE = /^[0-9a-f]{12}$/
@@ -58,6 +68,7 @@ export function devicesOf(body: unknown, myId: string): PinDevice[] | null {
       current: d.current === true,
       reportedAt: Date.parse(String(d.reported_at ?? '')),
       threads,
+      ...(Number.isFinite(Date.parse(String(d.last_active_at ?? ''))) ? { activeAt: Date.parse(String(d.last_active_at)) } : {}),
     })
   }
   const me = all.find(d => d.id === myId)
@@ -72,15 +83,30 @@ export type DeviceCall = { start: true } | { start: false; line: string | null }
  * Two or more: start only when (a) no other device in D has a report from the last 24 hours whose item for this client shows a
  * thread, and (b) this device is the `current` one. Otherwise the card, with its line, placed verbatim. Pure.
  */
-export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number): DeviceCall {
+export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number, typed: number | null = null): DeviceCall {
   const d = mine.filter(x => !x.server)
   if (d.length <= 1) return { start: true }
   const pid = projectId.toLowerCase()
   const has = d.find(x => x.id !== myId && now - x.reportedAt >= 0 && now - x.reportedAt < DAY_MS && x.threads.includes(pid))
   if (has) return { start: false, line: `The thread for ${client} is on your ${has.label}.` }
   if (mine.find(x => x.id === myId)?.current) return { start: true }
+  // (0.7.155) or they typed here since they were last active on the current one
+  if (typed !== null && mine.some(x => x.id !== myId && x.current && x.activeAt !== undefined) && !deviceInUse(mine, myId, typed)) return { start: true }
   const cur = mine.find(x => x.id !== myId && x.current)
   return { start: false, line: cur ? `You're working on your ${cur.label} now, so the thread starts there.` : null }
+}
+
+/**
+ * ⛔ (0.7.155; Rob, 2026-12-22: "nothing should be served to profiles or devices not currently in use") The computer the person is on
+ * now, when it is not this one: another of theirs that is no server, that OW holds as the `current` one, and where they were active
+ * after they last typed here (`typed`, null when they never did). Null: this one, or not known, and then this computer acts as before.
+ * A prompt typed here makes this one theirs at once, whatever OW last said. Pure.
+ */
+export function deviceInUse(mine: readonly PinDevice[], myId: string, typed: number | null): PinDevice | null {
+  if (mine.find(x => x.id === myId)?.current) return null
+  const cur = mine.find(x => x.id !== myId && x.current && !x.server)
+  if (!cur || cur.activeAt === undefined) return null
+  return typed !== null && typed >= cur.activeAt ? null : cur
 }
 
 /** (0.7.148) The person's devices as last read (`mm.devices`): `{ at, member, id, mine }`, mine null when not known. */
@@ -88,6 +114,8 @@ const DEVICES_KEY = 'mm.devices'
 /** As `computersSeen` caches today (COMPUTERS_READ_MS, COMPUTERS_RETRY_MS). */
 const DEVICES_READ_MS = 30 * 60_000
 const DEVICES_RETRY_MS = 5 * 60_000
+/** (0.7.155) With two or more computers of theirs, how soon it is read again: which one they are on changes during a day. */
+const DEVICES_SHARED_MS = 10 * 60_000
 
 /**
  * (0.7.148) This device's id and the person's devices (`devicesOf`), read from OW at most every DEVICES_READ_MS, or null when either
@@ -104,7 +132,8 @@ export async function devicesSeenOf(
     const had = obj(await $.store.get(DEVICES_KEY))
     const age = o.now - Number(had?.at)
     const known = Array.isArray(had?.mine)
-    if (had && had.member === member && had.id === id && age >= 0 && age < (known ? DEVICES_READ_MS : DEVICES_RETRY_MS)) return known ? { id, mine: had.mine as PinDevice[] } : null
+    const every = !known ? DEVICES_RETRY_MS : (had?.mine as PinDevice[]).filter(d => !d.server).length > 1 ? DEVICES_SHARED_MS : DEVICES_READ_MS
+    if (had && had.member === member && had.id === id && age >= 0 && age < every) return known ? { id, mine: had.mine as PinDevice[] } : null
     let mine: PinDevice[] | null = null
     try {
       const r = await $.http.fetch(`${o.ext}/bridge-pins`, { headers: await o.headers(), timeoutMs: 15_000 })
@@ -119,6 +148,16 @@ export async function devicesSeenOf(
   }
 }
 
+/** ⛔ (0.7.155) The computer the person is on now, when it is another than this one (`deviceInUse`), or null. Never throws. */
+export async function inUseElsewhere(
+  $: EngineInterface,
+  o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
+  typed: number | null,
+): Promise<PinDevice | null> {
+  const seen = await devicesSeenOf($, o)
+  return seen ? deviceInUse(seen.mine, seen.id, typed) : null
+}
+
 /** (0.7.148) The line a client's card carries this tick, by project id, set where the device check put the card up (`deviceStartOf`). */
 const cardLines = new Map<string, { at: number; line: string }>()
 
@@ -131,11 +170,12 @@ export async function deviceStartOf(
   o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
   projectId: string,
   client: string,
+  typed: number | null = null,
 ): Promise<boolean | null> {
   cardLines.delete(projectId)
   const seen = await devicesSeenOf($, o)
   if (!seen) return null
-  const call = deviceCall(seen.mine, seen.id, projectId, client, o.now)
+  const call = deviceCall(seen.mine, seen.id, projectId, client, o.now, typed)
   if (!call.start && call.line) cardLines.set(projectId, { at: o.now, line: call.line })
   return call.start
 }

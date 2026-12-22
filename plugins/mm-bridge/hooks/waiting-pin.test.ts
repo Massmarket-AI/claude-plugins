@@ -15,10 +15,10 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import { answerTitle, answerWhy, threadWhy } from './queue'
 import type { Feed } from './queue'
-import { ANSWER_CLEARED, ANSWER_CLIENTS_ONLY, ANSWER_REFUSED, ANSWER_TOOL_TEXT, ASK_MAX, answerArgs, answerNoted, cutAsk, declaredOf, pinReport } from './threads'
+import { ANSWER_CLEARED, ANSWER_REFUSED, ANSWER_TOOL_TEXT, ASK_MAX, answerArgs, answerNoted, cutAsk, declaredOf, pinReport } from './threads'
 import type { PinReport } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
-import { NOW, HOUR, LONG, ACME, PKG, SELF, thread, feed, world, tool, person, tickOnce, bandLines, minutesOn } from './register-world.test-helper'
+import { NOW, HOUR, LONG, ACME, PKG, SELF, thread, feed, world, tool, person, tickOnce, bandLines, minutesOn, waitId } from './register-world.test-helper'
 
 const ACME_NAME = 'Acme Roofing'
 /** Nothing on OW's feed for anyone: every client is clear. The member's projects still name Acme. */
@@ -96,7 +96,7 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
       await tickOnce($, w)
       expect(pinnedHere(w)).toBe(false)
       expect(await tool($, `waiting ${type} -- ${ASK}`)).toBe(answerNoted(type))
-      expect(declaredHere(w)[SELF]).toEqual({ type, ask: ASK, at: NOW + 4_000 })
+      expect(declaredHere(w)[SELF]).toEqual({ type, ask: ASK, at: NOW + 4_000, ow: waitId(0) })
       await settle(w)
       expect(pinnedHere(w)).toBe(true)
       expect(pinRecord(w)).toEqual({ projectId: ACME, client: ACME_NAME, byUs: true, waiting: true })
@@ -119,15 +119,31 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
     expect(pinnedHere(w)).toBe(false)
   })
 
-  test('a thread linked to no client is told the bridge pins client threads only; nothing is stored, nothing pinned', LONG, async ($, on) => {
+  // ⛔ (0.7.155, Rob 2026-12-22: "If it needs the team member, it needs to be pinned on the device they're on") Until 0.7.154 it was refused.
+  test('(0.7.155) a thread linked to no client is pinned for its question too, never renamed; the person\'s unpin stands until a new one', LONG, async ($, on) => {
     const w = world(on, { feed: silent() })
     await tickOnce($, w)
-    expect(await tool($, `waiting send -- ${ASK}`)).toBe(ANSWER_CLIENTS_ONLY)
-    expect(w.stored['mm.waiting']).toBeUndefined()
-    expect(await tool($, 'waiting clear')).toBe(ANSWER_CLEARED)
-    expect(w.stored['mm.waiting']).toBeUndefined()
-    await minutesOn(w, 6)
+    const title = w.threads.get(SELF)?.title
+    expect(await tool($, `waiting send -- ${ASK}`)).toBe(answerNoted('send'))
+    expect(declaredHere(w)[SELF]).toEqual({ type: 'send', ask: ASK, at: NOW + 4_000, loose: true, ow: waitId(0) } as never)
+    await settle(w)
+    expect(pinnedHere(w)).toBe(true)
+    expect(w.threads.get(SELF)?.title).toBe(title)
+    expect(w.waitPosts[0]).toMatchObject({ action: 'open', app_session_id: SELF, kind: 'send', question: ASK })
+    expect(w.waitPosts[0]?.project_id).toBeUndefined()
+    // their unpin stands for that question
+    ;(w.threads.get(SELF) as { pinned: boolean }).pinned = false
+    await minutesOn(w, 12)
     expect(pinnedHere(w)).toBe(false)
+    // a new one pins it again; answered, the pin is theirs to take off (0.7.140) and OW holds nothing
+    await tool($, 'waiting risk -- Rotate the key now?')
+    await settle(w)
+    expect(pinnedHere(w)).toBe(true)
+    await person($, 'Yes.')
+    await settle(w)
+    expect(declaredHere(w)[SELF]).toBeUndefined()
+    expect(w.waitRows).toEqual([])
+    expect(pinnedHere(w)).toBe(true)
   })
 
   test('the person\'s next prompt in the thread answers it: the declaration goes and the bridge\'s pin comes off; a bridge update or another session\'s message does not', LONG, async ($, on) => {

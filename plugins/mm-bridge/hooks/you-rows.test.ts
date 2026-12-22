@@ -3,7 +3,7 @@
 
 import { describe, expect, test } from 'claude-code/testing'
 import type { QueueItem } from './queue'
-import { YOU_DETAIL_MAX, agoWords, subjectOf, youAsk, youClock, youDetails, youPage, youPin, youRow, youRows } from './you'
+import { YOU_DETAIL_MAX, agoWords, subjectOf, withWaits, youAsk, youClock, youDetails, youPage, youPin, youRow, youRows } from './you'
 
 // Tuesday 2026-11-24, 10 AM in New York
 const NOW = Date.parse('2026-11-24T15:00:00Z')
@@ -133,6 +133,25 @@ describe('0.7.73: the pin, and why', () => {
     const r = youRow(it, NOW, { pin: { pinned: true }, waiting: 'Send the reply now?', target: 'local_x' })
     expect(r).toMatchObject({ client: 'Crucial Hire', ask: 'approve the reply to Zach about "Invite failures"', when: 'due 3:45 PM', pin: 'pinned', target: 'local_x' })
     expect(r.why).toBe('due within 24 business hours · reply ready for your go · waiting on you: Send the reply now')
+  })
+})
+
+describe('0.7.155: a question whose thread is not in this app (withWaits)', () => {
+  const ask = { sid: 'local_there', client: 'Cedar Dental', question: 'Send the recap to Kim?', type: 'send' }
+
+  test('a row of its own: it needs a pin, says where its thread is, and opens nothing', () => {
+    const [row] = withWaits([], [{ ...ask, where: 'on another computer' }])
+    expect([row?.ask, row?.pin, row?.pinWhy, row?.target]).toEqual(['answer: Send the recap to Kim?', 'needs_pin', 'its thread is on another computer', undefined])
+    // one whose thread is here is pinned, and opens it
+    const [here] = withWaits([], [ask])
+    expect([here?.pin, here?.target]).toEqual(['pinned', 'local_there'])
+  })
+
+  test('beside the client\'s own row: the row says where, and never opens a thread this app does not have', () => {
+    const rows = youRows([item({ client: 'Cedar Dental', tasks: 1, taskTitles: ['Fix the form'], dueAt: NOW + 3 * H })], NOW, {})
+    const [row] = withWaits(rows, [{ ...ask, projectId: P(1), where: 'on another computer' }])
+    expect(row?.why).toContain('waiting on you (on another computer): Send the recap to Kim?')
+    expect(row?.target).toBeUndefined()
   })
 })
 

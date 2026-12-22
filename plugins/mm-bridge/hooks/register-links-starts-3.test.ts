@@ -2453,7 +2453,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     }
     // nothing but the feed was fetched (and (0.7.23) the sync's pin report): no resolve until a press
     expect(w.resolves).toEqual([])
-    expect(w.fetched.filter(u => !u.endsWith('/api/ext/bridge-pins')).every(u => u.startsWith('https://onboarding-wizard.massmarket.ai/api/ext/closeout?'))).toBe(true)
+    expect(w.fetched.filter(u => !/\/api\/ext\/(?:bridge-pins|thread-waits)$/.test(u)).every(u => u.startsWith('https://onboarding-wizard.massmarket.ai/api/ext/closeout?'))).toBe(true)
   })
 
   test('a feed with no person_alerts key (an OW that does not send them yet) draws the pane exactly as before', async ($, on) => {
