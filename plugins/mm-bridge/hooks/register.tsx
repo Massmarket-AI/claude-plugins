@@ -542,7 +542,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const listed = await sessions($)
   const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
   // (0.7.160) and to a lane's own thread; the thread linked to the internal project is Sales and outreach's
-  const { lists, depts, lanes } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[], lanes: [] as DeptPart[] } : routeSync(feed, now, live.values(), await storeGet<Record<string, string>>($, 'mm.links', {}), await storeGet<Record<string, string>>($, 'mm.marked', {}))
+  const laneRecord = async (key: string): Promise<Record<string, string>> => (listed !== null && mayLane(feed) ? await storeGet<Record<string, string>>($, key, {}) : {})
+  const { lists, depts, lanes } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[], lanes: [] as DeptPart[] } : routeSync(feed, now, live.values(), await laneRecord('mm.links'), await laneRecord('mm.marked'))
   // ⛔ (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") the clients the cut alone
   // cleared: their threads clear as any other's, but a pin the person put there stays. Used for that and nothing else.
   const pastCut = pastCutClients(feed, now)
@@ -2832,7 +2833,7 @@ import type { Ow } from './waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverHostOf } from './room'
-import { departmentUpdates, isSalesOwn, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
+import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { RcEntry, RcRecord, RcWait } from './rc'
 import { stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'

@@ -315,6 +315,12 @@ export function routedLists(feed: Feed, now: number, depts: DeptThreads): Lists 
   return buildLists(split ? split.sales : feed, now)
 }
 
+/** (0.7.161) Whether any row of the feed could go to a lane's thread, or wake Sales and outreach's own: only then does the sync read which threads those are. */
+export const mayLane = (feed: Feed): boolean => {
+  const t: TicketLists = feed.tickets ?? {}
+  return Boolean(t.internal_queue?.length || t.internal_queue_older?.length) || [...(feed.asks ?? []), ...DATED.flatMap(k => t[k] ?? [])].some(row => laneOf(row) !== null)
+}
+
 /**
  * The sync's lists and each department's part, as one item each (a part whose rows list nothing now is left out). (0.7.160)
  * `lanes`: each lane's part, and Sales and outreach's own (`salesOwn`), for the thread linked to the internal project while the
