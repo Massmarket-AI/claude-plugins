@@ -4878,6 +4878,8 @@ async function tick($: EngineInterface): Promise<void> {
       }
       // (0.7.34) Team now, for every thread here
       await teamPass($)
+      // (0.7.158) System health, for every thread here
+      await healthTick($, true)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
       // (0.7.103) the usage portions, when a thread wants them: not waited for
@@ -4910,7 +4912,7 @@ async function tick($: EngineInterface): Promise<void> {
     // (0.6.0) this thread's Tracking part, status line and band line, from the store; the pane opens for a new project
     await drawTrack($, 'tick')
     await drawTeam($)
-    await healthTick($)
+    if (!leaseHeld.has(id)) await healthTick($, false)
     await drawStats($)
     // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
@@ -8922,8 +8924,8 @@ async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
 }
 
 /** (0.7.158) System health read (`healthPass`: at most one request per computer when it is due) and drawn in this thread: a redraw only when it says something else. */
-async function healthRead($: EngineInterface, force = false): Promise<void> {
-  const read = await healthPass($, { ext: EXT, headers: () => authHeaders($) }, force)
+async function healthRead($: EngineInterface, force = false, ask = true): Promise<void> {
+  const read = ask ? await healthPass($, { ext: EXT, headers: () => authHeaders($) }, force) : undefined
   const kept = read ?? (await storeGet<HealthKept>($, HEALTH_KEY, {}))
   const now = await $.clock.now()
   await $.state.set(HEALTH_AGAIN, healthAgain(kept, now))
@@ -8932,11 +8934,15 @@ async function healthRead($: EngineInterface, force = false): Promise<void> {
   if (!sameValue(was ?? null, next)) await $.state.set(HEALTH, next)
 }
 
-/** (0.7.158) On the tick: every minute in a thread whose dropdown is open, every 5 where it is closed, so an idle thread hardly reads for it. */
-async function healthTick($: EngineInterface): Promise<void> {
+/**
+ * (0.7.158) On the tick: every minute in a thread whose dropdown is open, every 5 where it is closed, so an idle thread hardly reads for it.
+ * ⛔ Closed, only the thread that does the syncing (`syncs`) asks OW; every other draws what is stored.
+ */
+async function healthTick($: EngineInterface, syncs: boolean): Promise<void> {
   try {
-    if ((await $.state.get(FOLDS)).value?.health !== true && (await $.clock.now()) < (Number((await $.state.get(HEALTH_AGAIN)).value) || 0)) return
-    await healthRead($)
+    const open = (await $.state.get(FOLDS)).value?.health === true
+    if (!open && (await $.clock.now()) < (Number((await $.state.get(HEALTH_AGAIN)).value) || 0)) return
+    await healthRead($, false, syncs || open)
   } catch {
     // the next tick reads it
   }

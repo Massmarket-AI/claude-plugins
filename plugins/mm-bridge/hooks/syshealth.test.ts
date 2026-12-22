@@ -2,6 +2,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import type { Drawing } from './register-world.test-helper'
 import { LONG, NOW, buttons, feed, onlyReads, pane, tickOnce, tree, world } from './register-world.test-helper'
+import { VERSION } from './register'
 import { healthFrom, healthHeading, healthLines, healthShown } from './syshealth'
 
 const MIN = 60_000
@@ -69,6 +70,28 @@ describe('the pane', () => {
     const later = asks(w)
     for (let i = 0; i < 10; i++) await w.clock.advance(MIN)
     expect(asks(w)).toBe(later + 2)
+    await ui.unmount()
+  })
+
+  test('⛔ closed, a thread that does not do the syncing never asks: it draws what is stored; opened there, it asks', LONG, async ($, on) => {
+    const w = world(on, { feed: feed(), health: good })
+    await tickOnce($, w)
+    // from here on another thread does the syncing
+    w.stored['mm.lease'] = { owner: 'another-session', until: NOW + 24 * 60 * MIN, version: VERSION }
+    await w.clock.advance(MIN)
+    const n = asks(w)
+    for (let i = 0; i < 12; i++) await w.clock.advance(MIN)
+    expect(asks(w)).toBe(n)
+    const ui = await pane($)
+    expect(await label(ui)).toBe('System health · all good  ▸')
+    // that thread read a newer one: drawn here within two minutes, without asking
+    w.stored['mm.health'] = { asked: NOW + 13 * MIN, got: NOW + 13 * MIN, read: healthFrom(bad().body)! }
+    await w.clock.advance(MIN)
+    await w.clock.advance(MIN)
+    expect(await label(ui)).toBe('System health · 2 need a look  ▸')
+    expect(asks(w)).toBe(n)
+    await ui.press({ key: TOGGLE })
+    expect(asks(w)).toBe(n + 1)
     await ui.unmount()
   })
 

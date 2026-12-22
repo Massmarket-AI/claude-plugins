@@ -72,8 +72,9 @@ export function healthLines(h: MmHealth | null | undefined): TeamLine[] {
     .map(i => ({ text: ` ${MARK[i.state]} ${i.label}: ${i.detail}`, ...(i.state === 'warn' || i.state === 'down' ? { color: COLOR[i.state] } : { dim: true }) }))
 }
 
-/** When a thread whose dropdown is closed looks again: in 5 minutes, or at its next tick while something does not answer. */
-export const healthAgain = (k: HealthKept, now: number): number => (k.misses || k.fail ? 0 : now + TEAM_CLOSED_MS - TEAM_SLACK_MS)
+/** When a thread whose dropdown is closed looks at the store again: once the next read is due, a minute on when it is late, at its next tick while something does not answer. */
+export const healthAgain = (k: HealthKept, now: number): number =>
+  k.misses || k.fail ? 0 : Math.max((Number(k.asked) || 0) + TEAM_CLOSED_MS, now + TEAM_OPEN_MS) - TEAM_SLACK_MS
 
 /** What the pane draws from what is kept. */
 export function healthShown(k: HealthKept, now: number): MmHealth {
@@ -82,8 +83,8 @@ export function healthShown(k: HealthKept, now: number): MmHealth {
 }
 
 /**
- * The read, for every thread here: whichever thread looks first once 5 minutes are up asks for all of them, and every minute for
- * HEALTH_OPEN_FOR_MS after the person opens the dropdown on this computer; at once (`force`) when they open it. ⛔ Never throws into the
+ * The read, for every thread here: the thread that does the syncing asks for all of them every 5 minutes, and the one whose dropdown is
+ * open every minute for HEALTH_OPEN_FOR_MS after the person opened it; at once (`force`) when they open it. ⛔ Never throws into the
  * tick; sends, pins and sounds nothing.
  * Its running cost (Rob, 2026-12-22: "I care about the ongoing cost of maintaining it"): no model call; one small request per computer
  * each time, however many threads are open; and a thread whose dropdown is closed looks at the store every 5 minutes (`healthAgain`).
