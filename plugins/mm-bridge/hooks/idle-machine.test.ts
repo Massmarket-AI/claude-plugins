@@ -6,7 +6,7 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { WorldOptions } from './register-world.test-helper'
 import { ACME, LONG, ME, SELF, closeouts, feed, minutesOn, tickOnce, tool, world } from './register-world.test-helper'
-import { MACHINE_ID } from './machine'
+import { MACHINE_ID, MACHINE_ID_BLOCK } from './machine'
 
 const ID = 'a1b2c3d4e5f6'
 const IDLE = { status: 200, body: { ok: true, stored: false, machine_idle: true, last_active_at: '2026-12-10T15:00:00.000Z' } }
@@ -16,9 +16,16 @@ const idleWorld = (on: On, over: WorldOptions = {}) => world(on, { feed: feed(),
 const idleReads = (w: { fetched: string[] }) => w.fetched.filter(u => u.includes('/setup-report?') && u.includes('include_idle=1'))
 
 describe('0.7.144 the idle-machine cutoff, the bridge half', () => {
-  test('the id is the hook\'s: sha256 of the host name, a NUL and the home folder, its first 12 hex, by node', () => {
+  test('(0.7.152) the id is the hook\'s: its machine-id block run as written by node, the computer\'s own id and never the host name', () => {
     expect(MACHINE_ID[0]).toBe('node')
-    expect(MACHINE_ID[2]).toContain('createHash("sha256").update(o.hostname()+"\\u0000"+o.homedir()).digest("hex").slice(0,12)')
+    expect(MACHINE_ID[1]).toBe('-e')
+    expect(MACHINE_ID[2].startsWith(MACHINE_ID_BLOCK)).toBe(true)
+    expect(MACHINE_ID[2].slice(MACHINE_ID_BLOCK.length)).toContain('mmMachineIds()')
+    expect(MACHINE_ID_BLOCK.startsWith('// ===== BEGIN MACHINE ID (hook 0.17.3) =====')).toBe(true)
+    expect(MACHINE_ID_BLOCK.endsWith('// ===== END MACHINE ID =====')).toBe(true)
+    for (const source of ['IOPlatformUUID', 'MachineGuid', '/etc/machine-id', '/var/lib/dbus/machine-id', 'machine-id.json', 'createHash("sha256")']) {
+      expect(MACHINE_ID_BLOCK).toContain(source)
+    }
   })
 
   test('every OW request names this computer; the id is worked out once and kept', LONG, async ($, on) => {
@@ -30,6 +37,26 @@ describe('0.7.144 the idle-machine cutoff, the bridge half', () => {
     expect(w.pinPosts.every(p => p.headers['X-MM-Machine'] === ID)).toBe(true)
     expect(w.idRuns.length).toBe(1)
     expect(w.stored['mm.machine']).toMatchObject({ id: ID })
+  })
+
+  test('(0.7.152) the id before 0.7.152 goes as X-MM-Machine-Legacy, and is kept beside the id', LONG, async ($, on) => {
+    const w = idleWorld(on, { machineLegacy: '08ff60cfaaec' })
+    await tickOnce($, w)
+    expect(w.pinPosts.length).toBeGreaterThan(0)
+    expect(w.pinPosts.at(-1)?.headers['X-MM-Machine']).toBe(ID)
+    expect(w.pinPosts.at(-1)?.headers['X-MM-Machine-Legacy']).toBe('08ff60cfaaec')
+    expect(w.stored['mm.machine']).toMatchObject({ v: 2, id: ID, legacy: '08ff60cfaaec' })
+    expect(w.idRuns.length).toBe(1)
+  })
+
+  test('(0.7.152) an id kept by 0.7.151 or older (the host-name id, no version) is never used: the id is worked out again', LONG, async ($, on) => {
+    const w = idleWorld(on, { store: { 'mm.links': { [ACME]: SELF }, 'mm.machine': { id: '92757b45de30', at: Number.MAX_SAFE_INTEGER } } })
+    await tickOnce($, w)
+    expect(w.idRuns.length).toBe(1)
+    expect(w.pinPosts.at(-1)?.headers['X-MM-Machine']).toBe(ID)
+    expect(w.pinPosts.every(p => p.headers['X-MM-Machine'] !== '92757b45de30')).toBe(true)
+    expect(w.pinPosts.at(-1)?.headers['X-MM-Machine-Legacy']).toBeUndefined()
+    expect(w.stored['mm.machine']).toMatchObject({ v: 2, id: ID, legacy: null })
   })
 
   test('without node, OW is asked as before 0.7.144, and the id is tried again only after an hour', LONG, async ($, on) => {
