@@ -211,10 +211,10 @@ export async function ranOnServer($: EngineInterface, sid: string): Promise<bool
   }
 }
 
-// ---------------------------------------------------------------- (0.7.161) the server is for client work only
+// ---------------------------------------------------------------- (0.7.162) the server is for client work only
 
 /**
- * ⛔ (0.7.161; Rob, 2026-12-22: "I do think it's important that they can only run threads for our clients on the bridge or on the
+ * ⛔ (0.7.162; Rob, 2026-12-22: "I do think it's important that they can only run threads for our clients on the bridge or on the
  * server", and "as long as we're following the rule of only client work, that should also eliminate some of that issue") The bridge
  * starts a server thread only for a client. A thread a teammate opens there by hand has nothing in front of it, and it takes memory
  * everyone's client threads and the company's automations share. So the second prompt they type in one with no client on record

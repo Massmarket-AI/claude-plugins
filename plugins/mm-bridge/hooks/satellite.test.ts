@@ -10,7 +10,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { SATELLITE_PANE } from './register-pure'
 import { SATELLITE_TEXT } from './register'
 import { SERVER_CLIENT_ONLY, namesClient } from './room'
-import { ACME, BOLT, CEDAR, LONG, PANE, buttons, feed, lines, mm, skill, skillsOk, thread, tickOnce, world } from './register-world.test-helper'
+import { ACME, BOLT, CEDAR, LONG, PANE, SELF_CLI, buttons, feed, lines, mm, skill, skillsOk, thread, tickOnce, world } from './register-world.test-helper'
 
 const START = 'mcp__ccd_session__start_session'
 const SERVER_SID = 'local_5e7e0000-0000-4000-8000-000000000001'
@@ -114,7 +114,7 @@ describe('0.7.154: the pane of a thread on a server never draws the list stored 
   })
 })
 
-describe('0.7.161 (Rob, 2026-12-22: "only run threads for our clients"): a teammate\'s server thread with no client says so once', () => {
+describe('0.7.162 (Rob, 2026-12-22: "only run threads for our clients"): a teammate\'s server thread with no client says so once', () => {
   const HOME = '/home/asif'
   const teammate = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME, CLAUDE_SSH_CHILD: '1' }
   const type = ($: Parameters<typeof mm>[0], text: string, kind = 'composer') => $.prompt.submit({ text, wait: false, origin: { kind } } as never)
@@ -139,8 +139,7 @@ describe('0.7.161 (Rob, 2026-12-22: "only run threads for our clients"): a teamm
   })
 
   test('nor does one whose client skill was loaded, as the tracker records it', LONG, async ($, on) => {
-    const sid = String(await $.session.id())
-    const w = world(on, { env: teammate, files: { [`${HOME}/.claude/mm-hooks/state/declarations/${sid}.json`]: { text: '{"declared_skill":"cedar-dental-project"}' } } as never })
+    const w = world(on, { env: teammate, files: { [`${HOME}/.claude/mm-hooks/state/declarations/${SELF_CLI}.json`]: { text: '{"declared_skill":"cedar-dental-project"}' } } as never })
     for (const t of ['fix the intake form', 'go on', 'thanks']) await type($, t)
     expect(said(w)).toBe(0)
   })
