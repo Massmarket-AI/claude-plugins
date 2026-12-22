@@ -9,6 +9,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { SATELLITE_PANE } from './register-pure'
 import { SATELLITE_TEXT } from './register'
+import { SERVER_CLIENT_ONLY, namesClient } from './room'
 import { ACME, BOLT, CEDAR, LONG, PANE, buttons, feed, lines, mm, skill, skillsOk, thread, tickOnce, world } from './register-world.test-helper'
 
 const START = 'mcp__ccd_session__start_session'
@@ -110,5 +111,55 @@ describe('0.7.154: the pane of a thread on a server never draws the list stored 
     expect(w.stored['mm.last']).toEqual(old)
     expect(w.stored['mm.links']).toEqual({})
     expect(w.calls.filter(c => c.tool === 'start_session' || c.tool === 'spawn_task')).toEqual([])
+  })
+})
+
+describe('0.7.161 (Rob, 2026-12-22: "only run threads for our clients"): a teammate\'s server thread with no client says so once', () => {
+  const HOME = '/home/asif'
+  const teammate = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME, CLAUDE_SSH_CHILD: '1' }
+  const type = ($: Parameters<typeof mm>[0], text: string, kind = 'composer') => $.prompt.submit({ text, wait: false, origin: { kind } } as never)
+  const said = (w: ReturnType<typeof world>) => w.prompts.filter(p => String(p.text).includes(SERVER_CLIENT_ONLY)).length
+
+  test('the second typed prompt carries it, and no other', LONG, async ($, on) => {
+    const w = world(on, { env: teammate })
+    await type($, 'plan my holiday')
+    expect(said(w)).toBe(0)
+    await type($, 'and the flights')
+    expect(w.prompts.at(-1)?.text).toBe(`and the flights\n\n${SERVER_CLIENT_ONLY}`)
+    await type($, 'and the hotel')
+    await type($, 'and the car')
+    expect(said(w)).toBe(1)
+  })
+
+  test('a thread the bridge started for a client carries none', LONG, async ($, on) => {
+    const w = world(on, { env: teammate })
+    await type($, kickoff, 'peer')
+    for (const t of ['go on', 'and the next one', 'thanks']) await type($, t)
+    expect(said(w)).toBe(0)
+  })
+
+  test('nor does one whose client skill was loaded, as the tracker records it', LONG, async ($, on) => {
+    const sid = String(await $.session.id())
+    const w = world(on, { env: teammate, files: { [`${HOME}/.claude/mm-hooks/state/declarations/${sid}.json`]: { text: '{"declared_skill":"cedar-dental-project"}' } } as never })
+    for (const t of ['fix the intake form', 'go on', 'thanks']) await type($, t)
+    expect(said(w)).toBe(0)
+  })
+
+  const never: Array<[string, Parameters<typeof world>[1]]> = [
+    ['on their own computer', { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: '/home/someone' } }],
+    ["on Rob's own server account", { env: { ...teammate, HOME: '/Users/robeason' } }],
+    ['with no tracker there, so nobody can tell', { env: teammate, noToken: true }],
+  ]
+  for (const [where, opts] of never) {
+    test(`⛔ never ${where}`, LONG, async ($, on) => {
+      const w = world(on, opts)
+      for (const t of ['plan my holiday', 'and the flights', 'and the hotel']) await type($, t)
+      expect(said(w)).toBe(0)
+    })
+  }
+
+  test('the record names a client only by a project skill', () => {
+    expect(namesClient('{"declared_skill":"cedar-dental-project"}')).toBe(true)
+    for (const r of ['{"declared_skill":"massmarket-internal-ops"}', '{"declared_task":"x"}', '', 'null', '{']) expect(namesClient(r)).toBe(false)
   })
 })

@@ -10,7 +10,9 @@ import type { EngineInterface } from 'claude-code'
 import type { CapHeld, LoadRead } from './load'
 import { LOAD_EVERY_MS, memoryLevel } from './load'
 import type { Platform } from './threads'
-import { instanceId } from './register-engine'
+import { currentFor, home, instanceId, satelliteHere, sessOf, setSess } from './register-engine'
+import { PERSON_ORIGINS } from './register-pure'
+import { threadKey } from './register-state'
 
 /** (0.7.148) A Mac's disk: the data volume, else the root. */
 export const DISK_MAC = ['/bin/df', '-k', '/System/Volumes/Data']
@@ -207,4 +209,45 @@ export async function ranOnServer($: EngineInterface, sid: string): Promise<bool
   } catch {
     return false
   }
+}
+
+// ---------------------------------------------------------------- (0.7.161) the server is for client work only
+
+/**
+ * ⛔ (0.7.161; Rob, 2026-12-22: "I do think it's important that they can only run threads for our clients on the bridge or on the
+ * server", and "as long as we're following the rule of only client work, that should also eliminate some of that issue") The bridge
+ * starts a server thread only for a client. A thread a teammate opens there by hand has nothing in front of it, and it takes memory
+ * everyone's client threads and the company's automations share. So the second prompt they type in one with no client on record
+ * carries this line, once a thread. ⛔ It costs nothing anywhere else: no timer, no request, and no read off a server.
+ */
+export const SERVER_CLIENT_ONLY =
+  "[mm-bridge] This thread runs on Massmarket's server and has no client on record. A teammate's server account is for our clients' work only (Rob, 2026-12-22). If this is a client's work, load that client's <client>-project skill now and carry on. If it is not, do none of it here: tell the person in one line that it belongs in a thread on their own computer, and stop."
+
+/** A teammate's home folder on the server. Rob's own account there is `/Users/robeason`, and his threads carry no line. */
+const TEAM_HOME = /^\/home\/(?!robeason(?:\/|$))[a-z0-9_-]+\/?$/
+
+/** Whether the tracker's record of a session (`declarations/<session id>.json`) names a client: the last project skill loaded there. Pure. */
+export function namesClient(record: string): boolean {
+  try {
+    const skill = (JSON.parse(record) as { declared_skill?: unknown } | null)?.declared_skill
+    return typeof skill === 'string' && /-project$/.test(skill)
+  } catch {
+    return false
+  }
+}
+
+/** The line for this prompt, or nothing. Called once the prompt is counted. Without the tracker there, nobody can tell, so nothing is said. */
+export async function serverClientNote($: EngineInterface, origin: string | undefined): Promise<string | undefined> {
+  if (!origin || !PERSON_ORIGINS.has(origin) || !(await satelliteHere($))) return undefined
+  const dir = String((await home($)) ?? '')
+  if (!TEAM_HOME.test(dir)) return undefined
+  const s = await sessOf($)
+  if (s.serverTold || s.unattended || s.single || s.prompts < 2) return undefined
+  const read = async (path: string): Promise<string | null> => $.fs.read(`${dir.replace(/\/$/, '')}/.claude/mm-hooks/${path}`).then(String, () => null)
+  if ((await read('token')) === null) return undefined
+  const sid = String(await $.session.id())
+  if (namesClient((await read(`state/declarations/${sid}.json`)) ?? '')) return undefined
+  if (await currentFor($, await threadKey($))) return undefined
+  await setSess($, { serverTold: true })
+  return SERVER_CLIENT_ONLY
 }

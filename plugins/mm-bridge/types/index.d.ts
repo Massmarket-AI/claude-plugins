@@ -446,6 +446,8 @@ export type MmSession = {
    * most one note per handoff per thread per day. Only today's are kept.
    */
   handoffTold?: string[]
+  /** (0.7.161) This server thread, with no client on record, was told once that the server is for client work only. */
+  serverTold?: boolean
 }
 
 /** (0.6.0) A client the band offers to track this thread to: its project, its name, and the skill that counts it. */
