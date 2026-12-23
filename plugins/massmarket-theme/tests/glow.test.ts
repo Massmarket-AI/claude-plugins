@@ -175,3 +175,49 @@ test('a thread reopened after a restart remembers how long it sat; MM_THREAD_LIN
   expect(said).toContain('full at 250K tokens')
   expect(said).toContain(`at ${Math.round(glowFor({ tokens: 220_000, threadLine: 250_000, isCold: true }) * 100)}% now`)
 })
+
+test("a thread's own line, where a fresh one is offered, brings the line in; no file or a broken one leaves compaction", async ($, on) => {
+  const clock = mock.clock(on, { now: NOON })
+  mock.store(on)
+  mock.env(on, { HOME: '/home/me' })
+  const PATH = '/home/me/.claude/mm-hooks/thread-line/s1'
+  const files = new Map<string, string>()
+  const asked: string[] = []
+
+  on('fs.read', (_, e) => {
+    asked.push(e.path)
+    const text = files.get(e.path)
+    if (text === undefined) {
+      throw new Error('ENOENT')
+    }
+
+    return { value: text } as never
+  })
+  on('command.register', () => ({ value: { command: 'look' } }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: { tokens: 208_000, window: 1_000_000, breakdown: { autoCompactThreshold: 267_000 } } } }) as never)
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'r' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const said = async (): Promise<string> => JSON.stringify(await $.command.run({ command: 'look', args: '', ...PERSON }))
+  const plain = Math.round(glowFor({ tokens: 208_000, compactAt: 267_000 }) * 100)
+  expect(await said()).toContain(`at ${plain}% now and full at 267K tokens`)
+  expect(asked[0]).toBe(PATH)
+
+  // Written after the turn has ended, it is picked up within the minute, with nobody doing anything.
+  files.set(PATH, '207977\n')
+  await clock.advance(60_000)
+  const ui = await $.ui.mount(BACKDROP)
+  const shader = await ui.find({ type: 'Shader' })
+  await ui.unmount()
+  expect((shader?.props as { values: { full: number } }).values.full).toBe(1)
+  expect(await said()).toContain('at 100% now and full at 208K tokens')
+
+  for (const broken of ['', 'soon', '-5', '0']) {
+    files.set(PATH, broken)
+    expect(await said()).toContain('full at 267K tokens')
+  }
+  files.delete(PATH)
+  expect(await said()).toContain('full at 267K tokens')
+})

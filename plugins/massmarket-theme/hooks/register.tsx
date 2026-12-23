@@ -268,7 +268,7 @@ export type Fullness = {
   compactAt?: number
   /** CLAUDE_CODE_AUTO_COMPACT_WINDOW, for when it doesn't. */
   window?: number
-  /** MM_THREAD_LINE: where a fresh thread is offered, when that comes first. */
+  /** Where a fresh thread is offered, when that comes first: MM_THREAD_LINE, or this thread's own line. */
   threadLine?: number
 }
 
@@ -614,6 +614,25 @@ async function envSizes($: EngineInterface): Promise<Pick<Fullness, 'window' | '
   }
 }
 
+/**
+ * The size at which our hooks offer to carry this thread on in a fresh one: ~/.claude/mm-hooks/thread-line/<session>,
+ * one number of tokens, which mm-hooks' thread-size-line.js writes at a turn's end while the thread qualifies and
+ * removes when it stops. No file, the usual case, means no fresh thread is offered here, so compaction is the line.
+ */
+async function ownLine($: EngineInterface, sid: string | undefined): Promise<number | undefined> {
+  // The id becomes a file name.
+  if (sid === undefined || !/^[\w-]+$/.test(sid)) {
+    return undefined
+  }
+  try {
+    const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
+
+    return home ? sizeIn(await $.fs.read(`${home}/.claude/mm-hooks/thread-line/${sid}`, { length: 32 })) : undefined
+  } catch {
+    return undefined
+  }
+}
+
 async function costNow($: EngineInterface): Promise<Cost | undefined> {
   const sid = await sessionId($)
   const seen = sid === undefined ? undefined : (await readSeen($))[sid]
@@ -635,7 +654,8 @@ async function costNow($: EngineInterface): Promise<Cost | undefined> {
   const life = seen?.life ?? '1h'
   // A thread with no activity noted (one that started before this version) counts as warm: never a nudge it can't back.
   const isCold = seen !== undefined && (await $.clock.now()) - seen.at > LIFE_MS[life]
-  const full: Fullness = { tokens, isCold, life, compactAt, ...(await envSizes($)) }
+  const env = await envSizes($)
+  const full: Fullness = { tokens, isCold, life, compactAt, ...env, threadLine: env.threadLine ?? (await ownLine($, sid)) }
 
   return { tokens, life, at: seen?.at, isCold, saving: savingFor(tokens, isCold, life), line: lineFor(full), glow: glowFor(full) }
 }

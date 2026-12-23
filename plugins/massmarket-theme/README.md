@@ -26,8 +26,9 @@ massmarket.ai homepage hero.
   have no box; their words sit on the page.
 - A fresh thread looks like the hero. The black spreads over more of the page as the thread fills, from 150K tokens, the
   size of a fresh thread at work, and is strongest right before the app compacts the thread. No other color is added. It reads that point from the app. If the
-  app doesn't say, it uses 89% of `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or 267K. If `MM_THREAD_LINE` is set to
-  a lower number of tokens, that is the line instead.
+  app doesn't say, it uses 89% of `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or 267K. Where our hooks offer
+  to carry a thread on in a fresh one before that, the black is strongest there instead: they write that thread's size
+  to `~/.claude/mm-hooks/thread-line/<session id>`. `MM_THREAD_LINE` sets one size for every thread by hand.
 - A large thread that sat past its cache's life (an hour) costs more to pick up again, so it glows too, up
   to 70%. Full strength always means the thread is about to be compacted, or a fresh one offered.
 - Words stay readable on all of it: 7:1 for main text and 4.5:1 for muted text, checked by a test in both
