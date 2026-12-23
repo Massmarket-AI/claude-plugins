@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.160'
+export const VERSION = '0.7.162'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -276,6 +276,9 @@ const BAND = { plugin: 'mm-bridge', key: 'band' } as const
 const FOLDS = { plugin: 'mm-bridge', key: 'folds' } as const
 /** (0.7.34) The pane's Team now, from the store (`drawTeam`). */
 const TEAMNOW = { plugin: 'mm-bridge', key: 'teamNow' } as const
+/** (0.7.158) The pane's System health, from the store (`healthRead`), and when this thread next looks at it. */
+const HEALTH = { plugin: 'mm-bridge', key: 'health' } as const
+const HEALTH_AGAIN = { plugin: 'mm-bridge', key: 'healthAgain' } as const
 /** (0.7.53) The pane's Working manually in browser part, from the store (`drawBrowser`). */
 const BROWSER = { plugin: 'mm-bridge', key: 'browser' } as const
 /** (New people) This thread's own presses on `New people`: the open picker, presses in flight, what OW refused. */
@@ -539,7 +542,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const listed = await sessions($)
   const live = new Map((listed?.threads ?? []).map(s => [s.sessionId, s] as const))
   // (0.7.160) and to a lane's own thread; the thread linked to the internal project is Sales and outreach's
-  const { lists, depts, lanes } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[], lanes: [] as DeptPart[] } : routeSync(feed, now, live.values(), await storeGet<Record<string, string>>($, 'mm.links', {}), await storeGet<Record<string, string>>($, 'mm.marked', {}))
+  const laneRecord = async (key: string): Promise<Record<string, string>> => (listed !== null && mayLane(feed) ? await storeGet<Record<string, string>>($, key, {}) : {})
+  const { lists, depts, lanes } = listed === null ? { lists: buildLists(feed, now), depts: [] as DeptPart[], lanes: [] as DeptPart[] } : routeSync(feed, now, live.values(), await laneRecord('mm.links'), await laneRecord('mm.marked'))
   // ⛔ (0.7.12, the coordinator for Rob, 2026-10-30: "the bridge never touches a pin you made") the clients the cut alone
   // cleared: their threads clear as any other's, but a pin the person put there stays. Used for that and nothing else.
   const pastCut = pastCutClients(feed, now)
@@ -2795,6 +2799,8 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 }
 
 // (0.7.26) The reply-package card: prepared on arrival, drawn natively above the page (card.tsx).
+import { HEALTH_KEY, HEALTH_MISSING, healthAgain, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
+import type { HealthKept } from './syshealth'
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import { portionsFrom, usageLines } from './usage'
@@ -2826,8 +2832,8 @@ import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAsk
 import type { Ow } from './waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
-import { noteOnServer, ranOnServer, roomPass, serverHostOf } from './room'
-import { departmentUpdates, isSalesOwn, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
+import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
+import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { RcEntry, RcRecord, RcWait } from './rc'
 import { stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
@@ -4874,6 +4880,8 @@ async function tick($: EngineInterface): Promise<void> {
       }
       // (0.7.34) Team now, for every thread here
       await teamPass($)
+      // (0.7.158) System health, for every thread here
+      await healthTick($, true)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
       // (0.7.103) the usage portions, when a thread wants them: not waited for
@@ -4906,6 +4914,7 @@ async function tick($: EngineInterface): Promise<void> {
     // (0.6.0) this thread's Tracking part, status line and band line, from the store; the pane opens for a new project
     await drawTrack($, 'tick')
     await drawTeam($)
+    if (!leaseHeld.has(id)) await healthTick($, false)
     await drawStats($)
     // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
@@ -7858,6 +7867,7 @@ async function togglePanel($: EngineInterface, key: keyof Panel, wasOpen: boolea
       panel[key] = !wasOpen
     }).catch(() => {})
     if (key === 'teamNow' && !wasOpen) await teamPass($, true)
+    if (key === 'health' && !wasOpen) await healthRead($, true)
   } catch {
     // a part that does not open is not worth an error
   }
@@ -8929,6 +8939,31 @@ async function drawUsage($: EngineInterface, given?: UsageKept): Promise<void> {
     await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(kept.plans ? { plans: kept.plans } : {}), ...(kept.at ? { at: kept.at } : {}) } satisfies MmUsage)
   } catch {
     // the next tick draws it
+  }
+}
+
+/** (0.7.158) System health read (`healthPass`: at most one request per computer when it is due) and drawn in this thread: a redraw only when it says something else. */
+async function healthRead($: EngineInterface, force = false, ask = true): Promise<void> {
+  const read = ask ? await healthPass($, { ext: EXT, headers: () => authHeaders($) }, force) : undefined
+  const kept = read ?? (await storeGet<HealthKept>($, HEALTH_KEY, {}))
+  const now = await $.clock.now()
+  await $.state.set(HEALTH_AGAIN, healthAgain(kept, now))
+  const next = healthShown(kept, now)
+  const { value: was } = await $.state.get(HEALTH)
+  if (!sameValue(was ?? null, next)) await $.state.set(HEALTH, next)
+}
+
+/**
+ * (0.7.158) On the tick: every minute in a thread whose dropdown is open, every 5 where it is closed, so an idle thread hardly reads for it.
+ * ⛔ Closed, only the thread that does the syncing (`syncs`) asks OW; every other draws what is stored.
+ */
+async function healthTick($: EngineInterface, syncs: boolean): Promise<void> {
+  try {
+    const open = (await $.state.get(FOLDS)).value?.health === true
+    if (!open && (await $.clock.now()) < (Number((await $.state.get(HEALTH_AGAIN)).value) || 0)) return
+    await healthRead($, false, syncs || open)
+  } catch {
+    // the next tick reads it
   }
 }
 
@@ -10520,6 +10555,8 @@ export const register: Register = on => {
       // (0.7.88, Rob 2026-11-27: "threads should chase them for eta.") an open handoff of the person's on this thread's client
       // with no ETA yet: one sentence, at most once a handoff a day here. ⛔ Never on the person's go, and never beside another line.
       if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await handoffNote($, text, origin).catch(() => undefined)
+      // (0.7.162) a thread a teammate opened on the server by hand, with no client on record: client work only there
+      if (!sentence && !SIGNED_GO.test(text.trim())) sentence = await serverClientNote($, origin).catch(() => undefined)
     } catch {
       // a marker that cannot be acted on never holds a prompt back
     }
@@ -10791,6 +10828,8 @@ export const register: Register = on => {
     const needsOpen = folds?.needs ?? panel.needs ?? true
     const teamOpen = folds?.teamNow ?? panel.teamNow ?? false
     const { value: teamNow } = await $.state.get(TEAMNOW)
+    const healthOpen = folds?.health ?? panel.health ?? false
+    const { value: health } = await $.state.get(HEALTH)
     const teamClock = await $.clock.now()
     // (0.7.53) Working manually in browser: the lines (each beside its client's row, else in one short block), the one open
     // question and the end-of-day list. ⛔ Never a question in the founder's pane, whatever is stored.
@@ -11229,6 +11268,19 @@ export const register: Register = on => {
                     {l.text}
                   </Text>
                 </Box>
+              ))
+            : null}
+        </Box>
+        {/* (0.7.158, Rob 2026-12-22: "details that are available in a dropdown in the side panel. This probably makes the most sense.") */}
+        <Box key="mm-health" flexDirection="column" marginTop={1}>
+          <Button key="mm-health-toggle" plain label={`${healthHeading(health)}  ${healthOpen ? '▾' : '▸'}`} onPress={() => void togglePanel($, 'health', healthOpen)} />
+          {healthOpen && health?.missing ? <Text dimColor>{HEALTH_MISSING}</Text> : null}
+          {healthOpen && !health?.missing && !health?.read && !health?.fail ? <Text dimColor>{CHECKING}</Text> : null}
+          {healthOpen && !health?.missing
+            ? healthLines(health).map((l, n) => (
+                <Text key={`mm-health-line:${n}`} dimColor={l.dim === true} {...(l.color ? { color: l.color } : {})}>
+                  {l.text}
+                </Text>
               ))
             : null}
         </Box>

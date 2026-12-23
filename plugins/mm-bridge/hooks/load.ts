@@ -128,7 +128,7 @@ export type CapHeld = {
   kernel?: number
   load?: number
   cores?: number
-  /** (0.7.148) The disk's size and what is free on it (room.ts `readDisk`): never on Windows. */
+  /** (0.7.148) The disk's size and what is free on it (room.ts `readDisk`). */
   diskTotal?: number
   diskFree?: number
   /** (0.7.148) This reading's `at` once it went to OW and the reaper ran with it (room.ts `roomPass`): each reading once. */
@@ -304,14 +304,14 @@ export function capLine(h: CapHeld | null, working: number | null, founder = fal
 //   2. The server (mm-hel1) when the work is long-running (a build run) or the person's computer is short (memory at warning or
 //      worse, or no room under its cap), AND the server has room.
 //   3. ⛔ Never the server when it has under SERVER_MIN_FREE free, a 5-minute load over SERVER_MAX_LOAD, or the person's own account
-//      there is over SERVER_MINE_MAX (its MemoryHigh), nor when its reading is older than SERVER_FRESH_MS or missing: then the
+//      there is over what OW allows it now (SERVER_MINE_MAX when it does not say), nor when its reading is older than SERVER_FRESH_MS or missing: then the
 //      person's computer, saying "server full". These numbers are the design's (Claude's, approved by Rob's go to build it).
 //   4. Only with an SSH connection to it saved in the person's app (`sshConfigs`), and never from a satellite.
 // The reading reaches the bridge in the feed (`server_room`, written by a timer on mm-hel1 through OW): the bridge itself never
 // logs in to the server (no ssh among the programs it runs: bridge-heavy-runs.test.mjs). Pure.
 
 /** (0.7.143) The server's room, as the feed carries it: when read, free memory and the 5-minute load, and the person's own use. */
-export type ServerRoom = { at: number; free: number; load: number; mine?: number; cores?: number }
+export type ServerRoom = { at: number; free: number; load: number; mine?: number; mineMax?: number; cores?: number }
 export const SERVER_MIN_FREE = 8 * GIB
 export const SERVER_MAX_LOAD = 16
 /**
@@ -320,17 +320,23 @@ export const SERVER_MAX_LOAD = 16
  * free, and the fixed 16 would never pick it. An OW that sends no `cores`: SERVER_MAX_LOAD, as before. Claude's number, not Rob's words.
  */
 export const SERVER_MAX_PER_CORE = 2
+/**
+ * The most the person's own account there may use for one more thread. (0.7.158, Rob 2026-12-22: "I'm okay with, if one team man's demand
+ * grows beyond their fair share, that other team member's accounts being flexible on giving up some of their space if they're not needing
+ * it at the time") OW sends it with each reading (`mine_max_bytes`): more than this while the server has room to lend. This is the number
+ * for an OW that sends none.
+ */
 export const SERVER_MINE_MAX = 6 * GIB
 /** (0.7.143) A reading older than this says nothing about the server now. */
 export const SERVER_FRESH_MS = 5 * 60_000
 
-/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes?, (0.7.148) cores? }), or null when it is not one. */
+/** (0.7.143) The feed's `server_room` ({ at, free_bytes, load5, mine_bytes?, (0.7.148) cores?, (0.7.158) mine_max_bytes? }), or null when it is not one. */
 export function serverRoomOf(v: unknown): ServerRoom | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null
-  const r = v as { at?: unknown; free_bytes?: unknown; load5?: unknown; mine_bytes?: unknown; cores?: unknown }
+  const r = v as { at?: unknown; free_bytes?: unknown; load5?: unknown; mine_bytes?: unknown; mine_max_bytes?: unknown; cores?: unknown }
   const at = typeof r.at === 'number' ? r.at : typeof r.at === 'string' ? Date.parse(r.at) : NaN
   if (!finite(at) || !finite(r.free_bytes) || r.free_bytes < 0 || !finite(r.load5) || r.load5 < 0) return null
-  return { at, free: r.free_bytes, load: r.load5, ...(finite(r.mine_bytes) && r.mine_bytes >= 0 ? { mine: r.mine_bytes } : {}), ...(Number.isInteger(r.cores) && (r.cores as number) >= 1 ? { cores: r.cores as number } : {}) }
+  return { at, free: r.free_bytes, load: r.load5, ...(finite(r.mine_bytes) && r.mine_bytes >= 0 ? { mine: r.mine_bytes } : {}), ...(finite(r.mine_max_bytes) && r.mine_max_bytes > 0 ? { mineMax: r.mine_max_bytes } : {}), ...(Number.isInteger(r.cores) && (r.cores as number) >= 1 ? { cores: r.cores as number } : {}) }
 }
 
 /** (0.7.143) Whether the server has room for one more thread now, and why not in words. */
@@ -339,7 +345,8 @@ export function serverRoomNow(r: ServerRoom | null, now: number): { ok: boolean;
   if (!(now - r.at < SERVER_FRESH_MS) || r.at - now > SERVER_FRESH_MS) return { ok: false, why: 'server full: its last reading is too old' }
   if (r.free < SERVER_MIN_FREE) return { ok: false, why: `server full: ${Math.round(r.free / GIB)} GB free, under ${SERVER_MIN_FREE / GIB}` }
   if (r.cores !== undefined ? r.load / r.cores >= SERVER_MAX_PER_CORE : r.load > SERVER_MAX_LOAD) return { ok: false, why: r.cores !== undefined ? `server full: load ${r.load.toFixed(1)} on ${r.cores} cores, ${SERVER_MAX_PER_CORE} a core or more` : `server full: load ${r.load.toFixed(1)}, over ${SERVER_MAX_LOAD}` }
-  if (r.mine !== undefined && r.mine > SERVER_MINE_MAX) return { ok: false, why: `server full: your account uses ${(r.mine / GIB).toFixed(1)} GB there, over ${SERVER_MINE_MAX / GIB}` }
+  const mineMax = r.mineMax ?? SERVER_MINE_MAX
+  if (r.mine !== undefined && r.mine > mineMax) return { ok: false, why: `server full: your account uses ${(r.mine / GIB).toFixed(1)} GB there, over ${Math.round(mineMax / GIB)}` }
   return { ok: true, why: `server has room: ${Math.round(r.free / GIB)} GB free, load ${r.load.toFixed(1)}` }
 }
 

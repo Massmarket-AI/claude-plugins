@@ -74,6 +74,8 @@ test('every program it starts is a light one: memory and load readers, file hous
     '[...py,', "['python3',", // the pickup renderer, the switch routine's plan, the media helper
     "['sips',", "['rm',", "['mv',", "['chmod',", "['id',", "['/bin/sh',", // the image converter and file housekeeping
     'DISK_MAC', 'DISK_LINUX', // (0.7.148) the disk, with the reading (room.ts: df -k)
+    'DISK_WINDOWS', // (0.7.158) the same on Windows, once in 30 minutes
+    'SYSTEM_NAME', 'PROC_CAT', // (0.7.158) `uname -s`, and `cat` of the three /proc files the reading uses, when the app cannot say or read them
     'REAP_PS_MAC', 'REAP_PS_LINUX', '[...REAP_KILL_MAC,', '[...REAP_KILL_LINUX,', 'REAP_WAIT', // (0.7.148) orphaned Claude shells (reap.ts: ps, kill, sleep 10)
   ]
   let n = 0

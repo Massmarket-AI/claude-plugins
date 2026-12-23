@@ -10,12 +10,43 @@ import type { EngineInterface } from 'claude-code'
 import type { CapHeld, LoadRead } from './load'
 import { LOAD_EVERY_MS, memoryLevel } from './load'
 import type { Platform } from './threads'
+import { currentFor, home, instanceId, satelliteHere, sessOf, setSess } from './register-engine'
+import { PERSON_ORIGINS } from './register-pure'
+import { threadKey } from './register-state'
 
 /** (0.7.148) A Mac's disk: the data volume, else the root. */
 export const DISK_MAC = ['/bin/df', '-k', '/System/Volumes/Data']
 export const DISK_MAC_ROOT = ['/bin/df', '-k', '/']
-/** (0.7.148) Linux's disk. Windows: no disk fields. */
+/** (0.7.148) Linux's disk. */
 export const DISK_LINUX = ['df', '-k', '/']
+/** (0.7.158) A Windows computer's disk: the size of its system drive and what is free on it, in bytes. Apart from the memory question, so a slow one never costs that reading. */
+export const DISK_WINDOWS = ['powershell', '-NoProfile', '-NonInteractive', '-Command', '$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID=\'$env:SystemDrive\'"; "$($d.Size) $($d.FreeSpace)"']
+/** (0.7.158) It starts PowerShell, and a disk fills slowly: read this often, in this session. */
+export const DISK_WINDOWS_EVERY_MS = 30 * 60_000
+/** (0.7.158) The last one, by session. */
+const windowsDisk = new Map<string, { at: number; read: Pick<LoadRead, 'diskTotal' | 'diskFree'> }>()
+
+/** (0.7.158) `<size> <free>` as bytes, or null. */
+export function diskOfWindows(text: string): Pick<LoadRead, 'diskTotal' | 'diskFree'> | null {
+  const m = /^\s*(\d+)\s+(\d+)\s*$/.exec(String(text ?? ''))
+  const total = Number(m?.[1])
+  return m && total > 0 ? { diskTotal: total, diskFree: Number(m[2]) } : null
+}
+
+async function readWindowsDisk($: EngineInterface): Promise<Pick<LoadRead, 'diskTotal' | 'diskFree'>> {
+  try {
+    const id = await instanceId($)
+    const now = await $.clock.now()
+    const last = windowsDisk.get(id)
+    if (last && now - last.at < DISK_WINDOWS_EVERY_MS) return last.read
+    const r = await $.process.run(DISK_WINDOWS, { timeoutMs: 10_000 })
+    const read = (r.exitCode === 0 ? diskOfWindows(String(r.stdout ?? '')) : null) ?? last?.read ?? {}
+    windowsDisk.set(id, { at: now, read })
+    return read
+  } catch {
+    return {}
+  }
+}
 
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 
@@ -32,7 +63,7 @@ export function diskOfDf(text: string): Pick<LoadRead, 'diskTotal' | 'diskFree'>
   return total > 0 && free >= 0 ? { diskTotal: total, diskFree: free } : null
 }
 
-/** (0.7.148) This computer's disk, read with the rest of the reading: nothing on Windows, or when it cannot be read. Never throws. */
+/** (0.7.148) This computer's disk, read with the rest of the reading: nothing when it cannot be read. Never throws. */
 export async function readDisk($: EngineInterface, platform: Platform | undefined): Promise<Pick<LoadRead, 'diskTotal' | 'diskFree'>> {
   const df = async (which: 'data' | 'root' | 'linux') => {
     try {
@@ -45,6 +76,7 @@ export async function readDisk($: EngineInterface, platform: Platform | undefine
   }
   if (platform === 'mac') return (await df('data')) ?? (await df('root')) ?? {}
   if (platform === 'linux') return (await df('linux')) ?? {}
+  if (platform === 'windows') return readWindowsDisk($)
   return {}
 }
 
@@ -68,7 +100,7 @@ export type DeviceRoom = {
 
 /**
  * (0.7.148) The body from the reading held (`mm.load`), the app's thread counts and the account. A figure not read is null; the
- * disk fields are left out when the disk was not read (always on Windows). The plan: the tier and percentages the reading holds
+ * disk fields are left out when the disk was not read. The plan: the tier and percentages the reading holds
  * (`$.session.usage()`), all null when it holds no percentage (the tier is then only the default, not a reading).
  */
 export function roomBody(h: CapHeld, o: { working: number | null; live: number | null; account: string | null }): DeviceRoom {
@@ -177,4 +209,45 @@ export async function ranOnServer($: EngineInterface, sid: string): Promise<bool
   } catch {
     return false
   }
+}
+
+// ---------------------------------------------------------------- (0.7.162) the server is for client work only
+
+/**
+ * ⛔ (0.7.162; Rob, 2026-12-22: "I do think it's important that they can only run threads for our clients on the bridge or on the
+ * server", and "as long as we're following the rule of only client work, that should also eliminate some of that issue") The bridge
+ * starts a server thread only for a client. A thread a teammate opens there by hand has nothing in front of it, and it takes memory
+ * everyone's client threads and the company's automations share. So the second prompt they type in one with no client on record
+ * carries this line, once a thread. ⛔ It costs nothing anywhere else: no timer, no request, and no read off a server.
+ */
+export const SERVER_CLIENT_ONLY =
+  "[mm-bridge] This thread runs on Massmarket's server and has no client on record. A teammate's server account is for our clients' work only (Rob, 2026-12-22). If this is a client's work, load that client's <client>-project skill now and carry on. If it is not, do none of it here: tell the person in one line that it belongs in a thread on their own computer, and stop."
+
+/** A teammate's home folder on the server. Rob's own account there is `/Users/robeason`, and his threads carry no line. */
+const TEAM_HOME = /^\/home\/(?!robeason(?:\/|$))[a-z0-9_-]+\/?$/
+
+/** Whether the tracker's record of a session (`declarations/<session id>.json`) names a client: the last project skill loaded there. Pure. */
+export function namesClient(record: string): boolean {
+  try {
+    const skill = (JSON.parse(record) as { declared_skill?: unknown } | null)?.declared_skill
+    return typeof skill === 'string' && /-project$/.test(skill)
+  } catch {
+    return false
+  }
+}
+
+/** The line for this prompt, or nothing. Called once the prompt is counted. Without the tracker there, nobody can tell, so nothing is said. */
+export async function serverClientNote($: EngineInterface, origin: string | undefined): Promise<string | undefined> {
+  if (!origin || !PERSON_ORIGINS.has(origin) || !(await satelliteHere($))) return undefined
+  const dir = String((await home($)) ?? '')
+  if (!TEAM_HOME.test(dir)) return undefined
+  const s = await sessOf($)
+  if (s.serverTold || s.unattended || s.single || s.prompts < 2) return undefined
+  const read = async (path: string): Promise<string | null> => $.fs.read(`${dir.replace(/\/$/, '')}/.claude/mm-hooks/${path}`).then(String, () => null)
+  if ((await read('token')) === null) return undefined
+  const sid = String(await $.session.id())
+  if (namesClient((await read(`state/declarations/${sid}.json`)) ?? '')) return undefined
+  if (await currentFor($, await threadKey($))) return undefined
+  await setSess($, { serverTold: true })
+  return SERVER_CLIENT_ONLY
 }

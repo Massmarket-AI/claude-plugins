@@ -245,6 +245,8 @@ export type MmFolds = {
   /** (0.7.34) `Needs you now` and `Team now`, this thread's press. Absent: this computer's last one (`mm.panel`). */
   needs?: boolean
   teamNow?: boolean
+  /** (0.7.158) `System health`. */
+  health?: boolean
   /** (0.7.5) The Tracking part, closed to its one line until opened; `more`: its further numbers. */
   track?: boolean
   more?: boolean
@@ -316,6 +318,11 @@ export type MmTeamPerson = { name: string; me: boolean; reportedAt: number | nul
 export type MmTeamRead = { at: number; partial: string[]; people: MmTeamPerson[] }
 /** (0.7.34) The pane's `Team now`: OW's last read; `missing` while OW has no such route. */
 export type MmTeamNow = { team?: MmTeamRead; got?: number; missing?: boolean }
+
+/** (0.7.158) One line of the pane's System health, as OW's `GET /api/ext/system-health` answers it (checked). */
+export type MmHealthItem = { label: string; detail: string; state: 'ok' | 'warn' | 'down' | 'unknown' }
+/** (0.7.158) System health: the last read, what does not answer now, or `missing` while OW has no such route. */
+export type MmHealth = { read?: MmHealthItem[]; fail?: 'database' | 'ow' | 'unreachable'; missing?: boolean }
 
 /** (0.7.85) One person's numbers for today, as OW's `GET /api/ext/day-stats` answers them (checked): the 9 AM team image's figures. */
 export type MmStatsPerson = { name: string; me: boolean; hours: number; workHours: number; parallel: number | null; tokens: number | null; sessions: number | null }
@@ -439,6 +446,8 @@ export type MmSession = {
    * most one note per handoff per thread per day. Only today's are kept.
    */
   handoffTold?: string[]
+  /** (0.7.162) The line that the server is for client work only is not (or no longer) owed here: it was said once, or the thread carries a client's marker. */
+  serverTold?: boolean
 }
 
 /** (0.6.0) A client the band offers to track this thread to: its project, its name, and the skill that counts it. */
@@ -663,6 +672,10 @@ declare module 'claude-code' {
       band: MmBand
       folds: MmFolds
       teamNow: MmTeamNow
+      /** (0.7.158) System health, as the pane last read it. */
+      health: MmHealth
+      /** (0.7.158) When this thread next looks at it while its dropdown is closed. */
+      healthAgain: number
       /** (0.7.53) Working manually in browser: the lines, the open question and the end-of-day list. */
       browser: MmBrowser
       people: MmPeople

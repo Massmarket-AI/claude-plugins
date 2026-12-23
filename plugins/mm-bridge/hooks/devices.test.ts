@@ -6,7 +6,7 @@
 // Every client, person and device below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
-import { deviceCall, deviceInUse, devicesOf, isServer, roleOf, withCardLine } from './devices'
+import { deviceCall, deviceInUse, devicesOf, isServer, onNow, roleOf, withCardLine } from './devices'
 import type { PinDevice } from './devices'
 import { VERSION, computersIn } from './register'
 import { teamFrom, teamText } from './team'
@@ -59,7 +59,7 @@ describe('0.7.148 BR-1: the pin report says when this app was last used', () => 
 })
 
 describe('0.7.148 BR-2: the device rule, pure', () => {
-  const pd = (over: Partial<PinDevice> = {}): PinDevice => ({ name: 'Builder A', id: MINE, label: 'Mac aaaaaa', server: false, current: true, reportedAt: NOW - HOUR, threads: [], ...over })
+  const pd = (over: Partial<PinDevice> = {}): PinDevice => ({ name: 'Builder A', id: MINE, label: 'Mac aaaaaa', server: false, current: true, reportedAt: NOW - HOUR / 4, threads: [], ...over })
   const other = (over: Partial<PinDevice> = {}): PinDevice => pd({ id: WIN, label: 'Windows PC 930fd0', current: false, ...over })
 
   test('§2: a server is role server, or no role on linux; a computer (or workstation) on linux says so', () => {
@@ -78,10 +78,26 @@ describe('0.7.148 BR-2: the device rule, pure', () => {
     expect(deviceCall([pd(), other({ server: true, threads: [CEDAR] })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
   })
 
-  test('D of two: (a) another device shows the thread in a report from the last 24 hours: the card, its line', () => {
+  test('D of two: (a) another device that is on shows the thread: the card, its line', () => {
     expect(deviceCall([pd(), other({ threads: [CEDAR] })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: false, line: 'The thread for Cedar Dental is on your Windows PC 930fd0.' })
-    // a report older than a day does not count
-    expect(deviceCall([pd(), other({ threads: [CEDAR], reportedAt: NOW - 25 * HOUR })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+    // (0.7.159) one that has not reported for an hour is off, and holds nothing (a day until then)
+    expect(deviceCall([pd(), other({ threads: [CEDAR], reportedAt: NOW - HOUR })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+  })
+
+  test("0.7.159 (Rob, 2026-12-22: their old machines, \"likely not on\"): a computer that is off never holds a start back", () => {
+    const off = other({ current: true, activeAt: NOW - 2 * HOUR, reportedAt: NOW - 2 * HOUR })
+    // still the current one in OW: this one starts it, with nothing typed here yet
+    expect(deviceCall([pd({ current: false }), off], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+    // two that are on: exactly one starts it, the one they were active on last
+    const third = pd({ id: 'cccccccccccc', label: 'Mac cccccc', current: false, activeAt: NOW - 4 * HOUR })
+    const me = pd({ current: false, activeAt: NOW - 3 * HOUR })
+    expect(deviceCall([me, off, third], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+    expect(deviceCall([me, off, third], third.id, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: false, line: null })
+    // and it is not where the person is
+    expect(onNow([me, off, third], MINE, NOW).map(d => d.id)).toEqual([MINE, third.id])
+    expect(deviceInUse(onNow([me, off], MINE, NOW), MINE, null)).toBeNull()
+    // this computer's own last report never counts against it, nor does a server's
+    expect(onNow([pd({ reportedAt: NOW - 9 * HOUR }), other({ server: true, reportedAt: Number.NaN })], MINE, NOW)).toHaveLength(2)
   })
 
   test('D of two: (b) this device is current: start; another is: the card, its line; none is: the card alone', () => {

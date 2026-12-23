@@ -2336,6 +2336,8 @@ export async function countPrompt($: EngineInterface, text: string, origin: stri
     if (/^SINGLE-SESSION\b/.test(text.trimStart()) || /^SINGLE-SESSION\b/.test(prompt.trimStart())) patch.single = true
   }
   if (origin && PERSON_ORIGINS.has(origin) && !task && prompt === text && !MARKER.test(prompt)) patch.prompts = s.prompts + 1
+  // (0.7.162) a thread that carries a client's marker is that client's: on the server it is never told otherwise (`serverClientNote`)
+  if (!s.serverTold && MARKER.test(prompt)) patch.serverTold = true
   if (!Object.keys(patch).length) return
   await setSess($, patch)
   if (patch.single && s.opened !== undefined) await Promise.resolve($.ui.close({ id: PANE_QUEUE })).catch(() => {})
