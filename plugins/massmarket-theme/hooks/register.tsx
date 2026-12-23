@@ -11,16 +11,21 @@ import { makeColors } from './make-colors.js'
 
 const PLUGIN = 'massmarket-theme'
 
-// The massmarket.ai homepage hero, from src/app/globals.css and
-// src/components/massmarket-rebrand-home.tsx on main (2026-11-24): paper
-// #F2EFE8 / #EDE9E0 / #F7F5EF, ink #0A0A0A, muted #5F646B, accent #FF3D00,
-// and the hero's mesh stops #F2EFE8, #D9D4C7, #9E998F, #787D85 under the
-// hero's grid: 1px ink lines in 64 px cells, faded at the edges by its radial
-// mask (black 30% to clear 75%), a touch stronger here to show through the app. Dark is the same idea after hours: warm ink with paper text.
+// The massmarket.ai homepage hero, from src/app/globals.css and src/components/massmarket-rebrand-home.tsx on main
+// (2026-11-24): paper #F2EFE8 / #EDE9E0 / #F7F5EF, ink #0A0A0A, accent #FF3D00, its 64-point grid of ink hairlines, and
+// the gradient its WebGL canvas draws, black smoke over cream (src/lib/mesh-gradient.ts). Night is the reverse, cream
+// over black (Rob, 2026-12-23: "it's more of a black on the hero, and then the dark mode is reversed: cream and black").
+//
+// `scene`, in each mode: `base` is the page; `tones` the warm tone, the gray and the paper around the black; `deep` the
+// black at its strongest, the hero's darkest shade as drawn (156 of 255), which spreads as the thread fills; `ink` the
+// rim that hugs the prompt box, and the grid's hairlines. All of it is the hero's own: the glow deepens those
+// "instead of adding new colors like white or red" (Rob, 2026-11-24), so no accent goes in here. Words sit on all of it
+// but the rim, so tests/contrast.test.ts holds every mix to 7:1 under text-primary and 4.5:1 under text-muted. That is
+// why `deep` stops where it does, and why text-muted is stronger here than the site's (#5F646B).
 const BRAND = {
   name: 'Massmarket',
   sceneId: 'hero-mesh',
-  sceneAlt: 'A slow cream and gray mesh drifting over a faint grid',
+  sceneAlt: 'Black smoke drifting slowly over a cream page with a faint grid',
   roles: { accent: '#ff3d00', danger: '#c2203a', success: '#2e7d4f', warning: '#b7791f', pro: '#5b5f97' },
   // Your messages in a solid rounded box with a hairline edge, Claude's words with no box (Rob, 2026-11-25; rounded
   // and edged 2026-11-27). `match`: your box in the hero's paper by day and black at night. `flip`: the reverse,
@@ -36,9 +41,9 @@ const BRAND = {
       'surface-2': '#f7f5ef',
       'text-primary': '#0a0a0a',
       'text-secondary': '#2a2a2a',
-      'text-muted': '#5f646b',
+      'text-muted': '#303338',
     },
-    scene: { base: '#f2efe8', blooms: ['#d9d4c7', '#bebab0', '#f7f5ef', '#9e998f', '#787d85'], grid: '#0a0a0a', gridOpacity: 0.16, meshOpacity: [1, 1, 1, 1] },
+    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#b9b7b0', '#fbfaf6'], deep: '#9c9b97', ink: '#0a0a0a' },
   },
   dark: {
     anchors: {
@@ -48,10 +53,9 @@ const BRAND = {
       'surface-3': '#22201c',
       'text-primary': '#f2efe8',
       'text-secondary': '#d9d4c7',
-      'text-muted': '#a9a397',
+      'text-muted': '#cac4b8',
     },
-    // Night flips day: the same cream and grays as a light mesh on black.
-    scene: { base: '#0a0a0a', blooms: ['#d9d4c7', '#bebab0', '#000000', '#f2efe8', '#9e998f'], grid: '#f2efe8', gridOpacity: 0.12, meshOpacity: [0.2, 0.28, 0.36, 0.46] },
+    scene: { base: '#0a0a0a', tones: ['#1f1d1a', '#34322d', '#000000'], deep: '#524e47', ink: '#f2efe8' },
   },
 } as const
 
@@ -87,96 +91,140 @@ function colorsFor(boxes: Boxes): ThemeColors {
   }
 }
 
-// Five soft blooms drifting on long loops over the hero's grid: by day a
-// dark mesh on cream, at night the flip, a cream mesh on black. The scene
-// reads the look's mode through prefers-color-scheme, so the night half
-// follows the switch below. Each bloom rests where the markup puts it, so it
-// looks finished with motion turned off.
+// ---------------------------------------------------------------- the scene
 //
-// What the thread costs to keep going sets the level, 0 to 3 (levelFor, below):
-// the same mesh grows and deepens, in its own colors and nothing new (Rob,
-// 2026-11-24: flip the colors "instead of adding new colors like white or
-// red"). Level 3 breathes slowly (9 s), well under any flashing.
-const L = BRAND.light.scene
-const D = BRAND.dark.scene
-const DEPTH = [1, 1.4, 1.8, 2.2] as const
+// Two drawings of one idea. backdrop.ts is the moving one: black smoke that drifts at random over the whole window,
+// trails after the mouse and gathers around the prompt box, over a grid that holds still (Rob, 2026-12-22 and 23). The Svg here is the still one, for phones,
+// for Reduce Motion and for a computer that can't play the other.
+//
+// The app draws the backdrop behind the whole window, with its side panels frosted over it, so both drawings fill the
+// window and neither has a subject at the edges: the middle pane shows color at any width.
 
-export type Level = 0 | 1 | 2 | 3
+/** The six colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, warm, gray, paper, black, ink. */
+export type Swatches = readonly [base: string, warm: string, cool: string, paper: string, deep: string, ink: string]
 
-function op(base: number, level: Level): string {
-  return Math.min(1, base * DEPTH[level]).toFixed(3)
+/** How strong the grid's ink hairlines are, over the page and the black alike, as on the hero. backdrop.ts draws the same. */
+export const GRID_OPACITY = 0.09
+
+/** A color part of the way from one to another, as the screen mixes them. */
+export function mixHex(from: string, to: string, share: number): string {
+  const part = (i: number): string => {
+    const a = parseInt(from.slice(i, i + 2), 16)
+    const b = parseInt(to.slice(i, i + 2), 16)
+
+    return Math.round(a + (b - a) * share).toString(16).padStart(2, '0')
+  }
+
+  return `#${part(1)}${part(3)}${part(5)}`
 }
 
-function sceneFor(level: Level): string {
-  const grow = 1 + level * 0.1
-  const r = (n: number): string => (n * grow).toFixed(0)
-  const breathe = level === 3 ? ' br' : ''
+function swatchesFor(mode: 'light' | 'dark'): Swatches {
+  const s = BRAND[mode].scene
+  const [warm, cool, paper] = s.tones
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  return [s.base, warm, cool, paper, s.deep, s.ink]
+}
+
+export const SWATCHES: Readonly<Record<'light' | 'dark', Swatches>> = { light: swatchesFor('light'), dark: swatchesFor('dark') }
+
+/** The words that sit on the scene, by mode, for the contrast test. */
+export const WORDS = {
+  light: { primary: BRAND.light.anchors['text-primary'], muted: BRAND.light.anchors['text-muted'] },
+  dark: { primary: BRAND.dark.anchors['text-primary'], muted: BRAND.dark.anchors['text-muted'] },
+} as const
+
+// How far the still scene has deepened goes in quarters: a new Svg makes the app start the moving one again, so it may
+// not change with every reply.
+const DEEP_STEPS = 4
+const drawings = new Map<string, string>()
+
+/**
+ * The still scene at a thread's fullness, 0 to 1. On desktop it carries the swatches backdrop.ts reads, 8 by 5 units
+ * each, stacked in the bottom left corner. On mobile it drifts by itself, slowly, unless motion is reduced.
+ */
+export function sceneFor(full: number, surface: 'desktop' | 'mobile'): string {
+  const step = Math.round(Math.min(1, Math.max(0, full)) * DEEP_STEPS)
+  const key = `${surface}:${step}`
+  const kept = drawings.get(key)
+
+  if (kept !== undefined) {
+    return kept
+  }
+  const share = step / DEEP_STEPS
+  // A phone's box is tall, so its grid is too, or the cells would come out as slivers.
+  const [w, h] = surface === 'mobile' ? [750, 1600] : [1600, 1000]
+  const fills = (mode: 'light' | 'dark'): string => SWATCHES[mode].map((c, i) => `.c${i} { fill: ${c}; stop-color: ${c} }`).join('\n')
+  const fade = (id: string, swatch: number, strength: number): string =>
+    `<radialGradient id="${id}"><stop offset="0" class="c${swatch}" stop-opacity="${strength.toFixed(2)}"/><stop offset="0.5" class="c${swatch}" stop-opacity="${(strength * 0.55).toFixed(2)}"/><stop offset="1" class="c${swatch}" stop-opacity="0"/></radialGradient>`
+  const bloom = (id: string, move: string, x: number, y: number, rx: number, ry: number): string =>
+    `<ellipse class="${move}" cx="${Math.round(x * w)}" cy="${Math.round(y * h)}" rx="${Math.round(rx * w)}" ry="${Math.round(ry * h)}" fill="url(#${id})"/>`
+  const drift =
+    surface === 'mobile'
+      ? `.m1 { animation: d1 47s ease-in-out infinite }
+.m2 { animation: d2 61s ease-in-out infinite }
+.m3 { animation: d1 73s ease-in-out infinite reverse }
+@keyframes d1 { 0%, 100% { transform: translate(0px, 0px) } 33% { transform: translate(-60px, 50px) } 66% { transform: translate(50px, -40px) } }
+@keyframes d2 { 0%, 100% { transform: translate(0px, 0px) } 50% { transform: translate(70px, 60px) } }
+@media (prefers-reduced-motion: reduce) { .m1, .m2, .m3 { animation: none } }`
+      : ''
+  const lines: string[] = []
+
+  for (let x = 64; x < w; x += 64) {
+    lines.push(`M${x} 0V${h}`)
+  }
+  for (let y = 64; y < h; y += 64) {
+    lines.push(`M0 ${y}H${w}`)
+  }
+  const swatches = surface === 'desktop' ? SWATCHES.light.map((_, i) => `<rect class="c${i}" x="0" y="${h - (i + 1) * 5}" width="8" height="5"/>`).join('') : ''
+  const depth = 0.6 + 0.4 * share
+  // The black covers more of the page as the thread fills.
+  const spread = (r: number): number => r * (1 + 0.45 * share)
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
 <style>
-.base { fill: ${L.base} }
-.s1 { stop-color: ${L.blooms[0]} }
-.s2 { stop-color: ${L.blooms[1]} }
-.s3 { stop-color: ${L.blooms[2]} }
-.s4 { stop-color: ${L.blooms[3]} }
-.s5 { stop-color: ${L.blooms[4]} }
-.grid { stroke: ${L.grid}; stroke-opacity: ${L.gridOpacity} }
-.mesh { opacity: ${L.meshOpacity[level]} }
-.m1 { animation: d1 45s ease-in-out infinite }
-.m2 { animation: d2 60s ease-in-out infinite }
-.m3 { animation: d3 52s ease-in-out infinite }
-.m4 { animation: d2 70s ease-in-out infinite reverse }
-.m4.br { animation: d2 70s ease-in-out infinite reverse, breathe 9s ease-in-out infinite }
-.m1.br { animation: d1 45s ease-in-out infinite, breathe 9s ease-in-out infinite }
-@keyframes d1 { 0%, 100% { transform: translate(0px, 0px) } 33% { transform: translate(-40px, 14px) } 66% { transform: translate(40px, -14px) } }
-@keyframes d2 { 0%, 100% { transform: translate(0px, 0px) } 50% { transform: translate(-56px, 24px) } }
-@keyframes d3 { 0%, 100% { transform: translate(0px, 0px) } 40% { transform: translate(30px, 30px) } 75% { transform: translate(-24px, -12px) } }
-@keyframes breathe { 0%, 100% { opacity: 0.8 } 50% { opacity: 1 } }
+${fills('light')}
+.grid { stroke: ${SWATCHES.light[5]}; stroke-opacity: ${GRID_OPACITY} }
 @media (prefers-color-scheme: dark) {
-  .base { fill: ${D.base} }
-  .s1 { stop-color: ${D.blooms[0]} }
-  .s2 { stop-color: ${D.blooms[1]} }
-  .s3 { stop-color: ${D.blooms[2]} }
-  .s4 { stop-color: ${D.blooms[3]} }
-  .s5 { stop-color: ${D.blooms[4]} }
-  .grid { stroke: ${D.grid}; stroke-opacity: ${D.gridOpacity} }
-  .mesh { opacity: ${D.meshOpacity[level]} }
+${fills('dark')}
+.grid { stroke: ${SWATCHES.dark[5]} }
 }
+${drift}
 </style>
 <defs>
-<radialGradient id="g1"><stop offset="0" class="s1" stop-opacity="${op(0.9, level)}"/><stop offset="1" class="s1" stop-opacity="0"/></radialGradient>
-<radialGradient id="g2"><stop offset="0" class="s2" stop-opacity="${op(0.75, level)}"/><stop offset="1" class="s2" stop-opacity="0"/></radialGradient>
-<radialGradient id="g3"><stop offset="0" class="s3" stop-opacity="${op(0.9, level)}"/><stop offset="1" class="s3" stop-opacity="0"/></radialGradient>
-<radialGradient id="g4"><stop offset="0" class="s4" stop-opacity="${op(0.45, level)}"/><stop offset="1" class="s4" stop-opacity="0"/></radialGradient>
-<radialGradient id="g5"><stop offset="0" class="s5" stop-opacity="${op(0.3, level)}"/><stop offset="1" class="s5" stop-opacity="0"/></radialGradient>
-<pattern id="grid" width="58" height="58" patternUnits="userSpaceOnUse"><path d="M58 0H0V58" fill="none" class="grid" stroke-width="1"/></pattern>
-<radialGradient id="gmr"><stop offset="0.3" stop-color="#ffffff"/><stop offset="0.75" stop-color="#000000"/></radialGradient>
-<mask id="gm"><rect width="1600" height="1000" fill="url(#gmr)"/></mask>
+${fade('g1', 1, depth)}
+${fade('g2', 2, depth)}
+${fade('g3', 3, depth)}
+${fade('g4', 4, 0.75 + 0.25 * share)}
 </defs>
-<rect class="base" width="1600" height="1000"/>
-<g class="mesh">
-<ellipse class="m1" cx="480" cy="400" rx="${r(780)}" ry="${r(520)}" fill="url(#g1)"/>
-<ellipse class="m2" cx="1120" cy="600" rx="${r(640)}" ry="${r(460)}" fill="url(#g2)"/>
-<ellipse class="m3" cx="800" cy="500" rx="${r(720)}" ry="${r(620)}" fill="url(#g3)"/>
-<ellipse class="m4${breathe}" cx="1380" cy="170" rx="${r(460)}" ry="${r(320)}" fill="url(#g4)"/>
-<ellipse class="m1${breathe}" cx="180" cy="880" rx="${r(420)}" ry="${r(300)}" fill="url(#g5)"/>
-</g>
-<rect width="1600" height="1000" fill="url(#grid)" mask="url(#gm)"/>
+<rect class="c0" width="${w}" height="${h}"/>
+${bloom('g1', 'm1', 0.36, 0.3, 0.34, 0.42)}
+${bloom('g2', 'm2', 0.6, 0.62, 0.36, 0.44)}
+${bloom('g3', 'm3', 0.52, 0.12, 0.26, 0.3)}
+${bloom('g1', 'm2', 0.9, 0.24, 0.28, 0.4)}
+${bloom('g2', 'm3', 0.1, 0.8, 0.3, 0.42)}
+${bloom('g4', 'm1', 0.5, 0.86, spread(0.4), spread(0.36))}
+${bloom('g4', 'm3', 0.7, 0.3, spread(0.36), spread(0.34))}
+${bloom('g4', 'm2', 0.16, 0.4, spread(0.32), spread(0.36))}
+<path class="grid" d="${lines.join('')}" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/>
+${swatches}
 </svg>`
+  drawings.set(key, svg)
+
+  return svg
 }
 
-// ------------------------------------------------ what the thread costs to keep going
+// ------------------------------------------------ how full the thread is
 //
-// Rob, 2026-11-25: the glow follows "the thread cost to keep going, not only its size", without leading anyone to
-// abandon an expensive thread mid-task ("There may be some scenarios where, even though the cost is high, that's just
-// what it's going to be to complete a task of that magnitude").
+// The backdrop is strongest right before the app compacts the thread, or right before a fresh thread is offered (Rob,
+// 2026-12-22: "recalibrated so they glow the most right before either the compaction point or fresh thread chip
+// appears"). The levels before 0.7.0 started at 390K tokens, a size no thread reaches since the compaction window came
+// down to 300K.
 //
-// So it measures what starting fresh would save, not what this thread costs. Every model call re-reads the whole
-// thread. While its prompt cache is warm, that re-read costs a tenth of the full price; once the thread has sat idle
-// past the cache's life (an hour here, five minutes on some plans), the next message writes all of it again at full
-// price and more. A fresh thread pays its own write once, and then re-reads less on every call. Weighed over the next
-// HORIZON calls, a large thread being worked on saves little by switching (the warm cache is the point), and a large
-// thread that has gone cold saves a lot. The glow rises with that saving.
+// Rob, 2026-11-25: the glow also follows "the thread cost to keep going, not only its size". Every model call re-reads
+// the whole thread, at a tenth of the full price while its prompt cache is warm. Once the thread has sat idle past the
+// cache's life (an hour here, five minutes on some plans), the next message writes all of it again at full price and
+// more. So a large thread gone cold lifts the glow too, by what a fresh thread would save, but never past COLD_MOST:
+// full strength always means the line is next.
 
 /**
  * The context a fresh thread carries once it is going: on Rob's Mac (1,569 threads, the 14 days to 2026-11-25) the
@@ -203,22 +251,51 @@ export function savingFor(tokens: number, isCold: boolean, life: CacheLife = '1h
   return here > 0 ? Math.max(0, 1 - fresh / here) : 0
 }
 
-/**
- * The glow level for what a fresh thread would save. With an hour's cache that is, for a thread being worked on,
- * level 1 from 390K tokens and 2 from 488K; for one gone cold, 1 from 200K, 2 from 250K and 3 from 334K.
- */
-export function levelFor(saving: number | undefined): Level {
-  if (saving === undefined || !(saving >= 0.25)) {
-    return 0
-  }
-  if (saving < 0.4) {
-    return 1
-  }
-  if (saving < 0.55) {
-    return 2
-  }
+/** Where the app compacts when it doesn't say: 89% of the compaction window, or of the 300K one Massmarket sets. */
+const COMPACT_SHARE = 0.89
+const COMPACT_DEFAULT = 267_000
+/** The most a cold thread glows by itself, and the saving that gets it there. */
+const COLD_MOST = 0.7
+const COLD_SAVING = 0.5
 
-  return 3
+export type Fullness = {
+  /** The context this thread re-reads each call. */
+  tokens: number
+  /** Whether its cache has lapsed, and the life it had. */
+  isCold?: boolean
+  life?: CacheLife
+  /** Where the app says it compacts this session; absent when it doesn't. */
+  compactAt?: number
+  /** CLAUDE_CODE_AUTO_COMPACT_WINDOW, for when it doesn't. */
+  window?: number
+  /** Where a fresh thread is offered, when that comes first: MM_THREAD_LINE, or this thread's own line. */
+  threadLine?: number
+}
+
+function isSize(n: number | undefined): n is number {
+  return n !== undefined && Number.isFinite(n) && n > 0
+}
+
+/** The size at which this thread is compacted, or a fresh one offered, whichever comes first. */
+export function lineFor(t: Pick<Fullness, 'compactAt' | 'window' | 'threadLine'>): number {
+  const compact = isSize(t.compactAt) ? t.compactAt : isSize(t.window) ? t.window * COMPACT_SHARE : COMPACT_DEFAULT
+
+  return isSize(t.threadLine) ? Math.min(compact, t.threadLine) : compact
+}
+
+/**
+ * How strongly the backdrop glows, 0 to 1: nothing at a fresh thread's size, 1 at the line, rising all the way with no
+ * steps. Over a third of the rise falls in the last 15%. A model with a small window has a line close to a fresh
+ * thread's size, or under it, so there the rise starts at three quarters of the line.
+ */
+export function glowFor(t: Fullness): number {
+  const line = lineFor(t)
+  const from = Math.min(FRESH_TOKENS, line * 0.75)
+  const full = Math.min(1, Math.max(0, (t.tokens - from) / (line - from)))
+  const glow = 0.35 * full + 0.65 * full ** 4
+  const cold = t.isCold ? COLD_MOST * Math.min(1, savingFor(t.tokens, true, t.life) / COLD_SAVING) : 0
+
+  return Math.max(glow, cold)
 }
 
 // The app's sans for reading, mono for tool rows, semibold small headings.
@@ -238,7 +315,7 @@ const TYPE_STYLE = {
 
 // The app's own rounding (10 points, measured off Rob's screenshot of 2026-11-27) and a hairline in the app's border
 // gray, which follows the mode, so the box reads as one on paper and on black. The fill and words are named here, not
-// left to the app, so the app always has an opaque fill to judge the words' contrast against over the mesh.
+// left to the app, so the app always has an opaque fill to judge the words' contrast against over the gradient.
 const USER_BOX = {
   radius: 10,
   paddingX: 16,
@@ -256,9 +333,9 @@ function styleFor(): ThemeSetArgs['style'] {
 
 // The app frosts its own panels (the side panel, the thread list) over the
 // scene with no blur (any blur wipes out the grid's 1px lines) and a veil of
-// 40%, so the grid and mesh read through while their words stay legible.
-function lookFor(scheme: 'light' | 'dark' | undefined, level: Level, boxes: Boxes): ThemeSetArgs {
-  const look: ThemeSetArgs = { colors: colorsFor(boxes), backdrop: { scene: `${BRAND.sceneId}-${level}`, glass: { blur: 0, opacity: 0.4 } }, style: styleFor() }
+// 40%, so the grid and gradient read through while their words stay legible.
+function lookFor(scheme: 'light' | 'dark' | undefined, boxes: Boxes): ThemeSetArgs {
+  const look: ThemeSetArgs = { colors: colorsFor(boxes), backdrop: { scene: BRAND.sceneId, glass: { blur: 0, opacity: 0.4 } }, style: styleFor() }
 
   return scheme ? { ...look, overrideColorScheme: scheme } : look
 }
@@ -278,7 +355,7 @@ export type Mode = 'auto' | 'light' | 'dark' | 'app'
 /**
  * In auto, what day means: `sun`, sunrise to sunset where this computer's time
  * zone is (so it follows the seasons), or `hours`, fixed hours the person set.
- * `glow`: whether the scene deepens and glows as the thread nears compacting.
+ * `glow`: whether the scene deepens as the thread nears compacting.
  * `boxes`: your messages' box, in the page's own color or the reverse.
  * `autoChosen`: the person chose auto with /look auto or /look hours. Before 0.6.7 auto was the default, so a stored
  * auto without it was never chosen, and reads as the new default.
@@ -519,16 +596,54 @@ async function noteActivity($: EngineInterface, usage?: TurnUsage): Promise<void
   await $.store.set(SEEN_KEY, Object.fromEntries(kept))
 }
 
-/** What this thread costs to keep going: undefined before it has a reading. */
-export type Cost = { tokens: number; life: CacheLife; at?: number; isCold: boolean; saving: number }
+/** Where this thread stands: undefined before it has a reading. */
+export type Cost = { tokens: number; life: CacheLife; at?: number; isCold: boolean; saving: number; line: number; glow: number }
+
+function sizeIn(text: string | undefined): number | undefined {
+  const n = Number(text?.trim() || NaN)
+
+  return isSize(n) ? n : undefined
+}
+
+/** The two sizes this computer sets by variable; empty where they are unset or not readable. */
+async function envSizes($: EngineInterface): Promise<Pick<Fullness, 'window' | 'threadLine'>> {
+  try {
+    return { window: sizeIn(await $.env.get('CLAUDE_CODE_AUTO_COMPACT_WINDOW')), threadLine: sizeIn(await $.env.get('MM_THREAD_LINE')) }
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * The size at which our hooks offer to carry this thread on in a fresh one: ~/.claude/mm-hooks/thread-line/<session>,
+ * one number of tokens, which mm-hooks' thread-size-line.js writes at a turn's end while the thread qualifies and
+ * removes when it stops. No file, the usual case, means no fresh thread is offered here, so compaction is the line.
+ */
+async function ownLine($: EngineInterface, sid: string | undefined): Promise<number | undefined> {
+  // The id becomes a file name.
+  if (sid === undefined || !/^[\w-]+$/.test(sid)) {
+    return undefined
+  }
+  try {
+    const home = (await $.env.get('HOME')) || (await $.env.get('USERPROFILE'))
+
+    return home ? sizeIn(await $.fs.read(`${home}/.claude/mm-hooks/thread-line/${sid}`, { length: 32 })) : undefined
+  } catch {
+    return undefined
+  }
+}
 
 async function costNow($: EngineInterface): Promise<Cost | undefined> {
   const sid = await sessionId($)
   const seen = sid === undefined ? undefined : (await readSeen($))[sid]
   let tokens: number | undefined
+  let compactAt: number | undefined
 
   try {
-    tokens = (await $.session.usage()).context.tokens
+    // `summary` is counted on this computer and sends nothing.
+    const { context } = await $.session.usage({ breakdown: 'summary' })
+    tokens = context.tokens
+    compactAt = context.breakdown?.autoCompactThreshold
   } catch {
     tokens = undefined
   }
@@ -539,8 +654,10 @@ async function costNow($: EngineInterface): Promise<Cost | undefined> {
   const life = seen?.life ?? '1h'
   // A thread with no activity noted (one that started before this version) counts as warm: never a nudge it can't back.
   const isCold = seen !== undefined && (await $.clock.now()) - seen.at > LIFE_MS[life]
+  const env = await envSizes($)
+  const full: Fullness = { tokens, isCold, life, compactAt, ...env, threadLine: env.threadLine ?? (await ownLine($, sid)) }
 
-  return { tokens, life, at: seen?.at, isCold, saving: savingFor(tokens, isCold, life) }
+  return { tokens, life, at: seen?.at, isCold, saving: savingFor(tokens, isCold, life), line: lineFor(full), glow: glowFor(full) }
 }
 
 function ago(ms: number): string {
@@ -559,10 +676,9 @@ function ago(ms: number): string {
 
 function costWords(cost: Cost | undefined, now: number): string {
   if (cost === undefined) {
-    return 'Thread glow: on. It shows what a fresh thread would save; this thread has no reading yet.'
+    return 'Thread glow: on. It rises as the thread fills; this thread has no reading yet.'
   }
   const k = (n: number): string => `${Math.round(n / 1000)}K`
-  const level = levelFor(cost.saving)
   const life = cost.life === '1h' ? 'an hour' : 'five minutes'
   const pct = Math.round(cost.saving * 100)
   const size = `Each step here re-reads ${k(cost.tokens)} tokens; a fresh thread carries about ${k(FRESH_TOKENS)} once it is going.`
@@ -570,14 +686,39 @@ function costWords(cost: Cost | undefined, now: number): string {
     ? `Its cache has lapsed (last reply ${ago(now - (cost.at ?? now))}, kept for ${life}), so the next message re-reads all of it at full price: a fresh thread would save about ${pct}% of the next ${HORIZON} steps.`
     : `Its cache is warm${cost.at === undefined ? '' : ` (last activity ${ago(now - cost.at)}, kept for ${life})`}, so a fresh thread would save about ${pct}% of the next ${HORIZON} steps${pct < 25 ? ': keep going here' : ''}.`
 
-  return `Thread glow: on, level ${level} of 3 (it shows from a 25% saving). ${size} ${state}`
+  const strength = `Thread glow: on, at ${Math.round(cost.glow * 100)}% now and full at ${k(cost.line)} tokens, just before the thread is compacted or a fresh one is offered.`
+
+  return `${strength} ${size} ${state}`
 }
 
-/** The last look this copy drew (mode, level and boxes): a tick that finds the same sets nothing. */
+/** The last look this copy drew (mode and boxes): a tick that finds the same sets nothing. */
 let drawn: string | undefined
 
-async function draw($: EngineInterface, scheme: 'light' | 'dark' | undefined, level: Level, boxes: Boxes): Promise<void> {
-  const look = lookFor(scheme, level, boxes)
+/** What the moving scene is told. `keys` and `sends` only count, and wrap where backdrop.ts's range ends. */
+const live = { full: 0, awake: 0, keys: 0, sends: 0 }
+const COUNT_TO = 1024
+/** A beat for nearly every key: only a key held down, or a very fast burst, runs two together. */
+const KEY_GAP_MS = 90
+let keyAt = -Infinity
+/** Until when /look preview holds the backdrop at a full thread's strength. */
+let previewUntil = -Infinity
+const PREVIEW_MS = 20_000
+
+/** Something was typed. Only that, and when, is known here: no hook reads the words. */
+async function typed($: EngineInterface): Promise<void> {
+  const now = await $.clock.now()
+
+  if (live.awake === 1 && now >= keyAt && now - keyAt < KEY_GAP_MS) {
+    return
+  }
+  keyAt = now
+  live.awake = 1
+  live.keys = (live.keys + 1) % COUNT_TO
+  $.ui.invalidate('ui.render')
+}
+
+async function draw($: EngineInterface, scheme: 'light' | 'dark' | undefined, boxes: Boxes): Promise<void> {
+  const look = lookFor(scheme, boxes)
 
   try {
     const set = await $.theme.set(look)
@@ -593,16 +734,20 @@ async function draw($: EngineInterface, scheme: 'light' | 'dark' | undefined, le
   }
 }
 
-/** Draws the mode this hour and the level this thread call for, if they differ from what is drawn (or always, when forced). */
+/** Draws the mode this hour calls for and the glow this thread does, where they differ from what is drawn (or always, when forced). */
 async function apply($: EngineInterface, force = false): Promise<void> {
   const prefs = await readPrefs($)
   const scheme = schemeNow(new Date(await $.clock.now()), prefs)
-  const level = prefs.glow ? levelFor((await costNow($))?.saving) : 0
-  const key = `${scheme ?? 'app'}:${level}:${prefs.boxes}`
+  const full = (await $.clock.now()) < previewUntil ? 1 : prefs.glow ? ((await costNow($))?.glow ?? 0) : 0
+  const key = `${scheme ?? 'app'}:${prefs.boxes}`
 
+  if (Math.abs(full - live.full) > 0.002 || (full !== live.full && (full === 0 || full === 1))) {
+    live.full = full
+    $.ui.invalidate('ui.render')
+  }
   if (force || key !== drawn) {
     drawn = key
-    await draw($, scheme, level, prefs.boxes)
+    await draw($, scheme, prefs.boxes)
   }
 }
 
@@ -637,7 +782,7 @@ async function describe($: EngineInterface): Promise<string> {
       ? "Your messages: a rounded box with a thin edge, paper by day and black at night. Claude's have no box."
       : "Your messages: a rounded box with a thin edge, black by day and cream at night. Claude's have no box."
 
-  return `${where}\n${glow}\n${boxes}\nChange it with /look app (the app's own setting), /look auto (sunrise to sunset), /look hours 7 19 (fixed hours light and dark start, 0 to 23), /look light, /look dark, /look glow on|off, or /look boxes match|flip.`
+  return `${where}\n${glow}\n${boxes}\nChange it with /look app (the app's own setting), /look auto (sunrise to sunset), /look hours 7 19 (fixed hours light and dark start, 0 to 23), /look light, /look dark, /look glow on|off, or /look boxes match|flip. /look preview shows a full thread for 20 seconds.`
 }
 
 export const register: Register = on => {
@@ -650,7 +795,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'look',
-      description: `${BRAND.name} look: follows the app's light or dark setting. /look app, auto (sunrise to sunset), hours 7 19, light, dark, glow on|off, boxes match|flip`,
+      description: `${BRAND.name} look: follows the app's light or dark setting. /look app, auto (sunrise to sunset), hours 7 19, light, dark, glow on|off, boxes match|flip, preview`,
     })
     await apply($, true)
 
@@ -673,7 +818,7 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // After each reply the thread has grown: note it, and redraw if its level changed.
+  // After each reply the thread has grown: note it, and let the glow follow.
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
 
@@ -692,6 +837,16 @@ export const register: Register = on => {
 
     if (first === undefined) {
       return { text: await describe($) }
+    }
+
+    if (first === 'preview') {
+      previewUntil = (await $.clock.now()) + PREVIEW_MS
+      await apply($)
+      $.clock.after(PREVIEW_MS + 100, () => {
+        void apply($).catch(error => $.ui.log(String(error)))
+      })
+
+      return { text: "For 20 seconds the backdrop is as strong as it gets, right before a thread is compacted. Then it goes back to this thread's own strength." }
     }
 
     if (first === 'auto' || first === 'sun') {
@@ -719,17 +874,54 @@ export const register: Register = on => {
     return { text: await describe($) }
   })
 
-  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
-    const prefix = `${BRAND.sceneId}-`
+  // An edit in the prompt box. The event carries the words; nothing here looks at them, and the edit goes on untouched.
+  on('prompt.edit', ($, e, next) => {
+    void typed($).catch(error => $.ui.log(String(error), { to: 'debug' }))
 
-    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.plugin !== PLUGIN || !e.props.scene.startsWith(prefix)) {
-      return next(e)
+    return next(e)
+  })
+
+  on('prompt.change', ($, e, next) => {
+    const { kind } = e.origin
+
+    if (kind === 'history' || kind === 'undo') {
+      void typed($).catch(error => $.ui.log(String(error), { to: 'debug' }))
+    } else if (kind === 'clear' && live.awake === 1) {
+      live.awake = 0
+      $.ui.invalidate('ui.render')
     }
 
-    const n = Number(e.props.scene.slice(prefix.length))
-    const level: Level = n === 1 || n === 2 || n === 3 ? n : 0
-    const { Svg } = $.ui.resolve(e)
+    return next(e)
+  })
 
-    return <Svg source={sceneFor(level)} alt={BRAND.sceneAlt} />
+  // The person's own sends only: a notification, a schedule or another thread's message lights nothing.
+  on('prompt.submit', ($, e, next) => {
+    const { kind } = e.origin
+
+    if (!e.isMeta && (kind === 'composer' || kind === 'bridge' || kind === 'sdk')) {
+      live.awake = 0
+      live.sends = (live.sends + 1) % COUNT_TO
+      $.ui.invalidate('ui.render')
+    }
+
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
+    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.plugin !== PLUGIN || e.props.scene !== BRAND.sceneId) {
+      return next(e)
+    }
+    if (e.surface === 'mobile') {
+      const { Svg } = $.ui.resolve(e)
+
+      return <Svg source={sceneFor(live.full, 'mobile')} alt={BRAND.sceneAlt} />
+    }
+    const { Shader, Svg } = $.ui.resolve(e)
+
+    return (
+      <Shader module="./backdrop.ts" values={{ ...live }}>
+        <Svg source={sceneFor(live.full, 'desktop')} alt={BRAND.sceneAlt} />
+      </Shader>
+    )
   })
 }

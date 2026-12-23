@@ -1,5 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
+const PERSON = { origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 120 } } as const
+
 import { schemeAt } from '../hooks/register.tsx'
 
 /** A local time today, as the computer's own clock reads it. */
@@ -35,7 +37,7 @@ test('on fixed hours: light at 6:59 PM, dark from 7 PM, light again at 7 AM', as
   on('theme.set', (_, e) => {
     sets.push(e.overrideColorScheme)
 
-    return { value: { isDrawn: true } }
+    return { value: { isDrawn: true, requestId: 'r' } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
@@ -64,7 +66,7 @@ test('/look dark holds dark at noon, /look auto goes back to the sun', async ($,
   on('theme.set', (_, e) => {
     sets.push(e.overrideColorScheme)
 
-    return { value: { isDrawn: true } }
+    return { value: { isDrawn: true, requestId: 'r' } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
@@ -72,20 +74,22 @@ test('/look dark holds dark at noon, /look auto goes back to the sun', async ($,
   // The default follows the app's own setting: no override.
   expect(sets.at(-1)).toBeUndefined()
 
-  const dark = await $.command.run({ command: 'look', args: 'dark' })
+  const dark = await $.command.run({ command: 'look', args: 'dark', ...PERSON })
   expect(sets.at(-1)).toBe('dark')
   expect(JSON.stringify(dark)).toContain('always dark')
 
-  const auto = await $.command.run({ command: 'look', args: 'auto' })
+  const auto = await $.command.run({ command: 'look', args: 'auto', ...PERSON })
   expect(sets.at(-1)).toBe('light')
   expect(JSON.stringify(auto)).toContain('light from sunrise')
 
-  const bad = await $.command.run({ command: 'look', args: 'hours 7 7' })
+  const bad = await $.command.run({ command: 'look', args: 'hours 7 7', ...PERSON })
   expect(JSON.stringify(bad)).toContain('two different hours')
 })
 
 /** Starts a session with the given stored prefs at a local hour, and returns every overrideColorScheme it set. */
-async function schemesSet($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], hour: number, prefs?: Record<string, unknown>) {
+type Kit = Parameters<Extract<Parameters<typeof test>[1], (...args: never[]) => unknown>>
+
+async function schemesSet($: Kit[0], on: Kit[1], hour: number, prefs?: Record<string, unknown>) {
   const clock = mock.clock(on, { now: at(hour, 0) })
   mock.store(on, prefs === undefined ? undefined : { 'massmarket-theme.prefs': prefs })
   const sets: Array<string | undefined> = []
@@ -95,7 +99,7 @@ async function schemesSet($: Parameters<Parameters<typeof test>[1]>[0], on: Para
   on('theme.set', (_, e) => {
     sets.push(e.overrideColorScheme)
 
-    return { value: { isDrawn: true } }
+    return { value: { isDrawn: true, requestId: 'r' } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
 
@@ -113,7 +117,7 @@ test("by default the look never overrides the app's own setting, by day or at ni
   await clock.advance(60_000)
   expect(sets).toEqual([undefined])
 
-  const words = await $.command.run({ command: 'look', args: '' })
+  const words = await $.command.run({ command: 'look', args: '', ...PERSON })
   expect(JSON.stringify(words)).toContain("following the app's own light or dark setting (the default)")
 })
 
@@ -125,7 +129,7 @@ test('an auto stored before 0.6.7, never chosen, reads as the new default', asyn
 
 test('/look auto is kept once chosen, and says it overrides the app', async ($, on) => {
   const { sets } = await schemesSet($, on, 21)
-  const words = await $.command.run({ command: 'look', args: 'auto' })
+  const words = await $.command.run({ command: 'look', args: 'auto', ...PERSON })
   expect(sets.at(-1)).toBe('dark')
   expect(JSON.stringify(words)).toContain("overrides the app's own light or dark setting")
 })
