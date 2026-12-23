@@ -44,6 +44,16 @@ const feedWith = (rows: unknown[], over: Partial<Feed> = {}): Feed => ({ member:
 const acme = (f: Feed, now = NOW) => buildQueue(f, now).find(i => i.projectId === ACME)
 
 describe('0.7.133: the 📐 pin and its words', () => {
+  test('(0.7.166) a plan being written beside a client\'s reply: the reply names the thread, and the planning is said last', () => {
+    const mail = [{ message_id_key: 'm1', received_at: iso(NOW - 2 * HOUR), reply_due_at: iso(NOW + 20 * HOUR), sender: 'pat@example.com', subject: 'Q', snippet: 'hi', project_id: ACME, project_name: 'Acme Roofing — Pat', reply_status: 'unanswered', project_owner_email: OWNER }]
+    const it = acme(feedWith([planRow({ state: 'running', updated_at: iso(NOW) })], { mail } as Partial<Feed>))
+    expect(it?.buildRun?.kind).toBe('planning')
+    expect(titleFor(it!, NOW).startsWith('📐')).toBe(false)
+    expect(titleFor(it!, NOW)).toContain(' · planning')
+    expect(rowLine(it!, NOW)).toContain(' · planning')
+    expect(clientInTitle(titleFor(it!, NOW))).toBe('Acme Roofing')
+  })
+
   test('scope ready: pinned at once, "📐 2h waiting · <Client> · scope ready to review", with the wait clock', () => {
     const v = runVerdict(planRun(scopeReady(2 * HOUR)), NOW)
     expect(v.kind).toBe('scope_ready')

@@ -4021,6 +4021,9 @@ export function titleFor(it: QueueItem, now: number): string {
   // (0.7.82) what is due before the reply goes last, after what the reply's own words say, and is never dropped for length
   const part = !status && lead && !theirs ? soonerPartOf(it) : null
   if (part) rest.push(partClock(part, now))
+  // ⛔ (0.7.166, Rob 2026-12-23: "I didn't see the pin change to say "building."") a working run beside the client's other items:
+  // those still name the thread, and the build is said last, never dropped for length
+  if (buildWorking(b)) rest.push(buildWords(b))
   const full = [...parts, ...(count ? [count] : []), ...rest].join(' · ')
   // (0.7.12, "keep titles short") the count goes before anything that says what is due, when, or for whom
   return count && [...full].length > THREAD_TITLE_MAX ? [...parts, ...rest].join(' · ') : full
@@ -4073,6 +4076,8 @@ export function rowLine(it: QueueItem, now: number, opts: { fresh?: boolean; pin
   // (0.7.82) what is due before the reply, with its own clock, after what the reply's own words say
   const part = !named && due ? soonerPartOf(it) : null
   if (part) parts.push(partClock(part, now))
+  // (0.7.166) a working build or plan run beside other items, as the thread's name says it
+  if (buildWorking(b)) parts.push(buildWords(b))
   if (opts.fresh) parts.push('no thread')
   return parts.join(' · ')
 }

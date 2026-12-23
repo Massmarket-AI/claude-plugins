@@ -253,7 +253,7 @@ describe('0.7.130: the queue', () => {
     expect(titleFor(spent!, NOW)).toBe('🚧 waiting · Acme Roofing · build blocked · rate limit, 5 tries')
   })
 
-  test('beside a client\'s reply, a blocked build still names the thread first (always critical); a working one leaves the reply\'s name', () => {
+  test('beside a client\'s reply, a blocked build still names the thread first (always critical); a working one leaves the reply\'s name and is said last', () => {
     const mail = [{ message_id_key: 'm1', received_at: iso(NOW - 2 * HOUR), reply_due_at: iso(NOW + 20 * HOUR), sender: 'pat@example.com', subject: 'Q', snippet: 'hi', project_id: ACME, project_name: 'Acme Roofing — Pat', reply_status: 'unanswered', project_owner_email: ME }]
     const blocked = acme(feedWith([row({ run_id: 'run-1', state: 'running', updated_at: iso(NOW), asks: [loginAsk()] })], { mail } as Partial<Feed>))
     expect(titleFor(blocked!, NOW).startsWith('🚧 waiting · Acme Roofing · build blocked')).toBe(true)
@@ -261,6 +261,15 @@ describe('0.7.130: the queue', () => {
     expect(working?.buildRun).toEqual({ kind: 'building' })
     expect(titleFor(working!, NOW).startsWith('🔨')).toBe(false)
     expect(titleFor(working!, NOW)).toContain('reply')
+    // (0.7.166) the name and the row both say the build is under way, and the name still reads as this client's
+    expect(titleFor(working!, NOW).endsWith(' · building')).toBe(true)
+    expect(rowLine(working!, NOW).endsWith(' · building')).toBe(true)
+    expect(rowLine(working!, NOW, { fresh: true }).endsWith(' · building · no thread')).toBe(true)
+    expect(clientInTitle(titleFor(working!, NOW))).toBe('Acme Roofing')
+    // the run adds words and nothing else: the same clock, the same pin
+    const without = acme(feedWith([], { mail } as Partial<Feed>))
+    expect(titleFor(working!, NOW)).toBe(`${titleFor(without!, NOW)} · building`)
+    expect(pinsNow(working!, NOW)).toBe(pinsNow(without!, NOW))
   })
 
   test('two runs on one client: one pin, both asks; a new ask is something new (newest.task moves)', () => {
