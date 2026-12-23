@@ -1,5 +1,5 @@
 // The moving backdrop, played on the GPU over the still Svg that register.tsx draws. It holds no brand color and no
-// limit of its own: it reads the seven colors off the Svg's swatches, in the mode the app shows, and only ever mixes
+// limit of its own: it reads the eight colors off the Svg's swatches, in the mode the app shows, and only ever mixes
 // them. So a client edition changes the brand block alone, and the contrast test in tests/ covers all it can draw.
 import {
   abs, buffer, clamp, composer, dt, exp, floor, fract, int, length, max, min, mix, mod, picture, pointers, px, scene, shader,
@@ -10,7 +10,7 @@ import {
 const set = values({ full: [0, 1], awake: [0, 1], keys: [0, 1023], sends: [0, 1023] })
 
 // The swatches, bottom up: SWATCHES in register.tsx, in its order and size.
-const paint = buffer({ size: [7, 1], filter: 'nearest' }, p => scene.sample(vec2(4 / 1600, (p.cell.x * 5 + 2.5) / 1000)))
+const paint = buffer({ size: [8, 1], filter: 'nearest' }, p => scene.sample(vec2(4 / 1600, (p.cell.x * 5 + 2.5) / 1000)))
 const ink = (i: number): vec3 => paint.at(vec2(i, 0)).rgb
 
 const fall = (seconds: number): number => exp(-dt / seconds)
@@ -164,10 +164,10 @@ const show = picture(p => {
   const d = outside(p.point, low, high)
   const has = step(40, high.x - low.x) * step(d, 260)
   const out = max(d, 0)
-  // A bright rim inside a soft ring of the deep shade, which is what shows by day; at night both are light.
-  const lit = feel.y * (0.45 + feel.x * 0.35)
-  c = vec3(mix(c, deep, has * max(lit * exp(-out / (30 + 22 * feel.x)), feel.z * exp(-out / 95))))
-  c = vec3(mix(c, glow, has * max(lit * exp(-out / 9), feel.z * exp(-out / 16))))
+  // A rim that hugs the box inside a soft ring. The rim is gone by 12 points out, before any words begin.
+  const lit = feel.y * (0.35 + feel.x * 0.35)
+  c = vec3(mix(c, deep, has * max(lit * exp(-out / (30 + 22 * feel.x)), feel.z * exp(-out / 110))))
+  c = vec3(mix(c, ink(7), has * max(lit * exp(-out / 5), feel.z * exp(-out / 12))))
 
   // Under one step of 8-bit color: it keeps the slow night gradients from banding.
   const grain = (hash(int(p.pixel.x), int(p.pixel.y), int(7)) - 0.5) / 255

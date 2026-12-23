@@ -14,8 +14,8 @@ massmarket.ai homepage hero.
 - The mesh fills the whole window, so the middle pane shows color at any width, with the side panels open
   or closed. It drifts slowly and at random, and never repeats.
 - Move the mouse and the color bends and brightens around it. It settles within about a second.
-- The prompt box gets a soft light around it when you click in it or start to type. Each key lifts the light
-  a little; fast typing holds it steady. Sending gives one stronger, wider pulse, then the light
+- The prompt box gets a soft light around it when you click in it or start to type: cream at night, and by day
+  a gray edge, since light can't show on a cream page. Each key lifts the light a little; fast typing holds it steady. Sending gives one stronger, wider pulse, then the light
   goes out until you click in or type again. The light is around the box: the app doesn't let a theme color
   the box's own border.
 - The theme knows only that you typed, and when. It never looks at, keeps or logs the words.

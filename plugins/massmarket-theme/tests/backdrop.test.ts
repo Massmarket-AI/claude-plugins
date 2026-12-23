@@ -113,7 +113,7 @@ test("the desktop's still scene holds still, deepens with the thread, and carrie
   expect(sceneFor(0.1, 'desktop')).toBe(calm)
 
   // backdrop.ts reads swatch i at x 4 of 1600 and 5i + 2.5 of 1000 from the bottom.
-  for (let i = 0; i < 7; i++) {
+  for (let i = 0; i < 8; i++) {
     expect(full).toContain(`<rect class="c${i}" x="0" y="${1000 - 5 * (i + 1)}" width="8" height="5"/>`)
     expect(full).toContain(`.c${i} { fill: ${SWATCHES.light[i]}; stop-color: ${SWATCHES.light[i]} }`)
     expect(full).toContain(`.c${i} { fill: ${SWATCHES.dark[i]}; stop-color: ${SWATCHES.dark[i]} }`)

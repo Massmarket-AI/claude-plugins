@@ -16,7 +16,7 @@ const PLUGIN = 'massmarket-theme'
 // 64-point grid of ink hairlines. Night is the same place after hours: warm ink, with the cream as low light.
 //
 // `scene`, in each mode: `base` is the page; `tones` the three mesh colors; `glow` the light around the prompt box;
-// `deep` the mesh's strongest shade, which fills in as the thread does; `grid` and `gridOpacity` the hairlines. All of
+// `deep` the mesh's strongest shade, which fills in as the thread does; `rim` the line of light that hugs the prompt box; `grid` and `gridOpacity` the hairlines. All of
 // it is the hero's own cream and gray: the glow deepens those "instead of adding new colors like white or red" (Rob,
 // 2026-11-24), so no accent goes in here. Words sit on all of it, so
 // tests/contrast.test.ts holds every mix of them to 7:1 under text-primary and 4.5:1 under text-muted. The site's own
@@ -42,7 +42,7 @@ const BRAND = {
       'text-secondary': '#2a2a2a',
       'text-muted': '#45494f',
     },
-    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#cbc6ba', '#fbfaf6'], glow: '#fbfaf6', deep: '#c0bcb1', grid: '#0a0a0a', gridOpacity: 0.12 },
+    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#cbc6ba', '#fbfaf6'], glow: '#fbfaf6', deep: '#c0bcb1', rim: '#8d887d', grid: '#0a0a0a', gridOpacity: 0.12 },
   },
   dark: {
     anchors: {
@@ -54,7 +54,7 @@ const BRAND = {
       'text-secondary': '#d9d4c7',
       'text-muted': '#b3ada1',
     },
-    scene: { base: '#0a0a0a', tones: ['#2f2e2b', '#24221f', '#000000'], glow: '#42403b', deep: '#42403b', grid: '#f2efe8', gridOpacity: 0.1 },
+    scene: { base: '#0a0a0a', tones: ['#2f2e2b', '#24221f', '#000000'], glow: '#42403b', deep: '#42403b', rim: '#a9a397', grid: '#f2efe8', gridOpacity: 0.1 },
   },
 } as const
 
@@ -99,8 +99,8 @@ function colorsFor(boxes: Boxes): ThemeColors {
 // The app draws the backdrop behind the whole window, with its side panels frosted over it, so both drawings fill the
 // window and neither has a subject at the edges: the middle pane shows color at any width.
 
-/** The seven colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, three tones, glow, deep, grid. */
-export type Swatches = readonly [base: string, one: string, two: string, three: string, glow: string, deep: string, line: string]
+/** The eight colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, three tones, glow, deep, grid, rim. */
+export type Swatches = readonly [base: string, one: string, two: string, three: string, glow: string, deep: string, line: string, rim: string]
 
 /** A color part of the way from one to another, as the screen mixes them. */
 export function mixHex(from: string, to: string, share: number): string {
@@ -118,7 +118,7 @@ function swatchesFor(mode: 'light' | 'dark'): Swatches {
   const s = BRAND[mode].scene
   const [one, two, three] = s.tones
 
-  return [s.base, one, two, three, s.glow, s.deep, mixHex(s.base, s.grid, s.gridOpacity)]
+  return [s.base, one, two, three, s.glow, s.deep, mixHex(s.base, s.grid, s.gridOpacity), s.rim]
 }
 
 export const SWATCHES: Readonly<Record<'light' | 'dark', Swatches>> = { light: swatchesFor('light'), dark: swatchesFor('dark') }

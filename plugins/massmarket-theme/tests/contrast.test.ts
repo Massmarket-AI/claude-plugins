@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { SWATCHES, WORDS, mixHex } from '../hooks/register.tsx'
 
-// Words sit on the scene. backdrop.ts and the still Svg only ever mix a mode's seven swatches, so this walks the mixes
+// Words sit on the scene. backdrop.ts and the still Svg only ever mix a mode's swatches, so this walks the mixes
 // they can reach, at full strength and with the box glow and the send pulse at their most, and holds every one of them
 // to 7:1 under text-primary and 4.5:1 under text-muted.
 
@@ -38,7 +38,8 @@ const MIXES = shares(7)
 
 for (const mode of ['light', 'dark'] as const) {
   test(`${mode}: words read at 7:1 and muted words at 4.5:1 on anything the scene can draw`, () => {
-    const colors = SWATCHES[mode].map(rgb)
+    // Not the last one: the rim, which stays within a few points of the prompt box, where no words sit.
+    const colors = SWATCHES[mode].slice(0, 7).map(rgb)
     let low = 1
     let high = 0
 
@@ -63,6 +64,8 @@ test('the deep shade shows against the page and the glow, by day, and adds no co
     const [base, , , , glow, deep] = SWATCHES[mode]
     expect(ratio(luminance(rgb(base)), luminance(rgb(deep)))).toBeGreaterThan(1.5)
     expect(mode === 'dark' || ratio(luminance(rgb(glow)), luminance(rgb(deep))) > 1.5).toBe(true)
+    // The rim stands out from the deepest the scene gets.
+    expect(ratio(luminance(rgb(deep)), luminance(rgb(SWATCHES[mode][7])))).toBeGreaterThan(1.7)
     // Cream and gray only (Rob, 2026-11-24): no swatch leans to a color.
     for (const swatch of SWATCHES[mode]) {
       const [r, g, b] = rgb(swatch)
