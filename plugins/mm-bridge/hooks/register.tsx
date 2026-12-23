@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.164'
+export const VERSION = '0.7.165'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -4328,7 +4328,7 @@ async function rcFollowsPin($: EngineInterface): Promise<void> {
         return false
       }
       await patchStore<RcRecord>($, 'mm.rc', {}, fresh => {
-        if (enabled) fresh[sid] = { at, ...(t.title ? { title: short(t.title, 80) } : {}) }
+        if (enabled) fresh[sid] = { at, ...(needBy.has(sid) ? { needed: at } : {}), ...(t.title ? { title: short(t.title, 80) } : {}) }
         else if (Object.hasOwn(fresh, sid)) delete fresh[sid]
         else return false
       })

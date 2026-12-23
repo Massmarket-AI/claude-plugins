@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import {
-  RC_AGREE, RC_APP_SHARE, RC_FROM_PHONE, RC_NEEDED_MS, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNeedOf, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
+  RC_AGREE, RC_APP_SHARE, RC_FROM_PHONE, RC_HOLD_MS, RC_NEEDED_MS, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNeedOf, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,
 } from './rc'
 import type { RcHeld, RcNeed, RcPass, RcRecord, RcView } from './rc'
 
@@ -375,5 +375,61 @@ describe('0.7.156 (Rob 2026-12-22: "with just the things that need me most havin
     const record: RcRecord = Object.fromEntries(first.on.map(s => [s, { at: NOW }]))
     const second = rcPlan(threads.map(x => (first.on.includes(x.sid) ? { ...x, on: true } : x)), record, 10, NOW + 60_000, P)
     expect({ on: second.on, off: second.off }).toEqual({ on: [], off: [] })
+  })
+})
+
+describe('0.7.165 (2026-12-23: 136 links ended by 2:06 PM on Rob\'s Mac, 55 within 130 seconds): a thread in use keeps its place', () => {
+  const at = (minutesAgo: number, now = NOW) => new Date(now - minutesAgo * 60_000).toISOString()
+  const t = (sid: string, minutesAgo: number, more: Partial<RcView> = {}): RcView => ({ sid, pinned: true, on: false, activity: at(minutesAgo), running: false, ...more })
+  const P: RcPass = { refused: new Set<string>(), by: 'this process', grace: true }
+  const on = (sids: string[], minutesAgo: number, more: object = {}): RcRecord => Object.fromEntries(sids.map(s => [s, { at: NOW - minutesAgo * 60_000, ...more }]))
+
+  test('a thread that just ran does not take the place of an equal one linked, or used, in the last 15 minutes', () => {
+    const linked = [t('open', 40, { on: true }), t('ran', 0)]
+    expect(rcPlan(linked, on(['open'], 1), 1, NOW, P)).toMatchObject({ on: [], off: [], top: ['open'] })
+    expect(rcPlan([t('open', 3, { on: true }), t('ran', 0)], on(['open'], 300), 1, NOW, P)).toMatchObject({ on: [], off: [] })
+    // neither linked nor used in that time: the newer one takes it, as before
+    const past = RC_HOLD_MS / 60_000
+    expect(rcPlan([t('open', past, { on: true }), t('ran', 0)], on(['open'], past), 1, NOW, P)).toMatchObject({ on: ['ran'], off: ['open'] })
+  })
+
+  test('one that needs the person more takes the place at once, and among equals the idle one gives way first', () => {
+    const threads = [t('held', 1, { on: true }), t('idle', 90, { on: true }), t('late', 900, { need: 2 })]
+    expect(rcPlan(threads, on(['held', 'idle'], 200), 2, NOW, P)).toMatchObject({ on: ['late'], off: ['idle'] })
+    expect(rcPlan([t('held', 1, { on: true }), t('asks', 60, { need: 1 })], on(['held'], 1), 1, NOW, P)).toMatchObject({ on: ['asks'], off: ['held'] })
+  })
+
+  test('answering a thread does not cost it its place: it ranks after those that ask now, before the rest', () => {
+    const lanes = Array.from({ length: 6 }, (_, i) => t(`lane${i}`, 0))
+    const answered = t('answered', 5, { on: true, pinned: false, running: true })
+    const record = on(['answered'], 200, { needed: NOW - 20 * 60_000 })
+    expect(rcPlan([...lanes, answered], record, 1, NOW, P).top).toEqual(['answered'])
+    expect(rcPlan([...lanes, answered, t('asks', 60, { need: 1 })], record, 1, NOW, P).top).toEqual(['asks'])
+  })
+
+  test('two busy hours, 16 equal threads taking turns for ten places: no link ends inside 15 minutes', () => {
+    // a fixed sequence, so every run is the same
+    let seed = 7
+    const next = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31
+    const used = new Map(Array.from({ length: 16 }, (_, i) => [`t${i}`, NOW - i * 60_000] as const))
+    let record: RcRecord = {}
+    const lasted: number[] = []
+    let ons = 0
+    for (let minute = 0; minute < 120; minute++) {
+      const now = NOW + minute * 60_000
+      for (const sid of used.keys()) if (next() < 0.08) used.set(sid, now)
+      const threads = [...used].map(([sid, u]) => t(sid, 0, { on: sid in record, activity: new Date(u).toISOString() }))
+      const plan = rcPlan(threads, record, 10, now, P)
+      expect(plan.top).toHaveLength(10)
+      for (const sid of plan.off) {
+        lasted.push(now - record[sid].at)
+        delete record[sid]
+      }
+      for (const sid of plan.on) record = { ...record, [sid]: { at: now } }
+      ons += plan.on.length
+    }
+    expect(Math.min(...lasted)).toBeGreaterThanOrEqual(RC_HOLD_MS)
+    // places still move to the threads in use
+    expect(ons).toBeGreaterThan(10)
   })
 })
