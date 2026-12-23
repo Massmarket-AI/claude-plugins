@@ -27,6 +27,7 @@ import {
   NO_REPLY_WHAT, afterPackage, checkDot, noReplyNow, owesNoReply, paceOf, paceOnly, paceStatus, paceWord, statusOf,
   askHandoff, dateText,
   BOOKING_PREFIX, pinsNow, prepOnly,
+  INTERNAL_PROJECTS,
 } from './queue'
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
@@ -1874,10 +1875,33 @@ export function autoStartPrompt(kickoff: string, client: string): string {
   return `${withStep.slice(0, at)}\n\n${autoStartStep(client)}${withStep.slice(at)}`
 }
 
-/** (0.7.44) The prompt without the paragraph `withTopLevelStep` put in: what the bridge compares with a kickoff. */
+/**
+ * (0.7.164; Rob, 2026-12-23, on agents and the playbooks: "I just want to make sure that those playbooks are being viewed by agents
+ * who can benefit from them. Maybe there's not a relevant play every time". The words are Claude's, not his) The last paragraph a
+ * new client thread opens with: before a build, a reply or a delivery, look for a playbook or a past example. ⛔ A look, never a
+ * gate: nothing has to be written down when none fits. Verbatim.
+ */
+export const PLAYBOOK_STEP = `Before you build something, write a reply, or put a delivery together (its videos and hand-over email included), look for a playbook or a past example that fits, and use it. Where to look: replies and deliveries, ~/.claude/skills/client-reply-prep/playbooks/; videos, the qa-video-plan skill; HighLevel builds, run node ~/.claude/skills/hl-build-strategy-matrix/scripts/learn.mjs closest "<the business, and what they want>". This is a look, not a gate: if none fits, carry on.`
+
+/**
+ * (0.7.164) A new client thread's prompt with PLAYBOOK_STEP as its last paragraph, once. Massmarket's own projects
+ * (INTERNAL_PROJECTS) go without it. ⛔ Only where a thread is started (a chip, `kickoffs`, a thread the bridge starts by itself),
+ * never in an update, and never in `kickoffText`: `signatureOf` is made from that, so words added there would read as news in
+ * every open client thread at once.
+ */
+export function withPlaybooks(text: string, projectId: string): string {
+  return INTERNAL_PROJECTS.has(projectId) || text.includes(PLAYBOOK_STEP) ? text : `${text}\n\n${PLAYBOOK_STEP}`
+}
+
+/**
+ * (0.7.44) The prompt without the paragraph `withTopLevelStep` put in, nor (0.7.164) the one `withPlaybooks` did: what the
+ * bridge compares with a kickoff.
+ */
 export function withoutTopLevelStep(text: string): string {
-  const at = text.indexOf(`\n\n${TOP_LEVEL_STEP}`)
-  return at < 0 ? text : `${text.slice(0, at)}${text.slice(at + 2 + TOP_LEVEL_STEP.length)}`
+  return [TOP_LEVEL_STEP, PLAYBOOK_STEP].reduce((t, step) => {
+    const at = t.indexOf(`\n\n${step}`)
+    return at < 0 ? t : `${t.slice(0, at)}${t.slice(at + 2 + step.length)}`
+  }, text)
 }
 
 /**

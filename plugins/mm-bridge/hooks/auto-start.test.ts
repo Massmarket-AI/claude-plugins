@@ -11,7 +11,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { MM_TOOL_TEXT, helpText } from './help'
 import { AUTO_START_PAUSE_MS, computersIn } from './register'
-import { TOP_LEVEL_STEP, autoStartPrompt, autoStartStep } from './threads'
+import { PLAYBOOK_STEP, TOP_LEVEL_STEP, autoStartPrompt, autoStartStep, kickoffText, withPlaybooks, withTopLevelStep, withoutTopLevelStep } from './threads'
+import { INTERNAL_PROJECTS } from './queue'
 import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, SELF, ago, cedarAlone, feed, mm, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
 
 const opened = (args: Record<string, unknown>) => `Background (from the session that started this one):\n${String(args.background)}\n\nTask:\n${String(args.prompt)}`
@@ -32,7 +33,7 @@ describe('0.7.141: the idle prompt of a thread the bridge starts', () => {
   test('the marker stays first; the top-level step, then the idle step, then the rest of the kickoff', () => {
     const p = autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental')
     expect(p.startsWith(`[mm-link ${CEDAR}]`)).toBe(true)
-    expect(p).toBe(`${stepped(CEDAR_KICKOFF)}\n\n${autoStartStep('Cedar Dental')}`)
+    expect(p).toBe(`${withTopLevelStep(CEDAR_KICKOFF)}\n\n${autoStartStep('Cedar Dental')}`)
     expect(p.indexOf(TOP_LEVEL_STEP)).toBeLessThan(p.indexOf(autoStartStep('Cedar Dental')))
     expect(autoStartStep('Cedar Dental')).toContain('On this turn do only the step above')
     expect(autoStartStep('Cedar Dental')).toContain('waits until the person writes in this thread')
@@ -47,6 +48,35 @@ describe('0.7.141: the idle prompt of a thread the bridge starts', () => {
   })
 })
 
+describe('0.7.164: a new client thread opens with the playbook step, and nothing else does', () => {
+  test('it is the last paragraph, once, says where to look, and is never a gate', () => {
+    const p = withPlaybooks(withTopLevelStep(CEDAR_KICKOFF), CEDAR)
+    expect(p).toBe(`${withTopLevelStep(CEDAR_KICKOFF)}\n\n${PLAYBOOK_STEP}`)
+    expect(p.startsWith(`[mm-link ${CEDAR}]`)).toBe(true)
+    expect(withPlaybooks(p, CEDAR)).toBe(p)
+    expect(PLAYBOOK_STEP).toContain('node ~/.claude/skills/hl-build-strategy-matrix/scripts/learn.mjs closest "')
+    expect(PLAYBOOK_STEP).toContain('~/.claude/skills/client-reply-prep/playbooks/')
+    expect(PLAYBOOK_STEP).toContain('the qa-video-plan skill')
+    // a look, never a gate
+    expect(PLAYBOOK_STEP.endsWith('if none fits, carry on.')).toBe(true)
+  })
+
+  test("Massmarket's own projects go without it", () => {
+    for (const id of INTERNAL_PROJECTS) expect(withPlaybooks(CEDAR_KICKOFF, id)).toBe(CEDAR_KICKOFF)
+  })
+
+  test('the thread that opens with it is still known by its kickoff: both steps come off, whatever stands between them', () => {
+    expect(withoutTopLevelStep(stepped(CEDAR_KICKOFF))).toBe(CEDAR_KICKOFF)
+    const handover = `${CEDAR_KICKOFF}\n\nHand-over: read the old thread first.`
+    expect(withoutTopLevelStep(stepped(handover))).toBe(handover)
+  })
+
+  test('⛔ the kickoff itself never carries it, so no open thread is told of it as news', () => {
+    expect(CEDAR_KICKOFF).not.toContain('look for a playbook')
+    expect(kickoffText.toString()).not.toContain('PLAYBOOK_STEP')
+  })
+})
+
 describe('0.7.141: the bridge starts a missing client thread itself; whenever it does not, the Start card goes up as before', () => {
   test('a client due now with no thread: the bridge starts its thread (user_asked, in the client folder, idle) and puts up no card', LONG, async ($, on) => {
     const w = autoWorld(on)
@@ -55,11 +85,11 @@ describe('0.7.141: the bridge starts a missing client thread itself; whenever it
     const s = starts(w)
     expect(s.length).toBe(1)
     expect(s[0]?.args).toMatchObject({ initiation: 'user_asked', context: 'fresh', use_worktree: false, wake_when_done: false, cwd: '/work' })
-    expect(s[0]?.args.prompt).toBe(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'))
+    expect(s[0]?.args.prompt).toBe(withPlaybooks(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'), CEDAR))
     expect(proposals(w)).toEqual([])
     expect(autoRec(w)).toMatchObject({ ok: true, sid: 'local_started_1' })
     // on record before the call, so the thread that opens with the prompt is known by it
-    expect(handed(w).map(k => k.prompt)).toEqual([autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental')])
+    expect(handed(w).map(k => k.prompt)).toEqual([withPlaybooks(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'), CEDAR)])
     // ten more minutes: no second start, and no card while it is starting
     await minutes(w, 5)
     expect(starts(w).length).toBe(1)
