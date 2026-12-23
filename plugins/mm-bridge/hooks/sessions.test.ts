@@ -2079,7 +2079,7 @@ describe('0.5.13: the cap\'s line in the notice log, once per client per hour in
 // ======================================================================== 0.5.19
 
 describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer where /mm rc is on', () => {
-  const RC_ON = 'Remote Control follows what needs you on this computer: first the clients that are late or due today, then every thread that waits on you, pinned or not, then your other pinned threads, most recently used first, as many as this computer\'s memory and the app allow (/mm status shows the number). A thread past that number loses it again, if the bridge or the app\'s default turned it on. One you started from your phone keeps it and uses a place.'
+  const RC_ON = 'Remote Control follows what needs you on this computer: first the clients that are late or due today, then every thread that waits on you, pinned or not, then your other pinned threads, most recently used first, as many as this computer\'s memory and the app allow (/mm status shows the number). A thread keeps its place for 15 minutes after it gets it or is used, unless one that needs you more takes it. A thread past that number loses it again, if the bridge or the app\'s default turned it on. One you started from your phone keeps it and uses a place.'
   const RC_OFF = 'Remote Control no longer follows the pin on this computer. Threads keep the Remote Control they have now.'
   const rcSays = (state: 'on' | 'off') => `Remote Control follows the pin: ${state} on this computer. Type /mm rc on or /mm rc off.`
   const HUB = 'local_rc_hub'
@@ -2095,6 +2095,10 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   /** The list the pass reads (list_sessions for 200): asked for only while the switch is on. */
   const passLists = (w: World) => w.calls.filter(c => c.tool === 'list_sessions' && c.args.limit === 200).length
   const thread = (w: World, sid: string) => w.app.get(sid) as FakeThread
+  /** (0.7.165) Past the 15 minutes a thread just linked, or used, keeps its place (RC_HOLD_MS). */
+  const pastHold = async (w: World) => {
+    for (let i = 0; i < 16; i++) await tickOnce(w)
+  }
   const tickOnce = async (w: World) => {
     await w.advance(60_000)
     await settleAll()
@@ -2411,7 +2415,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   const onNow = (w: World, ids: readonly string[]) => ids.filter(id => thread(w, id).remoteControlActive)
   const pinnedThreads = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => ({ sessionId: `${prefix}${i + 1}`, pinned: true, lastActivityAt: ago(1 + i) }))
 
-  test('(0.7.87) the cap\'s edge: an 11th pinned thread that is used becomes one of the ten, and the least recently used of them is switched off and taken off the record', async () => {
+  test('(0.7.87) the cap\'s edge: an 11th pinned thread that is used becomes one of the ten, (0.7.165) once the 15 minutes the ten keep their places are over, and the least recently used of them is switched off and taken off the record', async () => {
     const threads = pinnedThreads('local_rc_e', 11)
     const ids = threads.map(t => t.sessionId)
     const { w } = await running(threads)
@@ -2419,7 +2423,9 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     await tickOnce(w)
     // the person writes in the 11th
     thread(w, 'local_rc_e11').lastActivityAt = new Date(w.now()).toISOString()
-    await tickOnce(w)
+    for (let i = 0; i < 5; i++) await tickOnce(w)
+    expect(rcCalls(w).slice(10)).toEqual([])
+    await pastHold(w)
     expect(rcCalls(w).slice(10)).toEqual([['local_rc_e10', false], ['local_rc_e11', true]])
     expect(onNow(w, ids)).toEqual([...ids.slice(0, 9), 'local_rc_e11'])
     expect(Object.keys(w.stored('mm.rc') as object).sort()).toEqual([...ids.slice(0, 9), 'local_rc_e11'].sort())
@@ -2671,7 +2677,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const threads = pinnedThreads('local_rc_ro', 11)
     const ids = threads.map(t => t.sessionId)
     const { w } = await running(threads)
-    await tickOnce(w)
+    await pastHold(w)
     w.refuseRc.set('local_rc_ro10', 'the session is waiting for the user to answer a request')
     thread(w, 'local_rc_ro11').lastActivityAt = new Date(w.now()).toISOString()
     await tickOnce(w)
@@ -2705,9 +2711,9 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     await tickOnce(w)
     expect(w.stored('mm.rc')).toMatchObject({ local_rc_hand: { app: true } })
     // then ten other threads are used after it: it is the least recently used, past the ten, and switched off once the wait its
-    // refused switch-on left (15 minutes, unused) is over
+    // refused switch-on left (15 minutes, unused), and (0.7.165) the 15 minutes it keeps its place, are over
     for (const t of threads) thread(w, t.sessionId).lastActivityAt = new Date(w.now()).toISOString()
-    for (let i = 0; i < 14; i++) await tickOnce(w)
+    await pastHold(w)
     expect(rcCalls(w).filter(([sid, on]) => sid === 'local_rc_hand' && on === false)).toEqual([['local_rc_hand', false]])
     expect(thread(w, 'local_rc_hand').remoteControlActive).toBe(false)
     expect(thread(w, 'local_rc_hand').pinned).toBe(true)
@@ -2719,7 +2725,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const ids = threads.map(t => t.sessionId)
     const { w } = await running(threads, { before: w => w.refuseRc.set('local_rc_wt1', 'Remote Control requires an active session. Send a message first.') })
     expect(rcCalls(w)[0]).toEqual(['local_rc_wt1', true])
-    await tickOnce(w)
+    await pastHold(w)
     expect(onNow(w, ids)).toEqual(ids.slice(1, 11))
     w.refuseRc.delete('local_rc_wt1')
     thread(w, 'local_rc_wt1').lastActivityAt = new Date(w.now()).toISOString()
@@ -2733,7 +2739,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const threads = pinnedThreads('local_rc_fl', 11)
     const ids = threads.map(t => t.sessionId)
     const { w } = await running(threads, { before: w => void (w.rcActivity.touches = true) })
-    await tickOnce(w)
+    await pastHold(w)
     const before = rcCalls(w).length
     thread(w, 'local_rc_fl11').lastActivityAt = new Date(w.now()).toISOString()
     await tickOnce(w)
@@ -2764,7 +2770,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const threads = pinnedThreads('local_rc_cu', 11)
     const ids = threads.map(t => t.sessionId)
     const { w } = await running(threads)
-    await tickOnce(w)
+    await pastHold(w)
     thread(w, 'local_rc_cu11').lastActivityAt = new Date(w.now()).toISOString()
     await tickOnce(w)
     expect(onNow(w, ids)).toEqual([...ids.slice(0, 9), 'local_rc_cu11'])
