@@ -505,7 +505,8 @@ describe('a reply package someone picked up', () => {
   })
 
   test('held by me pins the way a prepared one does: not once it is more than 3 business days past its reply time', async () => {
-    expect(buildQueue(feed({ drafts: [pkg({ covers_through: at('2026-10-01 09:52') })] }), T)).toEqual([])
+    // (0.7.163) picked up back then too: a pickup inside the cut has its own clock (the (0.7.163) tests)
+    expect(buildQueue(feed({ drafts: [pkg({ covers_through: at('2026-10-01 09:52'), picked_up_at: at('2026-10-01 16:30') })] }), T)).toEqual([])
   })
 
   test('held by a teammate on my client, one message waiting: the row, the pane and the note say who has the drafts', async () => {
@@ -1242,6 +1243,33 @@ describe('the list\'s floor: everything still open since Wed Oct 14 stays on the
     expect(buildLists(before, NOV2)).toEqual({ queue: [], teammate: [], checking: [] })
   })
 
+  test('(0.7.163) a draft I picked up inside the cut, on a client message older than it: due 24 business hours from the pickup, and pinned', async () => {
+    // Seattle Search Group, 2026-12-23: their message of Wed Nov 4, picked up Mon Dec 14 4:30 PM, one draft not sent
+    const DEC23 = est('2026-12-23 09:00')
+    const old = { covers_through: new Date(est('2026-11-04 10:00')).toISOString() }
+    const held = (by: string, over: Record<string, unknown> = {}) => feed({ drafts: [draft(P1, 'Acme Roofing', { ...old, ...pickedUp(by, { picked_up_at: new Date(est('2026-12-14 16:30')).toISOString() }), ...over })] })
+    const it = buildQueue(held(ME), DEC23)[0] as QueueItem
+    expect(it).toMatchObject({ projectId: P1, kind: 'ready', dueAt: est('2026-12-15 16:30'), open: { state: 'held_by_me', unsent: 1 } })
+    expect(pinsNow(it, DEC23)).toBe(true)
+    expect(titleFor(it, DEC23)).not.toContain('no due date')
+    // the same with OW's own due time before the cut
+    expect(buildQueue(held(ME, { due_at: new Date(est('2026-11-05 10:00')).toISOString() }), DEC23)[0]?.dueAt).toBe(est('2026-12-15 16:30'))
+    // a due time inside the cut is kept as it is, and so is a package with no reply time (R17)
+    expect(buildQueue(held(ME, { due_at: new Date(est('2026-12-10 10:00')).toISOString() }), DEC23)[0]?.dueAt).toBe(est('2026-12-10 10:00'))
+    expect(buildQueue(held(ME, { due_at: null }), DEC23)[0]?.dueAt).not.toBe(est('2026-12-15 16:30'))
+  })
+
+  test('(0.7.163) the cut does not move: a pickup older than it, and an old package nobody or somebody else holds, never pin', async () => {
+    const DEC23 = est('2026-12-23 09:00')
+    const old = { covers_through: new Date(est('2026-11-04 10:00')).toISOString() }
+    const dec14 = { picked_up_at: new Date(est('2026-12-14 16:30')).toISOString() }
+    const pins = (over: Record<string, unknown>) => buildQueue(feed({ drafts: [draft(P1, 'Acme Roofing', { ...old, ...over })] }), DEC23).filter(i => pinsNow(i, DEC23)).length
+    expect(pins(pickedUp(ME, { picked_up_at: new Date(est('2026-11-10 16:30')).toISOString() }))).toBe(0)
+    expect(pins(pickedUp(ME, { picked_up_at: null }))).toBe(0)
+    expect(pins({})).toBe(0)
+    expect(pins(pickedUp('someone-else@example.com', dec14))).toBe(0)
+  })
+
   test('a ticket we committed to, overdue since Fri Oct 16: on the list on Mon Nov 2, pinned; (0.7.12) one due Tue Oct 13 is in no list', async () => {
     const f = feed({ tickets: { overdue: [committed(P1, 'Acme Roofing — Pat', at('2026-10-16 17:00')), committed(P2, 'Bolt Staffing', at('2026-10-13 17:00'))] } })
     expect(where(f, NOV2)).toEqual({ queue: [P1], teammate: [] })
@@ -1359,7 +1387,7 @@ describe('(s) (0.7.12) a client whose only items were due before the cut is in n
   test('an old task we committed to, an old package that is mine, and one I picked up long ago: (0.7.12) none is listed', async () => {
     const l = buildLists(feed({
       tickets: { overdue: [committed(P1, 'Acme Roofing', at('2026-10-01 12:00'))] },
-      drafts: [draft(P2, 'Bolt Staffing', { covers_through: at('2026-10-01 09:52') }), draft(P3, 'Cedar Dental', { package_id: PKG_B, ...pickedUp(ME), covers_through: at('2026-09-30 09:52') })],
+      drafts: [draft(P2, 'Bolt Staffing', { covers_through: at('2026-10-01 09:52') }), draft(P3, 'Cedar Dental', { package_id: PKG_B, ...pickedUp(ME, { picked_up_at: at('2026-09-30 16:30') }), covers_through: at('2026-09-30 09:52') })],
     }), MON)
     expect(l).toEqual({ queue: [], teammate: [], checking: [] })
   })
