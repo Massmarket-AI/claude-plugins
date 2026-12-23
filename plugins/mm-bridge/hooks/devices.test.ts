@@ -160,7 +160,7 @@ describe('0.7.148 BR-2: the bridge starts a missing thread per device', () => {
     await minutes(w, 3)
     expect(starts(w)).toEqual([])
     expect(proposals(w).length).toBe(1)
-    expect(proposals(w)[0]?.args.prompt).toBe(`${stepped(CEDAR_KICKOFF)}\n\n${LINE_THREAD}`)
+    expect(proposals(w)[0]?.args.prompt).toBe(stepped(`${CEDAR_KICKOFF}\n\n${LINE_THREAD}`))
   })
 
   // ⛔ (0.7.155, Rob 2026-12-22: "nothing should be served to profiles or devices not currently in use") Until 0.7.154 the card went up here.
@@ -188,7 +188,7 @@ describe('0.7.148 BR-2: the bridge starts a missing thread per device', () => {
     await tickOnce($, w)
     await minutes(w, 3)
     expect(starts(w)).toEqual([])
-    expect(proposals(w)[0]?.args.prompt).toBe(`${stepped(CEDAR_KICKOFF)}\n\n${LINE_CURRENT}`)
+    expect(proposals(w)[0]?.args.prompt).toBe(stepped(`${CEDAR_KICKOFF}\n\n${LINE_CURRENT}`))
   })
 
   test('a server (role server, or no role on linux) is not in D: the bridge starts it', LONG, async ($, on) => {

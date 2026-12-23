@@ -15,7 +15,7 @@ import type { Engine } from 'claude-code/testing'
 import type { Feed, FeedAsk, FeedQueueTicket } from './queue'
 import { isNewerVersion } from './queue'
 import { VERSION } from './register'
-import { REFRESH_FAILED, TOP_LEVEL_STEP, recommend } from './threads'
+import { REFRESH_FAILED, TOP_LEVEL_STEP, recommend, withTopLevelStep } from './threads'
 import type { PinReport } from './threads'
 import type { Thread, Call, WorldOptions, Drawing } from './register-world.test-helper'
 import {
@@ -2806,7 +2806,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     await ui.unmount()
   })
 
-  test('the picker is the feed\'s route_projects when it gives them, all 150 selectable, a page of 50 at a time (a Select holds 64 options at most)', async ($, on) => {
+  test('the picker is the feed\'s route_projects when it gives them, all 150 selectable, a page of 50 at a time (a Select holds 64 options at most)', LONG, async ($, on) => {
     const many = routeProjects(150)
     const w = world(on, { feed: founderFeed({ route_projects: [...many].reverse() }), resolve: routed(3) })
     await mm($, '')
@@ -3580,7 +3580,8 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
     await tickOnce($, w)
     await after(w, 3)
     expect(chipTitles(w)).toEqual(['Do it here: Massmarket AI: work the internal queue'])
-    expect(w.minted().at(-1)?.args.prompt).toBe(stepped(QUEUE_KICKOFF))
+    // (0.7.164) Massmarket's own project: the top-level step, and never the closest-past-build step
+    expect(w.minted().at(-1)?.args.prompt).toBe(withTopLevelStep(QUEUE_KICKOFF))
     expect(w.minted().at(-1)?.args.tldr).toBe('Massmarket AI needs you: Massmarket AI · internal queue. Recommended: Do it here.')
     expect(sends(w)).toEqual([])
   })

@@ -26,7 +26,7 @@ import {
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
   fitPinReport, lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
   awayHandoverText, awayPromptLine, awaySorted, carryKickoff, switchPromptLine, transcriptPath,
-  DETACH_SELF_NOTE, isChildThread, withTopLevelStep, withoutTopLevelStep, autoStartPrompt,
+  DETACH_SELF_NOTE, isChildThread, withTopLevelStep, withoutTopLevelStep, withClosestBuild, autoStartPrompt,
   USER_PLACED_SEARCH, userPlacedHits, userPlacedRefusal,
   ANSWER_CLEARED, ANSWER_NO_THREAD, ANSWER_NOT_SENT, answerArgs, answerNoted, answerNotedThere, declaredOf, notPinnedNote,
   RUN_WAIT_NO_THREAD, runWaitNotedUnlinked, baselineOf, newSince, runMissedTitle, runReport, runState, runWaitArgs, runWaitNoted, runWaitSuffix, runWaitsOf,
@@ -5051,7 +5051,7 @@ async function mintChip($: EngineInterface, spec: MintSpec): Promise<Minted> {
   // ⛔ (0.7.44, Rob 2026-11-10: "we always want it to be parent threads") the thread a chip or a card starts detaches itself
   // first: the step is its prompt's second paragraph, in the chip's record too, so the thread that opens with it is known by
   // it (`linkFromMarker`). The signature is the item's, as before.
-  const m: MintSpec = { ...spec, prompt: withTopLevelStep(spec.prompt) }
+  const m: MintSpec = { ...spec, prompt: withClosestBuild(withTopLevelStep(spec.prompt), spec.it.projectId) }
   const key = `${m.it.projectId}\n${m.me}\n${m.signature}`
   minting.add(key)
   let call: Promise<Mcp>
@@ -5208,7 +5208,7 @@ async function autoStart($: EngineInterface, n: Need, me: string, now: number, t
     const ready = await startReady($, n, now, tools)
     if (typeof ready === 'string') return ready
     const folder = ready
-    const prompt = autoStartPrompt(n.prompt, client)
+    const prompt = withClosestBuild(autoStartPrompt(n.prompt, client), pid)
     /** (0.7.155) How many times this item's start was tried, this one included. */
     const before = autoStartsOf(await $.store.get(AUTO_STARTS_KEY))[pid]
     const tries = before && before.sig === sig ? (before.n ?? 1) + 1 : 1
@@ -6662,7 +6662,7 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
     } else prompt = carryKickoff(w.pid, client, away as AwayClient)
     // ⛔ (0.7.44, Rob 2026-11-10: "we always want it to be parent threads") the new thread detaches itself first: the step is its
     // prompt's second paragraph, in the record too, so the thread that opens with this prompt is known by it (`handedFor`)
-    prompt = withTopLevelStep(prompt)
+    prompt = withClosestBuild(withTopLevelStep(prompt), w.pid)
     const title = it ? startTitle(it) : chipTitle(`${client}: from the other profile`)
     // ⛔ (0.7.143) where it opens: this computer, or the server by the routing rule (`routeNow`; asked for, it still needs room there)
     const route = await routeNow($, askedServer ? { ...(it ?? ({} as QueueItem)), buildOnly: true } : it, now, room ?? undefined)

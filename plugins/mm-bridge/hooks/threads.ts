@@ -27,6 +27,7 @@ import {
   NO_REPLY_WHAT, afterPackage, checkDot, noReplyNow, owesNoReply, paceOf, paceOnly, paceStatus, paceWord, statusOf,
   askHandoff, dateText,
   BOOKING_PREFIX, pinsNow, prepOnly,
+  INTERNAL_PROJECTS,
 } from './queue'
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
@@ -1874,10 +1875,32 @@ export function autoStartPrompt(kickoff: string, client: string): string {
   return `${withStep.slice(0, at)}\n\n${autoStartStep(client)}${withStep.slice(at)}`
 }
 
-/** (0.7.44) The prompt without the paragraph `withTopLevelStep` put in: what the bridge compares with a kickoff. */
+/**
+ * (0.7.164; Rob, 2026-12-23, on agents and the playbooks: "I just want to make sure that those playbooks are being viewed by agents
+ * who can benefit from them." The step and its words are Claude's, not his) The last paragraph a new client thread opens with:
+ * how to find the closest past HighLevel build, and where to write what was kept from it. Verbatim.
+ */
+export const CLOSEST_BUILD_STEP = `Before planning or building anything in HighLevel in this thread, look for the closest past build: run node ~/.claude/skills/hl-build-strategy-matrix/scripts/learn.mjs closest "<the business, and what they want>". Then write "Closest past build: <key>, kept <what>, changed <what>", or "Closest past build: none fits, because <why>", in the plan notes and in the hand-over. If the command does not run, say so there and carry on.`
+
+/**
+ * (0.7.164) A new client thread's prompt with CLOSEST_BUILD_STEP as its last paragraph, once. Massmarket's own projects
+ * (INTERNAL_PROJECTS) go without it. ⛔ Only where a thread is started (a chip, `kickoffs`, a thread the bridge starts by itself),
+ * never in an update, and never in `kickoffText`: `signatureOf` is made from that, so words added there would read as news in
+ * every open client thread at once.
+ */
+export function withClosestBuild(text: string, projectId: string): string {
+  return INTERNAL_PROJECTS.has(projectId) || text.includes(CLOSEST_BUILD_STEP) ? text : `${text}\n\n${CLOSEST_BUILD_STEP}`
+}
+
+/**
+ * (0.7.44) The prompt without the paragraph `withTopLevelStep` put in, nor (0.7.164) the one `withClosestBuild` did: what the
+ * bridge compares with a kickoff.
+ */
 export function withoutTopLevelStep(text: string): string {
-  const at = text.indexOf(`\n\n${TOP_LEVEL_STEP}`)
-  return at < 0 ? text : `${text.slice(0, at)}${text.slice(at + 2 + TOP_LEVEL_STEP.length)}`
+  return [TOP_LEVEL_STEP, CLOSEST_BUILD_STEP].reduce((t, step) => {
+    const at = t.indexOf(`\n\n${step}`)
+    return at < 0 ? t : `${t.slice(0, at)}${t.slice(at + 2 + step.length)}`
+  }, text)
 }
 
 /**
