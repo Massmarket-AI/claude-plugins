@@ -3180,7 +3180,13 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
     const it = item(d.project_id, d.project_name)
     // (R17, R18) no reply time for a package the feed gives none, or on an internal project: Infinity
     const noDue = d.due_at === null || internal.has(d.project_id)
-    const due = noDue ? Infinity : typeof d.due_at === 'string' && Number.isFinite(ms(d.due_at)) ? ms(d.due_at) : Number.isFinite(ms(d.covers_through)) ? businessDeadline(ms(d.covers_through), DAY) : now
+    const owed = noDue ? Infinity : typeof d.due_at === 'string' && Number.isFinite(ms(d.due_at)) ? ms(d.due_at) : Number.isFinite(ms(d.covers_through)) ? businessDeadline(ms(d.covers_through), DAY) : now
+    // ⛔ (0.7.163) A draft the viewer picked up and has not sent, on a client message older than the cut: its clock is 24
+    // business hours from the pickup, their own newer act. Without it the row had no due time and could never pin (Seattle
+    // Search Group, 2026-12-23: message of Nov 4, picked up Dec 14, unpinned for nine days). The cut itself does not move
+    // (Rob, 2026-10-30): a pickup older than the cut stays out too, and so does everything nobody holds.
+    const pickup = heldByMe && unsent >= 1 && tooOld(owed) ? ms(d.picked_up_at ?? '') : NaN
+    const due = Number.isFinite(pickup) ? businessDeadline(pickup, DAY) : owed
     // (its reply time on or after the cut, or none; (0.7.12) one due before the cut is not considered)
     const inReach = noDue || !tooOld(due)
     // `by`: the teammate who holds it; for the founder, also the teammate a stale package is with (R1), so
