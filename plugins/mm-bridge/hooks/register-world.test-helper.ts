@@ -15,7 +15,7 @@ import { mock } from 'claude-code/testing'
 import type { Engine, FoundElement } from 'claude-code/testing'
 import type { Feed } from './queue'
 import { SMS_TREE } from './card-fixture.test-helper'
-import { withClosestBuild, withTopLevelStep } from './threads'
+import { withPlaybooks, withTopLevelStep } from './threads'
 import type { PinReport } from './threads'
 import { localClock } from './track'
 
@@ -1040,10 +1040,10 @@ export const inOldWords = (kickoff: string): string => kickoff.split('the one-pa
 /**
  * (0.7.44, Rob 2026-11-10: "we always want it to be parent threads") A prompt a new client thread opens with (a chip, a card,
  * kickoffs' arguments): the kickoff with the top-level step as its second paragraph. What the bridge records it by (its
- * signature) is the kickoff without it, as before. (0.7.164) Its last paragraph is the closest-past-build step.
+ * signature) is the kickoff without it, as before. (0.7.164) Its last paragraph is the playbook step.
  */
-export const stepped = (kickoff: string): string => withClosestBuild(withTopLevelStep(kickoff), '')
-/** (0.7.164) An update into a client thread shown as a child: the top-level step only, never the closest-past-build step. */
+export const stepped = (kickoff: string): string => withPlaybooks(withTopLevelStep(kickoff), '')
+/** (0.7.164) An update into a client thread shown as a child: the top-level step only, never the playbook step. */
 export const steppedUpdate = (update: string): string => withTopLevelStep(update)
 export const ACME_KICKOFF = `[mm-link ${ACME}] Pick up the reply drafts for Acme Roofing Pat (OW project ${ACME}). Load the client's project skill first, then follow client-reply-prep §9: show the one-package page for package aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee and wait for me. Send nothing without my go.`
 export const BOLT_KICKOFF = `[mm-link ${BOLT}] Bolt Staffing (Sam) (OW project ${BOLT}) needs a reply: 2 client message(s) waiting, reply due Tue, Oct 13 9 AM ET. Load the client's project skill first, then follow client-reply-prep §9: no package exists yet, so run prep first, then show the one-package page and wait for me. Send nothing without my go.`

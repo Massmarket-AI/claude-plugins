@@ -3580,7 +3580,7 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
     await tickOnce($, w)
     await after(w, 3)
     expect(chipTitles(w)).toEqual(['Do it here: Massmarket AI: work the internal queue'])
-    // (0.7.164) Massmarket's own project: the top-level step, and never the closest-past-build step
+    // (0.7.164) Massmarket's own project: the top-level step, and never the playbook step
     expect(w.minted().at(-1)?.args.prompt).toBe(withTopLevelStep(QUEUE_KICKOFF))
     expect(w.minted().at(-1)?.args.tldr).toBe('Massmarket AI needs you: Massmarket AI · internal queue. Recommended: Do it here.')
     expect(sends(w)).toEqual([])

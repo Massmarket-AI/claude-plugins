@@ -11,7 +11,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { MM_TOOL_TEXT, helpText } from './help'
 import { AUTO_START_PAUSE_MS, computersIn } from './register'
-import { CLOSEST_BUILD_STEP, TOP_LEVEL_STEP, autoStartPrompt, autoStartStep, kickoffText, withClosestBuild, withTopLevelStep, withoutTopLevelStep } from './threads'
+import { PLAYBOOK_STEP, TOP_LEVEL_STEP, autoStartPrompt, autoStartStep, kickoffText, withPlaybooks, withTopLevelStep, withoutTopLevelStep } from './threads'
 import { INTERNAL_PROJECTS } from './queue'
 import { CEDAR, CEDAR_KICKOFF, LONG, ME, NOW, SELF, ago, cedarAlone, feed, mm, proposals, starts, stepped, tickOnce, world } from './register-world.test-helper'
 
@@ -48,19 +48,21 @@ describe('0.7.141: the idle prompt of a thread the bridge starts', () => {
   })
 })
 
-describe('0.7.164: a new client thread opens with the closest-past-build step, and nothing else does', () => {
-  test('it is the last paragraph, once, with the command and both lines to write', () => {
-    const p = withClosestBuild(withTopLevelStep(CEDAR_KICKOFF), CEDAR)
-    expect(p).toBe(`${withTopLevelStep(CEDAR_KICKOFF)}\n\n${CLOSEST_BUILD_STEP}`)
+describe('0.7.164: a new client thread opens with the playbook step, and nothing else does', () => {
+  test('it is the last paragraph, once, says where to look, and is never a gate', () => {
+    const p = withPlaybooks(withTopLevelStep(CEDAR_KICKOFF), CEDAR)
+    expect(p).toBe(`${withTopLevelStep(CEDAR_KICKOFF)}\n\n${PLAYBOOK_STEP}`)
     expect(p.startsWith(`[mm-link ${CEDAR}]`)).toBe(true)
-    expect(withClosestBuild(p, CEDAR)).toBe(p)
-    expect(CLOSEST_BUILD_STEP).toContain('node ~/.claude/skills/hl-build-strategy-matrix/scripts/learn.mjs closest "')
-    expect(CLOSEST_BUILD_STEP).toContain('"Closest past build: <key>, kept <what>, changed <what>"')
-    expect(CLOSEST_BUILD_STEP).toContain('"Closest past build: none fits, because <why>"')
+    expect(withPlaybooks(p, CEDAR)).toBe(p)
+    expect(PLAYBOOK_STEP).toContain('node ~/.claude/skills/hl-build-strategy-matrix/scripts/learn.mjs closest "')
+    expect(PLAYBOOK_STEP).toContain('~/.claude/skills/client-reply-prep/playbooks/')
+    expect(PLAYBOOK_STEP).toContain('the qa-video-plan skill')
+    // a look, never a gate
+    expect(PLAYBOOK_STEP.endsWith('if none fits, carry on.')).toBe(true)
   })
 
   test("Massmarket's own projects go without it", () => {
-    for (const id of INTERNAL_PROJECTS) expect(withClosestBuild(CEDAR_KICKOFF, id)).toBe(CEDAR_KICKOFF)
+    for (const id of INTERNAL_PROJECTS) expect(withPlaybooks(CEDAR_KICKOFF, id)).toBe(CEDAR_KICKOFF)
   })
 
   test('the thread that opens with it is still known by its kickoff: both steps come off, whatever stands between them', () => {
@@ -70,8 +72,8 @@ describe('0.7.164: a new client thread opens with the closest-past-build step, a
   })
 
   test('⛔ the kickoff itself never carries it, so no open thread is told of it as news', () => {
-    expect(CEDAR_KICKOFF).not.toContain('Closest past build')
-    expect(kickoffText.toString()).not.toContain('CLOSEST_BUILD_STEP')
+    expect(CEDAR_KICKOFF).not.toContain('look for a playbook')
+    expect(kickoffText.toString()).not.toContain('PLAYBOOK_STEP')
   })
 })
 
@@ -83,11 +85,11 @@ describe('0.7.141: the bridge starts a missing client thread itself; whenever it
     const s = starts(w)
     expect(s.length).toBe(1)
     expect(s[0]?.args).toMatchObject({ initiation: 'user_asked', context: 'fresh', use_worktree: false, wake_when_done: false, cwd: '/work' })
-    expect(s[0]?.args.prompt).toBe(withClosestBuild(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'), CEDAR))
+    expect(s[0]?.args.prompt).toBe(withPlaybooks(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'), CEDAR))
     expect(proposals(w)).toEqual([])
     expect(autoRec(w)).toMatchObject({ ok: true, sid: 'local_started_1' })
     // on record before the call, so the thread that opens with the prompt is known by it
-    expect(handed(w).map(k => k.prompt)).toEqual([withClosestBuild(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'), CEDAR)])
+    expect(handed(w).map(k => k.prompt)).toEqual([withPlaybooks(autoStartPrompt(CEDAR_KICKOFF, 'Cedar Dental'), CEDAR)])
     // ten more minutes: no second start, and no card while it is starting
     await minutes(w, 5)
     expect(starts(w).length).toBe(1)
