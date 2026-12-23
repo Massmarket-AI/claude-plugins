@@ -58,11 +58,16 @@ for (const mode of ['light', 'dark'] as const) {
   })
 }
 
-test('the glow and the warm tint show against the page, in both modes', () => {
+test('the deep shade shows against the page and the glow, by day, and adds no color of its own', () => {
   for (const mode of ['light', 'dark'] as const) {
-    const [base, , , , glow, warm] = SWATCHES[mode]
-    expect(ratio(luminance(rgb(base)), luminance(rgb(glow)))).toBeGreaterThan(1.1)
-    expect(ratio(luminance(rgb(base)), luminance(rgb(warm)))).toBeGreaterThan(1.3)
+    const [base, , , , glow, deep] = SWATCHES[mode]
+    expect(ratio(luminance(rgb(base)), luminance(rgb(deep)))).toBeGreaterThan(1.5)
+    expect(mode === 'dark' || ratio(luminance(rgb(glow)), luminance(rgb(deep))) > 1.5).toBe(true)
+    // Cream and gray only (Rob, 2026-11-24): no swatch leans to a color.
+    for (const swatch of SWATCHES[mode]) {
+      const [r, g, b] = rgb(swatch)
+      expect(Math.max(r, g, b) - Math.min(r, g, b)).toBeLessThan(0.08)
+    }
   }
 })
 

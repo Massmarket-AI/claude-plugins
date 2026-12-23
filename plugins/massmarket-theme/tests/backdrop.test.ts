@@ -103,7 +103,7 @@ test('phones get the still scene by itself, which fills any box and stops for re
   expect(svg).toContain('@media (prefers-reduced-motion: reduce)')
 })
 
-test("the desktop's still scene holds still, warms with the thread, and carries the swatches where backdrop.ts looks", () => {
+test("the desktop's still scene holds still, deepens with the thread, and carries the swatches where backdrop.ts looks", () => {
   const calm = sceneFor(0, 'desktop')
   const full = sceneFor(1, 'desktop')
   expect(calm).not.toContain('animation')

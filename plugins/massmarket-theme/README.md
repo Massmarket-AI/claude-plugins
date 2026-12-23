@@ -15,14 +15,14 @@ massmarket.ai homepage hero.
   or closed. It drifts slowly and at random, and never repeats.
 - Move the mouse and the color bends and brightens around it. It settles within about a second.
 - The prompt box gets a soft light around it when you click in it or start to type. Each key lifts the light
-  a little; fast typing holds it steady. Sending gives one brighter pulse in the accent color, then the light
+  a little; fast typing holds it steady. Sending gives one stronger, wider pulse, then the light
   goes out until you click in or type again. The light is around the box: the app doesn't let a theme color
   the box's own border.
 - The theme knows only that you typed, and when. It never looks at, keeps or logs the words.
 - Your messages sit in a rounded box: paper by day and black at night, with a hairline edge
   (`/look boxes flip` turns it around: black by day, cream at night). Claude's replies and tool rows
   have no box; their words sit on the page.
-- The mesh deepens and warms as the thread fills. It starts at 150K tokens, the size of a fresh thread at
+- The mesh deepens in its own cream and gray as the thread fills. No other color is added. It starts at 150K tokens, the size of a fresh thread at
   work, and is strongest right before the app compacts the thread. It reads that point from the app. If the
   app doesn't say, it uses 89% of `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, or 267K. If `MM_THREAD_LINE` is set to
   a lower number of tokens, that is the line instead.
@@ -31,7 +31,7 @@ massmarket.ai homepage hero.
 - Words stay readable on all of it: 7:1 for main text and 4.5:1 for muted text, checked by a test in both
   modes.
 - On phones, with Reduce Motion on, or on a computer that can't play the moving scene, a still version fills
-  the window instead. It still warms as the thread fills, in four steps. It has no mouse, typing or send
+  the window instead. It still deepens as the thread fills, in four steps. It has no mouse, typing or send
   light. On phones it drifts gently unless motion is reduced.
 
 ## /look
@@ -44,7 +44,7 @@ massmarket.ai homepage hero.
 | `/look hours 7 19` | Fixed hours instead: light from 7, dark from 19 (any two hours from 0 to 23), over the app's own setting. |
 | `/look light` | Always light, over the app's own setting. |
 | `/look dark` | Always dark, over the app's own setting. |
-| `/look glow on` or `/look glow off` | Turns the mesh's warming as the thread fills on or off. The light around the prompt box stays. |
+| `/look glow on` or `/look glow off` | Turns the mesh's deepening as the thread fills on or off. The light around the prompt box stays. |
 | `/look boxes match` or `/look boxes flip` | Your messages' box in the page's own colors (paper by day, black at night; the default) or the reverse (black by day, cream at night). |
 
 The choice is kept on this computer, across threads.

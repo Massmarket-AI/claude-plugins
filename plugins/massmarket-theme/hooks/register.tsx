@@ -16,7 +16,9 @@ const PLUGIN = 'massmarket-theme'
 // 64-point grid of ink hairlines. Night is the same place after hours: warm ink, with the cream as low light.
 //
 // `scene`, in each mode: `base` is the page; `tones` the three mesh colors; `glow` the light around the prompt box;
-// `warmth` how much accent the warm tint holds; `grid` and `gridOpacity` the hairlines. Words sit on all of it, so
+// `deep` the mesh's strongest shade, which fills in as the thread does; `grid` and `gridOpacity` the hairlines. All of
+// it is the hero's own cream and gray: the glow deepens those "instead of adding new colors like white or red" (Rob,
+// 2026-11-24), so no accent goes in here. Words sit on all of it, so
 // tests/contrast.test.ts holds every mix of them to 7:1 under text-primary and 4.5:1 under text-muted. The site's own
 // muted gray (#5F646B) can't reach that over a gray mesh, so text-muted is a shade stronger here.
 const BRAND = {
@@ -38,9 +40,9 @@ const BRAND = {
       'surface-2': '#f7f5ef',
       'text-primary': '#0a0a0a',
       'text-secondary': '#2a2a2a',
-      'text-muted': '#4c5056',
+      'text-muted': '#45494f',
     },
-    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#cbc6ba', '#fbfaf6'], glow: '#ffffff', warmth: 0.26, grid: '#0a0a0a', gridOpacity: 0.12 },
+    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#cbc6ba', '#fbfaf6'], glow: '#fbfaf6', deep: '#c0bcb1', grid: '#0a0a0a', gridOpacity: 0.12 },
   },
   dark: {
     anchors: {
@@ -52,7 +54,7 @@ const BRAND = {
       'text-secondary': '#d9d4c7',
       'text-muted': '#b3ada1',
     },
-    scene: { base: '#0a0a0a', tones: ['#2f2e2b', '#24221f', '#000000'], glow: '#42403b', warmth: 0.42, grid: '#f2efe8', gridOpacity: 0.1 },
+    scene: { base: '#0a0a0a', tones: ['#2f2e2b', '#24221f', '#000000'], glow: '#42403b', deep: '#42403b', grid: '#f2efe8', gridOpacity: 0.1 },
   },
 } as const
 
@@ -97,8 +99,8 @@ function colorsFor(boxes: Boxes): ThemeColors {
 // The app draws the backdrop behind the whole window, with its side panels frosted over it, so both drawings fill the
 // window and neither has a subject at the edges: the middle pane shows color at any width.
 
-/** The seven colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, three tones, glow, warm, grid. */
-export type Swatches = readonly [base: string, one: string, two: string, three: string, glow: string, warm: string, line: string]
+/** The seven colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, three tones, glow, deep, grid. */
+export type Swatches = readonly [base: string, one: string, two: string, three: string, glow: string, deep: string, line: string]
 
 /** A color part of the way from one to another, as the screen mixes them. */
 export function mixHex(from: string, to: string, share: number): string {
@@ -116,7 +118,7 @@ function swatchesFor(mode: 'light' | 'dark'): Swatches {
   const s = BRAND[mode].scene
   const [one, two, three] = s.tones
 
-  return [s.base, one, two, three, s.glow, mixHex(s.base, BRAND.roles.accent, s.warmth), mixHex(s.base, s.grid, s.gridOpacity)]
+  return [s.base, one, two, three, s.glow, s.deep, mixHex(s.base, s.grid, s.gridOpacity)]
 }
 
 export const SWATCHES: Readonly<Record<'light' | 'dark', Swatches>> = { light: swatchesFor('light'), dark: swatchesFor('dark') }
@@ -127,9 +129,9 @@ export const WORDS = {
   dark: { primary: BRAND.dark.anchors['text-primary'], muted: BRAND.dark.anchors['text-muted'] },
 } as const
 
-// How far the still scene has warmed goes in quarters: a new Svg makes the app start the moving one again, so it may
+// How far the still scene has deepened goes in quarters: a new Svg makes the app start the moving one again, so it may
 // not change with every reply.
-const WARM_STEPS = 4
+const DEEP_STEPS = 4
 const drawings = new Map<string, string>()
 
 /**
@@ -137,14 +139,14 @@ const drawings = new Map<string, string>()
  * each, stacked in the bottom left corner. On mobile it drifts by itself, slowly, unless motion is reduced.
  */
 export function sceneFor(full: number, surface: 'desktop' | 'mobile'): string {
-  const step = Math.round(Math.min(1, Math.max(0, full)) * WARM_STEPS)
+  const step = Math.round(Math.min(1, Math.max(0, full)) * DEEP_STEPS)
   const key = `${surface}:${step}`
   const kept = drawings.get(key)
 
   if (kept !== undefined) {
     return kept
   }
-  const share = step / WARM_STEPS
+  const share = step / DEEP_STEPS
   // A phone's box is tall, so its grid is too, or the cells would come out as slivers.
   const [w, h] = surface === 'mobile' ? [750, 1600] : [1600, 1000]
   const fills = (mode: 'light' | 'dark'): string => SWATCHES[mode].map((c, i) => `.c${i} { fill: ${c}; stop-color: ${c} }`).join('\n')
@@ -347,7 +349,7 @@ export type Mode = 'auto' | 'light' | 'dark' | 'app'
 /**
  * In auto, what day means: `sun`, sunrise to sunset where this computer's time
  * zone is (so it follows the seasons), or `hours`, fixed hours the person set.
- * `glow`: whether the scene deepens and warms as the thread nears compacting.
+ * `glow`: whether the scene deepens as the thread nears compacting.
  * `boxes`: your messages' box, in the page's own color or the reverse.
  * `autoChosen`: the person chose auto with /look auto or /look hours. Before 0.6.7 auto was the default, so a stored
  * auto without it was never chosen, and reads as the new default.

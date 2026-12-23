@@ -105,7 +105,7 @@ const noise = (x: number, y: number, z: number): number => {
   return mix(low, high, s.z)
 }
 
-// How much of each tone, and of the warm tint, lies where. Drawn small, since nothing in it is sharp. Measured in
+// How much of each tone, and of the deep shade, lies where. Drawn small, since nothing in it is sharp. Measured in
 // points, not shares of the window, so a narrow pane between two side panels still holds several colors.
 const flow = buffer({ scale: 0.1, float: 16 }, p => {
   const t = time * 0.05 * (1 - still)
@@ -118,9 +118,9 @@ const flow = buffer({ scale: 0.1, float: 16 }, p => {
   const one = smoothstep(0.24, 0.84, noise(w.x + 5, w.y - t * 0.6, t * 1.1))
   const two = smoothstep(0.2, 0.74, noise(w.x * 1.2 + t * 0.5, w.y * 1.2 + 47, t))
   const three = smoothstep(0.3, 0.8, noise(w.x + 83, w.y + 29, t * 0.8))
-  const warm = smoothstep(0.2, 0.76, noise(w.x * 0.8 - t * 0.4, w.y * 0.8 + 61, t * 0.9))
+  const shade = smoothstep(0.2, 0.76, noise(w.x * 0.8 - t * 0.4, w.y * 0.8 + 61, t * 0.9))
 
-  return vec4(one, (1 - one) * two, (1 - one) * (1 - two) * three, warm)
+  return vec4(one, (1 - one) * two, (1 - one) * (1 - two) * three, shade)
 })
 
 /** How far a point is outside a rounded box, in points; below 0 inside it. */
@@ -140,22 +140,23 @@ const show = picture(p => {
   const f = flow.sample(p.uv)
   const base = ink(0)
   const glow = ink(4)
-  const warm = ink(5)
+  const deep = ink(5)
 
   // The mesh: quiet in a fresh thread, whole at the line; the mouse brings some of it out early.
-  const depth = min(1, mix(0.5, 1, set.full) + near * 0.35)
+  const depth = min(1, mix(0.75, 1, set.full) + near * 0.25)
   let c = vec3(base + ((ink(1) - base) * f.x + (ink(2) - base) * f.y + (ink(3) - base) * f.z) * depth)
 
-  // The warm tint: nothing in a fresh thread, everywhere and whole in places at the line.
-  const heat = clamp(set.full * mix(0.4, 1, f.w) * (1 + near * 0.25), 0, 1)
-  c = vec3(mix(c, warm, heat))
+  // The deep shade: none in a fresh thread, whole in places at the line. The third tone keeps clear of it, so the
+  // scene gains contrast as it fills and doesn't go flat.
+  const heat = clamp(set.full * mix(0.3, 1, f.w) * (1 - f.z * 0.85) * (1 + near * 0.25), 0, 1)
+  c = vec3(mix(c, deep, heat))
 
   c = vec3(mix(c, glow, near * 0.3))
 
   // The hero's grid, 64 points a cell from the middle of the window, a hairline that gives a little under the mouse.
   const cell = vec2(abs(mod(vec2(p.point - size / 2 - away * near * 0.06), 64) - 32))
   const line = smoothstep(31.5 - px, 31.5, max(cell.x, cell.y))
-  c = vec3(mix(c, ink(6), line * (1 - heat * 0.6)))
+  c = vec3(mix(c, ink(6), line * (1 - heat * 0.4)))
 
   // Around the prompt box, not its border, which the app keeps to itself.
   const low = vec2(composer.xy * size)
@@ -163,9 +164,10 @@ const show = picture(p => {
   const d = outside(p.point, low, high)
   const has = step(40, high.x - low.x) * step(d, 260)
   const out = max(d, 0)
-  const lit = clamp(feel.y * 0.6 + feel.x * 0.4 * feel.y, 0, 1)
-  c = vec3(mix(c, warm, has * feel.z * exp(-out / 90)))
-  c = vec3(mix(c, glow, has * max(lit * exp(-out / (24 + 14 * feel.x)), feel.z * exp(-out / 20))))
+  // A bright rim inside a soft ring of the deep shade, which is what shows by day; at night both are light.
+  const lit = feel.y * (0.45 + feel.x * 0.35)
+  c = vec3(mix(c, deep, has * max(lit * exp(-out / (30 + 22 * feel.x)), feel.z * exp(-out / 95))))
+  c = vec3(mix(c, glow, has * max(lit * exp(-out / 9), feel.z * exp(-out / 16))))
 
   // Under one step of 8-bit color: it keeps the slow night gradients from banding.
   const grain = (hash(int(p.pixel.x), int(p.pixel.y), int(7)) - 0.5) / 255
