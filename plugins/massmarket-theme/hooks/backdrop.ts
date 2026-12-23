@@ -164,7 +164,8 @@ const show = picture(p => {
   const d = outside(p.point, low, high)
   const has = step(40, high.x - low.x) * step(d, 260)
   const out = max(d, 0)
-  // A rim that hugs the box inside a soft ring. The rim is gone by 12 points out, before any words begin.
+  // A rim that hugs the box inside a soft ring. While you type the rim is all but gone 12 points out;
+  // a send throws it about three times as far, for well under a second.
   const lit = feel.y * (0.35 + feel.x * 0.35)
   c = vec3(mix(c, deep, has * max(lit * exp(-out / (30 + 22 * feel.x)), feel.z * exp(-out / 110))))
   c = vec3(mix(c, ink(7), has * max(lit * exp(-out / 5), feel.z * exp(-out / 12))))
