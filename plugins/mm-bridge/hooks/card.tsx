@@ -1201,8 +1201,27 @@ export async function sendGo($: EngineInterface, label: string, words = `Send pa
   return 'sent'
 }
 
-/** A press on one of the card's own buttons (Read the whole transcript, Fix these first): its words in the prompt box. */
+/**
+ * (0.7.167) The words of a voice note's button (a follow-up step imessage_voice; client-reply-prep's render_visual.py VOICE_BUTTONS
+ * writes exactly these, change both together). The press makes or plays a recording for the person and sends nothing to anyone.
+ */
+export const VOICE_ASK_RE = /^(?:Make|Play) the recording for step [0-9a-f]{8} of package [0-9a-f]{12}\.$/
+
+/**
+ * A press on one of the card's own buttons (Read the whole transcript, Fix these first): its words in the prompt box.
+ * (0.7.167) A voice note's button goes straight into the thread as the person's own message (Rob, 2026-12-23: "I'd like it where I
+ * could click and play the recording before I approve it."). A message the engine refuses falls back to the prompt box; one that
+ * throws may have gone in first, so nothing is put in the box to be sent twice.
+ */
 export async function pressAsk($: EngineInterface, words: string): Promise<void> {
+  if (VOICE_ASK_RE.test(words)) {
+    try {
+      const r = (await $.prompt.submit({ text: words, asUser: true })) as { drop?: unknown } | undefined
+      if (!(r && typeof r === 'object' && r.drop !== undefined)) return
+    } catch {
+      return
+    }
+  }
   await fillWords($, words)
 }
 

@@ -53,6 +53,7 @@ export const STATE_LINES: readonly RegExp[] = [
   /^\d+ of \d+ .*not answered/,
   /^\d+ of \d+ open tickets have no/,
   /^Audio: /,
+  /^Recording: /,
   /^Deferred, not carried/,
   /arrived after these drafts were written$/,
   /^Not shown: \d+ cancelled/,
