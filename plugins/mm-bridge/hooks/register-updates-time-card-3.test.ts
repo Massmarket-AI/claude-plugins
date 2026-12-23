@@ -22,7 +22,7 @@ import { localClock } from './track'
 import type { Thread, Call, WorldOptions, Drawing, Kick } from './register-world.test-helper'
 import {
   NOW, HOUR, ago, LONG, ACME, BOLT, CEDAR, ME, SELF, SELF_CLI, PKG, CARD_NOT_DRAWN, thread, feed, world, sends,
-  threadWrites, BAND_PROPS, PANE, mm, pane, lines, buttons, ACME_TITLE, BOLT_TITLE, CEDAR_TITLE, inOldWords, stepped,
+  threadWrites, BAND_PROPS, PANE, mm, pane, lines, buttons, ACME_TITLE, BOLT_TITLE, CEDAR_TITLE, inOldWords, stepped, steppedUpdate,
   ACME_KICKOFF, ACME_NAMED, CEDAR_KICKOFF, CEDAR_FRESH, UPDATED, SOON, NOT_TAKEN, BOLT_AUTO_UPDATE, markerFirst,
   ACME_SHOWN, PAIRS, declared, tool, bandOf, personClose, buttonsOf, under, acmeFeed, acmeWorld, FOUNDER, TEAMMATE_B,
   packageFor, heldBy, mailFor, ourPin, tickOnce, closeouts, starts, proposals, cedarAlone, START_ALL, kicksIn,
@@ -2217,7 +2217,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
   test('an update by itself into a thread the app shows as a child (a parent, detached false): the step is its second paragraph; what the thread has is the item\'s signature, as for any thread; the ask is on record', LONG, async ($, on) => {
     const w = boltThread(on, child('local_b', 'Staffing plan', 20))
     await runToUpdate($, w)
-    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_b', stepped(boltUpdate)]])
+    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_b', steppedUpdate(boltUpdate)]])
     expect(String(sends(w)[0]?.args.message).startsWith(`[mm-link ${BOLT}] `)).toBe(true)
     expect(String(sends(w)[0]?.args.message).split('\n\n')[1]).toBe(TOP_LEVEL_STEP)
     expect((w.stored['mm.sent'] as Record<string, { sid: string; sig: string }>)[BOLT]).toMatchObject({ sid: 'local_b', sig: sigOf(boltOnly(), BOLT) })
@@ -2246,7 +2246,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
   test('the person\'s Update into a child: the step after its first paragraph; what the thread has is the item\'s signature; the ask is on record', async ($, on) => {
     const w = pressWorld(on, child('local_a', 'Roof quote', 30))
     expect(await mm($, 'update acme roofing')).toBe(`Sent to Acme Roofing's thread: open "${ACME_SHOWN}" under Pinned.`)
-    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_a', stepped(acmeUpdate)]])
+    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_a', steppedUpdate(acmeUpdate)]])
     expect(String(sends(w)[0]?.args.message).split('\n\n')).toEqual([acmeUpdate, TOP_LEVEL_STEP])
     expect((w.stored['mm.sent'] as Record<string, { sid: string; sig: string }>)[ACME]).toMatchObject({ sid: 'local_a', sig: sigOf(acmeOnly(), ACME) })
     expect((w.stored['mm.detachAsked'] as Record<string, number>).local_a).toBe(NOW)
@@ -2322,7 +2322,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     await tickOnce($, w)
     for (let i = 0; i < 25; i++) await w.clock.advance(60_000)
     await w.clock.advance(3_000)
-    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_b', stepped(boltUpdate)]])
+    expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_b', steppedUpdate(boltUpdate)]])
     expect(notes(w)).toEqual([])
   })
 

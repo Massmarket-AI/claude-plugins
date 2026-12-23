@@ -12,7 +12,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { DETACH_SELF_NOTE, TOP_LEVEL_STEP } from './threads'
 import type { Thread } from './register-world.test-helper'
-import { NOW, HOUR, DAYS, LONG, ago, ACME, BOLT, SELF, INTERNAL, ACME_KICKOFF, BOLT_AUTO_UPDATE, thread, feed, world, sends, mm, stepped, tickOnce } from './register-world.test-helper'
+import { NOW, HOUR, DAYS, LONG, ago, ACME, BOLT, SELF, INTERNAL, ACME_KICKOFF, BOLT_AUTO_UPDATE, thread, feed, world, sends, mm, steppedUpdate, tickOnce } from './register-world.test-helper'
 
 /** The app's refusal, verbatim (Law Office of Gilda McDowell's thread, 12-04). */
 const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
@@ -170,7 +170,7 @@ describe('0.7.108: a thread the person placed under a parent is never asked to d
     await mm($, 'update acme roofing')
     const acmeUpdate = `New since this thread last worked on this client: drafts ready.\n${ACME_KICKOFF}`
     expect(sends(w).map(c => [c.args.session_id, c.args.message])).toEqual([['local_a', acmeUpdate]])
-    expect(sends(w).map(c => c.args.message)).not.toContain(stepped(acmeUpdate))
+    expect(sends(w).map(c => c.args.message)).not.toContain(steppedUpdate(acmeUpdate))
     expect(w.stored['mm.detachAsked']).toBeUndefined()
   })
 })
