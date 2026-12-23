@@ -142,6 +142,16 @@ test('the backdrop follows the thread: its size, the line the app gives, a lapse
   // The glow moves with no new theme, which would make the app paint everything again.
   expect(sets).toBe(1)
 
+  // /look preview shows a full thread for 20 seconds, then goes back to this one's own strength.
+  tokens = 200_000
+  await $.turn.complete(TURN)
+  const own = await full()
+  expect(own).toBeLessThan(1)
+  await $.command.run({ command: 'look', args: 'preview', ...PERSON })
+  expect(await full()).toBe(1)
+  await clock.advance(21_000)
+  expect(await full()).toBe(own)
+
   const off = await $.command.run({ command: 'look', args: 'glow off', ...PERSON })
   expect(await full()).toBe(0)
   expect(JSON.stringify(off)).toContain('Thread glow: off.')

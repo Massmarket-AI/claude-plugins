@@ -1,9 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
-import { SWATCHES, WORDS, mixHex } from '../hooks/register.tsx'
+import { GRID_OPACITY, SWATCHES, WORDS, mixHex } from '../hooks/register.tsx'
 
 // Words sit on the scene. backdrop.ts and the still Svg only ever mix a mode's swatches, so this walks the mixes
-// they can reach, at full strength and with the box glow and the send pulse at their most, and holds every one of them
+// they can reach, at full strength and with the shade around the box at its most, and holds every one of them
 // to 7:1 under text-primary and 4.5:1 under text-muted.
 
 type Rgb = readonly [number, number, number]
@@ -34,12 +34,13 @@ function shares(n: number, left = 10): number[][] {
   return out
 }
 
-const MIXES = shares(7)
+const MIXES = shares(5)
 
 for (const mode of ['light', 'dark'] as const) {
   test(`${mode}: words read at 7:1 and muted words at 4.5:1 on anything the scene can draw`, () => {
-    // Not the last one: the rim, which stays within a few points of the prompt box, where no words sit.
-    const colors = SWATCHES[mode].slice(0, 7).map(rgb)
+    // Not the last one, the ink: the next test holds the grid's hairlines, and the ink's rim stays within a few
+    // points of the prompt box, where no words sit.
+    const colors = SWATCHES[mode].slice(0, 5).map(rgb)
     let low = 1
     let high = 0
 
@@ -59,13 +60,21 @@ for (const mode of ['light', 'dark'] as const) {
   })
 }
 
-test('the deep shade shows against the page and the glow, by day, and adds no color of its own', () => {
+test('a hairline crossing the black still leaves words readable', () => {
   for (const mode of ['light', 'dark'] as const) {
-    const [base, , , , glow, deep] = SWATCHES[mode]
-    expect(ratio(luminance(rgb(base)), luminance(rgb(deep)))).toBeGreaterThan(1.5)
-    expect(mode === 'dark' || ratio(luminance(rgb(glow)), luminance(rgb(deep))) > 1.5).toBe(true)
+    // As backdrop.ts draws it: the ink at GRID_OPACITY over the strongest shade, a line one point wide.
+    const line = luminance(rgb(mixHex(SWATCHES[mode][4], SWATCHES[mode][5], GRID_OPACITY)))
+    expect(ratio(luminance(rgb(WORDS[mode].primary)), line)).toBeGreaterThan(5.5)
+    expect(ratio(luminance(rgb(WORDS[mode].muted)), line)).toBeGreaterThan(3.5)
+  }
+})
+
+test("the black is the hero's: far darker than the page, and no color of its own", () => {
+  for (const mode of ['light', 'dark'] as const) {
+    const [base, , , , deep, ink] = SWATCHES[mode]
+    expect(ratio(luminance(rgb(base)), luminance(rgb(deep)))).toBeGreaterThan(2.2)
     // The rim stands out from the deepest the scene gets.
-    expect(ratio(luminance(rgb(deep)), luminance(rgb(SWATCHES[mode][7])))).toBeGreaterThan(1.7)
+    expect(ratio(luminance(rgb(deep)), luminance(rgb(ink)))).toBeGreaterThan(5)
     // Cream and gray only (Rob, 2026-11-24): no swatch leans to a color.
     for (const swatch of SWATCHES[mode]) {
       const [r, g, b] = rgb(swatch)

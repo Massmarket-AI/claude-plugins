@@ -29,7 +29,7 @@ function engine(on: Kit[1]): void {
   on('prompt.change', (_, e) => ({ text: e.text }))
 }
 
-test('typing wakes the box and counts lifts, under three a second; a send counts once and puts it to rest', async ($, on) => {
+test('typing wakes the box and every key beats; a held key runs together; a send counts once and puts it to rest', async ($, on) => {
   const clock = mock.clock(on, { now: 1_000_000 })
   const written: string[] = []
   on('store.set', (_, e) => {
@@ -55,9 +55,15 @@ test('typing wakes the box and counts lifts, under three a second; a send counts
     await clock.advance(100)
     await edit($)
   }
-  const lifts = (await told($)).keys - start.keys - 1
-  expect(lifts).toBeGreaterThan(5)
-  expect(lifts).toBeLessThan(9)
+  const typed = (await told($)).keys - start.keys - 1
+  expect(typed).toBe(30)
+
+  // A key held down repeats every 30 ms: a third of those count.
+  for (let i = 0; i < 30; i++) {
+    await clock.advance(30)
+    await edit($)
+  }
+  expect((await told($)).keys - start.keys - 1 - typed).toBe(10)
 
   await submit($, 'composer')
   const sent = await told($)
@@ -113,7 +119,7 @@ test("the desktop's still scene holds still, deepens with the thread, and carrie
   expect(sceneFor(0.1, 'desktop')).toBe(calm)
 
   // backdrop.ts reads swatch i at x 4 of 1600 and 5i + 2.5 of 1000 from the bottom.
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 6; i++) {
     expect(full).toContain(`<rect class="c${i}" x="0" y="${1000 - 5 * (i + 1)}" width="8" height="5"/>`)
     expect(full).toContain(`.c${i} { fill: ${SWATCHES.light[i]}; stop-color: ${SWATCHES.light[i]} }`)
     expect(full).toContain(`.c${i} { fill: ${SWATCHES.dark[i]}; stop-color: ${SWATCHES.dark[i]} }`)

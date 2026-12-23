@@ -12,19 +12,20 @@ import { makeColors } from './make-colors.js'
 const PLUGIN = 'massmarket-theme'
 
 // The massmarket.ai homepage hero, from src/app/globals.css and src/components/massmarket-rebrand-home.tsx on main
-// (2026-11-24): paper #F2EFE8 / #EDE9E0 / #F7F5EF, ink #0A0A0A, accent #FF3D00, the hero's cream and gray mesh, and its
-// 64-point grid of ink hairlines. Night is the same place after hours: warm ink, with the cream as low light.
+// (2026-11-24): paper #F2EFE8 / #EDE9E0 / #F7F5EF, ink #0A0A0A, accent #FF3D00, its 64-point grid of ink hairlines, and
+// the gradient its WebGL canvas draws, black smoke over cream (src/lib/mesh-gradient.ts). Night is the reverse, cream
+// over black (Rob, 2026-12-23: "it's more of a black on the hero, and then the dark mode is reversed: cream and black").
 //
-// `scene`, in each mode: `base` is the page; `tones` the three mesh colors; `glow` the light around the prompt box;
-// `deep` the mesh's strongest shade, which fills in as the thread does; `rim` the line of light that hugs the prompt box; `grid` and `gridOpacity` the hairlines. All of
-// it is the hero's own cream and gray: the glow deepens those "instead of adding new colors like white or red" (Rob,
-// 2026-11-24), so no accent goes in here. Words sit on all of it, so
-// tests/contrast.test.ts holds every mix of them to 7:1 under text-primary and 4.5:1 under text-muted. The site's own
-// muted gray (#5F646B) can't reach that over a gray mesh, so text-muted is a shade stronger here.
+// `scene`, in each mode: `base` is the page; `tones` the warm tone, the gray and the paper around the black; `deep` the
+// black at its strongest, the hero's darkest shade as drawn (156 of 255), which spreads as the thread fills; `ink` the
+// rim that hugs the prompt box, and the grid's hairlines. All of it is the hero's own: the glow deepens those
+// "instead of adding new colors like white or red" (Rob, 2026-11-24), so no accent goes in here. Words sit on all of it
+// but the rim, so tests/contrast.test.ts holds every mix to 7:1 under text-primary and 4.5:1 under text-muted. That is
+// why `deep` stops where it does, and why text-muted is stronger here than the site's (#5F646B).
 const BRAND = {
   name: 'Massmarket',
   sceneId: 'hero-mesh',
-  sceneAlt: 'A cream and gray mesh drifting slowly over a faint grid',
+  sceneAlt: 'Black smoke drifting slowly over a cream page with a faint grid',
   roles: { accent: '#ff3d00', danger: '#c2203a', success: '#2e7d4f', warning: '#b7791f', pro: '#5b5f97' },
   // Your messages in a solid rounded box with a hairline edge, Claude's words with no box (Rob, 2026-11-25; rounded
   // and edged 2026-11-27). `match`: your box in the hero's paper by day and black at night. `flip`: the reverse,
@@ -40,9 +41,9 @@ const BRAND = {
       'surface-2': '#f7f5ef',
       'text-primary': '#0a0a0a',
       'text-secondary': '#2a2a2a',
-      'text-muted': '#45494f',
+      'text-muted': '#303338',
     },
-    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#cbc6ba', '#fbfaf6'], glow: '#fbfaf6', deep: '#c0bcb1', rim: '#8d887d', grid: '#0a0a0a', gridOpacity: 0.12 },
+    scene: { base: '#f2efe8', tones: ['#d9d4c7', '#b9b7b0', '#fbfaf6'], deep: '#9c9b97', ink: '#0a0a0a' },
   },
   dark: {
     anchors: {
@@ -52,9 +53,9 @@ const BRAND = {
       'surface-3': '#22201c',
       'text-primary': '#f2efe8',
       'text-secondary': '#d9d4c7',
-      'text-muted': '#b3ada1',
+      'text-muted': '#cac4b8',
     },
-    scene: { base: '#0a0a0a', tones: ['#2f2e2b', '#24221f', '#000000'], glow: '#42403b', deep: '#42403b', rim: '#a9a397', grid: '#f2efe8', gridOpacity: 0.1 },
+    scene: { base: '#0a0a0a', tones: ['#1f1d1a', '#34322d', '#000000'], deep: '#524e47', ink: '#f2efe8' },
   },
 } as const
 
@@ -92,15 +93,18 @@ function colorsFor(boxes: Boxes): ThemeColors {
 
 // ---------------------------------------------------------------- the scene
 //
-// Two drawings of one idea. backdrop.ts is the moving one: a mesh that drifts at random over the whole window, bends
-// around the mouse and lights up around the prompt box (Rob, 2026-12-22). The Svg here is the still one, for phones,
+// Two drawings of one idea. backdrop.ts is the moving one: black smoke that drifts at random over the whole window,
+// trails after the mouse and gathers around the prompt box, over a grid that holds still (Rob, 2026-12-22 and 23). The Svg here is the still one, for phones,
 // for Reduce Motion and for a computer that can't play the other.
 //
 // The app draws the backdrop behind the whole window, with its side panels frosted over it, so both drawings fill the
 // window and neither has a subject at the edges: the middle pane shows color at any width.
 
-/** The eight colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, three tones, glow, deep, grid, rim. */
-export type Swatches = readonly [base: string, one: string, two: string, three: string, glow: string, deep: string, line: string, rim: string]
+/** The six colors a mode's scene is mixed from, in the order backdrop.ts reads them: page, warm, gray, paper, black, ink. */
+export type Swatches = readonly [base: string, warm: string, cool: string, paper: string, deep: string, ink: string]
+
+/** How strong the grid's ink hairlines are, over the page and the black alike, as on the hero. backdrop.ts draws the same. */
+export const GRID_OPACITY = 0.09
 
 /** A color part of the way from one to another, as the screen mixes them. */
 export function mixHex(from: string, to: string, share: number): string {
@@ -116,9 +120,9 @@ export function mixHex(from: string, to: string, share: number): string {
 
 function swatchesFor(mode: 'light' | 'dark'): Swatches {
   const s = BRAND[mode].scene
-  const [one, two, three] = s.tones
+  const [warm, cool, paper] = s.tones
 
-  return [s.base, one, two, three, s.glow, s.deep, mixHex(s.base, s.grid, s.gridOpacity), s.rim]
+  return [s.base, warm, cool, paper, s.deep, s.ink]
 }
 
 export const SWATCHES: Readonly<Record<'light' | 'dark', Swatches>> = { light: swatchesFor('light'), dark: swatchesFor('dark') }
@@ -173,14 +177,16 @@ export function sceneFor(full: number, surface: 'desktop' | 'mobile'): string {
   }
   const swatches = surface === 'desktop' ? SWATCHES.light.map((_, i) => `<rect class="c${i}" x="0" y="${h - (i + 1) * 5}" width="8" height="5"/>`).join('') : ''
   const depth = 0.6 + 0.4 * share
+  // The black covers more of the page as the thread fills.
+  const spread = (r: number): number => r * (1 + 0.45 * share)
 
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">
 <style>
 ${fills('light')}
-.grid { stroke: ${SWATCHES.light[6]} }
+.grid { stroke: ${SWATCHES.light[5]}; stroke-opacity: ${GRID_OPACITY} }
 @media (prefers-color-scheme: dark) {
 ${fills('dark')}
-.grid { stroke: ${SWATCHES.dark[6]} }
+.grid { stroke: ${SWATCHES.dark[5]} }
 }
 ${drift}
 </style>
@@ -188,7 +194,7 @@ ${drift}
 ${fade('g1', 1, depth)}
 ${fade('g2', 2, depth)}
 ${fade('g3', 3, depth)}
-${fade('g5', 5, share)}
+${fade('g4', 4, 0.75 + 0.25 * share)}
 </defs>
 <rect class="c0" width="${w}" height="${h}"/>
 ${bloom('g1', 'm1', 0.36, 0.3, 0.34, 0.42)}
@@ -196,9 +202,9 @@ ${bloom('g2', 'm2', 0.6, 0.62, 0.36, 0.44)}
 ${bloom('g3', 'm3', 0.52, 0.12, 0.26, 0.3)}
 ${bloom('g1', 'm2', 0.9, 0.24, 0.28, 0.4)}
 ${bloom('g2', 'm3', 0.1, 0.8, 0.3, 0.42)}
-${bloom('g5', 'm1', 0.5, 0.86, 0.46, 0.5)}
-${bloom('g5', 'm3', 0.62, 0.3, 0.4, 0.44)}
-${bloom('g5', 'm2', 0.2, 0.36, 0.36, 0.46)}
+${bloom('g4', 'm1', 0.5, 0.86, spread(0.4), spread(0.36))}
+${bloom('g4', 'm3', 0.7, 0.3, spread(0.36), spread(0.34))}
+${bloom('g4', 'm2', 0.16, 0.4, spread(0.32), spread(0.36))}
 <path class="grid" d="${lines.join('')}" fill="none" stroke-width="1" vector-effect="non-scaling-stroke"/>
 ${swatches}
 </svg>`
@@ -309,7 +315,7 @@ const TYPE_STYLE = {
 
 // The app's own rounding (10 points, measured off Rob's screenshot of 2026-11-27) and a hairline in the app's border
 // gray, which follows the mode, so the box reads as one on paper and on black. The fill and words are named here, not
-// left to the app, so the app always has an opaque fill to judge the words' contrast against over the mesh.
+// left to the app, so the app always has an opaque fill to judge the words' contrast against over the gradient.
 const USER_BOX = {
   radius: 10,
   paddingX: 16,
@@ -327,7 +333,7 @@ function styleFor(): ThemeSetArgs['style'] {
 
 // The app frosts its own panels (the side panel, the thread list) over the
 // scene with no blur (any blur wipes out the grid's 1px lines) and a veil of
-// 40%, so the grid and mesh read through while their words stay legible.
+// 40%, so the grid and gradient read through while their words stay legible.
 function lookFor(scheme: 'light' | 'dark' | undefined, boxes: Boxes): ThemeSetArgs {
   const look: ThemeSetArgs = { colors: colorsFor(boxes), backdrop: { scene: BRAND.sceneId, glass: { blur: 0, opacity: 0.4 } }, style: styleFor() }
 
@@ -671,9 +677,12 @@ let drawn: string | undefined
 /** What the moving scene is told. `keys` and `sends` only count, and wrap where backdrop.ts's range ends. */
 const live = { full: 0, awake: 0, keys: 0, sends: 0 }
 const COUNT_TO = 1024
-/** Lifts come at most this often, under three a second, so fast typing holds a steady light and never flashes. */
-const KEY_GAP_MS = 350
+/** A beat for nearly every key: only a key held down, or a very fast burst, runs two together. */
+const KEY_GAP_MS = 90
 let keyAt = -Infinity
+/** Until when /look preview holds the backdrop at a full thread's strength. */
+let previewUntil = -Infinity
+const PREVIEW_MS = 20_000
 
 /** Something was typed. Only that, and when, is known here: no hook reads the words. */
 async function typed($: EngineInterface): Promise<void> {
@@ -709,7 +718,7 @@ async function draw($: EngineInterface, scheme: 'light' | 'dark' | undefined, bo
 async function apply($: EngineInterface, force = false): Promise<void> {
   const prefs = await readPrefs($)
   const scheme = schemeNow(new Date(await $.clock.now()), prefs)
-  const full = prefs.glow ? ((await costNow($))?.glow ?? 0) : 0
+  const full = (await $.clock.now()) < previewUntil ? 1 : prefs.glow ? ((await costNow($))?.glow ?? 0) : 0
   const key = `${scheme ?? 'app'}:${prefs.boxes}`
 
   if (Math.abs(full - live.full) > 0.002 || (full !== live.full && (full === 0 || full === 1))) {
@@ -753,7 +762,7 @@ async function describe($: EngineInterface): Promise<string> {
       ? "Your messages: a rounded box with a thin edge, paper by day and black at night. Claude's have no box."
       : "Your messages: a rounded box with a thin edge, black by day and cream at night. Claude's have no box."
 
-  return `${where}\n${glow}\n${boxes}\nChange it with /look app (the app's own setting), /look auto (sunrise to sunset), /look hours 7 19 (fixed hours light and dark start, 0 to 23), /look light, /look dark, /look glow on|off, or /look boxes match|flip.`
+  return `${where}\n${glow}\n${boxes}\nChange it with /look app (the app's own setting), /look auto (sunrise to sunset), /look hours 7 19 (fixed hours light and dark start, 0 to 23), /look light, /look dark, /look glow on|off, or /look boxes match|flip. /look preview shows a full thread for 20 seconds.`
 }
 
 export const register: Register = on => {
@@ -766,7 +775,7 @@ export const register: Register = on => {
 
     await $.command.register({
       name: 'look',
-      description: `${BRAND.name} look: follows the app's light or dark setting. /look app, auto (sunrise to sunset), hours 7 19, light, dark, glow on|off, boxes match|flip`,
+      description: `${BRAND.name} look: follows the app's light or dark setting. /look app, auto (sunrise to sunset), hours 7 19, light, dark, glow on|off, boxes match|flip, preview`,
     })
     await apply($, true)
 
@@ -808,6 +817,16 @@ export const register: Register = on => {
 
     if (first === undefined) {
       return { text: await describe($) }
+    }
+
+    if (first === 'preview') {
+      previewUntil = (await $.clock.now()) + PREVIEW_MS
+      await apply($)
+      $.clock.after(PREVIEW_MS + 100, () => {
+        void apply($).catch(error => $.ui.log(String(error)))
+      })
+
+      return { text: "For 20 seconds the backdrop is as strong as it gets, right before a thread is compacted. Then it goes back to this thread's own strength." }
     }
 
     if (first === 'auto' || first === 'sun') {

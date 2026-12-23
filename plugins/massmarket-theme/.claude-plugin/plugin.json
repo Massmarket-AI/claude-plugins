@@ -1,7 +1,7 @@
 {
   "name": "massmarket-theme",
   "version": "0.7.0",
-  "description": "Massmarket AI look for the Claude desktop and mobile apps: light or dark as the app is set (or sunrise to sunset with /look auto), in the massmarket.ai hero's paper-and-ink colors with a mesh that drifts behind the whole window, answers the mouse, typing and sending, and is strongest right before a thread is compacted",
+  "description": "Massmarket AI look for the Claude desktop and mobile apps: light or dark as the app is set (or sunrise to sunset with /look auto), in the massmarket.ai hero's paper-and-ink colors with its black gradient drifting behind the whole window: it answers the mouse, typing and sending, and is strongest right before a thread is compacted",
   "author": {
     "name": "Massmarket AI"
   }
