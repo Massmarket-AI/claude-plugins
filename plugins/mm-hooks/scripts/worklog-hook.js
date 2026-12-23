@@ -135,6 +135,11 @@
  * hostname, so a Mac that changes networks stays one machine; reports also
  * send the old hostname ID so OW can merge its rows.
  *
+ * 0.17.4 (2026-12-23): Stop also sends the thread numbers that mm-hooks'
+ * thread-line.js writes to thread-cost.jsonl, for tracked sessions only. See
+ * THREAD COST. The setup report also names the default model in the user-level
+ * settings.json (default_model), so OW can ask for Claude Opus 5.6.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -264,7 +269,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.17.3";
+const HOOK_VERSION = "0.17.4";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -11248,6 +11253,28 @@ function compactWindowValue(env) {
   return /^\d{1,9}$/.test(s) ? s : "other";
 }
 
+/**
+ * The top-level "model" of <home>/.claude/settings.json, the default for a new thread, as the report states it
+ * (0.17.4, OW be00db85): the model's name, "unset", or "other" for anything that is not a plain name. Null, and
+ * then left out of the report, when the file cannot be read or this hook is installed for one folder only: the
+ * installer does not write the user-level file there either. Reads one key and changes nothing.
+ */
+function defaultModelValue() {
+  const claude = homeClaudeDir();
+  if (!claude) return null;
+  let settings;
+  try {
+    settings = JSON.parse(readTextFollow(path.join(claude, "settings.json"), COMPACT_SETTINGS_MAX_BYTES).replace(/^\uFEFF/, ""));
+  } catch {
+    return null;
+  }
+  if (!compactIsObject(settings) || !userSettingsRunHook(settings, path.dirname(claude))) return null;
+  const v = settings.model;
+  if (v === undefined || v === null || v === "") return "unset";
+  const s = typeof v === "string" ? v.trim() : "";
+  return /^[A-Za-z0-9._[\]-]{1,64}$/.test(s) ? s : "other";
+}
+
 // ── THE COMPACTION WINDOW IN settings.json (0.16.9, 2026-12-17) ────────────
 // Rob decided every teammate's Claude Code compacts a long thread at 300000
 // tokens (token fix 3, OW 14849fe8, 2026-12-16). OW PR #1243 made the
@@ -12170,6 +12197,7 @@ function buildSetupReport(payload, deadlineAt) {
   const hookChanges = safe(pendingHookChanges);
   const compactWindow = safe(() => compactWindowValue(process.env));
   const compactSkip = safe(() => compactSkipForReport(compactWindow));
+  const defaultModel = safe(defaultModelValue);
   const tracker = { registered: [] };
   Object.keys(commands).forEach((event) => {
     if (commands[event].some((c) => c.indexOf("worklog-hook.js") !== -1)) tracker.registered.push(event);
@@ -12202,6 +12230,8 @@ function buildSetupReport(payload, deadlineAt) {
     ...(hookChanges ? { hook_changes: hookChanges } : {}),
     // Why it left the setting as it was (0.17.1), only when the window above is not 300000. Absent otherwise.
     ...(compactSkip ? { compact_skip: compactSkip } : {}),
+    // The default model in settings.json (0.17.4). Absent when it cannot be read.
+    ...(defaultModel ? { default_model: defaultModel } : {}),
   };
 }
 
@@ -16122,6 +16152,249 @@ async function reportSessionTokens(payload) {
   }
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// THREAD COST (0.17.4, 2026-12-23)
+//
+// The mm-hooks plugin's thread-line.js appends one line of numbers per turn end
+// to ~/.claude/mm-hooks/thread-cost.jsonl: how big the thread is, where it is
+// compacted, whether it was offered a fresh start. At Stop, beside the token
+// counts and by the same rules (consent, token, no unattended run, no Codex run,
+// done before the hard exit), this sends the lines written since the last send to
+// POST /api/ext/thread-cost, which stores them in public.thread_cost_events
+// (migration 476). It shares the Stop with the hook that writes the line, so a
+// turn's own line often goes with the next Stop.
+//
+// WHERE IT READS FROM. `state/thread-cost.json` holds the byte offset after the
+// last line handled and a hash of the bytes just before it. The offset moves only
+// after a 2xx. When the file is shorter than the offset, or the hash differs, the
+// file was replaced: thread-line.js renames it to `.1` at 5 MB. The rest of `.1`
+// is sent first when it is the file the offset belongs to, then the new file from
+// its start. OW skips a row it already has, so reading a line twice is harmless.
+//
+// ⛔ ONLY TRACKED SESSIONS. The file holds every thread on this computer, personal
+// ones too, and a line names no folder. A line is sent only when it is this
+// session's (the consent gate just said yes) or its session has a token state
+// file, which is written only by a Stop that passed the same gate. A session's
+// first Stop may still be writing that file, so an unknown session's line waits
+// THREAD_COST_SETTLE_MS before it is passed over.
+//
+// ⛔ WHAT LEAVES THIS COMPUTER: the session id, the time, the numbers listed in
+// THREAD_COST_NUMBERS, two yes/no values and the 12-hex computer id.
+// ═══════════════════════════════════════════════════════════════════════════
+
+const THREAD_COST_URL = `${API_BASE}/api/ext/thread-cost`;
+/** Written by thread-line.js, beside the hook's `state/` folder. */
+const THREAD_COST_FILE_NAME = "thread-cost.jsonl";
+const THREAD_COST_STATE_NAME = "thread-cost.json";
+/** At most this many rows per Stop (the route's cap). */
+const THREAD_COST_BATCH_MAX = 200;
+/** At most this many bytes read per Stop. A line is about 300 bytes. */
+const THREAD_COST_READ_MAX_BYTES = 256 * 1024;
+/** The bytes before the offset that say whether it is still the same file. */
+const THREAD_COST_MARK_BYTES = 256;
+const THREAD_COST_SETTLE_MS = 60 * 1000;
+const THREAD_COST_SESSION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** [the route's name, the file's name] */
+const THREAD_COST_NUMBERS = [
+  ["window_tokens", "window"],
+  ["compact_point", "point"],
+  ["line_tokens", "line"],
+  ["ctx_tokens", "ctx"],
+  ["compactions", "compactions"],
+  ["post_last_tokens", "post_last"],
+  ["calls_since_compaction", "calls_since_compaction"],
+  ["growth_per_call", "growth_per_call"],
+  ["open_steps", "open_steps"],
+  ["calls_per_step", "calls_per_step"],
+];
+
+/** A hash of the bytes just before `off`: "" at the start of a file. */
+function threadCostMark(fd, off) {
+  const len = Math.min(off, THREAD_COST_MARK_BYTES);
+  if (len === 0) return "";
+  const buf = Buffer.alloc(len);
+  const got = fs.readSync(fd, buf, 0, len, off - len);
+  return require("crypto").createHash("sha256").update(buf.subarray(0, got)).digest("hex").slice(0, 16);
+}
+
+/** threadCostMark of a file by its path, or null. */
+function threadCostMarkOf(file, off) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, "r");
+    return threadCostMark(fd, off);
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
+/**
+ * The bytes of `file` from `off`, or null when it cannot be read or `off` does not
+ * belong to it. `full` says the read stopped at its limit, not at the file's end.
+ */
+function threadCostRead(file, off, mark) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || off > st.size || threadCostMark(fd, off) !== mark) return null;
+    const want = Math.min(st.size - off, THREAD_COST_READ_MAX_BYTES);
+    const buf = Buffer.alloc(want);
+    const got = want > 0 ? fs.readSync(fd, buf, 0, want, off) : 0;
+    return { file, off, buf: buf.subarray(0, got), full: got === THREAD_COST_READ_MAX_BYTES };
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* nothing to do */
+      }
+    }
+  }
+}
+
+/** Where to read from now: the file the offset belongs to, else the new file's start. */
+function threadCostSource(file, state) {
+  const here = threadCostRead(file, state.off, state.mark);
+  if (here) return here;
+  const rotated = threadCostRead(`${file}.1`, state.off, state.mark);
+  if (rotated && rotated.buf.indexOf(10) >= 0) return rotated;
+  return threadCostRead(file, 0, "");
+}
+
+/** The saved place, or the start of the file. */
+function loadThreadCostState(stateFile) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    if (raw && raw.v === 1 && Number.isSafeInteger(raw.off) && raw.off >= 0 && typeof raw.mark === "string") {
+      return { off: raw.off, mark: raw.mark };
+    }
+  } catch {
+    /* the first run, or a file nobody can read */
+  }
+  return { off: 0, mark: "" };
+}
+
+/** One line of the file as the route takes it, or null when it is not one. */
+function threadCostRow(text) {
+  let o;
+  try {
+    o = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!o || typeof o !== "object") return null;
+  if (typeof o.session !== "string" || !THREAD_COST_SESSION_RE.test(o.session)) return null;
+  if (typeof o.at !== "string" || o.at.length > 40 || !Number.isFinite(Date.parse(o.at))) return null;
+  const row = { session_id: o.session, at: o.at };
+  for (const [name, key] of THREAD_COST_NUMBERS) row[name] = Number.isFinite(o[key]) ? o[key] : null;
+  for (const key of ["qualifies", "offered"]) row[key] = typeof o[key] === "boolean" ? o[key] : null;
+  return row;
+}
+
+/** The rows to send from `source`, and the offset after the last line handled. */
+function threadCostBatch(source, isTracked, nowMs) {
+  const rows = [];
+  const { buf } = source;
+  let from = 0;
+  while (rows.length < THREAD_COST_BATCH_MAX) {
+    const nl = buf.indexOf(10, from);
+    if (nl < 0) {
+      // A line longer than one read is not ours: pass over it, or it would block the file for good.
+      if (from === 0 && source.full) from = buf.length;
+      break;
+    }
+    const row = threadCostRow(buf.toString("utf8", from, nl));
+    if (row) {
+      if (isTracked(row.session_id)) rows.push(row);
+      else if (Math.abs(nowMs - Date.parse(row.at)) < THREAD_COST_SETTLE_MS) break;
+    }
+    from = nl + 1;
+  }
+  return { rows, end: source.off + from };
+}
+
+/** POST the rows. Never throws; never logs a response body. */
+async function postThreadCostRows(rows, deadlineAt) {
+  if (!CONSENT_OK) return { ok: false, reason: "consent_gate" };
+  if (!TOKEN) return { ok: false, reason: "no_token" };
+  if (deadlinePassed(deadlineAt)) return { ok: false, reason: "deadline" };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+  const deadlineTimer = abortAtDeadline(controller, deadlineAt);
+  try {
+    const res = await fetch(THREAD_COST_URL, {
+      method: "POST",
+      headers: Object.assign(
+        { "Content-Type": "application/json", Authorization: `Bearer ${TOKEN}` },
+        hookClientHeaders(),
+      ),
+      body: JSON.stringify({ machine_id: setupMachineId(), rows }),
+      signal: controller.signal,
+    });
+    const text = await res.text().catch(() => "");
+    if (res.ok) return { ok: true };
+    // The table is not there yet: nothing is wrong here, a later Stop sends the rows.
+    if (res.status === 503 && text.includes('"migration_pending"')) return { ok: false, reason: "migration_pending" };
+    return { ok: false, reason: `http_${res.status}` };
+  } catch {
+    return { ok: false, reason: "network_error" };
+  } finally {
+    clearTimeout(timer);
+    if (deadlineTimer) clearTimeout(deadlineTimer);
+  }
+}
+
+/** Stop: send the thread-cost lines written since the last send. Never throws. */
+async function reportThreadCost(payload) {
+  let lock = null;
+  try {
+    if (!tokensReportingApplies(process.env) || !CONSENT_OK || !TOKEN) return;
+    const root = stateRootDir();
+    const tokensDir = tokensStateDir();
+    if (!root || !tokensDir) return;
+    const file = path.join(path.dirname(root), THREAD_COST_FILE_NAME);
+    if (!fs.existsSync(file) && !fs.existsSync(`${file}.1`)) return;
+    const hardExitAt = HARD_EXIT_AT || Date.now() + HARD_EXIT_DEFAULT_MS;
+    const stateFile = path.join(root, THREAD_COST_STATE_NAME);
+    lock = path.join(root, "thread-cost.lock");
+    if (!takeTokensLock(lock, TOKENS_SESSION_LOCK_STALE_MS)) {
+      lock = null;
+      return;
+    }
+    const state = loadThreadCostState(stateFile);
+    const source = threadCostSource(file, state);
+    if (!source) return;
+    const own = payload && payload.session_id;
+    const known = new Map();
+    const isTracked = (sid) => {
+      if (sid === own) return true;
+      if (!known.has(sid)) known.set(sid, fs.existsSync(path.join(tokensDir, `${sid}.json`)));
+      return known.get(sid);
+    };
+    const { rows, end } = threadCostBatch(source, isTracked, Date.now());
+    if (end === source.off) return;
+    // Before the request: the file may be replaced while it runs.
+    const mark = threadCostMarkOf(source.file, end);
+    if (rows.length > 0) {
+      const res = await postThreadCostRows(rows, hardExitAt - POST_TOOL_USE_SAVE_MARGIN_MS);
+      if (!res.ok) {
+        debugLog(`thread cost POST ${res.reason} (${rows.length} rows)`);
+        return;
+      }
+    }
+    if (mark !== null) tokensWriteJson(stateFile, { v: 1, off: end, mark });
+  } catch (err) {
+    debugLog(`thread cost failed: ${(err && err.code) || "error"}`);
+  } finally {
+    if (lock) releaseTokensLock(lock);
+  }
+}
+
 /** SessionStart: drop session states nobody can use any more. Never throws. */
 function pruneTokensStates() {
   const dir = tokensStateDir();
@@ -16558,6 +16831,8 @@ async function handleStop(payload) {
       .then(() => maybeStartSkillPropose()),
     // ⛔ CODEX SESSIONS (0.14.0): no token counts from a Codex run.
     CODEX_RUN ? Promise.resolve() : reportSessionTokens(payload),
+    // ⛔ THREAD COST (0.17.4): the numbers thread-line.js wrote, by the same rules.
+    CODEX_RUN ? Promise.resolve() : reportThreadCost(payload),
   ]);
 }
 
