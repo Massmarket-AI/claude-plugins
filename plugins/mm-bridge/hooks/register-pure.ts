@@ -420,6 +420,8 @@ export type Last = {
   depts?: DeptPart[]
   /** (0.7.160) The lanes' parts, and Sales and outreach's own, apart from `depts` for a bridge older than 0.7.160 (departments.ts `partsOf`). Absent: none. */
   lanes?: DeptPart[]
+  /** (0.7.168) The threads with a box open for the person at this sync, each since when (boxes.ts). */
+  boxes?: Record<string, number>
   /** (0.7.71) What this computer has alerted for, or recorded quietly (alerts.ts `Alerted`): kept on the sync record, read as data. */
   alerted?: unknown
   /** Clients whose reply drafts a teammate holds: listed, never pinned, never counted. ((0.7.12) No `older` any more: a record an older version stored with one is read without it.) */
@@ -666,6 +668,8 @@ export function asThread(raw: unknown): AppThread | null {
     // (0.7.117) the app holds a running process for it, and which: for the threads whose bridge stopped there (`stoppedPass`)
     ...((t as { live?: unknown }).live === true ? { live: true as const } : {}),
     ...(Number.isInteger((t as { pid?: unknown }).pid) && Number((t as { pid?: unknown }).pid) > 0 ? { pid: Number((t as { pid?: unknown }).pid) } : {}),
+    // (0.7.168) a box in it waits for the person (`openBoxes`); `asks`: this thread's own row, read once already (`sessions`)
+    ...((t as { state?: unknown }).state === 'needs_input' || t.asks === true ? { asks: true as const } : {}),
     // (0.7.90) a pull request of its that is not merged or closed, by the app's list: never archived by itself (`archivePass`)
     ...(rowPrOpen(t) ? { prOpen: true as const } : {}),
     // (0.7.90) its permission mode, where the app says (this thread's own): only a thread in bypass permissions archives

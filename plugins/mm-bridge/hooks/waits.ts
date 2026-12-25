@@ -210,6 +210,8 @@ export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<st
   const rows = read.filter(r => !over.has(r.sid))
   let sent = 0
   for (const [sid, d] of Object.entries(declared)) {
+    // (0.7.168) answered, its send still going out: never a new question to OW
+    if (d.answered !== undefined && !d.ow) continue
     if (d.ow) {
       const row = rows.find(r => r.id === d.ow)
       if (row ? row.sid !== sid : read.length < LISTED_MAX && now - d.at < LISTED_MS) delete declared[sid]

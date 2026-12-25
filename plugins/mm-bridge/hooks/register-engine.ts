@@ -28,6 +28,7 @@ import type { FeedScopeStop, ScopeStop } from './scope-stops'
 import { ALERT_GAP_MS, ALERT_TITLE, alertedOf, ALERTS_SWITCH, alertsOn, planAlerts, SOUND_ASSET, SOUND_GAIN } from './alerts'
 import type { AlertPlan, NewPin } from './alerts'
 import { tierOf } from './health'
+import { boxesOf, withBoxes } from './boxes'
 import { needsYouSet } from './you'
 import { heldOf, RC_FIX_ASK, RC_PER_THREAD, RC_SETTING_OFF_SAID, RC_TEAM_NO_ONS_SAID, RC_TEAM_OFF_SAID, rcCeiling, rcMemoryN, rcNeeded, rcNeedOf, rcNowOf } from './rc'
 import type { RcMode, RcNeed, RcNow, RcRecord, RcView, RcWait } from './rc'
@@ -964,10 +965,12 @@ export async function whyHere($: EngineInterface, last: Last, pid: string, sid: 
   const pin = record && record.projectId === pid ? record : undefined
   const client = listed?.client ?? pin?.client ?? clientInTitle((await storeGet<Record<string, string>>($, 'mm.titles', {}))[sid] ?? '')
   // ⛔ (0.7.68) while this thread's own declaration pins it (`Pin.waiting`): its kind and its question, here and nowhere else
-  const answer = pin?.waiting ? declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))[sid] : undefined
+  // (0.7.168) or an open box's
+  const box = pin?.waiting ? boxesOf(last.boxes)[sid] : undefined
+  const answer = pin?.waiting ? withBoxes(declaredOf(await storeGet<unknown>($, 'mm.waiting', {})), box === undefined ? {} : { [sid]: box }, () => true, now)[sid] : undefined
   // ⛔ (0.7.70) while this thread waits on a scheduled run: what it waits on and when it is pinned again, or that a run was missed
   const run = runWaitsOf(await storeGet<unknown>($, 'mm.runwait', {}))[sid]
-  if (run) {
+  if (run && box === undefined) {
     const st = runState(run, now)
     const person = pin ? pin.byUs !== true : false
     const alarm = st.kind === 'missed' || st.kind === 'failed'

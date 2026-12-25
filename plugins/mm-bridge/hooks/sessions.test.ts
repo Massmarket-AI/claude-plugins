@@ -2284,7 +2284,7 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
   })
 
   // ⛔ (0.7.156, Rob 2026-12-22: "with just the things that need me most having remote control turned on")
-  test('(0.7.156) a full computer: a client late, a question on screen in a thread not pinned and a declared question keep Remote Control; the department threads used minutes ago give way', async () => {
+  test('(0.7.156) a full computer: a client late, a question on screen and a declared question keep Remote Control; the department threads used minutes ago give way', async () => {
     const late = pid(77)
     const lanes = Array.from({ length: 12 }, (_, i) => ({ sessionId: `local_lane${i}`, pinned: true, lastActivityAt: new Date(NOW - (i + 1) * 60_000).toISOString() }))
     const old = new Date(NOW - 20 * 3_600_000).toISOString()
@@ -2309,8 +2309,8 @@ describe('0.5.19 (Rob 10-20): Remote Control follows the pin, on a computer wher
     const on = [...w.app.values()].filter(t => t.remoteControlActive).map(t => t.sessionId)
     expect(on).toHaveLength(10)
     for (const sid of ['local_late', 'local_asks', 'local_says']) expect(on).toContain(sid)
-    // no pin moved for it
-    expect(thread(w, 'local_asks').pinned).not.toBe(true)
+    // (0.7.168) the question on screen pins its thread; no other pin moved
+    expect(thread(w, 'local_asks').pinned).toBe(true)
     expect(lanes.every(l => thread(w, l.sessionId).pinned)).toBe(true)
   })
 

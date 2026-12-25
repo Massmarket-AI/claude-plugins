@@ -54,7 +54,7 @@ export const PKG = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'
 export const CARD_NOT_DRAWN = 'The card could not be drawn on this computer. Your thread prints the whole package instead.'
 
 /** (0.7.64) `isRunning`: as the app answers a thread in the middle of a turn. (0.7.110) `live` and `pid`: the app holds a running process for it, and which. */
-export type Thread = { sessionId: string; title: string; pinned: boolean; isArchived: boolean; lastActivityAt: string; link?: string; cwd?: string; isRunning?: boolean; live?: boolean; pid?: number }
+export type Thread = { sessionId: string; title: string; pinned: boolean; isArchived: boolean; lastActivityAt: string; link?: string; cwd?: string; isRunning?: boolean; live?: boolean; pid?: number; state?: string }
 export type Call = { server: string; tool: string; args: Record<string, unknown> }
 
 export const thread = (sessionId: string, title: string, hoursAgo: number, over: Partial<Thread> = {}): Thread => ({
@@ -1419,6 +1419,9 @@ export const onlyReads = (w: { fetched: string[] }) =>
   w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|thread-waits$|team-now$|system-health$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
 export const skill = async ($: Engine, name: string, over: Record<string, unknown> = {}) => $.tool.call({ tool: 'Skill', skill: name, ...over } as never)
 export const person = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+/** (0.7.168) This thread's turn ends: `reason` as Claude Code gives it, `durationMs` how long it ran. */
+export const turnEnds = async ($: Engine, over: { reason?: 'answer' | 'aborted' | 'refusal' | 'error'; durationMs?: number; agentId?: string } = {}) =>
+  $.turn.complete({ answer: '', durationMs: 1, isAborted: over.reason === 'aborted', turnId: 't1', reason: 'answer', ...over } as never)
 /** Everything a mounted drawing shows, in order: each Text, and each Button as `[label]`. */
 export const tree = async (ui: { drawn: () => Promise<unknown> }): Promise<string[]> => {
   const out: string[] = []
