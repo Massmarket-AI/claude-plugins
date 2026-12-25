@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.169'
+export const VERSION = '0.7.170'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2815,6 +2815,7 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 import { HEALTH_KEY, HEALTH_MISSING, healthAgain, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
 import type { HealthKept } from './syshealth'
 import { HQ_COLOR, HQ_MARK, hqAge, hqAgain, hqLine, hqPass, hqShown } from './hqpanel'
+import { yesCount, yesPass } from './hqyes'
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import { portionsFrom, usageLines } from './usage'
@@ -4883,6 +4884,8 @@ async function tick($: EngineInterface): Promise<void> {
       const asked = Number(await storeGet<number>($, 'mm.ask', 0)) || 0
       // (0.7.76) and at once when OW's drafts pulse moved: a reply draft was written or a package's build ended (`pulsePass`)
       const pulsed = await pulsePass($, now)
+      // ⛔ (0.7.170) a "Yes, do it" of the person's on the HQ dashboard: its thread opens here, pinned. Not waited for
+      if (yesesWait) void yesTick($).catch(err => noteFailure($, 'HQ yes', err))
       if (!last || now - last.at >= SYNC_MS || asked > last.at || took || olderSync(last) || pulsed) {
         try {
           synced = await syncPass($)
@@ -8719,6 +8722,7 @@ async function sendPinReport($: EngineInterface, given: PinReport, now: number):
  * not asked again for PULSE_MISSING_MS; any other failure keeps what was there. ⛔ Never throws into the tick.
  */
 async function pulsePass($: EngineInterface, now: number): Promise<boolean> {
+  yesesWait = 0
   try {
     const kept = await storeGet<PulseKept>($, 'mm.pulse', {})
     if (Number(kept.missingUntil) > now) return false
@@ -8751,6 +8755,7 @@ async function pulsePass($: EngineInterface, now: number): Promise<boolean> {
       delete p.missingUntil
     })
     pulseSeenAt = now
+    yesesWait = yesCount(body)
     return moved
   } catch {
     // the next tick asks again; the five-minute sync carries on as before
@@ -8764,6 +8769,29 @@ async function knowsBuilding($: EngineInterface, now: number): Promise<boolean> 
   const okAt = Number(kept.okAt)
   pulseSeenAt = Number.isFinite(okAt) ? okAt : 0
   return Number.isFinite(okAt) && okAt <= now && now - okAt <= PULSE_KNOWN_MS
+}
+
+/** (0.7.170) How many of the person's yeses on the HQ dashboard wait for their thread, as this tick's pulse said (`hq_yes`). */
+let yesesWait = 0
+
+/**
+ * ⛔ (0.7.170) Those yeses, opened here (hqyes.ts), only on the computer the person is on. Autostart off, or no room here or on the
+ * server: the Start card. (A pause of the clients' starts does not hold one: it is a single try the person asked for.)
+ */
+async function yesTick($: EngineInterface): Promise<void> {
+  await yesPass($, owOf($), async () => {
+    const now = await $.clock.now()
+    // (before the first sync it is not known who the person is, so neither which computer they are on: the next minute)
+    if (!(await currentMember($)) || (await inUseElsewhere($, owOf($, now), await typedAt($)))) return null
+    const folder = await pickFolder($)
+    // (a login two people share, with no folder of this person's: nothing may start here, a card neither)
+    if (folder.shared && !folder.dir) return null
+    const tools = await sessionTools($)
+    if (!(await startMissingOn($))) return { tools, no: 'autostart is off here', cwd: folder.dir }
+    const room = await roomNow($, now)
+    const host = room.room > 0 ? undefined : await serverForStart($, now, room)
+    return { tools, no: room.room > 0 || host ? '' : 'no room on this computer now', cwd: folder.dir, host }
+  })
 }
 
 /** (0.7.76) When this process last saw a pulse answered (`mm.pulse.okAt`, as `pulsePass` or `knowsBuilding` had it): 0, none. */
