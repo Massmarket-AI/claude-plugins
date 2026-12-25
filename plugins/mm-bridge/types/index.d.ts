@@ -247,6 +247,8 @@ export type MmFolds = {
   teamNow?: boolean
   /** (0.7.158) `System health`. */
   health?: boolean
+  /** (0.7.169) The dashboard's parts open in this thread, by key. Absent: this computer's last ones (`mm.panel`). */
+  hq?: string[]
   /** (0.7.5) The Tracking part, closed to its one line until opened; `more`: its further numbers. */
   track?: boolean
   more?: boolean
@@ -319,6 +321,12 @@ export type MmTeamRead = { at: number; partial: string[]; people: MmTeamPerson[]
 /** (0.7.34) The pane's `Team now`: OW's last read; `missing` while OW has no such route. */
 export type MmTeamNow = { team?: MmTeamRead; got?: number; missing?: boolean }
 
+/** (0.7.169) One row of the dashboard in the pane, as OW's `GET /api/ext/hq` words it (checked). `level`: 0 to 100, a bar. */
+export type MmHqRow = { label: string; value?: string; tone?: 'ok' | 'warn' | 'down' | 'off'; level?: number; note?: string }
+/** (0.7.169) One part of it: a line with its number in it, open on its rows, and the dashboard tab with the rest. */
+export type MmHqPart = { key: string; title: string; tone?: MmHqRow['tone']; rows: MmHqRow[]; url?: string }
+/** (0.7.169) The HQ dashboard as the pane last read it; empty while OW has no such route. `at`: when its oldest number was read. */
+export type MmHq = { read?: { url: string; at?: number; parts: MmHqPart[] } }
 /** (0.7.158) One line of the pane's System health, as OW's `GET /api/ext/system-health` answers it (checked). */
 export type MmHealthItem = { label: string; detail: string; state: 'ok' | 'warn' | 'down' | 'unknown' }
 /** (0.7.158) System health: the last read, what does not answer now, or `missing` while OW has no such route. */
@@ -676,6 +684,9 @@ declare module 'claude-code' {
       health: MmHealth
       /** (0.7.158) When this thread next looks at it while its dropdown is closed. */
       healthAgain: number
+      /** (0.7.169) The HQ dashboard, as the pane last read it, and when this thread next looks at the store for it. */
+      hq: MmHq
+      hqAgain: number
       /** (0.7.53) Working manually in browser: the lines, the open question and the end-of-day list. */
       browser: MmBrowser
       people: MmPeople

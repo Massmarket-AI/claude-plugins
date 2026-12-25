@@ -2111,7 +2111,7 @@ export function refusalText(r: { status: number; text: string }): string {
 }
 
 /** (0.7.34) What each of the pane's two folding parts was last left as on this computer: a new thread opens it the same way. */
-export type Panel = { needs?: boolean; teamNow?: boolean; health?: boolean }
+export type Panel = { needs?: boolean; teamNow?: boolean; health?: boolean; hq?: string[] }
 
 // ---------------------------------------------------------------- (0.7.71) the right-click menu's rows
 // (0.7.149) Moved here word for word from register.tsx, which must stay under Claude Code's 1 MiB limit for a hooks module.
