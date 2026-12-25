@@ -13,12 +13,13 @@
 import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
-import { answerTitle, answerWhy, threadWhy } from './queue'
+import { BOX_ASK, boxesOf, openBoxes, turnActedOn, withBoxes } from './boxes'
+import { answerTitle, answerWhy, goingWhy, threadWhy } from './queue'
 import type { Feed } from './queue'
 import { ANSWER_CLEARED, ANSWER_REFUSED, ANSWER_TOOL_TEXT, ASK_MAX, answerArgs, answerNoted, cutAsk, declaredOf, pinReport } from './threads'
 import type { PinReport } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
-import { NOW, HOUR, LONG, ACME, PKG, SELF, thread, feed, world, tool, person, tickOnce, bandLines, minutesOn, waitId } from './register-world.test-helper'
+import { NOW, HOUR, LONG, ACME, PKG, SELF, thread, feed, world, tool, person, tickOnce, bandLines, minutesOn, turnEnds, waitId } from './register-world.test-helper'
 
 const ACME_NAME = 'Acme Roofing'
 /** Nothing on OW's feed for anyone: every client is clear. The member's projects still name Acme. */
@@ -146,7 +147,7 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
     expect(pinnedHere(w)).toBe(true)
   })
 
-  test('the person\'s next prompt in the thread answers it: the declaration goes and the bridge\'s pin comes off; a bridge update or another session\'s message does not', LONG, async ($, on) => {
+  test('the person\'s next prompt in the thread answers it, and (0.7.168) the turn that sends it ends: the declaration goes and the bridge\'s pin comes off; a bridge update or another session\'s message does not', LONG, async ($, on) => {
     const w = acmeWorld(on)
     await tickOnce($, w)
     await tool($, `waiting send -- ${ASK}`)
@@ -157,8 +158,11 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
     expect(declaredHere(w)[SELF]?.ask).toBe(ASK)
     expect(pinnedHere(w)).toBe(true)
     await person($, 'Yes, schedule them.')
-    expect(declaredHere(w)[SELF]).toBeUndefined()
     await settle(w)
+    expect(pinnedHere(w)).toBe(true)
+    await turnEnds($, { durationMs: 2_000 })
+    await settle(w)
+    expect(declaredHere(w)[SELF]).toBeUndefined()
     expect(pinnedHere(w)).toBe(false)
     expect(pinRecord(w)).toBeUndefined()
     expect((await whyLine($))?.startsWith('No pin needed')).toBe(true)
@@ -272,6 +276,7 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
     // (listed, so OW's report knew the client already; not pinned by the feed, so it is an item only as `waiting`)
     expect((w.pinPosts.at(-1)?.body as PinReport).items.map(i => [i.project_id, i.kind, i.pinned])).toEqual([[ACME, 'waiting', true]])
     await person($, 'Yes.')
+    await turnEnds($)
     await settle(w)
     expect(pinnedHere(w)).toBe(false)
     expect(await whyLine($)).toBe(feedWhy)
@@ -340,5 +345,186 @@ describe('0.7.68: a client\'s thread that says it waits on the person is pinned 
     const description = w.registered.find(d => d.startsWith('Massmarket bridge, the same as the /mm command.'))
     expect(description).toContain(ANSWER_TOOL_TEXT)
     expect(description).toContain('Never for a go to merge, migrate or deploy our own code, housekeeping, a choice you can make yourself, or anything that can wait.')
+  })
+})
+
+// ⛔ Rob, 2026-12-24, of a client's thread whose pin went on his typed go while the approval box of its last send was still open:
+// "this unpinned before the messages sent" and "unpin and task clering shouldnt happen until after i click last approval".
+describe('0.7.168: a thread stays pinned until the person\'s last click', () => {
+  const box = (w: W, open: boolean, sid = SELF) => {
+    const t = w.threads.get(sid) as { state?: string; isRunning?: boolean }
+    if (open) t.state = 'needs_input'
+    else delete t.state
+    t.isRunning = open
+  }
+
+  test('⛔ the drill: a send waits, the go is typed, the approval box stands open for hours: pinned the whole time; it goes once the box is clicked and the turn ends', LONG, async ($, on) => {
+    const w = acmeWorld(on, { bridgePins: () => ({ status: 200, body: { ok: true } }) })
+    await tickOnce($, w)
+    await tool($, `waiting send -- ${ASK}`)
+    await settle(w)
+    expect(pinnedHere(w)).toBe(true)
+    const asked = w.pinPosts.length
+    await person($, 'Send all three.')
+    await settle(w)
+    // the go is noted, the pin stands, and the band says why
+    expect(declaredHere(w)[SELF]).toMatchObject({ type: 'send', ask: ASK, answered: expect.any(Number) } as never)
+    expect(pinnedHere(w)).toBe(true)
+    expect(await whyLine($)).toBe(goingWhy(ASK))
+    // OW still holds it, so another app keeps its pin; the person's own email is asked nothing they answered
+    expect(w.waitRows.length).toBe(1)
+    await minutesOn(w, 6)
+    expect(w.pinPosts.length).toBeGreaterThan(asked)
+    expect(JSON.stringify(w.pinPosts.at(-1)?.body)).not.toContain(ASK)
+    // the box of the last send opens and nobody clicks it
+    box(w, true)
+    for (let i = 0; i < 12; i++) {
+      await minutesOn(w, 10)
+      expect(pinnedHere(w)).toBe(true)
+    }
+    expect(await whyLine($)).toBe(answerWhy('only-you', BOX_ASK))
+    // clicked: the send returns, the turn ends, and the pin comes off
+    box(w, false)
+    await turnEnds($, { durationMs: 126 * 60_000 })
+    await settle(w)
+    expect(declaredHere(w)[SELF]).toBeUndefined()
+    expect(w.waitRows).toEqual([])
+    expect(pinnedHere(w)).toBe(false)
+  })
+
+  test('a question the thread asks in the turn that acted on the go is a new one, and stands', LONG, async ($, on) => {
+    const w = acmeWorld(on)
+    await tickOnce($, w)
+    await tool($, `waiting send -- ${ASK}`)
+    await settle(w)
+    await person($, 'Yes.')
+    await w.clock.advance(5_000)
+    await tool($, 'waiting send -- Send the second one too?')
+    await turnEnds($, { durationMs: 5_000 })
+    await settle(w)
+    expect(declaredHere(w)[SELF]).toMatchObject({ ask: 'Send the second one too?' })
+    expect((declaredHere(w)[SELF] as { answered?: number }).answered).toBeUndefined()
+    expect(pinnedHere(w)).toBe(true)
+  })
+
+  test('⛔ a turn that failed sent nothing for certain: the pin stays until a later one ends well; a sub-agent\'s end is not the turn\'s', LONG, async ($, on) => {
+    const w = acmeWorld(on)
+    await tickOnce($, w)
+    await tool($, `waiting send -- ${ASK}`)
+    await settle(w)
+    await person($, 'Yes.')
+    await turnEnds($, { agentId: 'a1' })
+    await turnEnds($, { reason: 'error' })
+    await settle(w)
+    expect(pinnedHere(w)).toBe(true)
+    await turnEnds($, { reason: 'refusal' })
+    await minutesOn(w, 12)
+    expect(pinnedHere(w)).toBe(true)
+    await person($, 'Try again.')
+    await turnEnds($)
+    await settle(w)
+    expect(declaredHere(w)[SELF]).toBeUndefined()
+    expect(pinnedHere(w)).toBe(false)
+  })
+
+  test('a go typed while a turn runs: that turn\'s end waits for the one the go starts; with none, the question is over', LONG, async ($, on) => {
+    const w = acmeWorld(on)
+    await tickOnce($, w)
+    await tool($, `waiting send -- ${ASK}`)
+    await settle(w)
+    await w.clock.advance(60_000)
+    await person($, 'Yes.')
+    await w.clock.advance(20_000)
+    // it began 10 seconds ago: after the go, so it is the go's own
+    expect(turnActedOn(0, 20_000, 10_000)).toBe(true)
+    // it began 80 seconds ago: the go came while it ran, and the next turn starts at once
+    await turnEnds($, { durationMs: 80_000 })
+    await $.turn.start({ text: 'Yes.', turnId: 't2' } as never)
+    await minutesOn(w, 2)
+    expect(declaredHere(w)[SELF]?.ask).toBe(ASK)
+    expect(pinnedHere(w)).toBe(true)
+    await turnEnds($, { durationMs: 120_000 })
+    await settle(w)
+    expect(declaredHere(w)[SELF]).toBeUndefined()
+    expect(pinnedHere(w)).toBe(false)
+    // the go taken into the running turn itself: no turn follows
+    await tool($, `waiting send -- ${ASK}`)
+    await settle(w)
+    await w.clock.advance(30_000)
+    await person($, 'Yes.')
+    await turnEnds($, { durationMs: 60_000 })
+    expect(declaredHere(w)[SELF]?.ask).toBe(ASK)
+    await w.clock.advance(12_000)
+    expect(declaredHere(w)[SELF]).toBeUndefined()
+  })
+
+  test('money, only-you and risk are over at the answer, as before', LONG, async ($, on) => {
+    const w = acmeWorld(on)
+    await tickOnce($, w)
+    for (const kind of ['money', 'only-you', 'risk']) {
+      await tool($, `waiting ${kind} -- A question?`)
+      await settle(w)
+      expect(pinnedHere(w)).toBe(true)
+      await person($, 'Yes.')
+      expect(declaredHere(w)[SELF]).toBeUndefined()
+      await settle(w)
+      expect(pinnedHere(w)).toBe(false)
+    }
+  })
+
+  test('⛔ a client\'s thread with a box open and nothing declared is pinned after four minutes, and unpinned once it is answered', LONG, async ($, on) => {
+    const OTHER = 'local_other1'
+    const w = acmeWorld(on, { store: { 'mm.links': { [ACME]: OTHER } }, threads: [thread(OTHER, 'Acme Roofing', 0)] })
+    await tickOnce($, w)
+    expect(pinnedHere(w, OTHER)).toBe(false)
+    const t = w.threads.get(OTHER) as { lastActivityAt: string }
+    t.lastActivityAt = new Date(NOW + 60_000).toISOString()
+    box(w, true, OTHER)
+    await minutesOn(w, 3)
+    expect(pinnedHere(w, OTHER)).toBe(false)
+    await minutesOn(w, 9)
+    expect(pinnedHere(w, OTHER)).toBe(true)
+    // the person takes it off: it stays off for this box
+    ;(w.threads.get(OTHER) as { pinned: boolean }).pinned = false
+    await minutesOn(w, 12)
+    expect(pinnedHere(w, OTHER)).toBe(false)
+    // that one answered and a new one opened: pinned again, and off once it is answered too
+    box(w, false, OTHER)
+    await minutesOn(w, 6)
+    t.lastActivityAt = new Date(NOW + 34 * 60_000).toISOString()
+    box(w, true, OTHER)
+    await minutesOn(w, 12)
+    expect(pinnedHere(w, OTHER)).toBe(true)
+    box(w, false, OTHER)
+    await minutesOn(w, 6)
+    expect(pinnedHere(w, OTHER)).toBe(false)
+  })
+
+  test('a thread linked to no client is pinned for its box too, never renamed; its pin is the person\'s to take off', LONG, async ($, on) => {
+    const OTHER = 'local_other1'
+    const w = world(on, { feed: silent(), threads: [thread(OTHER, 'Seat watch fix', 1)] })
+    box(w, true, OTHER)
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(pinnedHere(w, OTHER)).toBe(true)
+    expect(w.threads.get(OTHER)?.title).toBe('Seat watch fix')
+    box(w, false, OTHER)
+    await minutesOn(w, 12)
+    expect(pinnedHere(w, OTHER)).toBe(true)
+  })
+
+  test('the parts: open boxes keep their first time, a damaged record is none, and an answered question never puts a pin on', () => {
+    const t = (over: Record<string, unknown>) => ({ sessionId: 'local_a', title: '', pinned: false, isArchived: false, lastActivityAt: new Date(NOW - 60_000).toISOString(), ...over }) as never
+    expect(openBoxes([t({ asks: true }), t({ sessionId: 'local_b' }), t({ sessionId: 'local_c', asks: true, isArchived: true })], {}, NOW)).toEqual({ local_a: NOW - 60_000 })
+    expect(openBoxes([t({ asks: true })], { local_a: 5 }, NOW)).toEqual({ local_a: 5 })
+    expect(openBoxes([t({ asks: true, lastActivityAt: 'x' })], {}, NOW)).toEqual({ local_a: NOW })
+    expect(boxesOf({ a: 1, b: 'x', c: null })).toEqual({ a: 1 })
+    expect(boxesOf([1])).toEqual({})
+    const send = { type: 'send' as const, ask: ASK, at: 1 }
+    expect(withBoxes({ a: { ...send, answered: 2 } }, {}, () => false, NOW)).toEqual({})
+    expect(withBoxes({ a: { ...send, answered: 2 } }, {}, () => true, NOW)).toEqual({ a: { ...send, answered: 2 } })
+    expect(withBoxes({ a: { ...send, answered: 2 } }, { a: 3 }, () => true, NOW)).toEqual({ a: { type: 'only-you', ask: BOX_ASK, at: 3 } })
+    expect(withBoxes({ a: send }, { a: 3 }, () => true, NOW)).toEqual({ a: send })
+    expect(declaredOf({ local_a: { answered: 2, ...send } })).toEqual({ local_a: { ...send, answered: 2 } })
   })
 })

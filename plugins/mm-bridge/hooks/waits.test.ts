@@ -9,7 +9,7 @@ import type { PinReport } from './threads'
 import { SATELLITE_TEXT } from './register'
 import { WAIT_OVER, asksNote, owWaitsOf, waitKickoff, waitOfKickoff } from './waits'
 import type { AwayAsk } from './waits'
-import { ACME, LONG, NOW, PROFILE_A, PROFILE_B, SELF, ago, bandLines, feed, minutesOn, person, profileRec, proposals, starts, thread, tickOnce, tool, waitId, world } from './register-world.test-helper'
+import { ACME, LONG, NOW, PROFILE_A, PROFILE_B, SELF, ago, bandLines, feed, minutesOn, person, profileRec, proposals, starts, thread, tickOnce, tool, turnEnds, waitId, world } from './register-world.test-helper'
 import type { WorldOptions } from './register-world.test-helper'
 
 type On = Parameters<typeof world>[0]
@@ -75,6 +75,10 @@ describe('0.7.155: a thread on the server says it needs the person', () => {
     await tool($, `waiting send -- ${ASK}`)
     await person($, 'Yes, send it.')
     await w.clock.advance(1_000)
+    // (0.7.168) held through the turn that sends it, so the app they are in keeps its pin
+    expect(w.waitRows.length).toBe(1)
+    await turnEnds($)
+    await w.clock.advance(1_000)
     expect(w.waitRows).toEqual([])
     expect(w.waitPosts.at(-1)).toMatchObject({ action: 'clear', app_session_id: SERVER_SID, how: 'answered' })
   })
@@ -86,6 +90,7 @@ describe('0.7.155: a thread on the server says it needs the person', () => {
     await tool($, `waiting send -- ${ASK}`)
     down = true
     await person($, 'Yes.')
+    await turnEnds($)
     await minutesOn(w, 2)
     expect(w.waitRows.length).toBe(1)
     down = false
@@ -204,6 +209,12 @@ describe('0.7.155: a question whose thread is not in this app comes here', () =>
     await person($, 'Yes, send it.')
     expect(w.prompts.at(-1)?.text).toContain('[mm-bridge] This thread took over a question from an earlier thread of the same client')
     expect(w.prompts.at(-1)?.text).toContain(ASK)
+    // told once: a second prompt in the same turn says nothing of it (0.7.168)
+    await person($, 'And copy Pat.')
+    expect(w.prompts.at(-1)?.text).not.toContain('took over a question')
+    await minutesOn(w, 1)
+    expect(pinned(w, SELF)).toBe(true)
+    await turnEnds($, { durationMs: 60_000 })
     await minutesOn(w, 1)
     expect(w.waitRows).toEqual([])
     expect(pinned(w, SELF)).toBe(false)

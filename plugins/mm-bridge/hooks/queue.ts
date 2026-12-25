@@ -2059,8 +2059,8 @@ export function pinReason(it: QueueItem, now: number): string {
 // ⛔ (0.7.68, Rob 2026-11-23: "we can probably come up with some rules around what types of questions need answering") `pin.answer`:
 // the thread's own declaration that it waits on the person (`mm waiting`), while that declaration pins it. Its sentence
 // (`answerWhy`) stands only where the feed's own does not start `Pinned`: a sentence that names a due time wins.
-export function threadWhy(it: QueueItem | undefined, client: string, now: number, pin: { person?: boolean; again?: boolean; answer?: { type: AnswerType; ask: string } } = {}): string {
-  const answered = pin.answer && isAnswerType(pin.answer.type) && pin.answer.ask ? answerWhy(pin.answer.type, pin.answer.ask) : ''
+export function threadWhy(it: QueueItem | undefined, client: string, now: number, pin: { person?: boolean; again?: boolean; answer?: { type: AnswerType; ask: string; answered?: number } } = {}): string {
+  const answered = pin.answer && isAnswerType(pin.answer.type) && pin.answer.ask ? (pin.answer.answered ? goingWhy(pin.answer.ask) : answerWhy(pin.answer.type, pin.answer.ask)) : ''
   if (!it) {
     if (answered) return answered
     const name = cleanName(client)
@@ -4164,6 +4164,9 @@ export const ANSWER_LABEL: Readonly<Record<AnswerType, string>> = {
  * in the person's own morning email and DM; OW strips it from every other reader.
  */
 export const answerWhy = (type: AnswerType, ask: string): string => `Pinned for you: this thread needs your answer (${ANSWER_LABEL[type]}): "${ask}".`
+
+/** (0.7.168) The same once the person gave the go, while the turn that sends it runs (`Declared.answered`). Opus-authored, placed verbatim. */
+export const goingWhy = (ask: string): string => `Pinned until it is sent: you answered "${ask}", and this thread is still working on it. If a box is open here, it needs your click.`
 
 /** (0.7.68) The name of a thread its declaration pins while its client is on none of the lists: never `✓ … clear` while it waits. */
 export const answerTitle = (client: string): string => `🟡 ${client} · waiting on you`

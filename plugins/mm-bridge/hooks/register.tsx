@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.167'
+export const VERSION = '0.7.168'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -1526,7 +1526,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       })
     : { fromOw: {}, adopt: {}, asks: [] }
   /** (0.7.155) Every question whose thread is in this app: this computer's own record, and OW's word of a server thread's. */
-  const asksHere: Record<string, Declared> = { ...placed.fromOw, ...placed.adopt, ...declared }
+  const asksSaid: Record<string, Declared> = { ...placed.fromOw, ...placed.adopt, ...declared }
+  // ⛔ (0.7.168, Rob 2026-12-24: "unpin and task clering shouldnt happen until after i click last approval") and every open approval box
+  // or question in a thread here, by the app's own mark on its row (boxes.ts): it pins its thread as a question does, until it is answered
+  const boxes = openBoxes(live.values(), boxesOf(before?.boxes), now)
+  const asksHere = withBoxes(asksSaid, boxes, sid => live.get(sid)?.pinned === true, now)
   // ⛔ (0.7.70) and so does a scheduled wait
   // (a linked thread's goes once it is no longer that project's; one linked to none stays until its runs reported)
   for (const [sid, w] of Object.entries(runWaits)) {
@@ -1710,7 +1714,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // `Pin.waiting`) though the feed does not pin it, and this pass takes no pin off it: it leaves the names and the unpins of the
   // loops above (R1, R8 checking, a teammate's) and of the two sweeps below (R7, R14). One the person had pinned already stays
   // theirs. A thread the feed pins too is the feed's (`want`): its sentence and its name, which name a due time. Once the
-  // declaration goes (the person's prompt there, `waiting clear`, the thread archived or unlinked) the rules above and below act
+  // declaration goes (the person's prompt there, for a `send` the end of the turn that prompt starts (0.7.168), `waiting clear`, the
+  // thread archived or unlinked) the rules above and below act
   // on it as on any pin of ours again. ⛔ The person's unpin stands for that declaration: an unpin found after it was made
   // (`Unpinned.at` later than `Declared.at`) keeps the pin off, and is kept on record while it stands; a newer declaration pins
   // the thread again. ⛔ The same on every computer: the thread is in that person's profile, so its question is theirs.
@@ -2325,7 +2330,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.11, 10-30: the status said 3 pinned while the sidebar showed 8) the client threads this profile's app shows
   // pinned once the pass is done: what the sidebar shows, never a pin record, and never a thread of another profile
   const pinnedHere = new Set(Object.values(links).filter(sid => live.get(sid)?.pinned === true && !gone.has(sid))).size
-  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
+  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
   // (0.7.23, Rob 2026-11-05: "it should be everything that should be pinned, and there should be another indicator, like a
   // green light beside it, to show if it is or not.") What should be pinned and whether it is, once the pass is done: sent to
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
@@ -2357,7 +2362,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
       // standing on each linked thread, as this pass holds it: its kind and question go to OW on the client's items (`waiting`),
       // used only in the person's own morning email and DM; OW strips the question from every other reader
-      declared: sid => (Object.hasOwn(asksHere, sid) ? asksHere[sid] : undefined),
+      // (0.7.168) one the person answered, its send still going out, is no question any more; an open box's pin goes with no question
+      declared: sid => (Object.hasOwn(asksSaid, sid) && asksSaid[sid]?.answered === undefined ? asksSaid[sid] : undefined),
       startWhy,
       typed,
       byUs: sid => pins[sid]?.byUs === true,
@@ -2460,7 +2466,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   await patchStore<Record<string, Pin>>($, 'mm.pins', {}, (fresh, stored) => applyChanges(fresh, was.pins, pins) || !stored)
   await patchStore<Record<string, number>>($, 'mm.cleared', {}, fresh => applyChanges(fresh, was.cleared, cleared))
   // (0.7.68) the declarations this pass let go (archived, gone, unlinked): only those, over a fresh copy
-  await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => applyChanges(fresh, declaredWas, declared))
+  // (0.7.168) the store's copy read as this pass read it, its keys in one order: `applyChanges` never changes one written in another
+  await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
+    for (const [sid, d] of Object.entries(declaredOf(fresh))) fresh[sid] = d
+    return applyChanges(fresh, declaredWas, declared)
+  })
   // (0.7.155) and the questions OW holds for threads here with nothing on this computer's record
   await adoptWaits($, placed.adopt)
   // (0.7.70) and the scheduled waits: the reports this pass found, and the waits it ended or let go
@@ -2830,6 +2840,7 @@ import { deviceStartOf, inUseElsewhere, withCardLine } from './devices'
 import { keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleProfile, typedAt } from './here'
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
+import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
@@ -4689,7 +4700,9 @@ async function youPass($: EngineInterface): Promise<void> {
     const seen = await storeGet<Seen>($, 'mm.seen', {})
     const running = Math.max(1, Object.entries(seen).filter(([sid, s]) => THREAD_ID.test(sid) && (sid === me || now - (Number(s?.tick) || -Infinity) <= ALIVE_MS)).length)
     const pins = await storeGet<Record<string, Pin>>($, 'mm.pins', {})
-    const declared = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
+    // (0.7.168) and the open boxes a sync pins for; one the person answered, its send still going out, asks nothing
+    const declared = withBoxes(declaredOf(await storeGet<unknown>($, 'mm.waiting', {})), boxesOf(last?.boxes), sid => pins[sid]?.waiting === true, now)
+    for (const [sid, d] of Object.entries(declared)) if (d.answered !== undefined) delete declared[sid]
     // (0.7.155) the questions of threads that are not in this app, and of server threads that are, which this computer's record lacks
     const asks = Array.isArray(last?.asks) ? last.asks : []
     const onServer = (Array.isArray(last?.serverAsks) ? last.serverAsks : []).filter(a => !Object.hasOwn(declared, a.sid))
@@ -6253,6 +6266,7 @@ async function archivePass($: EngineInterface, pass: Pass): Promise<void> {
     if (!t) return 'not open here'
     if (above.has(sid)) return 'this thread or one above it'
     if (t.pinned) return 'pinned'
+    if (t.asks) return 'an open box'
     if (t.running || starting.has(sid)) return 'working'
     if (t.scheduled || Object.hasOwn(runs, sid)) return 'a scheduled run'
     if (t.prOpen) return 'an open pull request'
@@ -9922,7 +9936,7 @@ async function ticketNotes($: EngineInterface, ticket: string): Promise<string |
 }
 
 /**
- * ⛔ (0.7.68) The person's own prompt in this thread (`PERSON_ORIGINS`), at or after its declaration: they answered, so the
+ * ⛔ (0.7.68; 0.7.168: a `send` is only noted as answered here) The person's own prompt in this thread (`PERSON_ORIGINS`), at or after its declaration: they answered, so the
  * declaration goes, and the sync it asks for takes the bridge's pin off when the feed does not pin the thread. Nothing is read
  * from the prompt. A bridge update, another session's message or a schedule never answers it.
  * (0.7.155) On the server too, and OW is told, so no app of theirs goes on pinning it. Answers what Claude is told of a question this
@@ -9939,17 +9953,56 @@ async function answeredHere($: EngineInterface, text: string): Promise<string | 
   if (via && SIGNED_GO.test(text.trim())) return undefined
   const now = await $.clock.now()
   let dropped = false
+  let noted = false
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
     const d = fresh[me]
     if (!d || Number(d.at) > now) return false
+    // ⛔ (0.7.168) a go to send is over once the turn it starts ends, every box in it clicked: noted, and kept (`answeredTurnEnded`)
+    if (d.type === 'send') {
+      if (d.answered !== undefined) return false
+      fresh[me] = { ...d, answered: now }
+      noted = true
+      return
+    }
     delete fresh[me]
     dropped = true
   })
-  if (!dropped) return undefined
+  if (!dropped && !noted) return undefined
   // (not waited for: the prompt goes in now, and a clear OW did not take is sent again)
-  void clearWait($, owOf($), me, 'answered')
+  if (dropped) void clearWait($, owOf($), me, 'answered')
   if (!there) await askSync($).catch(() => {})
   return via ? `[mm-bridge] ${via}` : undefined
+}
+
+/**
+ * ⛔ (0.7.168, Rob 2026-12-24: "this unpinned before the messages sent", "unpin and task clering shouldnt happen until after i click last
+ * approval") This thread's turn ended: a `send` the person answered (`Declared.answered`) is over with the turn that acted on it, since
+ * a turn cannot end while a box in it is open. A question the thread asked since is a new one and stands. A go typed while an earlier
+ * turn ran waits a moment for the turn it may start. ⛔ A turn that failed (an error, a refusal) sent nothing for certain: the pin stays.
+ */
+async function answeredTurnEnded($: EngineInterface, e: { reason?: unknown; durationMs?: unknown }): Promise<void> {
+  if (e.reason === 'error' || e.reason === 'refusal') return
+  const held = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
+  if (!Object.values(held).some(d => d.answered !== undefined)) return
+  const there = await satelliteHere($)
+  const me = there ? await serverSelf($) : (await knownSelf($)) || (await selfId($))
+  const at = me ? held[me]?.answered : undefined
+  if (!me || at === undefined) return
+  const drop = async (): Promise<void> => {
+    let dropped = false
+    await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
+      if (fresh[me]?.answered !== at) return false
+      delete fresh[me]
+      dropped = true
+    })
+    if (!dropped) return
+    await clearWait($, owOf($), me, 'answered')
+    if (!there) await askSync($).catch(() => {})
+  }
+  if (turnActedOn(at, await $.clock.now(), Number(e.durationMs))) return drop()
+  $.clock.after(NEXT_TURN_MS, () => {
+    if (!turnOpen) void drop().catch(() => {})
+  })
 }
 
 /**
@@ -10420,6 +10473,8 @@ export const register: Register = on => {
     // the main conversation's turns only: a subagent's turn says nothing of this thread's work
     if ((e as { agentId?: unknown }).agentId) return done
     noteTurnEnded()
+    // ⛔ (0.7.168) the send the person said yes to is out, or was not: its question is over with this turn
+    void answeredTurnEnded($, e).catch(() => {})
     // (0.7.78) what this thread now re-reads, for the card for a fresh one (`noteCost`)
     void noteCost($, (e as { usage?: { ephemeral_1h_input_tokens?: number; ephemeral_5m_input_tokens?: number } }).usage).catch(() => {})
     // (0.7.36) the thread has stopped, unless a background sub-agent is at work: what this turn got `card ready` for, or printed the page of, is checked now, and the signature box opens

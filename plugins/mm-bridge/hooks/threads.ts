@@ -78,6 +78,8 @@ export type AppThread = {
    */
   live?: true
   pid?: number
+  /** (0.7.168) The app's mark on its row (`state: "needs_input"`): an approval or a question waits for the person in it (boxes.ts). */
+  asks?: true
   /**
    * (0.7.90) The app's list names a pull request of the thread that is not merged or closed (`prNumber` with a `prState` other
    * than MERGED or CLOSED, or none): such a thread is never archived by itself (`archivePass`).
@@ -2011,7 +2013,8 @@ export function recordLooksFinished(record: unknown): boolean {
  * recommended four kinds: "Yes, build it".) What a client's thread declared through `mm waiting <type> -- <question>`, by
  * thread (`mm.waiting`): the kind (`ANSWER_TYPES`), the question as the thread put it (`cutAsk`), and when. It stands until the
  * first of: the person's own prompt in that thread at or after `at`; `mm waiting clear` there; a newer declaration there; the
- * thread archived, gone or unlinked. ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the
+ * thread archived, gone or unlinked. ⛔ (0.7.168) A `send` is over when the turn that acts on that prompt ends (`answered`), not at the
+ * prompt: until then the thread keeps its pin. ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the
  * recommendations") Until 0.7.124 the question and the kind never left this computer. Now both go to OW in the pin report, on
  * the client's items (`waiting`), used only in the person's own morning email and DM; OW strips the question from every other
  * reader. Nothing else of it leaves this computer.
@@ -2026,6 +2029,12 @@ export type Declared = {
   loose?: true
   /** (0.7.155) Taken over from a thread that is not in this app: what this thread's Claude is told of it on the person's next prompt. */
   via?: string
+  /**
+   * ⛔ (0.7.168, Rob 2026-12-24: "unpin and task clering shouldnt happen until after i click last approval") When the person answered a
+   * `send` here: it stands, here and in OW, and its pin with it, until the turn that acts on the answer ends (`answeredTurnEnded`).
+   * A turn cannot end while a box in it is open.
+   */
+  answered?: number
 }
 
 /** (0.7.68) The most characters of a thread's question the bridge keeps, cut on a word boundary. */
@@ -2051,9 +2060,9 @@ export function declaredOf(raw: unknown): Record<string, Declared> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [sid, d] of Object.entries(raw as Record<string, unknown>)) {
     if (!THREAD_ID.test(sid) || !d || typeof d !== 'object') continue
-    const { type, ask, at, ow, loose, via } = d as { type?: unknown; ask?: unknown; at?: unknown; ow?: unknown; loose?: unknown; via?: unknown }
+    const { type, ask, at, ow, loose, via, answered } = d as { type?: unknown; ask?: unknown; at?: unknown; ow?: unknown; loose?: unknown; via?: unknown; answered?: unknown }
     if (!isAnswerType(type) || typeof ask !== 'string' || ask === '' || typeof at !== 'number' || !Number.isFinite(at)) continue
-    out[sid] = { type, ask, at, ...(typeof ow === 'string' && isUuid(ow) ? { ow } : {}), ...(loose === true ? { loose: true as const } : {}), ...(typeof via === 'string' && via ? { via } : {}) }
+    out[sid] = { type, ask, at, ...(typeof ow === 'string' && isUuid(ow) ? { ow } : {}), ...(loose === true ? { loose: true as const } : {}), ...(typeof via === 'string' && via ? { via } : {}), ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}) }
   }
   return out
 }
@@ -2072,10 +2081,10 @@ export const ANSWER_NO_THREAD = 'Not recorded: the app did not say which thread 
 export const ANSWER_NOT_SENT = 'Not recorded: this thread runs on the server, and Onboarding Wizard did not take the question, so nothing would be pinned. Ask the person here, and call this again in a minute.'
 /** (0.7.68) What it answers once the declaration is on record. */
 export const answerNoted = (type: AnswerType): string =>
-  `Recorded: this thread waits on the person's answer (${ANSWER_LABEL[type]}). The bridge pins it at its next sync and keeps it pinned until they answer here or you call "waiting clear".`
+  `Recorded: this thread waits on the person's answer (${ANSWER_LABEL[type]}). The bridge pins it at its next sync and keeps it pinned until ${type === 'send' ? 'the turn that acts on their answer ends' : 'they answer here'} or you call "waiting clear".`
 /** (0.7.155) The same in a thread on the server: the bridge in the person's own app pins it. */
 export const answerNotedThere = (type: AnswerType): string =>
-  `Recorded: this thread waits on the person's answer (${ANSWER_LABEL[type]}). It runs on the server, so the bridge in the app they are using pins it there within a few minutes, and keeps it pinned until they answer here or you call "waiting clear".`
+  `Recorded: this thread waits on the person's answer (${ANSWER_LABEL[type]}). It runs on the server, so the bridge in the app they are using pins it there within a few minutes, and keeps it pinned until ${type === 'send' ? 'the turn that acts on their answer ends' : 'they answer here'} or you call "waiting clear".`
 /** (0.7.68) What `waiting clear` answers, whether there was a declaration or not. */
 export const ANSWER_CLEARED = 'Cleared: this thread no longer says it waits on the person. Its pin follows the usual rules from the next sync.'
 
