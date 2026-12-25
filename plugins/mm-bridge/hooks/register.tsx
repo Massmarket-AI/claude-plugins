@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.168'
+export const VERSION = '0.7.169'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -279,6 +279,9 @@ const TEAMNOW = { plugin: 'mm-bridge', key: 'teamNow' } as const
 /** (0.7.158) The pane's System health, from the store (`healthRead`), and when this thread next looks at it. */
 const HEALTH = { plugin: 'mm-bridge', key: 'health' } as const
 const HEALTH_AGAIN = { plugin: 'mm-bridge', key: 'healthAgain' } as const
+/** (0.7.169) The HQ dashboard in the pane, from the store (`hqTick`), and when this thread next looks at it. */
+const HQ = { plugin: 'mm-bridge', key: 'hq' } as const
+const HQ_AGAIN = { plugin: 'mm-bridge', key: 'hqAgain' } as const
 /** (0.7.53) The pane's Working manually in browser part, from the store (`drawBrowser`). */
 const BROWSER = { plugin: 'mm-bridge', key: 'browser' } as const
 /** (New people) This thread's own presses on `New people`: the open picker, presses in flight, what OW refused. */
@@ -2811,6 +2814,7 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 // (0.7.26) The reply-package card: prepared on arrival, drawn natively above the page (card.tsx).
 import { HEALTH_KEY, HEALTH_MISSING, healthAgain, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
 import type { HealthKept } from './syshealth'
+import { HQ_COLOR, HQ_MARK, hqAge, hqAgain, hqLine, hqPass, hqShown } from './hqpanel'
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
 import { portionsFrom, usageLines } from './usage'
@@ -4895,6 +4899,8 @@ async function tick($: EngineInterface): Promise<void> {
       await teamPass($)
       // (0.7.158) System health, for every thread here
       await healthTick($, true)
+      // (0.7.169) the HQ dashboard, for every thread here
+      await hqTick($, true)
       // (0.7.85) today's numbers, for every thread here
       await statsPass($)
       // (0.7.103) the usage portions, when a thread wants them: not waited for
@@ -4928,6 +4934,7 @@ async function tick($: EngineInterface): Promise<void> {
     await drawTrack($, 'tick')
     await drawTeam($)
     if (!leaseHeld.has(id)) await healthTick($, false)
+    if (!leaseHeld.has(id)) await hqTick($, false)
     await drawStats($)
     // (0.7.117) the threads whose bridge stopped, for this thread's band and pane
     await drawStopped($)
@@ -7873,7 +7880,7 @@ async function toggleFold($: EngineInterface, key: Fold | 'people' | 'track' | '
 }
 
 /** (0.7.34) Needs you now or Team now opened or closed: in this thread, and for the next thread drawn. Opening Team now reads it at once. */
-async function togglePanel($: EngineInterface, key: keyof Panel, wasOpen: boolean): Promise<void> {
+async function togglePanel($: EngineInterface, key: Exclude<keyof Panel, 'hq'>, wasOpen: boolean): Promise<void> {
   try {
     const { value } = await $.state.get(FOLDS)
     await $.state.set(FOLDS, { ...(value ?? {}), [key]: !wasOpen } satisfies MmFolds)
@@ -7882,6 +7889,20 @@ async function togglePanel($: EngineInterface, key: keyof Panel, wasOpen: boolea
     }).catch(() => {})
     if (key === 'teamNow' && !wasOpen) await teamPass($, true)
     if (key === 'health' && !wasOpen) await healthRead($, true)
+  } catch {
+    // a part that does not open is not worth an error
+  }
+}
+
+/** (0.7.169) A part of the dashboard opened, or closed again: kept for this computer's next threads too. Nothing is fetched or changed. */
+async function toggleHq($: EngineInterface, key: string, open: readonly string[]): Promise<void> {
+  try {
+    const next = open.includes(key) ? open.filter(k => k !== key) : [...open, key].slice(-10)
+    const { value } = await $.state.get(FOLDS)
+    await $.state.set(FOLDS, { ...(value ?? {}), hq: next } satisfies MmFolds)
+    await patchStore<Panel>($, 'mm.panel', {}, panel => {
+      panel.hq = next
+    }).catch(() => {})
   } catch {
     // a part that does not open is not worth an error
   }
@@ -8976,6 +8997,21 @@ async function healthTick($: EngineInterface, syncs: boolean): Promise<void> {
     const open = (await $.state.get(FOLDS)).value?.health === true
     if (!open && (await $.clock.now()) < (Number((await $.state.get(HEALTH_AGAIN)).value) || 0)) return
     await healthRead($, false, syncs || open)
+  } catch {
+    // the next tick reads it
+  }
+}
+
+/** (0.7.169) The HQ dashboard on the tick: asked for by the thread that does the syncing (`syncs`), drawn by every thread from the store when it says something else. */
+async function hqTick($: EngineInterface, syncs: boolean): Promise<void> {
+  try {
+    const now = await $.clock.now()
+    if (now < (Number((await $.state.get(HQ_AGAIN)).value) || 0)) return
+    const kept = await hqPass($, { ext: EXT, headers: () => authHeaders($) }, syncs)
+    await $.state.set(HQ_AGAIN, hqAgain(kept, now))
+    const next = hqShown(kept, now)
+    const { value: was } = await $.state.get(HQ)
+    if (!sameValue(was ?? null, next)) await $.state.set(HQ, next)
   } catch {
     // the next tick reads it
   }
@@ -10885,6 +10921,10 @@ export const register: Register = on => {
     const { value: teamNow } = await $.state.get(TEAMNOW)
     const healthOpen = folds?.health ?? panel.health ?? false
     const { value: health } = await $.state.get(HEALTH)
+    // (0.7.169) the HQ dashboard: every part closed on its number until the person opens it
+    const { value: hq } = await $.state.get(HQ)
+    const hqKeep = folds?.hq ?? panel.hq
+    const hqOpen: string[] = Array.isArray(hqKeep) ? hqKeep.filter(k => typeof k === 'string') : []
     const teamClock = await $.clock.now()
     // (0.7.53) Working manually in browser: the lines (each beside its client's row, else in one short block), the one open
     // question and the end-of-day list. ⛔ Never a question in the founder's pane, whatever is stored.
@@ -11300,6 +11340,42 @@ export const register: Register = on => {
                 {blockLineText(l)}
               </Text>
             ))}
+          </Box>
+        ) : null}
+        {/* (0.7.169, Rob 2026-12-24: "i still want it to show for every team member automatically from the bridge") */}
+        {hq?.read?.parts.length ? (
+          <Box key="mm-hq" flexDirection="column" marginTop={1}>
+            <Box key="mm-hq-head" flexDirection="row" flexWrap="wrap" gap={1}>
+              <Text bold>Dashboard</Text>
+              <Link href={hq.read.url} label="Open it in full" />
+            </Box>
+            {hqAge(hq, teamClock) ? <Text color="warning">{hqAge(hq, teamClock)}</Text> : null}
+            {hq.read.parts.map(p => {
+              const open = hqOpen.includes(p.key)
+              return (
+                <Box key={`mm-hq-part:${p.key}`} flexDirection="column">
+                  <Button key={`mm-hq-toggle:${p.key}`} plain label={hqLine(p, open)} onPress={() => void toggleHq($, p.key, hqOpen)} />
+                  {open ? (
+                    <Box key={`mm-hq-rows:${p.key}`} flexDirection="column" marginLeft={2} marginBottom={1}>
+                      {p.rows.map((r, n) => (
+                        <Box key={`mm-hq-row:${p.key}:${n}`} flexDirection="column">
+                          <Text {...(r.tone === 'warn' || r.tone === 'down' ? { color: HQ_COLOR[r.tone] } : {})}>
+                            {`${r.tone ? `${HQ_MARK[r.tone]} ` : ''}${r.label}${r.value ? `: ${r.value}` : ''}`}
+                          </Text>
+                          {r.level !== undefined && e.surface !== 'terminal' ? (
+                            <Box width="100%" height={0.3} backgroundColor="promptBorder">
+                              <Box width={`${r.level}%`} height={0.3} backgroundColor={r.tone === 'warn' || r.tone === 'down' ? HQ_COLOR[r.tone] : 'text'} />
+                            </Box>
+                          ) : null}
+                          {r.note ? <Text dimColor>{r.note}</Text> : null}
+                        </Box>
+                      ))}
+                      {p.url ? <Link href={p.url} label="See all of it" /> : null}
+                    </Box>
+                  ) : null}
+                </Box>
+              )
+            })}
           </Box>
         ) : null}
         <Box key="mm-teamnow" flexDirection="column" marginTop={1}>

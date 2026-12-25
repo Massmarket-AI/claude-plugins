@@ -191,6 +191,8 @@ export type WorldOptions = {
   teamNow?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.158) How OW answers `GET /system-health`. Left out, 404: an OW without the route yet. */
   health?: () => { status: number; body?: unknown } | 'network'
+  /** (0.7.169) How OW answers `GET /hq`. Left out, 404: an OW without the route yet. */
+  hq?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.158) What `uname -s` answers; left out, the command is not there. */
   uname?: string
   /** (0.7.158) The app's reader cannot read /proc: `cat` can. */
@@ -591,8 +593,9 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
-    if (e.url.endsWith('/api/ext/system-health')) {
-      const answer = opts.health ? opts.health() : { status: 404, body: { error: 'not_found' } }
+    if (e.url.endsWith('/api/ext/system-health') || e.url.endsWith('/api/ext/hq')) {
+      const said = e.url.endsWith('/hq') ? opts.hq : opts.health
+      const answer = said ? said() : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
@@ -1416,7 +1419,7 @@ export const trackPart = (drawn: string[]): string[] => {
 /** (0.7.155) The id OW gives the nth question it keeps. */
 export const waitId = (n: number): string => `eeeeeeee-eeee-4eee-8eee-${String(n).padStart(12, '0')}`
 export const onlyReads = (w: { fetched: string[] }) =>
-  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|thread-waits$|team-now$|system-health$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
+  w.fetched.every(u => /\/api\/ext\/(?:closeout\?|skill-map$|client-time\?project_ids=|reply-package\?package_id=[0-9a-f-]+&format=pickup$|team-ask\?|bridge-pins$|device-room$|thread-waits$|team-now$|system-health$|hq$|browser-now$|drafts-pulse$|day-stats$|usage-portions$)/.test(u))
 export const skill = async ($: Engine, name: string, over: Record<string, unknown> = {}) => $.tool.call({ tool: 'Skill', skill: name, ...over } as never)
 export const person = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
 /** (0.7.168) This thread's turn ends: `reason` as Claude Code gives it, `durationMs` how long it ran. */
