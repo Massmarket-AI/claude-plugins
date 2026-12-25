@@ -105,12 +105,14 @@ test('every program it starts is a light one: memory and load readers, file hous
 // member, it needs to be pinned on the device they're on", "the chips should automatically start, if possible, with the chip being
 // presented as a fallback for every missing thread": `bringAsks` opens a thread here for a question that waits in a thread this app
 // cannot show, once for each question, the card when it does not start.
-test('the bridge starts by itself only a card the person presses, (0.7.141) a missing client thread in autoStart, or (0.7.155) a question from a thread this app cannot show in bringAsks; any other new thread is handed to Claude for the person\'s own turn', () => {
+// (0.7.170; Rob, 2026-12-25) And one more: "When I hit "Yes, do it" on the dashboard, it should pin a thread here for the person that
+// clicked": `openYes`, once for each yes, under OW's claim, the card when it does not start.
+test('the bridge starts by itself only a card the person presses, (0.7.141) a missing client thread in autoStart, (0.7.155) a question from a thread this app cannot show in bringAsks, or (0.7.170) a yes on the HQ dashboard in openYes; any other new thread is handed to Claude for the person\'s own turn', () => {
   const all = Object.values(code).join('\n')
   const calls = [...all.matchAll(/'start_session',\s*\{\s*initiation:\s*'([a-z_]+)'/g)].map(x => x[1])
-  assert.deepEqual([...calls].sort(), ['own_initiative', 'user_asked', 'user_asked', 'user_asked'])
-  assert.equal((all.match(/\$\.mcp\.call\('ccd_session', 'start_session'/g) ?? []).length, 4)
-  // each user_asked start is in one of the three, once, and nowhere else
+  assert.deepEqual([...calls].sort(), ['own_initiative', 'user_asked', 'user_asked', 'user_asked', 'user_asked'])
+  assert.equal((all.match(/\$\.mcp\.call\('ccd_session', 'start_session'/g) ?? []).length, 5)
+  // each user_asked start is in one of the four, once, and nowhere else
   const START = "$.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked'"
   const inFn = []
   for (const [m, c] of Object.entries(code)) {
@@ -119,7 +121,7 @@ test('the bridge starts by itself only a card the person presses, (0.7.141) a mi
       inFn.push(`${m} ${fn?.[1]}`)
     }
   }
-  assert.deepEqual(inFn.sort(), ['register.tsx autoStart', 'register.tsx startOnServer', 'waits.ts bringAsks'])
+  assert.deepEqual(inFn.sort(), ['hqyes.ts openYes', 'register.tsx autoStart', 'register.tsx startOnServer', 'waits.ts bringAsks'])
   // and the start on the server is autoStart's alone
   const reg = code['register.tsx']
   const uses = [...reg.matchAll(/(?<!function )\bstartOnServer\(/g)]

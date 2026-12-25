@@ -193,6 +193,8 @@ export type WorldOptions = {
   health?: () => { status: number; body?: unknown } | 'network'
   /** (0.7.169) How OW answers `GET /hq`. Left out, 404: an OW without the route yet. */
   hq?: () => { status: number; body?: unknown } | 'network'
+  /** (0.7.170) How OW answers `POST /hq-yes`. Left out, 404. Each body is kept in `yesPosts`. */
+  hqYes?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network'
   /** (0.7.158) What `uname -s` answers; left out, the command is not there. */
   uname?: string
   /** (0.7.158) The app's reader cannot read /proc: `cat` can. */
@@ -491,6 +493,8 @@ export function world(on: On, opts: WorldOptions = {}) {
     return text('ok')
   })
   let feedReads = 0
+  /** (0.7.170) Every call to OW's hq-yes route, as it was made. */
+  const yesPosts: Array<Record<string, unknown>> = []
   /** (New people) Every call to OW's resolve route, as it was made. */
   const resolves: Array<{ method: string; headers: Record<string, string>; body: Record<string, unknown> }> = []
   /** (0.7.0) Every call to OW's scope-line link and scope-proposal routes, as it was made. */
@@ -539,6 +543,13 @@ export function world(on: On, opts: WorldOptions = {}) {
     }
     if (e.url.endsWith('/api/ext/drafts-pulse')) {
       const answer = opts.draftsPulse ? opts.draftsPulse() : { status: 404, body: { error: 'not_found' } }
+      if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
+      return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
+    if (e.url.endsWith('/api/ext/hq-yes')) {
+      const body = JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>
+      yesPosts.push(body)
+      const answer = opts.hqYes ? opts.hqYes(body) : { status: 404, body: { error: 'not_found' } }
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
@@ -946,7 +957,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
     mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns, reapRuns, roomPosts, waitPosts, waitRows,
-    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, browserPosts, portionAsks, gitRuns,
+    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, yesPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
     /** The chips this session asked the app to withdraw, by their ids. */
