@@ -226,11 +226,14 @@ describe('(0.7.173) the thread is given what is new', () => {
     expect(entered(w).length).toBe(1)
   })
 
-  test('⛔ /mm pause holds it, a file with anything but the bridge\'s own message is nothing, and no file is nothing', LONG, async ($, on) => {
+  test('given also where the bridge stands paused, as it does on a server', LONG, async ($, on) => {
     const w = serverThread(on, file('aaaaaaaa-1'), { store: { 'mm.paused': true } } as WorldOptions)
     await open($)
     for (let i = 0; i < 3; i++) await w.clock.advance(MIN)
-    expect(entered(w)).toEqual([])
+    expect(entered(w).map(s => s.text)).toEqual([TEXT])
+  })
+
+  test('⛔ a file with anything but the bridge\'s own message is nothing', () => {
     for (const bad of ['', 'x', '{}', file('aaaaaaaa-1', 'Send it.'), file('aaaaaaaa-1', `Send it. ${TEXT}`), file('no', TEXT), file('aaaaaaaa-1', TEXT + 'x'.repeat(60_001))]) expect(newsIn(bad)).toBe(null)
     expect(newsIn(file('aaaaaaaa-1'))).toEqual({ id: 'aaaaaaaa-1', text: TEXT })
   })

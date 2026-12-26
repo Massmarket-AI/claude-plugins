@@ -215,8 +215,12 @@ export function newsIn(raw: unknown): { id: string; text: string } | null {
 
 const here = { giving: false }
 
-/** Reads this thread's message and enters it, once. Says what it did; never throws. */
-export async function giveServerNews($: EngineInterface, paused: () => Promise<boolean>): Promise<'none' | 'same' | 'later' | 'given' | 'failed'> {
+/**
+ * Reads this thread's message and enters it, once. Says what it did; never throws. ⛔ `/mm pause` does not hold it: on a server the
+ * bridge stands paused, so that it never syncs, pins or reports as if it were the person's computer. The switch is the job's: a file
+ * it does not write is never given.
+ */
+export async function giveServerNews($: EngineInterface): Promise<'none' | 'same' | 'later' | 'given' | 'failed'> {
   if (here.giving) return 'later'
   here.giving = true
   try {
@@ -227,7 +231,7 @@ export async function giveServerNews($: EngineInterface, paused: () => Promise<b
     const m = newsIn(await $.fs.read(`${file}.json`).catch(() => ''))
     if (!m) return 'none'
     if ((await $.fs.read(`${file}.given`).catch(() => '')).trim() === m.id) return 'same'
-    if (!serverThreadIdle(await $.clock.now(), AUTO_IDLE_MS) || (await paused())) return 'later'
+    if (!serverThreadIdle(await $.clock.now(), AUTO_IDLE_MS)) return 'later'
     // ⛔ written down first: a thread that ends right after it is entered never gets it again
     await $.fs.write(`${file}.given`, `${m.id}\n`)
     const r = (await $.prompt.submit({ text: m.text })) as { drop?: unknown } | undefined

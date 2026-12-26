@@ -10506,7 +10506,7 @@ export const register: Register = on => {
       // (0.7.172, Rob 2026-12-25: "Yes, clocks") a thread on a server with Remote Control and no app: its name, from its own file
       $.clock.after(SERVER_NAME_FIRST_MS, () => void giveServerName($))
       // (0.7.173) then what is new for its client, once its name is given
-      $.clock.every(SERVER_NAME_MS, () => void giveServerName($).then(() => giveServerNews($, async () => Boolean(await $.store.get('mm.paused')))))
+      $.clock.every(SERVER_NAME_MS, () => void giveServerName($).then(() => giveServerNews($)))
     }
     try {
       await $.command.register({
