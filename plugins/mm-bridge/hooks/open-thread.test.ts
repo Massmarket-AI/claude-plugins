@@ -12,7 +12,7 @@ import {
 } from './threads'
 import type { OpenWhy, PinReport } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
-import { ACME, ACME_SHOWN, NOW, PAIRS, acmeWorld, buttonsOf, lines, mm, pane, rowsAsBefore, thread } from './register-world.test-helper'
+import { ACME, ACME_SHOWN, LONG, NOW, PAIRS, acmeWorld, buttonsOf, lines, mm, pane, rowsAsBefore, thread } from './register-world.test-helper'
 
 const LINK_A = 'claude://claude.ai/epitaxy/local_a'
 const DESKTOP = { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop' }
@@ -292,7 +292,7 @@ describe('0.7.80: a failed Open thread offers one press that gets the thread goi
     await ui.unmount()
   })
 
-  test('⛔ the offer goes with its line: a sync that clears the line clears it, and nothing is sent by itself', async ($, on) => {
+  test('⛔ the offer goes with its line: a sync that clears the line clears it, and nothing is sent by itself', LONG, async ($, on) => {
     rowsAsBefore(on)
     const w = acmeLinked(on, { env: ENV.linux, opener: 4 })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })

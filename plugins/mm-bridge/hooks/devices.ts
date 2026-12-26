@@ -66,11 +66,17 @@ export function devicesOf(body: unknown, myId: string): PinDevice[] | null {
       const it = obj(i)
       if (it && typeof it.project_id === 'string' && it.why_not !== 'no_thread') threads.push(it.project_id.toLowerCase())
     }
+    const server = isServer(roleOf(d.role), d.platform)
+    // (0.7.174) a server's job lists the threads with nothing due as `extra`: they are there all the same (`onTheirServer`)
+    for (const x of server && Array.isArray(d.extra) ? d.extra : []) {
+      const pid = obj(x)?.project_id
+      if (typeof pid === 'string') threads.push(pid.toLowerCase())
+    }
     all.push({
       name: d.name,
       id: d.machine_id,
       label: typeof d.label === 'string' && d.label ? d.label : d.machine_id.slice(0, 6),
-      server: isServer(roleOf(d.role), d.platform),
+      server,
       current: d.current === true,
       reportedAt: Date.parse(String(d.reported_at ?? '')),
       threads,

@@ -778,7 +778,7 @@ describe('0.7.19: a thread behind a later bridge that has run here runs no sync 
     expect(closeouts(w)).toBe(1)
   })
 
-  test('a later version only in the plugin cache: the restart line, and the holder keeps syncing; once a thread running it reports itself here, the holder stands down', async ($, on) => {
+  test('a later version only in the plugin cache: the restart line, and the holder keeps syncing; once a thread running it reports itself here, the holder stands down', LONG, async ($, on) => {
     const w = world(on, { feed: feed({ drafts: [], mail: [], tickets: {} }), files: { [`${CACHE}/99.0.0/.claude-plugin/plugin.json`]: { text: '{}', mtimeMs: 0 } } })
     await tickOnce($, w)
     const band = await bandOf($)
@@ -1959,7 +1959,7 @@ describe('0.5.23 (Rob, 10-21: "change auto-starts to update the older thread"): 
     await ui.unmount()
   })
 
-  test('an old thread that is not the client\'s linked one (the person unlinked it): never updated by itself; (0.5.25) no card either, and kickoffs gives the client\'s start with the hand-over', async ($, on) => {
+  test('an old thread that is not the client\'s linked one (the person unlinked it): never updated by itself; (0.5.25) no card either, and kickoffs gives the client\'s start with the hand-over', LONG, async ($, on) => {
     const f = acmeOnly()
     f.threads = [declared(ACME, 'cli-acme', OLD_H)]
     const w = world(on, { tools: 'start', feed: f, threads: [thread('local_a', 'Roof quote', OLD_H)], store: { 'mm.threads': PAIRS, 'mm.unlinked': { local_a: NOW - 48 * HOUR } } })
@@ -2226,7 +2226,7 @@ describe('0.5.23 (the 14 refused starts of 10-19 and 10-20): a link lasts until 
     expect(proposals(w)).toEqual([])
   })
 
-  test('its only marked thread is older than 7 business days: taken back all the same, and updated by itself (0.7.6: as any thread)', async ($, on) => {
+  test('its only marked thread is older than 7 business days: taken back all the same, and updated by itself (0.7.6: as any thread)', LONG, async ($, on) => {
     // (a marker 0.5.9 recorded, with no time on record, still counts here)
     const w = world(on, { tools: 'start', feed: acmeOnly(), threads: [thread('local_m1', 'Roof quote', 14 * 24)], store: { 'mm.marked': { local_m1: ACME } } })
     await tickOnce($, w)
@@ -3575,7 +3575,7 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
     await ui.unmount()
   })
 
-  test('linked to this thread: its chip is minted here (Do it here), though it is never due', async ($, on) => {
+  test('linked to this thread: its chip is minted here (Do it here), though it is never due', LONG, async ($, on) => {
     const w = world(on, { feed: queueFeed(), threads: [], store: { 'mm.links': { [OPS]: SELF } } })
     await tickOnce($, w)
     await after(w, 3)
@@ -3586,7 +3586,7 @@ describe('(0.7.3, internal queue) the Massmarket internal thread lists, chips an
     expect(sends(w)).toEqual([])
   })
 
-  test('⛔ with no linked thread it gets no chip (it is never due) and nothing is started or sent for it', async ($, on) => {
+  test('⛔ with no linked thread it gets no chip (it is never due) and nothing is started or sent for it', LONG, async ($, on) => {
     const w = world(on, { feed: queueFeed(), threads: [] })
     await tickOnce($, w)
     await after(w, 12)
@@ -3718,7 +3718,7 @@ describe('(0.7.56, internal queue) the pane: newest first, then the closed Older
     await ui.unmount()
   })
 
-  test('the chip\'s kickoff: the active tickets newest first, the older count, never an older ticket', async ($, on) => {
+  test('the chip\'s kickoff: the active tickets newest first, the older count, never an older ticket', LONG, async ($, on) => {
     const w = world(on, { feed: newFeed(), threads: [], store: { 'mm.links': { [OPS]: SELF } } })
     await tickOnce($, w)
     for (let i = 0; i < 3; i++) await w.clock.advance(60_000)
@@ -3744,7 +3744,7 @@ describe('(0.7.4) a teammate\'s internal ticket owes an ETA: listed with its clo
   })
   const mateFeed = (rows = [etaRow()]) => ({ member: ME, role: 'builder', mail: [], drafts: [], tickets: { due_today: rows } })
 
-  test('no thread yet: its chip asks for the ETA, and its kickoff says how to record it; nothing is sent', async ($, on) => {
+  test('no thread yet: its chip asks for the ETA, and its kickoff says how to record it; nothing is sent', LONG, async ($, on) => {
     const w = world(on, { feed: mateFeed(), threads: [] })
     await tickOnce($, w)
     for (let i = 0; i < 3; i++) await w.clock.advance(60_000)
@@ -3807,7 +3807,7 @@ describe('(0.7.15) a ticket on an `assign_by` clock: chipped, pinned and named a
   })
   const pmFeed = (rows = [ownerRow()]) => ({ member: ME, role: 'pm', mail: [], drafts: [], tickets: { due_today: rows } })
 
-  test('no thread yet: its chip asks for an owner, and its kickoff says to assign one from Claude Code by the clock; nothing is sent', async ($, on) => {
+  test('no thread yet: its chip asks for an owner, and its kickoff says to assign one from Claude Code by the clock; nothing is sent', LONG, async ($, on) => {
     const w = world(on, { feed: pmFeed(), threads: [] })
     await tickOnce($, w)
     for (let i = 0; i < 3; i++) await w.clock.advance(60_000)

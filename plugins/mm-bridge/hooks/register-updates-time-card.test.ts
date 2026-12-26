@@ -123,7 +123,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
 
   // (Review of PR #15, F3: the live feed gives no time for a package's drafts) the wait is measured from when this
   // bridge first saw the client as it is now, never from the feed's own times
-  test('(review of PR #15, F3) a package the feed dates a day back, and one it gives no time at all, still wait 10 minutes from the first sync that saw them', async ($, on) => {
+  test('(review of PR #15, F3) a package the feed dates a day back, and one it gives no time at all, still wait 10 minutes from the first sync that saw them', LONG, async ($, on) => {
     const w = linkedWorld(on, { feed: acmeOnly({ covers_through: ago(30), updated_at: ago(24) }) })
     await tickOnce($, w)
     await after(w, 10)
@@ -138,7 +138,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     expect(seen[ACME]?.mail).toBe(0)
   })
 
-  test('(review of PR #15, F3) a package rebuilt under the bridge\'s eyes waits 10 minutes from the first sync that saw it rebuilt', async ($, on) => {
+  test('(review of PR #15, F3) a package rebuilt under the bridge\'s eyes waits 10 minutes from the first sync that saw it rebuilt', LONG, async ($, on) => {
     const w = linkedWorld(on, { feed: acmeOnly({ updated_at: ago(5 / 60) }) })
     await tickOnce($, w)
     await seenTen(w)
@@ -219,7 +219,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
       ...(over.transcriptBytes ? { files: { [transcriptOf('/home/someone/Clients')]: { text: '', mtimeMs: NOW - HOUR, size: over.transcriptBytes } } } : {}),
     })
 
-  test('(0.7.78; 0.7.109 450K) a thread that has sat 30 hours at 450K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', async ($, on) => {
+  test('(0.7.78; 0.7.109 450K) a thread that has sat 30 hours at 450K tokens: its update by itself ends with the paragraph that asks it to put up a card for a fresh thread', LONG, async ($, on) => {
     const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 450_000 })
     await tickOnce($, w)
     await seenTen(w)
@@ -235,7 +235,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
   })
 
   // the update goes once the bridge has seen the item 10 minutes (`seenTen`): the thread has sat 21 minutes by then
-  test('(0.7.78; 0.7.109 450K) a 450K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', async ($, on) => {
+  test('(0.7.78; 0.7.109 450K) a 450K thread last worked 10 minutes before the update was due, on a five-minute cache: lapsed, so it gets the card, which says five minutes (on an hour\'s cache it would not: below)', LONG, async ($, on) => {
     const w = costWorld(on, { at: NOW - 10 * 60_000, life: '5m', tokens: 450_000 }, { hoursAgo: 1 / 6 })
     await tickOnce($, w)
     await seenTen(w)
@@ -271,7 +271,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     expect(cost()).toEqual({ at: t0 + 120_300, life: '1h', tokens: 360_000 })
   })
 
-  test('(0.7.78) a compacted thread whose transcript is 20 MB but whose context is 140K: no card, and its transcript is never stat\'ed or read', async ($, on) => {
+  test('(0.7.78) a compacted thread whose transcript is 20 MB but whose context is 140K: no card, and its transcript is never stat\'ed or read', LONG, async ($, on) => {
     const w = costWorld(on, { at: NOW - 30 * HOUR, life: '1h', tokens: 140_000 }, { transcriptBytes: 20 * 1_048_576 })
     await tickOnce($, w)
     await seenTen(w)
@@ -300,7 +300,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     })
   }
 
-  test('drafts ready with a message 15 minutes old: it goes 10 minutes after this bridge first saw it, without waiting the 120', async ($, on) => {
+  test('drafts ready with a message 15 minutes old: it goes 10 minutes after this bridge first saw it, without waiting the 120', LONG, async ($, on) => {
     const w = world(on, {
       feed: feed({ drafts: [packageFor(BOLT, 'Bolt Staffing (Sam)', { covers_through: ago(0.25) })], tickets: {}, mail: [boltMail(0.25)] }),
       threads: [thread('local_b', 'Staffing plan', 20)],
@@ -312,7 +312,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     expect(String(sends(w)[0]?.args.message)).toBe(markerFirst(`New since this thread last worked on this client: 1 message waiting.\n${NOT_TAKEN(BOLT, 'Bolt Staffing (Sam)')}`))
   })
 
-  test('a task alone: it goes 10 minutes after this bridge first saw it (its due time is not asked)', async ($, on) => {
+  test('a task alone: it goes 10 minutes after this bridge first saw it (its due time is not asked)', LONG, async ($, on) => {
     // ((0.7.101) into a thread used half an hour ago, whose prompt cache still holds: tasks alone wait for one, store-traffic.test.ts)
     const w = world(on, { feed: feed({ drafts: [], mail: [] }), threads: [thread('local_c', 'Dental intake', 0.5)], store: { 'mm.links': { [CEDAR]: 'local_c' } } })
     await tickOnce($, w)

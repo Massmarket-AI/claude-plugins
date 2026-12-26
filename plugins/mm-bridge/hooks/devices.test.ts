@@ -90,6 +90,10 @@ describe('0.7.148 BR-2: the device rule, pure', () => {
     expect(deviceCall([pd(), server({ reportedAt: Number.NaN })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
     // another client's thread there holds nothing back
     expect(deviceCall([pd(), server({ threads: ['11111111-2222-4333-8444-555555555555'] })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+    // a thread with nothing due counts too, from a server's report only: a computer's rows read as they did
+    const rows = (role: string, id: string, platform: string) => ({ name: 'Builder A', machine_id: id, label: 'x', role, platform, state: 'in_use', reported_at: ago(0.1), items: [], extra: [{ project_id: CEDAR, client: 'Cedar Dental' }] })
+    const read = devicesOf({ devices: [rows('computer', MINE, 'darwin'), rows('server', HEL, 'linux')] }, MINE)
+    expect(read?.map(d => d.threads)).toEqual([[], [CEDAR]])
     // and the server's own report never holds the server itself back
     expect(onTheirServer([server()], HEL, CEDAR, NOW)).toBe(false)
   })

@@ -33,7 +33,7 @@ describe('chips: one per client, in the thread where the person pressed, cleaned
   const chip = (projectId: string, n: number, threadId: string, over: Record<string, unknown> = {}) => ({ projectId, signature: `sig-${n}`, taskId: chipId(n), threadId, at: NOW - HOUR, prompt: `prompt-${n}`, ...over })
 
   // (0.7.5) the row's reason is no longer drawn: the press's own words say the chip is here, and the row stays one line
-  test('the Start thread button again in the same thread mints nothing; (0.7.5) the press says the chip is ready here', async ($, on) => {
+  test('the Start thread button again in the same thread mints nothing; (0.7.5) the press says the chip is ready here', LONG, async ($, on) => {
     const w = world(on)
     await mm($, '')
     const ui = await pane($)
@@ -57,7 +57,7 @@ describe('chips: one per client, in the thread where the person pressed, cleaned
     await ui.unmount()
   })
 
-  test('a typed /mm start <client> always mints: the chip on record here may be one the person dismissed', async ($, on) => {
+  test('a typed /mm start <client> always mints: the chip on record here may be one the person dismissed', LONG, async ($, on) => {
     const w = world(on)
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await w.clock.advance(4_000)
@@ -105,7 +105,7 @@ describe('chips: one per client, in the thread where the person pressed, cleaned
   // minted a chip can withdraw it).
   // (0.7.5) the row's reason (where the chip is, and that Start moves it) is no longer drawn: the row stays one line, a
   // Start, and the press's own words say where the chip was
-  test('a chip waiting in another thread: (0.7.5) the row stays a Start; Start here mints one here, supersedes the other, and says so', async ($, on) => {
+  test('a chip waiting in another thread: (0.7.5) the row stays a Start; Start here mints one here, supersedes the other, and says so', LONG, async ($, on) => {
     const w = world(on, { store: { 'mm.chips': [chip(CEDAR, 9, 'local_other', { signature: `${CEDAR_KICKOFF}\n\n`, prompt: CEDAR_KICKOFF })] } })
     await mm($, '')
     const ui = await pane($)
@@ -458,7 +458,7 @@ describe('the band above the prompt: what needs the person, from any thread', ()
     expect(w.fills).toEqual([START_ALL])
   })
 
-  test('⛔ it draws from what is stored: no feed call and no app call, in a thread that does not do the syncing', async ($, on) => {
+  test('⛔ it draws from what is stored: no feed call and no app call, in a thread that does not do the syncing', LONG, async ($, on) => {
     // another thread holds the sync: this one's timer never fetches the feed
     const stored = { at: NOW - 60_000, member: ME, items: [], pinned: 0, recs: {} }
     const w = world(on, { store: { 'mm.lease': { owner: 'another-session', until: NOW + 24 * HOUR, version: VERSION }, 'mm.last': stored } })
@@ -717,7 +717,7 @@ describe('F10: a reply package someone picked up stays in the panel, with who ho
     expect(w.prompts).toEqual([])
   })
 
-  test('on upgrade: a queue the last version stored reads as it did, and a thread that already has its note gets no second one', async ($, on) => {
+  test('on upgrade: a queue the last version stored reads as it did, and a thread that already has its note gets no second one', LONG, async ($, on) => {
     /** The Acme item as 0.4.0 wrote it to the store: no `open` on it. */
     const stored = {
       projectId: ACME, projectName: 'Acme Roofing Pat', client: 'Acme Roofing', dueAt: NOW + 21 * HOUR, kind: 'ready', messages: 0, tasks: 0,

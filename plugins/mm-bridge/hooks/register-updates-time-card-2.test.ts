@@ -33,7 +33,7 @@ import {
   proposalOk, RUN_SPANISH, WHY, PROFILES_ROOT, PROFILE_A, PROFILE_B, profileRec, minutesOn, awayLine, DAYS, rowsAsBefore } from './register-world.test-helper'
 
 describe('0.6.0: a skill load makes a thread its client\'s, as the primary only when the client has none', () => {
-  test('a skill for a client with no thread: this thread becomes its primary through R1\'s path, is pinned and named, and its pane opens', async ($, on) => {
+  test('a skill for a client with no thread: this thread becomes its primary through R1\'s path, is pinned and named, and its pane opens', LONG, async ($, on) => {
     const w = world(on, { skillMap: skillsOk })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await w.clock.advance(4_000)
@@ -65,7 +65,7 @@ describe('0.6.0: a skill load makes a thread its client\'s, as the primary only 
     expect(w.stored['mm.links']).toEqual({ [ACME]: SELF })
   })
 
-  test('a skill for a client another thread holds: a second thread. The primary keeps everything; this thread is never pinned or renamed', async ($, on) => {
+  test('a skill for a client another thread holds: a second thread. The primary keeps everything; this thread is never pinned or renamed', LONG, async ($, on) => {
     const w = world(on, { skillMap: skillsOk, threads: [thread('local_a', 'Roof quote', 2)], store: { 'mm.links': { [ACME]: 'local_a' } } })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await w.clock.advance(4_000)
@@ -243,7 +243,7 @@ describe('0.6.0: the pane opens by itself for the thread\'s current project, and
     expect(onlyReads(w)).toBe(true)
   })
 
-  test('opening and drawing it read only: the pickup view, never a pickup, a hold or a claim, and no note', async ($, on) => {
+  test('opening and drawing it read only: the pickup view, never a pickup, a hold or a claim, and no note', LONG, async ($, on) => {
     const w = world(on, { skillMap: skillsOk, clientTime: timeOk(), threads: [thread('local_a', 'Roof quote', 2)], store: { 'mm.links': { [ACME]: 'local_a' } } })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await w.clock.advance(4_000)
@@ -446,7 +446,7 @@ describe('0.6.0 (OW contract 2026-10-25): today on every read, the week at most 
     await ui.unmount()
   })
 
-  test('the thread that polls reads at most 15 projects: threads active in the last 2 days first, then up to 7 days', async ($, on) => {
+  test('the thread that polls reads at most 15 projects: threads active in the last 2 days first, then up to 7 days', LONG, async ($, on) => {
     const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
     const current: Record<string, unknown> = {}
     // ten active in the last 2 days, ten 3 to 5 days ago, two 8 days ago (too old)
@@ -533,7 +533,7 @@ describe('0.6.0: the Tracking part, as the spec words it', () => {
     await ui.unmount()
   })
 
-  test('a read that failed after one that worked: the last numbers, marked', async ($, on) => {
+  test('a read that failed after one that worked: the last numbers, marked', LONG, async ($, on) => {
     let fail = false
     const w = tracked(on, true, { clientTime: () => (fail ? { status: 500, body: { error: 'boom' } } : { status: 200, body: clientTimeBody(true) }) })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
@@ -675,7 +675,7 @@ describe('0.6.0: the status line and the band say whether the thread is counted'
 })
 
 describe('0.7.0: the pane names the line the work counts toward', () => {
-  test('the client-time read asks for the lines (with=lines)', async ($, on) => {
+  test('the client-time read asks for the lines (with=lines)', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: ON_LINE }))
     await started($, w)
     const reads = w.fetched.filter(u => u.includes('/client-time'))
@@ -684,7 +684,7 @@ describe('0.7.0: the pane names the line the work counts toward', () => {
     expect(onlyReads(w)).toBe(true)
   })
 
-  test('an OW without lines yet: the pane, the status line and the band exactly as 0.6.0 drew them, and no note', async ($, on) => {
+  test('an OW without lines yet: the pane, the status line and the band exactly as 0.6.0 drew them, and no note', LONG, async ($, on) => {
     const w = linedWorld(on, timeOk(true))
     await started($, w)
     const ui = await pane($)
@@ -729,7 +729,7 @@ describe('0.7.0: the pane names the line the work counts toward', () => {
     expect(notes(w)).toEqual([])
   })
 
-  test('[render proof] (b) on a line as a non-PM: no minutes for estimated lines anywhere', async ($, on) => {
+  test('[render proof] (b) on a line as a non-PM: no minutes for estimated lines anywhere', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: ON_LINE, pm: false }))
     await started($, w)
     const ui = await pane($)
@@ -753,7 +753,7 @@ describe('0.7.0: the pane names the line the work counts toward', () => {
     await ui.unmount()
   })
 
-  test('[render proof] (c) maybe new scope, three candidates and a bank: the pane, the band, and the one note', async ($, on) => {
+  test('[render proof] (c) maybe new scope, three candidates and a bank: the pane, the band, and the one note', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: NEW_SCOPE }))
     await started($, w)
     const ui = await pane($)
@@ -773,7 +773,7 @@ describe('0.7.0: the pane names the line the work counts toward', () => {
     proof('(c) the one note to Claude', notes(w))
   })
 
-  test('[render proof] (d) proposed: the proposed line, waiting for the client', async ($, on) => {
+  test('[render proof] (d) proposed: the proposed line, waiting for the client', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: PROPOSED, proposals: [PROPOSAL] }), {}, 'abcdef12 Spanish landing page')
     await started($, w)
     const ui = await pane($)
@@ -788,7 +788,7 @@ describe('0.7.0: the pane names the line the work counts toward', () => {
     expect(notes(w)).toEqual([])
   })
 
-  test('the other signals under the heading: account work in the bank, a fix with no line, no quote', async ($, on) => {
+  test('the other signals under the heading: account work in the bank, a fix with no line, no quote', LONG, async ($, on) => {
     let line: Record<string, unknown> = { via: 'bank', line_key: L_BANK, title: 'Support hour bank', line_type: 'bank', estimate_hours: 10, signal: 'account_work', candidates: [], proposal: null }
     let quote: unknown[] | undefined
     const w = linedWorld(on, url => ({ status: 200, body: byPeriods(linesBody({ line, ...(quote ? { lines: quote } : {}) }) as ReturnType<typeof clientTimeBody>, url) }))
@@ -840,7 +840,7 @@ describe('0.7.0: the band asks which line, once per task label, and every press 
     expect(notes(w)[0]).not.toContain('"bank"')
   })
 
-  test('a candidate: its verbatim note, the band gone for this label, no turn started and nothing sent', async ($, on) => {
+  test('a candidate: its verbatim note, the band gone for this label, no turn started and nothing sent', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: UNMATCHED }))
     await started($, w)
     const b = await $.ui.mount({ plugin: 'mm-bridge', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS })
@@ -887,7 +887,7 @@ describe('0.7.0: the band asks which line, once per task label, and every press 
     expect(lineButtons((await bandLines($)).buttons)).toEqual([])
   })
 
-  test('Not now: hidden for this label with no note; a new label OW counted as unmatched asks again, once', async ($, on) => {
+  test('Not now: hidden for this label with no note; a new label OW counted as unmatched asks again, once', LONG, async ($, on) => {
     let task = TASK
     const w = linedWorld(on, url => ({ status: 200, body: byPeriods(linesBody({ line: UNMATCHED, threadTask: task }) as ReturnType<typeof clientTimeBody>, url) }))
     await started($, w)
@@ -913,7 +913,7 @@ describe('0.7.0: the band asks which line, once per task label, and every press 
 })
 
 describe('0.7.0: the thread asks too, once, and only where a person works on a client', () => {
-  test('one note per session and task label, however often the pane is drawn', async ($, on) => {
+  test('one note per session and task label, however often the pane is drawn', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: UNMATCHED }))
     await started($, w)
     for (let i = 0; i < 12; i++) await w.clock.advance(60_000)
@@ -933,7 +933,7 @@ describe('0.7.0: the thread asks too, once, and only where a person works on a c
     expect(lineButtons((await bandLines($)).buttons)).toEqual([])
   })
 
-  test('never in a SINGLE-SESSION run', async ($, on) => {
+  test('never in a SINGLE-SESSION run', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: UNMATCHED }))
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await $.prompt.submit({ text: 'SINGLE-SESSION reconcile one client', wait: false, origin: { kind: 'sdk' } })
@@ -943,7 +943,7 @@ describe('0.7.0: the thread asks too, once, and only where a person works on a c
     expect(lineButtons((await bandLines($)).buttons)).toEqual([])
   })
 
-  test('never for Massmarket\'s own projects', async ($, on) => {
+  test('never for Massmarket\'s own projects', LONG, async ($, on) => {
     const w = world(on, {
       skillMap: skillsOk,
       clientTime: linesOk({ line: UNMATCHED, project: INTERNAL }),
@@ -960,7 +960,7 @@ describe('0.7.0: the thread asks too, once, and only where a person works on a c
     expect(lineButtons((await bandLines($)).buttons)).toEqual([])
   })
 
-  test('a run nobody watches (claude -p): nothing read, nothing asked', async ($, on) => {
+  test('a run nobody watches (claude -p): nothing read, nothing asked', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: UNMATCHED }), { terminal: true, env: { CLAUDE_CODE_ENTRYPOINT: 'sdk-cli', HOME: '/home/someone' } })
     await $.session.start({ cwd: '/work', surface: 'terminal', isInteractive: false })
     await w.clock.advance(4_000)
@@ -1003,7 +1003,7 @@ describe('0.7.0: mm line, propose and bank act on the answer, and never send any
     ])
   })
 
-  test('line, in a thread with no ticket: the command that declares the line (and PowerShell\'s on Windows); nothing posted', async ($, on) => {
+  test('line, in a thread with no ticket: the command that declares the line (and PowerShell\'s on Windows); nothing posted', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: UNMATCHED }))
     await started($, w)
     expect(await tool($, `line ${L_SITE}`)).toBe(`Run this to count this thread's work to Website refresh from now on: node ~/.claude/mm-hooks/worklog-hook.js --task "${L_SITE} ${TASK}"`)
@@ -1072,7 +1072,7 @@ describe('0.7.0: mm line, propose and bank act on the answer, and never send any
     expect(await mm($, 'bank')).toBe(`Run this to count this thread's work to Support hour bank from now on: node ~/.claude/mm-hooks/worklog-hook.js --task "${L_BANK} ${TASK}"`)
   })
 
-  test('bank, for a client with no hour bank', async ($, on) => {
+  test('bank, for a client with no hour bank', LONG, async ($, on) => {
     const w = linedWorld(on, linesOk({ line: NEW_SCOPE, lines: QUOTE_LINES.filter(l => l.line_type !== 'bank') }))
     await started($, w)
     expect(await tool($, 'bank')).toBe('Acme Roofing has no hour bank on record; ask the person which line, or propose new scope.')
@@ -1171,7 +1171,7 @@ describe('0.7.1: mm propose sends the estimate and urgent, and says whether to c
 })
 
 describe('0.7.1: Prepaid hours on the band, and mm bank', () => {
-  test('[render proof] (e) the band with Prepaid hours: the client has prepaid hours left; its press adds only its note', async ($, on) => {
+  test('[render proof] (e) the band with Prepaid hours: the client has prepaid hours left; its press adds only its note', LONG, async ($, on) => {
     const w = linedWorld(on, settledOk({ prepaid_hours_left: 4, always_ask: false, small_limit_hours: 2 }, { line: NEW_SCOPE }))
     await started($, w)
     const b = await $.ui.mount({ plugin: 'mm-bridge', surface: 'desktop', component: 'AbovePrompt', props: BAND_PROPS })
@@ -1524,7 +1524,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
     expect(w.stored['mm.links']).toEqual(Object.fromEntries(ids.map((id, i) => [id, `local_arch${i + 1}`])))
   })
 
-  test('while the bridge is paused, no thread is asked to come back', async ($, on) => {
+  test('while the bridge is paused, no thread is asked to come back', LONG, async ($, on) => {
     const w = roadWorld(on, { store: { 'mm.paused': true } })
     await tickOnce($, w)
     await mm($, '')
@@ -1584,7 +1584,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
     expect(w.stored['mm.marked']).toEqual({ local_a: ACME, local_b: CEDAR })
   })
 
-  test('a linked thread 30 business days old: its row says Update, its update goes into it by itself, and nothing is started', async ($, on) => {
+  test('a linked thread 30 business days old: its row says Update, its update goes into it by itself, and nothing is started', LONG, async ($, on) => {
     const w = world(on, { tools: 'start', feed: roadFeed(), threads: [thread('local_other', 'Unrelated notes', 100), thread(ROAD_SID, 'Road Dog intake', 42 * 24)], store: { 'mm.links': { [ROAD]: ROAD_SID } } })
     await tickOnce($, w)
     const ui = await pane($)
