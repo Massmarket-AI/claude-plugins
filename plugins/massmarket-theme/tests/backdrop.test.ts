@@ -125,3 +125,50 @@ test("the desktop's still scene holds still, deepens with the thread, and carrie
     expect(full).toContain(`.c${i} { fill: ${SWATCHES.dark[i]}; stop-color: ${SWATCHES.dark[i]} }`)
   }
 })
+
+/** Which of the two files plays now. */
+async function playing($: Kit[0]): Promise<string> {
+  const ui = await $.ui.mount({ ...BACKDROP, surface: 'desktop' })
+  const shader = await ui.find({ type: 'Shader' })
+  await ui.unmount()
+
+  return (shader?.props as { module: string }).module
+}
+
+const MINUTE = 60_000
+
+test('a used thread hands the scene to the other file after its rest, once, and an idle one never does', async ($, on) => {
+  const clock = mock.clock(on, { now: 5_000_000 })
+  engine(on)
+  mock.store(on)
+  on('command.register', () => ({ value: { command: 'look' } }))
+  on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: { window: 1_000_000 } } }))
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'r' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('turn.start', (_, e) => e as never)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const first = await playing($)
+
+  // Nobody has used the thread: nothing changes, however long it stays open.
+  for (let i = 0; i < 20; i++) {
+    await clock.advance(MINUTE)
+  }
+  expect(await playing($)).toBe(first)
+
+  await $.turn.start({ turnId: 't' } as never)
+  await clock.advance(MINUTE)
+  const second = await playing($)
+  expect(second).not.toBe(first)
+
+  // In use all along: it holds for the rest, then goes back to the first.
+  await $.turn.start({ turnId: 't' } as never)
+  await clock.advance(4 * MINUTE)
+  expect(await playing($)).toBe(second)
+  await clock.advance(3 * MINUTE)
+  expect(await playing($)).toBe(first)
+
+  for (let i = 0; i < 10; i++) {
+    await clock.advance(MINUTE)
+  }
+  expect(await playing($)).toBe(first)
+})

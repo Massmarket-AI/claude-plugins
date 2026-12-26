@@ -21,7 +21,7 @@ const PAPER = 3
 const DEEP = 4
 const INK = 5
 
-/** The grid's strength: GRID_OPACITY in register.tsx. */
+/** The grid's strength: GRID_OPACITY in register.tsx. backdrop-again.ts holds a hair more, the one line it differs in. */
 const GRID = 0.09
 
 /** Whole counts passed since the last frame; none when the count wraps. The app eases a value, so it is read half way. */
