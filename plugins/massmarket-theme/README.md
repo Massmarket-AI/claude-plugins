@@ -1,6 +1,6 @@
 # massmarket-theme
 
-The Massmarket look for the Claude desktop and mobile apps, in the paper-and-ink colors of the
+The Massmarket look for the Claude desktop app, in the paper-and-ink colors of the
 massmarket.ai homepage hero.
 
 - Light or dark as the app's own appearance setting says (the default). For light by day and dark at
@@ -34,9 +34,17 @@ massmarket.ai homepage hero.
 - Words stay readable on all of it: 7:1 for main text and 4.5:1 for muted text, checked by a test in both
   modes (a little less where a hairline of the grid crosses a letter). That is why the black stops at the hero's own
   darkest shade.
-- On phones, with Reduce Motion on, or on a computer that can't play the moving scene, a still version fills
+- With Reduce Motion on, or on a computer that can't play the moving scene, a still version fills
   the window instead. Its black still spreads as the thread fills, in four steps. It has no mouse, typing or send
-  glow. On phones it drifts gently unless motion is reduced.
+  glow. The Claude phone app does not draw the theme (checked 2026-12-23); the phone version in the code has never been
+  seen on a phone.
+- The app draws no mod's look on the new-thread screen: it appears with a thread's first message, and the same after the
+  app restarts or `/clear`. No mod can change that
+  ([claude-code issue 109838](https://github.com/anthropics/claude-code/issues/109838)). Nor does it draw one in a
+  thread that runs on another machine (Remote Control or SSH).
+- When the computer's graphics fail, the app stops the scene, and can go on hiding it by name in every later thread. So
+  each thread gives the scene a name of its own, and trades it for a fresh copy six minutes after it starts, six after
+  the computer wakes, and every six while the thread is in use.
 
 ## /look
 

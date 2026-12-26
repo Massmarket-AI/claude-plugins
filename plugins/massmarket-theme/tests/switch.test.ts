@@ -47,9 +47,9 @@ test('on fixed hours: light at 6:59 PM, dark from 7 PM, light again at 7 AM', as
   await clock.advance(60_000)
   expect(sets).toEqual(['light', 'dark'])
 
-  // A quiet night sets nothing more.
+  // A quiet night sets nothing more, past the scene's one trade.
   await clock.advance(3 * 60 * 60_000)
-  expect(sets).toEqual(['light', 'dark'])
+  expect(sets).toEqual(['light', 'dark', 'dark'])
 
   await clock.set(at(7, 0) + 24 * 60 * 60_000)
   await clock.advance(60_000)
@@ -112,10 +112,10 @@ test("by default the look never overrides the app's own setting, by day or at ni
   const { sets, clock } = await schemesSet($, on, 21)
   expect(sets).toEqual([undefined])
 
-  // Through the night and into the morning: nothing changes, so nothing is set.
+  // Through the night and into the morning: only the scene's trades set anything, and none names a mode.
   await clock.set(at(9, 0) + 24 * 60 * 60_000)
   await clock.advance(60_000)
-  expect(sets).toEqual([undefined])
+  expect(sets.every(mode => mode === undefined)).toBe(true)
 
   const words = await $.command.run({ command: 'look', args: '', ...PERSON })
   expect(JSON.stringify(words)).toContain("following the app's own light or dark setting (the default)")
