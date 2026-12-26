@@ -14,6 +14,7 @@ import {
   noDateGroup,
 } from './queue'
 import type { Feed, QueueItem } from './queue'
+import { SERVER_NAME_FIRST_MS, SERVER_NAME_MS, giveServerName, noteServerWork, quietRow } from './server-names'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
   newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex,
@@ -267,7 +268,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.171'
+export const VERSION = '0.7.172'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -10500,6 +10501,10 @@ export const register: Register = on => {
       $.clock.every(ALERTS_EVERY_MS, () => void deliverAlerts($).catch(err => noteFailure($, 'alerts', err)))
       // (0.7.73) the "You" strip, worked out again each minute (and at the end of each turn, and when a surface first draws it)
       $.clock.every(YOU_EVERY_MS, () => void youPass($))
+    } else {
+      // (0.7.172, Rob 2026-12-25: "Yes, clocks") a thread on a server with Remote Control and no app: its name, from its own file
+      $.clock.after(SERVER_NAME_FIRST_MS, () => void giveServerName($))
+      $.clock.every(SERVER_NAME_MS, () => void giveServerName($))
     }
     try {
       await $.command.register({
@@ -10525,6 +10530,14 @@ export const register: Register = on => {
     return started
   })
 
+  // (0.7.172) the chat keeps no row for a clock that moved. ⛔ Every other row is handed on as it came: a rename the person typed
+  // keeps its own
+  on('session.append', { door: 'command' }, async ($, e, next) => {
+    const only = e.message.content.length === 1 ? e.message.content[0] : undefined
+    const quiet = only?.type === 'text' ? quietRow(only.text) : null
+    return quiet === null ? next(e) : next({ ...e, message: { ...e.message, content: [{ type: 'text', text: quiet }] } })
+  })
+
   // (0.6.0) a surface attached to this session: the pane opens on it for the thread's current project
   on('session.attach', async ($, e, next) => {
     const attached = await next(e)
@@ -10538,6 +10551,7 @@ export const register: Register = on => {
     // the main conversation's turns only: a subagent's turn says nothing of this thread's work
     if ((e as { agentId?: unknown }).agentId) return done
     noteTurnEnded()
+    noteServerWork(false)
     // ⛔ (0.7.168) the send the person said yes to is out, or was not: its question is over with this turn
     void answeredTurnEnded($, e).catch(() => {})
     // (0.7.78) what this thread now re-reads, for the card for a fresh one (`noteCost`)
@@ -10705,6 +10719,8 @@ export const register: Register = on => {
     try {
       // (0.7.36) the thread is working: no signature box until this turn ends (`turnBegan`)
       if (!(e as { agentId?: unknown }).agentId) {
+        // (0.7.172) first, before anything that can fail: a server thread is renamed only between its turns
+        noteServerWork(true)
         await turnBegan($)
         await noteTurnBegan($)
         // (0.7.78) the thread is working: its cache is warm from now (`noteCost`)
