@@ -118,15 +118,18 @@ const ROW_WAIT_MS = 1_000
  * This thread's part: whether it is at work, whether a rename is under way, the name last asked for (whose row in the chat is
  * emptied) and how often, and the last name whose row came: how a rename is known to have taken, as `$.command.run` answers no text.
  */
-const here = { working: false, giving: false, asked: '', tries: 0, took: '' }
+const here = { working: false, giving: false, asked: '', tries: 0, took: '', ended: 0 }
 
 /**
  * A turn of the main conversation began or ended: a rename asked for in the middle of one would wait in its queue, so none is.
  * ⛔ Told by `turn.start` and `turn.complete`, never by `session.state`: an app older than that event refuses the whole bridge.
  */
-export const noteServerWork = (working: boolean): void => {
+export const noteServerWork = (working: boolean, at = 0): void => {
   here.working = working
+  if (at > 0) here.ended = at
 }
+/** (0.7.173) No turn runs, and none ended in the last `ms`: when what is new for the client may go in (server-news.ts). */
+export const serverThreadIdle = (now: number, ms: number): boolean => !here.working && !here.giving && now - here.ended >= ms
 
 /** One line, as a name is: null for an empty, long or many-lined file. */
 export function nameIn(text: unknown): string | null {

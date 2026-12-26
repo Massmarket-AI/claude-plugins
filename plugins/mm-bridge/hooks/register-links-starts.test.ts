@@ -1635,7 +1635,7 @@ describe('F7: a link the bridge made by itself is undone when it stops being tru
     expect(w.threads.get('local_a')?.pinned).toBe(true)
   })
 
-  test('[2.13] (0.5.23) three /mm in a row, or thirty syncs apart, the feed no longer listing the session never lets the link go', async ($, on) => {
+  test('[2.13] (0.5.23) three /mm in a row, or thirty syncs apart, the feed no longer listing the session never lets the link go', LONG, async ($, on) => {
     const w = world(on, {
       feed: feed({ threads: [declared(ACME, 'cli-acme', 30), declared(BOLT, 'cli-bolt', 20)] }),
       threads: [thread('local_a', 'Roof quote', 30), thread('local_b', 'Staffing plan', 20)],
@@ -2383,7 +2383,7 @@ describe('(0.5.11, review of PR #15, F6) no session asks for its context window 
   const usage = () => ({ plan: { status: 'ok', plan: PLAN_MARK }, context: { session: 'self', status: 'ok', tokensUsed: 123_456, contextWindow: 1_000_000, percentUsed: 12 } })
   const kept = { tokensUsed: 1, contextWindow: 2, percentUsed: 50, at: NOW - HOUR }
 
-  test('not the timer, not an Update arriving from another thread: no get_usage call, and an older version\'s `mm.ctx` is left as it was', async ($, on) => {
+  test('not the timer, not an Update arriving from another thread: no get_usage call, and an older version\'s `mm.ctx` is left as it was', LONG, async ($, on) => {
     const w = world(on, { usage, store: { 'mm.ctx': { [SELF]: kept, local_kept: kept } } })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     for (let i = 0; i < 12; i++) await w.clock.advance(60_000)

@@ -66,11 +66,17 @@ export function devicesOf(body: unknown, myId: string): PinDevice[] | null {
       const it = obj(i)
       if (it && typeof it.project_id === 'string' && it.why_not !== 'no_thread') threads.push(it.project_id.toLowerCase())
     }
+    const server = isServer(roleOf(d.role), d.platform)
+    // (0.7.174) a server's job lists the threads with nothing due as `extra`: they are there all the same (`onTheirServer`)
+    for (const x of server && Array.isArray(d.extra) ? d.extra : []) {
+      const pid = obj(x)?.project_id
+      if (typeof pid === 'string') threads.push(pid.toLowerCase())
+    }
     all.push({
       name: d.name,
       id: d.machine_id,
       label: typeof d.label === 'string' && d.label ? d.label : d.machine_id.slice(0, 6),
-      server: isServer(roleOf(d.role), d.platform),
+      server,
       current: d.current === true,
       reportedAt: Date.parse(String(d.reported_at ?? '')),
       threads,
@@ -86,6 +92,16 @@ export function onNow(mine: readonly PinDevice[], myId: string, now: number): Pi
   return mine.filter(x => x.id === myId || x.server || Math.abs(now - x.reportedAt) < COMPUTER_ON_MS)
 }
 
+/**
+ * (0.7.174) Whether a server of theirs shows a thread for this client now. A thread that runs on the server with no app (the
+ * control tower's skills/profile-switch, `server-clocks.mjs`) is reported by that job every half hour at the latest, as the
+ * server's own pin report; a thread started there from this computer's app is in this app's list and is not. Silence for
+ * COMPUTER_ON_MS is a job that stopped or a person with no such thread left, and then nothing is held back. Pure.
+ */
+export function onTheirServer(mine: readonly PinDevice[], myId: string, projectId: string, now: number): boolean {
+  return mine.some(x => x.server && x.id !== myId && Math.abs(now - x.reportedAt) < COMPUTER_ON_MS && x.threads.includes(projectId.toLowerCase()))
+}
+
 /** (0.7.148) What this device does about a client with no thread: start it, or put up its card with one added line (or none). */
 export type DeviceCall = { start: true } | { start: false; line: string | null }
 
@@ -93,12 +109,14 @@ export type DeviceCall = { start: true } | { start: false; line: string | null }
  * ⛔ (0.7.148, BR-2) D: the person's devices in use or quiet that are not servers. At most one: start (0.7.141 with one computer).
  * Two or more: start only when (a) no other device in D shows a thread for this client, and (b) this device is the `current` one.
  * Otherwise the card, with its line, placed verbatim. ⛔ (0.7.159) D holds only computers that are on now (`onNow`); with the
- * `current` one off, the one of the rest they were active on last starts it. Pure.
+ * `current` one off, the one of the rest they were active on last starts it. ⛔ (0.7.174) Before all of that: a thread their own
+ * server shows for this client (`onTheirServer`) is that client's thread, so no computer starts a second one. Pure.
  */
 export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number, typed: number | null = null): DeviceCall {
+  const pid = projectId.toLowerCase()
+  if (onTheirServer(mine, myId, pid, now)) return { start: false, line: `The thread for ${client} is on your server.` }
   const d = onNow(mine, myId, now).filter(x => !x.server)
   if (d.length <= 1) return { start: true }
-  const pid = projectId.toLowerCase()
   const has = d.find(x => x.id !== myId && x.threads.includes(pid))
   if (has) return { start: false, line: `The thread for ${client} is on your ${has.label}.` }
   if (mine.find(x => x.id === myId)?.current) return { start: true }

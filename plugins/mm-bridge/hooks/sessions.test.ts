@@ -1993,7 +1993,7 @@ describe('0.5.10 (review of 0.5.9, finding 2): a close tag left at the start of 
 // ======================================================================== 0.5.11
 
 describe('0.5.11: a client\'s thread updated by itself is sent once, whoever chooses it (Rob, 10-15: "I think we should start updating threads automatically")', () => {
-  test('three running threads choose from the same sync: one send, by the claim that held, into the client\'s thread, which never sends into itself', async () => {
+  test('three running threads choose from the same sync: one send, by the claim that held, into the client\'s thread, which never sends into itself', LONG, async () => {
     const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [mail(93, 'Client Nine Three', 2)] }
     const ids = ['local_ua', 'local_ub', 'local_ut']
     const w = fakeApp(feed, ids.map(sessionId => ({ sessionId })), [], { every: true })

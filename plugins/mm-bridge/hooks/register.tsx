@@ -15,6 +15,7 @@ import {
 } from './queue'
 import type { Feed, QueueItem } from './queue'
 import { SERVER_NAME_FIRST_MS, SERVER_NAME_MS, giveServerName, noteServerWork, quietRow } from './server-names'
+import { giveServerNews } from './server-news'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
   newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex,
@@ -268,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.172'
+export const VERSION = '0.7.174'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -10504,7 +10505,8 @@ export const register: Register = on => {
     } else {
       // (0.7.172, Rob 2026-12-25: "Yes, clocks") a thread on a server with Remote Control and no app: its name, from its own file
       $.clock.after(SERVER_NAME_FIRST_MS, () => void giveServerName($))
-      $.clock.every(SERVER_NAME_MS, () => void giveServerName($))
+      // (0.7.173) then what is new for its client, once its name is given
+      $.clock.every(SERVER_NAME_MS, () => void giveServerName($).then(() => giveServerNews($)))
     }
     try {
       await $.command.register({
@@ -10551,7 +10553,7 @@ export const register: Register = on => {
     // the main conversation's turns only: a subagent's turn says nothing of this thread's work
     if ((e as { agentId?: unknown }).agentId) return done
     noteTurnEnded()
-    noteServerWork(false)
+    noteServerWork(false, await $.clock.now())
     // ⛔ (0.7.168) the send the person said yes to is out, or was not: its question is over with this turn
     void answeredTurnEnded($, e).catch(() => {})
     // (0.7.78) what this thread now re-reads, for the card for a fresh one (`noteCost`)

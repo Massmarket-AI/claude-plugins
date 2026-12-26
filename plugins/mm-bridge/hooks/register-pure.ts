@@ -741,8 +741,11 @@ export function feedThreadsOf(feed: Feed): FeedThread[] {
 
 /** (0.5.17) A feed read that failed. `retryable`: OW answered 5xx, or the call got no answer at all. */
 export class FeedReadError extends Error {
-  constructor(message: string, readonly retryable: boolean) {
+  // (0.7.173) a plain field: Node, which runs this file as it is on a server (server-news.ts), takes no `readonly` parameter
+  readonly retryable: boolean
+  constructor(message: string, retryable: boolean) {
     super(message)
+    this.retryable = retryable
   }
 }
 

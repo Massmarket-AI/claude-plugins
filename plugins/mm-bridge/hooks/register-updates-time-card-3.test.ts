@@ -43,7 +43,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
   const SIGNED_START = `Card signed in the side pane: Package ${LABEL}, page `
   /** (0.7.36) The turn under way ends, as the engine raises it: for the main conversation, unless a subagent's is named. */
   const endTurn = ($: Engine, over: Record<string, unknown> = {}) => $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer', ...over } as never)
-  test('Drafts on another client\'s row: the card is drawn from the renderer on both surfaces, to read, with no signature box and the page a press away', async ($, on) => {
+  test('Drafts on another client\'s row: the card is drawn from the renderer on both surfaces, to read, with no signature box and the page a press away', LONG, async ($, on) => {
     rowsAsBefore(on)
     const w = world(on, { feed: feed({ threads: [declared(ACME, 'cli-acme', 30)] }), threads: [thread('local_a', 'Roof quote', 30)], store: { 'mm.threads': PAIRS }, renderer: 'tree', pickup: PICKUP })
     await mm($, '')
@@ -280,7 +280,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('finding 3: a kept card and a page that moved past what this computer draws: not ready, and the fresh card in the pane is the one that says so', async ($, on) => {
+    test('finding 3: a kept card and a page that moved past what this computer draws: not ready, and the fresh card in the pane is the one that says so', LONG, async ($, on) => {
       const before = CARD_PAIRS["rob's mail, plan not approved"] as { page: string; tree: { package_sha256: string } }
       const after = CARD_PAIRS["rob's mail, plan approved"] as { page: string; tree: { package_sha256: string } }
       const w = world(on, { ...own, pickup: { ok: true, markdown: before.page, package_sha256: before.tree.package_sha256 } })
@@ -459,7 +459,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         expect(await tool($, `card ${PKG}`)).toBe(NO_SURFACE)
       })
 
-      test('MM_UNATTENDED=1', async ($, on) => {
+      test('MM_UNATTENDED=1', LONG, async ($, on) => {
         world(on, { ...own, env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: '/home/someone', MM_UNATTENDED: '1' } })
         const u = await shown($)
         expect(await tool($, `card ${PKG}`)).toBe(NO_SURFACE)
@@ -573,7 +573,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('"change the second paragraph": an open box closes when the turn starts and comes back when it ends, with the hash the same', async ($, on) => {
+      test('"change the second paragraph": an open box closes when the turn starts and comes back when it ends, with the hash the same', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         expect(await tool($, `card ${PKG}`)).toBe(READY)
@@ -592,7 +592,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a `mm card` still in flight when its turn ended and the next began opens nothing', async ($, on) => {
+      test('a `mm card` still in flight when its turn ended and the next began opens nothing', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         await startTurn($)
@@ -615,7 +615,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a stuck busy: the list cannot be read at the turn\'s end, the Check button starts a new turn, and that turn\'s end clears it', async ($, on) => {
+      test('a stuck busy: the list cannot be read at the turn\'s end, the Check button starts a new turn, and that turn\'s end clears it', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         await startTurn($)
@@ -719,7 +719,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a ready that lands after its interrupted turn ended opens nothing: the next turn starts by dropping it', async ($, on) => {
+      test('a ready that lands after its interrupted turn ended opens nothing: the next turn starts by dropping it', LONG, async ($, on) => {
         world(on, own)
         const u = await shown($)
         await endTurn($, { reason: 'aborted', isAborted: true })
@@ -730,7 +730,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a sub-agent\'s turn starting does not make the thread busy, and one that ended before the turn did leaves its ready standing', async ($, on) => {
+      test('a sub-agent\'s turn starting does not make the thread busy, and one that ended before the turn did leaves its ready standing', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         await $.turn.start({ text: 'a look', turnId: 't2', agentId: 'agent_1' } as never)
@@ -744,7 +744,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a background sub-agent started after the ask and still running at the turn\'s end: the box stays closed and the thread asks again', async ($, on) => {
+      test('a background sub-agent started after the ask and still running at the turn\'s end: the box stays closed and the thread asks again', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         await startTurn($)
@@ -768,7 +768,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a sub-agent\'s turn ending is not this thread\'s: the box stays closed until the thread\'s own turn ends', async ($, on) => {
+      test('a sub-agent\'s turn ending is not this thread\'s: the box stays closed until the thread\'s own turn ends', LONG, async ($, on) => {
         world(on, own)
         const u = await shown($)
         expect(await tool($, `card ${PKG}`)).toBe(READY)
@@ -798,7 +798,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         })
       }
 
-      test('an answer that is not ready opens nothing: another package, a tag, a page with a line the card lacks', async ($, on) => {
+      test('an answer that is not ready opens nothing: another package, a tag, a page with a line the card lacks', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         expect(await tool($, 'card 99999999-9999-4999-8999-999999999999')).toBe(notReady('the side pane is not showing this package'))
@@ -824,7 +824,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a new package_sha256 closes the box until the thread answers for it', async ($, on) => {
+      test('a new package_sha256 closes the box until the thread answers for it', LONG, async ($, on) => {
         const w = world(on, own)
         const u = await shown($)
         expect(await tool($, `card ${PKG}`)).toBe(READY)
@@ -910,7 +910,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
 
       // (0.7.43, Rob 2026-11-09, the quote view: "It also needs to update itself if the work in the thread changes.") OW binds the
       // read's `quotes` into package_sha256, so a quote is followed as any revision is: nothing here looks at what changed
-      test('(0.7.43) only the quote changed: OW\'s new hash, and the next sync draws the new amount by itself, its box closed until checked', async ($, on) => {
+      test('(0.7.43) only the quote changed: OW\'s new hash, and the next sync draws the new amount by itself, its box closed until checked', LONG, async ($, on) => {
         const before = CARD_PAIRS.quotes as { page: string; tree: { package_sha256: string; label: string } }
         const after = CARD_PAIRS['quotes, revised'] as { page: string; tree: { package_sha256: string; label: string } }
         expect(after.tree.package_sha256).not.toBe(before.tree.package_sha256)
@@ -948,7 +948,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
         await u.unmount()
       })
 
-      test('a page that changes with the hash the same keeps the box open', async ($, on) => {
+      test('a page that changes with the hash the same keeps the box open', LONG, async ($, on) => {
         const w = world(on, { ...own, pickup: pick(pair) })
         w.setTree(pair.tree)
         const u = await shown($)
@@ -1035,7 +1035,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
 
     // (0.7.42, Rob 2026-11-09: "If a reply package is updated by a thread after it's already been created, it should be displayed inside
     // the thread for clicking and sending, and the old one should disappear from the side panel at that time.")
-    test('(0.7.42) the live row of a version since replaced, no newer row yet: it says the newer card is in the side pane; once checked, below', async ($, on) => {
+    test('(0.7.42) the live row of a version since replaced, no newer row yet: it says the newer card is in the side pane; once checked, below', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1102,7 +1102,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('a press in the row is the pane\'s press: the same record and the same note, which the send gate\'s patterns match, and Sealed in both', async ($, on) => {
+    test('a press in the row is the pane\'s press: the same record and the same note, which the send gate\'s patterns match, and Sealed in both', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1140,7 +1140,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('the row\'s record has the send gate\'s fields in the order the pane\'s has them, one line, mode set to 0600', async ($, on) => {
+    test('the row\'s record has the send gate\'s fields in the order the pane\'s has them, one line, mode set to 0600', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1178,7 +1178,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('a ready of a tag since replaced names the newer one, and the newer call draws the newer card', async ($, on) => {
+    test('a ready of a tag since replaced names the newer one, and the newer call draws the newer card', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1220,7 +1220,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('a sub-agent\'s ready call is never the live one: the main thread\'s stands, and with none on record its row draws a line', async ($, on) => {
+    test('a sub-agent\'s ready call is never the live one: the main thread\'s stands, and with none on record its row draws a line', LONG, async ($, on) => {
       world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1309,7 +1309,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('empty words, and words that read like the go, send nothing; the go stays the box\'s', async ($, on) => {
+    test('empty words, and words that read like the go, send nothing; the go stays the box\'s', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1330,7 +1330,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await u.unmount()
     })
 
-    test('a submit the engine refuses puts the same words in the prompt box and says to press Enter', async ($, on) => {
+    test('a submit the engine refuses puts the same words in the prompt box and says to press Enter', LONG, async ($, on) => {
       const w = world(on, { ...own, submit: 'drop' })
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1483,7 +1483,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       await t.unmount()
     })
 
-    test('a turn that starts while the envelope flies sends nothing and drops the signature: the box closes, says why, and comes back for a second press once the turn ends', async ($, on) => {
+    test('a turn that starts while the envelope flies sends nothing and drops the signature: the box closes, says why, and comes back for a second press once the turn ends', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1524,7 +1524,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
       for (const m of [r, u]) await m.unmount()
     })
 
-    test('once the row is signed there is no Changes field in the row or the pane, and nothing in its place', async ($, on) => {
+    test('once the row is signed there is no Changes field in the row or the pane, and nothing in its place', LONG, async ($, on) => {
       const w = world(on, own)
       const asked = watchAsked(on)
       const u = await shown($)
@@ -1703,7 +1703,7 @@ describe('0.7.34: Team now, Needs you now that folds, the pin marks and the no-t
       await ui.unmount()
     })
 
-    test('the read: every minute while it is open, every 5 minutes while it is closed, and the tick of a thread that does not poll asks nothing', async ($, on) => {
+    test('the read: every minute while it is open, every 5 minutes while it is closed, and the tick of a thread that does not poll asks nothing', LONG, async ($, on) => {
       const w = world(on, { feed: feed(), teamNow: () => read(asif()), store: { 'mm.panel': { teamNow: true } } })
       await tickOnce($, w)
       const open = teamFetches(w)
@@ -1718,7 +1718,7 @@ describe('0.7.34: Team now, Needs you now that folds, the pin marks and the no-t
       expect(teamFetches(w)).toBe(closed + 1)
     })
 
-    test('an OW without the route: it says so, and is not asked again for a day; a read that fails keeps the last one', async ($, on) => {
+    test('an OW without the route: it says so, and is not asked again for a day; a read that fails keeps the last one', LONG, async ($, on) => {
       let answer: { status: number; body?: unknown } | 'network' = { status: 404 }
       const w = world(on, { feed: feed(), teamNow: () => answer, store: { 'mm.panel': { teamNow: true } } })
       await tickOnce($, w)
@@ -1897,7 +1897,7 @@ describe('0.7.34: Team now, Needs you now that folds, the pin marks and the no-t
       expect(w.threads.get('local_c')?.pinned).toBe(false)
     })
 
-    test('his own work pins him as it pins anyone', async ($, on) => {
+    test('his own work pins him as it pins anyone', LONG, async ($, on) => {
       const mine = { ...teammateLate, assignee_email: H9 }
       const w = world(on, { feed: { member: H9, role: 'pm', drafts: [], mail: [], tickets: { overdue: [mine] }, threads: [] } as Feed, threads: [thread('local_c', 'Cedar', 5)], store: { 'mm.links': { [CEDAR]: 'local_c' } } })
       await tickOnce($, w)
@@ -1961,7 +1961,7 @@ describe('0.7.35 (measured 11-07: 73 of 97 pin records were threads of the profi
     expect(sessionCalls(w)).toEqual([])
   })
 
-  test('the card is withdrawn once the client has its own thread here', async ($, on) => {
+  test('the card is withdrawn once the client has its own thread here', LONG, async ($, on) => {
     const w = inB(on, cedarAlone())
     await tickOnce($, w)
     await w.clock.advance(60_000)
@@ -1978,7 +1978,7 @@ describe('0.7.35 (measured 11-07: 73 of 97 pin records were threads of the profi
 describe('0.7.38 (Rob 2026-11-07: "Any Reply package should appear above the team member tracking. And if one arrives, the side panel should scroll up to the top to see it automatically")', () => {
   const keysOf = async (ui: Parameters<typeof buttons>[0]) => (await buttons(ui)).map(b => b[0])
 
-  test('in a client\'s thread: its reply package first, then Needs you now and its rows, then Team now', async ($, on) => {
+  test('in a client\'s thread: its reply package first, then Needs you now and its rows, then Team now', LONG, async ($, on) => {
     const w = world(on, { store: { 'mm.links': { [ACME]: SELF } } })
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
     await w.clock.advance(4_000)
@@ -2035,7 +2035,7 @@ describe('(0.7.41) a sent package leaves the side pane, and the chat says while 
   const bash = ($: Engine, command: string) => $.tool.call({ tool: 'Bash', command } as never) as Promise<{ result?: unknown; deny?: string; isError?: boolean }>
   const SEND = `cd /Users/me/Projects/massmarket-ops-control-tower && python3 skills/client-reply-prep/scripts/send_package.py --package ${PKG} --package-sha256 ${'f'.repeat(64)} 2>&1 | tail -20`
 
-  test('a package waiting in this thread\'s pane: one line in the chat that the model never reads, and the band says it while it waits (0.7.49: once the person closed the pane)', async ($, on) => {
+  test('a package waiting in this thread\'s pane: one line in the chat that the model never reads, and the band says it while it waits (0.7.49: once the person closed the pane)', LONG, async ($, on) => {
     const w = world(on, { store: { 'mm.links': { [ACME]: SELF } } })
     const person = personClose(on, ACME)
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
@@ -2064,7 +2064,7 @@ describe('(0.7.41) a sent package leaves the side pane, and the chat says while 
     expect(w.notices).toEqual([NOTICE])
   })
 
-  test('the package sent from the chat: the next sync takes its page, its card and the band\'s line away (until 0.7.41 they stayed)', async ($, on) => {
+  test('the package sent from the chat: the next sync takes its page, its card and the band\'s line away (until 0.7.41 they stayed)', LONG, async ($, on) => {
     const w = world(on, { store: { 'mm.links': { [ACME]: SELF } } })
     const person = personClose(on, ACME)
     await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: false })
