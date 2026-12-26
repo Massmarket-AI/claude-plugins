@@ -167,7 +167,6 @@ function serverThread(engine: Engine, on: On, name: string | null, over: WorldOp
     if (!fail.rename) await engine.session.append(commandRow(`<local-command-stdout>Session renamed to: ${String(e.args)}</local-command-stdout>`))
     return {} as never
   })
-  on('session.state', (_$, e) => ({ status: e.status }))
   const w = world(on, { terminal: true, ...over })
   return { ...w, files, renames, fail }
 }
@@ -190,13 +189,12 @@ describe('(0.7.172) the thread is given its name', () => {
   test('never while it is at work: given at the first minute it is idle', LONG, async ($, on) => {
     const w = serverThread($, on, CEDAR_TITLE)
     await open($)
-    await $.session.state({ status: 'busy' } as never)
+    await $.turn.start({ turnId: 't1', text: 'go on' } as never)
+    // a helper's turn ending is not this thread's
+    await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't2', agentId: 'helper-1', reason: 'answer' } as never)
     for (let i = 0; i < 4; i++) await w.clock.advance(60_000)
     expect(w.renames).toEqual([])
-    await $.session.state({ status: 'waiting' } as never)
-    await w.clock.advance(60_000)
-    expect(w.renames).toEqual([])
-    await $.session.state({ status: 'idle' } as never)
+    await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' } as never)
     await w.clock.advance(60_000)
     expect(w.renames).toEqual([CEDAR_TITLE])
   })

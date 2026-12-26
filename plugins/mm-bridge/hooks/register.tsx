@@ -10530,12 +10530,8 @@ export const register: Register = on => {
     return started
   })
 
-  // (0.7.172) a server thread is renamed only while it is idle, and the chat keeps no row for a clock that moved. ⛔ Every other
-  // row is handed on as it came: a rename the person typed keeps its own
-  on('session.state', async ($, e, next) => {
-    noteServerWork(e.status)
-    return next(e)
-  })
+  // (0.7.172) the chat keeps no row for a clock that moved. ⛔ Every other row is handed on as it came: a rename the person typed
+  // keeps its own
   on('session.append', { door: 'command' }, async ($, e, next) => {
     const only = e.message.content.length === 1 ? e.message.content[0] : undefined
     const quiet = only?.type === 'text' ? quietRow(only.text) : null
@@ -10555,6 +10551,7 @@ export const register: Register = on => {
     // the main conversation's turns only: a subagent's turn says nothing of this thread's work
     if ((e as { agentId?: unknown }).agentId) return done
     noteTurnEnded()
+    noteServerWork(false)
     // ⛔ (0.7.168) the send the person said yes to is out, or was not: its question is over with this turn
     void answeredTurnEnded($, e).catch(() => {})
     // (0.7.78) what this thread now re-reads, for the card for a fresh one (`noteCost`)
@@ -10722,6 +10719,8 @@ export const register: Register = on => {
     try {
       // (0.7.36) the thread is working: no signature box until this turn ends (`turnBegan`)
       if (!(e as { agentId?: unknown }).agentId) {
+        // (0.7.172) first, before anything that can fail: a server thread is renamed only between its turns
+        noteServerWork(true)
         await turnBegan($)
         await noteTurnBegan($)
         // (0.7.78) the thread is working: its cache is warm from now (`noteCost`)

@@ -8,7 +8,7 @@
 //                same time, by the same functions (`titleFor`, `threadTitle`, `pinTitle`, `checkingTitle`, `clearedTitle`). A job on the
 //                server (control tower, skills/profile-switch/server-clocks.mjs) imports this file from the newest installed
 //                bridge every few minutes, so a change to the bridge's words changes the server's names with nothing else to edit.
-//                server-names-parity.test.ts holds the two to the same name for each kind of item.
+//                server-names.test.ts holds the two to the same name for each kind of item.
 //   giving it    `giveServerName`: the job writes each thread's name to a file of that thread's; the bridge in the thread reads its
 //                own file once a minute and, while the thread is idle, renames it with Claude Code's own /rename. Nothing is typed,
 //                the model is not called, a half-written prompt stays, and the row the rename leaves in the chat is emptied.
@@ -120,9 +120,12 @@ const ROW_WAIT_MS = 1_000
  */
 const here = { working: false, giving: false, asked: '', tries: 0, took: '' }
 
-/** What the thread is doing now (`session.state`): a rename asked for in the middle of a turn would wait in its queue, so none is. */
-export const noteServerWork = (status: string): void => {
-  here.working = status !== 'idle'
+/**
+ * A turn of the main conversation began or ended: a rename asked for in the middle of one would wait in its queue, so none is.
+ * ⛔ Told by `turn.start` and `turn.complete`, never by `session.state`: an app older than that event refuses the whole bridge.
+ */
+export const noteServerWork = (working: boolean): void => {
+  here.working = working
 }
 
 /** One line, as a name is: null for an empty, long or many-lined file. */
