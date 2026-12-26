@@ -704,6 +704,38 @@ let keyAt = -Infinity
 let previewUntil = -Infinity
 const PREVIEW_MS = 20_000
 
+/**
+ * The app stops a moving scene that loses the GPU, runs slowly or flashes. It then rests them in every thread, for up to
+ * five minutes, and plays a stopped one again only when its code changes or the thread is reopened; no hook is told.
+ * So two files draw the same scene, and once a thread has been used and REST_MS has passed, the other one takes over.
+ * One that was still playing fades across, with the grid in place.
+ */
+let take: 0 | 1 = 0
+let takenAt = -Infinity
+let usedSince = false
+let tickAt = -Infinity
+const REST_MS = 6 * 60_000
+/** Ticks further apart than this mean the computer slept, and waking is when the GPU is most often lost. */
+const SLEPT_MS = 3 * 60_000
+/** Nobody is typing: a swap would cut a key's beat short. */
+const QUIET_MS = 5_000
+
+function swapWhenDue($: EngineInterface, now: number): void {
+  if (now - tickAt > SLEPT_MS) {
+    // Just started, or just woke: a scene stopped now is due once its rest is over.
+    usedSince = usedSince || tickAt > -Infinity
+    takenAt = now
+  }
+  tickAt = now
+
+  if (usedSince && now - takenAt >= REST_MS && now - keyAt >= QUIET_MS) {
+    take = take === 0 ? 1 : 0
+    takenAt = now
+    usedSince = false
+    $.ui.invalidate('ui.render')
+  }
+}
+
 /** Something was typed. Only that, and when, is known here: no hook reads the words. */
 async function typed($: EngineInterface): Promise<void> {
   const now = await $.clock.now()
@@ -801,8 +833,10 @@ export const register: Register = on => {
 
     // Once a minute: crosses into day or night on time, follows a change made
     // in another session, and catches up after the computer sleeps or travels.
+    swapWhenDue($, await $.clock.now())
     $.clock.every(60_000, () => {
       void apply($).catch(error => $.ui.log(String(error)))
+      void $.clock.now().then(now => swapWhenDue($, now)).catch(error => $.ui.log(String(error)))
     })
 
     return next(e)
@@ -811,6 +845,7 @@ export const register: Register = on => {
   // A turn of the main thread keeps its cache warm from its start.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
+      usedSince = true
       await noteActivity($).catch(error => $.ui.log(String(error)))
       await apply($).catch(error => $.ui.log(String(error)))
     }
@@ -917,10 +952,16 @@ export const register: Register = on => {
       return <Svg source={sceneFor(live.full, 'mobile')} alt={BRAND.sceneAlt} />
     }
     const { Shader, Svg } = $.ui.resolve(e)
+    const still = <Svg source={sceneFor(live.full, 'desktop')} alt={BRAND.sceneAlt} />
 
-    return (
+    // The app reads each file's name out of the source, so it is spelled out twice.
+    return take === 0 ? (
       <Shader module="./backdrop.ts" values={{ ...live }}>
-        <Svg source={sceneFor(live.full, 'desktop')} alt={BRAND.sceneAlt} />
+        {still}
+      </Shader>
+    ) : (
+      <Shader module="./backdrop-again.ts" values={{ ...live }}>
+        {still}
       </Shader>
     )
   })

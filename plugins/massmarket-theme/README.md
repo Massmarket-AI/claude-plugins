@@ -57,7 +57,9 @@ The choice is kept on this computer, across threads.
 ## For a client's edition
 
 Copy the mod and change the brand block at the top of `hooks/register.tsx`. Nothing else needs a color:
-`hooks/backdrop.ts`, the moving scene, reads its colors from there. Then run the tests. The contrast test says
+`hooks/backdrop.ts`, the moving scene, reads its colors from there. After an edit to that file, run
+`node scripts/theme-backdrop-again.mjs` from the repository root: it rewrites `hooks/backdrop-again.ts`, the copy that
+takes over when the app has stopped the first one. Then run the tests. The contrast test says
 if the new colors make words hard to read.
 
 ## Install
