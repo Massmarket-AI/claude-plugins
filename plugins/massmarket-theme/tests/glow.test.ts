@@ -132,6 +132,9 @@ test('the backdrop follows the thread: its size, the line the app gives, a lapse
   expect(said).toContain('full at 280K tokens')
   expect(said).toContain('Its cache has lapsed (last reply 61 minutes ago, kept for an hour)')
 
+  // The scene has traded places once by now, which takes a new theme.
+  expect(sets).toBe(2)
+
   // Working in it again warms the cache: back to the size alone.
   await $.turn.start({ text: 'more', turnId: 't2' })
   expect(await full()).toBe(warm)
@@ -140,7 +143,7 @@ test('the backdrop follows the thread: its size, the line the app gives, a lapse
   await $.turn.complete(TURN)
   expect(await full()).toBe(1)
   // The glow moves with no new theme, which would make the app paint everything again.
-  expect(sets).toBe(1)
+  expect(sets).toBe(2)
 
   // /look preview shows a full thread for 20 seconds, then goes back to this one's own strength.
   tokens = 200_000

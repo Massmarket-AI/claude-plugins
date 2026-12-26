@@ -335,7 +335,7 @@ function styleFor(): ThemeSetArgs['style'] {
 // scene with no blur (any blur wipes out the grid's 1px lines) and a veil of
 // 40%, so the grid and gradient read through while their words stay legible.
 function lookFor(scheme: 'light' | 'dark' | undefined, boxes: Boxes): ThemeSetArgs {
-  const look: ThemeSetArgs = { colors: colorsFor(boxes), backdrop: { scene: BRAND.sceneId, glass: { blur: 0, opacity: 0.4 } }, style: styleFor() }
+  const look: ThemeSetArgs = { colors: colorsFor(boxes), backdrop: { scene, glass: { blur: 0, opacity: 0.4 } }, style: styleFor() }
 
   return scheme ? { ...look, overrideColorScheme: scheme } : look
 }
@@ -705,14 +705,22 @@ let previewUntil = -Infinity
 const PREVIEW_MS = 20_000
 
 /**
- * The app stops a moving scene that loses the GPU, runs slowly or flashes. It then rests them in every thread, for up to
- * five minutes, and plays a stopped one again only when its code changes or the thread is reopened; no hook is told.
- * So two files draw the same scene, and once a thread has been used and REST_MS has passed, the other one takes over.
- * One that was still playing fades across, with the grid in place.
+ * Two ways the app stops this scene, and neither tells a hook:
+ *
+ * - It lost the GPU, ran slowly or flashed. The app rests moving scenes in every thread for up to five minutes, and
+ *   plays a stopped one again only when its code changes or the thread is reopened. So two files draw the same scene and
+ *   trade places once REST_MS has passed.
+ * - Its graphics process crashed. The app then draws nothing for that scene's NAME, not even the still one, in every
+ *   thread, new ones and restarts included (anthropics/claude-code issue 115803, read there and not seen here). So no
+ *   name is used twice: each thread starts on a new one, and takes another at each trade.
+ *
+ * A trade comes once after a thread starts or the computer wakes, used or not, since a thread opened during a rest would
+ * stay still for good; after that only in a thread in use. One that was still playing fades across, with the grid in place.
  */
+let scene: string = BRAND.sceneId
 let take: 0 | 1 = 0
 let takenAt = -Infinity
-let usedSince = false
+let isDue = false
 let tickAt = -Infinity
 const REST_MS = 6 * 60_000
 /** Ticks further apart than this mean the computer slept, and waking is when the GPU is most often lost. */
@@ -720,18 +728,25 @@ const SLEPT_MS = 3 * 60_000
 /** Nobody is typing: a swap would cut a key's beat short. */
 const QUIET_MS = 5_000
 
-function swapWhenDue($: EngineInterface, now: number): void {
+/** A scene name the app has not seen: the app takes letters, digits, `_` and `-`, up to 64. */
+function newScene(now: number): string {
+  return `${BRAND.sceneId}-${Math.floor(now).toString(36)}`
+}
+
+async function swapWhenDue($: EngineInterface, now: number): Promise<void> {
   if (now - tickAt > SLEPT_MS) {
-    // Just started, or just woke: a scene stopped now is due once its rest is over.
-    usedSince = usedSince || tickAt > -Infinity
+    // Just woke: a scene stopped now is due once its rest is over.
+    isDue = true
     takenAt = now
   }
   tickAt = now
 
-  if (usedSince && now - takenAt >= REST_MS && now - keyAt >= QUIET_MS) {
+  if (isDue && now - takenAt >= REST_MS && now - keyAt >= QUIET_MS) {
     take = take === 0 ? 1 : 0
     takenAt = now
-    usedSince = false
+    isDue = false
+    scene = newScene(now)
+    await apply($, true)
     $.ui.invalidate('ui.render')
   }
 }
@@ -779,7 +794,13 @@ async function apply($: EngineInterface, force = false): Promise<void> {
   }
   if (force || key !== drawn) {
     drawn = key
-    await draw($, scheme, prefs.boxes)
+    try {
+      await draw($, scheme, prefs.boxes)
+    } catch (error) {
+      // Not drawn after all: the next tick tries again.
+      drawn = undefined
+      throw error
+    }
   }
 }
 
@@ -825,18 +846,26 @@ export const register: Register = on => {
       $.ui.toast(unpainted)
     }
 
-    await $.command.register({
-      name: 'look',
-      description: `${BRAND.name} look: follows the app's light or dark setting. /look app, auto (sunrise to sunset), hours 7 19, light, dark, glow on|off, boxes match|flip, preview`,
-    })
-    await apply($, true)
+    // Without its command the look still draws.
+    await $.command
+      .register({
+        name: 'look',
+        description: `${BRAND.name} look: follows the app's light or dark setting. /look app, auto (sunrise to sunset), hours 7 19, light, dark, glow on|off, boxes match|flip, preview`,
+      })
+      .catch(error => $.ui.log(String(error)))
+    const now = await $.clock.now()
+    scene = newScene(now)
+    isDue = true
+    takenAt = now
+    tickAt = now
+    // A first draw that fails must not take the timer below with it: the next tick draws it.
+    await apply($, true).catch(error => $.ui.log(String(error)))
 
     // Once a minute: crosses into day or night on time, follows a change made
     // in another session, and catches up after the computer sleeps or travels.
-    swapWhenDue($, await $.clock.now())
-    $.clock.every(60_000, () => {
-      void apply($).catch(error => $.ui.log(String(error)))
-      void $.clock.now().then(now => swapWhenDue($, now)).catch(error => $.ui.log(String(error)))
+    $.clock.every(60_000, async () => {
+      await apply($).catch(error => $.ui.log(String(error)))
+      await swapWhenDue($, await $.clock.now()).catch(error => $.ui.log(String(error)))
     })
 
     return next(e)
@@ -845,7 +874,7 @@ export const register: Register = on => {
   // A turn of the main thread keeps its cache warm from its start.
   on('turn.start', async ($, e, next) => {
     if (e.agentId === undefined) {
-      usedSince = true
+      isDue = true
       await noteActivity($).catch(error => $.ui.log(String(error)))
       await apply($).catch(error => $.ui.log(String(error)))
     }
@@ -943,7 +972,7 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Backdrop' }, ($, e, next) => {
-    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.plugin !== PLUGIN || e.props.scene !== BRAND.sceneId) {
+    if ((e.surface !== 'desktop' && e.surface !== 'mobile') || e.props.plugin !== PLUGIN || !e.props.scene.startsWith(BRAND.sceneId)) {
       return next(e)
     }
     if (e.surface === 'mobile') {

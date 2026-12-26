@@ -126,9 +126,9 @@ test("the desktop's still scene holds still, deepens with the thread, and carrie
   }
 })
 
-/** Which of the two files plays now. */
-async function playing($: Kit[0]): Promise<string> {
-  const ui = await $.ui.mount({ ...BACKDROP, surface: 'desktop' })
+/** Which of the two files plays now, for the scene the theme names. */
+async function playing($: Kit[0], scene: string = BACKDROP.props.scene): Promise<string> {
+  const ui = await $.ui.mount({ ...BACKDROP, props: { ...BACKDROP.props, scene }, surface: 'desktop' })
   const shader = await ui.find({ type: 'Shader' })
   await ui.unmount()
 
@@ -137,38 +137,88 @@ async function playing($: Kit[0]): Promise<string> {
 
 const MINUTE = 60_000
 
-test('a used thread hands the scene to the other file after its rest, once, and an idle one never does', async ($, on) => {
-  const clock = mock.clock(on, { now: 5_000_000 })
+/** A desktop session at `now`; `names` gets the scene of every theme set, and `refuse` fails that many sets first. */
+function desktop(on: Kit[1], now: number, refuse = 0) {
+  const clock = mock.clock(on, { now })
+  const names: string[] = []
+  let left = refuse
   engine(on)
   mock.store(on)
+  on('ui.log', () => ({ value: undefined }) as never)
   on('command.register', () => ({ value: { command: 'look' } }))
   on('session.usage', () => ({ value: { startedAt: 0, rateLimits: [], context: { window: 1_000_000 } } }))
-  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'r' } }))
+  on('theme.set', (_, e) => {
+    if (left > 0) {
+      left -= 1
+      throw new Error('not now')
+    }
+    names.push((e.backdrop as { scene: string }).scene)
+
+    return { value: { isDrawn: true, requestId: 'r' } }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('turn.start', (_, e) => e as never)
-  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
-  const first = await playing($)
 
-  // Nobody has used the thread: nothing changes, however long it stays open.
+  return { clock, names }
+}
+
+test('a new thread trades its scene once by itself, for one opened while the app rests them; after that, only in use', async ($, on) => {
+  const { clock, names } = desktop(on, 5_000_000)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const first = await playing($, names.at(-1))
+
+  // Nobody touches the thread. It holds through the app's five-minute rest, then the other file takes over.
+  for (let i = 0; i < 5; i++) {
+    await clock.advance(MINUTE)
+  }
+  expect(await playing($, names.at(-1))).toBe(first)
+  await clock.advance(MINUTE)
+  const second = await playing($, names.at(-1))
+  expect(second).not.toBe(first)
+
+  // Left alone, it never trades again.
   for (let i = 0; i < 20; i++) {
     await clock.advance(MINUTE)
   }
-  expect(await playing($)).toBe(first)
+  expect(await playing($, names.at(-1))).toBe(second)
+  expect(names).toHaveLength(2)
 
+  // In use: the first file comes back, holds for the rest, then hands over again.
   await $.turn.start({ turnId: 't' } as never)
   await clock.advance(MINUTE)
-  const second = await playing($)
-  expect(second).not.toBe(first)
-
-  // In use all along: it holds for the rest, then goes back to the first.
+  expect(await playing($, names.at(-1))).toBe(first)
   await $.turn.start({ turnId: 't' } as never)
   await clock.advance(4 * MINUTE)
-  expect(await playing($)).toBe(second)
+  expect(await playing($, names.at(-1))).toBe(first)
   await clock.advance(3 * MINUTE)
-  expect(await playing($)).toBe(first)
+  expect(await playing($, names.at(-1))).toBe(second)
+})
 
-  for (let i = 0; i < 10; i++) {
-    await clock.advance(MINUTE)
+test('no scene name is used twice, in a thread or across them: the app drops a crashed scene by its name', async ($, on) => {
+  const { clock, names } = desktop(on, 7_000_000)
+
+  // Three threads opened one after another, each left alone past its trade.
+  for (let i = 0; i < 3; i++) {
+    await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+    await clock.advance(10 * MINUTE)
   }
-  expect(await playing($)).toBe(first)
+  expect(names.length).toBeGreaterThanOrEqual(6)
+  expect(new Set(names).size).toBe(names.length)
+
+  for (const name of names) {
+    // What the app takes for a name, and one our own hook still draws.
+    expect(name).toMatch(/^hero-mesh-[\w-]{1,54}$/)
+    expect(await playing($, name)).toContain('hooks/backdrop')
+  }
+})
+
+test('a first draw that fails is tried again within the minute', async ($, on) => {
+  // Both tries of the first draw: with the message style, then without it.
+  const { clock, names } = desktop(on, 9_000_000, 2)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  expect(names).toEqual([])
+  await clock.advance(MINUTE)
+  expect(names).toHaveLength(1)
+  await clock.advance(MINUTE)
+  expect(names).toHaveLength(1)
 })
