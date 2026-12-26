@@ -267,7 +267,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.170'
+export const VERSION = '0.7.171'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2814,7 +2814,8 @@ async function drawStored($: EngineInterface, last: Last, now: number): Promise<
 // (0.7.26) The reply-package card: prepared on arrival, drawn natively above the page (card.tsx).
 import { HEALTH_KEY, HEALTH_MISSING, healthAgain, healthHeading, healthLines, healthPass, healthShown } from './syshealth'
 import type { HealthKept } from './syshealth'
-import { HQ_COLOR, HQ_MARK, hqAge, hqAgain, hqLine, hqPass, hqShown } from './hqpanel'
+import { HQ_OPEN_FIRST, hqAgain, hqPass, hqShown } from './hqpanel'
+import { hqSections, hqTop } from './hqview'
 import { yesCount, yesPass } from './hqyes'
 import { teamFrom, teamHeadingNow, teamLines, teamText, withMoves } from './team'
 import { myStatsLine, myStatsSays, nyDay, statsFrom, teamStatsLines, teamStatsText } from './stats'
@@ -10952,7 +10953,7 @@ export const register: Register = on => {
     // (0.7.169) the HQ dashboard: every part closed on its number until the person opens it
     const { value: hq } = await $.state.get(HQ)
     const hqKeep = folds?.hq ?? panel.hq
-    const hqOpen: string[] = Array.isArray(hqKeep) ? hqKeep.filter(k => typeof k === 'string') : []
+    const hqOpen: string[] = Array.isArray(hqKeep) ? hqKeep.filter(k => typeof k === 'string') : [...HQ_OPEN_FIRST]
     const teamClock = await $.clock.now()
     // (0.7.53) Working manually in browser: the lines (each beside its client's row, else in one short block), the one open
     // question and the end-of-day list. ⛔ Never a question in the founder's pane, whatever is stored.
@@ -11011,11 +11012,17 @@ export const register: Register = on => {
       </Box>
     ) : null
     // (0.7.103) nothing synced yet: the band over the one line, when there is a band
+    // (0.7.171) and the dashboard: a person with no client list still sees the business
+    const hqEls = $.ui.resolve(e) as Els
+    const hqHead = hqTop(hqEls, hq, teamClock, String(e.surface))
+    const hqParts = hqSections(hqEls, hq, hqOpen, String(e.surface), key => void toggleHq($, key, hqOpen))
     if (!hasList && !client.text && !tracking)
-      return usageBand ? (
+      return usageBand || hqHead ? (
         <Box flexDirection="column">
           {usageBand}
+          {hqHead}
           <Text dimColor>{away ? SATELLITE_PANE : CHECKING}</Text>
+          {hqParts}
         </Box>
       ) : (
         <Text dimColor>{away ? SATELLITE_PANE : CHECKING}</Text>
@@ -11347,6 +11354,7 @@ export const register: Register = on => {
         {usageBand}
         {tracking?.second ? <Text dimColor>{tracking.second}</Text> : null}
         {packageFirst ? clientBox : null}
+        {hqHead}
         {youSection}
         {packageFirst ? null : clientBox}
         {/* (0.7.53) "needs a client": one tap answers it, never in the founder's pane */}
@@ -11371,41 +11379,7 @@ export const register: Register = on => {
           </Box>
         ) : null}
         {/* (0.7.169, Rob 2026-12-24: "i still want it to show for every team member automatically from the bridge") */}
-        {hq?.read?.parts.length ? (
-          <Box key="mm-hq" flexDirection="column" marginTop={1}>
-            <Box key="mm-hq-head" flexDirection="row" flexWrap="wrap" gap={1}>
-              <Text bold>Dashboard</Text>
-              <Link href={hq.read.url} label="Open it in full" />
-            </Box>
-            {hqAge(hq, teamClock) ? <Text color="warning">{hqAge(hq, teamClock)}</Text> : null}
-            {hq.read.parts.map(p => {
-              const open = hqOpen.includes(p.key)
-              return (
-                <Box key={`mm-hq-part:${p.key}`} flexDirection="column">
-                  <Button key={`mm-hq-toggle:${p.key}`} plain label={hqLine(p, open)} onPress={() => void toggleHq($, p.key, hqOpen)} />
-                  {open ? (
-                    <Box key={`mm-hq-rows:${p.key}`} flexDirection="column" marginLeft={2} marginBottom={1}>
-                      {p.rows.map((r, n) => (
-                        <Box key={`mm-hq-row:${p.key}:${n}`} flexDirection="column">
-                          <Text {...(r.tone === 'warn' || r.tone === 'down' ? { color: HQ_COLOR[r.tone] } : {})}>
-                            {`${r.tone ? `${HQ_MARK[r.tone]} ` : ''}${r.label}${r.value ? `: ${r.value}` : ''}`}
-                          </Text>
-                          {r.level !== undefined && e.surface !== 'terminal' ? (
-                            <Box width="100%" height={0.3} backgroundColor="promptBorder">
-                              <Box width={`${r.level}%`} height={0.3} backgroundColor={r.tone === 'warn' || r.tone === 'down' ? HQ_COLOR[r.tone] : 'text'} />
-                            </Box>
-                          ) : null}
-                          {r.note ? <Text dimColor>{r.note}</Text> : null}
-                        </Box>
-                      ))}
-                      {p.url ? <Link href={p.url} label="See all of it" /> : null}
-                    </Box>
-                  ) : null}
-                </Box>
-              )
-            })}
-          </Box>
-        ) : null}
+        {hqParts}
         <Box key="mm-teamnow" flexDirection="column" marginTop={1}>
           <Button key="mm-teamnow-toggle" plain label={`${teamHeadingNow(teamNow?.team)}  ${teamOpen ? '▾' : '▸'}`} onPress={() => void togglePanel($, 'teamNow', teamOpen)} />
           {teamOpen && teamNow?.missing ? <Text dimColor>{TEAM_MISSING}</Text> : null}

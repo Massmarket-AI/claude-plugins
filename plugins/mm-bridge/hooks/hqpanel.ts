@@ -61,13 +61,21 @@ export function hqFrom(v: unknown): MmHq['read'] | null {
   return { url, parts, ...(Number.isFinite(at) ? { at } : {}) }
 }
 
-export const HQ_MARK = { ok: '●', warn: '▲', down: '✕', off: '○' } as const
-export const HQ_COLOR = { warn: 'warning', down: 'error' } as const
+export const HQ_COLOR = { ok: 'success', warn: 'warning', down: 'error', off: 'inactive' } as const
 
-/** `Money, $25,662 in December ▸`: a part's one line. */
-export const hqLine = (p: MmHqPart, open: boolean): string => `${p.tone === 'warn' || p.tone === 'down' ? `${HQ_MARK[p.tone]} ` : ''}${p.title}  ${open ? '▾' : '▸'}`
+/** (0.7.171) What needs the person first, then the business, then the rest as OW sends it. */
+const ORDER = ['needs', 'calls', 'channels', 'seats', 'intake', 'clients', 'callers', 'mine']
+export const hqOrdered = (parts: readonly MmHqPart[]): MmHqPart[] => {
+  const place = (k: string) => (ORDER.includes(k) ? ORDER.indexOf(k) : ORDER.length)
+  return [...parts].sort((a, b) => place(a.key) - place(b.key))
+}
+/** Open until the person folds something: what the dashboard says needs them. */
+export const HQ_OPEN_FIRST: readonly string[] = ['needs']
 
+const HOUR = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' })
 const CLOCK = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: 'numeric', minute: '2-digit' })
+/** The clock on the money card: when the numbers were read. */
+export const hqClock = (h: MmHq | null | undefined): string => (h?.read?.at ? HOUR.format(new Date(h.read.at)) : '')
 /** Said only once the numbers are old: a dashboard an hour behind is as it should be. */
 export const hqAge = (h: MmHq | null | undefined, now: number): string | null =>
   h?.read?.at && now - h.read.at > HQ_OLD_MS ? `These numbers are from ${CLOCK.format(new Date(h.read.at))} ET. Newer ones have not come in.` : null
