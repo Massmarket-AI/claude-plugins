@@ -101,6 +101,15 @@ describe('the sync: the client\'s recommendation', () => {
     expect(starts(w)).toEqual([])
   })
 
+  test('⛔ turned off there: missing here, and marked; no second one by itself, and one the person asks for says to turn that one on', LONG, async ($, on) => {
+    const w = home(on, [mac(), server(null, { extra: [{ project_id: CEDAR, client: 'Cedar Dental', by: 'bridge', profile_key: HERE, account: 'goso', off: true }] })])
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(lastOf(w).recs[CEDAR]).toMatchObject({ state: 'start', fresh: true, server: { how: 'off', account: 'goso' } })
+    expect(starts(w)).toEqual([])
+    expect(await tool($, 'kickoffs Cedar')).toContain('The thread for Cedar Dental is on your server, turned off. Turn it back on there instead of starting a second one.')
+  })
+
   test('the last report is two hours old: missing, and marked', LONG, async ($, on) => {
     const w = home(on, [mac(), server(HELD, { reported_at: ago(2) })])
     await tickOnce($, w)

@@ -107,7 +107,7 @@ export type DeviceCall = { start: true } | { start: false; line: string | null }
  * Otherwise the card, with its line, placed verbatim. ⛔ (0.7.159) D holds only computers that are on now (`onNow`); with the
  * `current` one off, the one of the rest they were active on last starts it. ⛔ (0.7.174) Before all of that: a thread their own
  * server shows for this client is that client's thread, so no computer starts a second one. ⛔ (0.7.177) Nor does one start it by
- * itself beside a thread there on another Claude account than `key`, or while the server has been silent for an hour to a day: the
+ * itself beside a thread there on another Claude account than `key`, or one turned off there, or while the server has been silent for an hour to a day: the
  * card says which (server-home.ts `holdOf`), and the person starts it. Pure.
  */
 export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number, typed: number | null = null, key = ''): DeviceCall {

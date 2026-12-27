@@ -13,13 +13,13 @@
 import type { PinDevice } from './devices'
 
 /** What a server said about one client's thread, as its last pin report has it. A private thread says nothing but that it is there. */
-export type ServerRow = { key?: string; account?: string; link?: string; pinned?: boolean; private?: true }
+export type ServerRow = { key?: string; account?: string; link?: string; pinned?: boolean; private?: true; off?: true }
 /** The same, with the time of the report that said it. */
 export type ServerThread = ServerRow & { seen: number }
 /** The person's server threads by project id (lower case), and the profile they are signed in to here (`here.ts` `profileKeyOf`; '' = not known). */
 export type ServerHome = { key: string; threads: Record<string, ServerThread> }
-/** `here`: it counts as this profile's thread. `other`: on another Claude account. `unchecked`: no report for an hour, up to a day. */
-export type ServerHow = 'here' | 'other' | 'unchecked'
+/** `here`: it counts as this profile's thread. `other`: on another Claude account. `off`: there, turned off. `unchecked`: no report for an hour, up to a day. */
+export type ServerHow = 'here' | 'other' | 'off' | 'unchecked'
 /** What a recommendation and a row carry about it. */
 export type ServerMark = { how: ServerHow; account?: string; link?: string; private?: true }
 
@@ -46,6 +46,7 @@ const rowOf = (raw: Record<string, unknown>): ServerRow => {
     ...(link && !hidden ? { link } : {}),
     ...(typeof raw.pinned === 'boolean' && !hidden ? { pinned: raw.pinned } : {}),
     ...(hidden ? { private: true as const } : {}),
+    ...(raw.off === true ? { off: true as const } : {}),
   }
 }
 
@@ -81,7 +82,8 @@ export function serverThreads(mine: readonly PinDevice[], myId: string): Record<
     const rows: Record<string, ServerRow> = d.there ?? Object.fromEntries(d.threads.map(pid => [pid, {}]))
     for (const [pid, row] of Object.entries(rows)) {
       const had = out[pid]
-      if (!had || had.seen < d.reportedAt) out[pid] = { ...row, seen: d.reportedAt }
+      // of two servers' threads the running one is the client's, then the one reported last
+      if (!had || (had.off === row.off ? had.seen < d.reportedAt : Boolean(had.off))) out[pid] = { ...row, seen: d.reportedAt }
     }
   }
   return out
@@ -108,6 +110,8 @@ export function readHome(v: unknown): ServerHome | undefined {
  *   has its thread. It is never missing and never started again.
  * - `other`: reported less than an hour ago on another Claude account, or on a named one while this computer's own cannot be read.
  *   The person may not see it here, so it counts as missing, never hidden, and whatever offers a start names the account.
+ * - `off`: reported less than an hour ago as turned off, on whichever account (Rob, 2026-12-27: "Bridge probably needs to check all
+ *   server too"). Nobody works in it, so the client counts as missing, and whatever offers a start says to turn that one on instead.
  * - `unchecked`: the last report that showed it is an hour to a day old. It counts as missing and says the server could not be checked.
  * Null: no server of theirs showed one in the last day. Pure.
  */
@@ -116,7 +120,7 @@ export function holdOf(home: ServerHome | null | undefined, projectId: string, n
   if (!home || !t) return null
   const age = Math.abs(now - t.seen)
   if (age >= SERVER_KNOWN_MS) return null
-  const how: ServerHow = age >= SERVER_SEEN_MS ? 'unchecked' : t.key && home.key !== t.key ? 'other' : 'here'
+  const how: ServerHow = age >= SERVER_SEEN_MS ? 'unchecked' : t.off ? 'off' : t.key && home.key !== t.key ? 'other' : 'here'
   return { how, ...(t.account ? { account: t.account } : {}), ...(t.link ? { link: t.link } : {}), ...(t.private ? { private: true as const } : {}) }
 }
 
@@ -126,7 +130,7 @@ export const heldThere = (home: ServerHome | null | undefined, projectId: string
 /** A stored mark, read back as data. Pure. */
 export function readMark(v: unknown): ServerMark | undefined {
   const o = obj(v)
-  if (!o || (o.how !== 'here' && o.how !== 'other' && o.how !== 'unchecked')) return undefined
+  if (!o || (o.how !== 'here' && o.how !== 'other' && o.how !== 'off' && o.how !== 'unchecked')) return undefined
   const { account, link, private: hidden } = rowOf(o)
   return { how: o.how, ...(account ? { account } : {}), ...(link ? { link } : {}), ...(hidden ? { private: true as const } : {}) }
 }
@@ -141,7 +145,13 @@ export const ON_SERVER = 'on your server'
 
 /** The few words a row carries about it. */
 export const markWords = (m: ServerMark): string =>
-  m.how === 'here' ? ON_SERVER : m.how === 'other' ? `also on your server, under ${accountWords(m)}` : "couldn't check your server"
+  m.how === 'here'
+    ? ON_SERVER
+    : m.how === 'other'
+      ? `also on your server, under ${accountWords(m)}`
+      : m.how === 'off'
+        ? 'turned off on your server'
+        : "couldn't check your server"
 
 /** The whole sentence a card, a kickoff's prompt and an answer carry about it, naming the client. */
 export const markLine = (m: ServerMark, client: string): string =>
@@ -149,4 +159,6 @@ export const markLine = (m: ServerMark, client: string): string =>
     ? `The thread for ${client} is on your server.`
     : m.how === 'other'
       ? `${client} also has a thread on your server, under ${accountWords(m)}. Read it before you start a second one.`
-      : `I couldn't check your server. ${client} had a thread there at the last look, so look there before you start a second one.`
+      : m.how === 'off'
+        ? `The thread for ${client} is on your server, turned off. Turn it back on there instead of starting a second one.`
+        : `I couldn't check your server. ${client} had a thread there at the last look, so look there before you start a second one.`
