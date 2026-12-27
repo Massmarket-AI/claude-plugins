@@ -32,6 +32,8 @@ import {
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
 import { buildKickoff } from './build-runs'
+import { markWords, serverLink } from './server-home'
+import type { ServerMark } from './server-home'
 
 const TZ = 'America/New_York'
 
@@ -166,6 +168,14 @@ export type Recommendation = {
    * the next sync.
    */
   dormant?: true
+  /**
+   * (0.7.177) The client has a thread on the person's own server, as the sync decided it (server-home.ts `holdOf`). `here`:
+   * that is the client's thread, so the recommendation is `current` with ON_SERVER as its reason and nothing else (no
+   * target, never fresh, away, archived or dormant): nothing is started, updated or counted missing for it here. `other`
+   * and `unchecked`: the recommendation is what it was without it, and this only adds the words that say why. Absent when
+   * no server of theirs showed one in the last day, and always for a person with no server.
+   */
+  server?: ServerMark
 }
 
 /** (0.7.11) What a quiet client's row says where Start would have been. */
@@ -1765,8 +1775,17 @@ const OWN_WHY: Readonly<Record<string, string>> = {
   write_cap: 'not pinned yet',
   // (0.7.59) the app refused the bridge's pin
   refused: 'not pinned: the app refused',
+  // (0.7.177) a client whose thread is on the person's server: what that server's own report says of the pin there
+  server: 'not pinned on your server yet',
+  server_unknown: "your server didn't say whether it's pinned",
 }
 export const rowPinWords = (pin: RowPin): string => (pin.pinned ? 'pinned' : (pin.why && Object.hasOwn(OWN_WHY, pin.why) ? (OWN_WHY[pin.why] as string) : 'not pinned'))
+/**
+ * (0.7.177) Why a row's thread is not pinned, after words that already say it is not: `no thread` for `not pinned: no thread`,
+ * '' for a bare `not pinned`. Words that do not start with `not pinned:` stay whole (`not pinned on your server yet`), so no
+ * sentence is left with half of one.
+ */
+export const pinWhyWords = (pin: RowPin): string => rowPinWords(pin).replace(/^not pinned(?::\s*|$)/, '')
 /** (0.7.34) The report's rows by client, for the pane's marks. */
 export const rowPinsOf = (report: Pick<PinReport, 'items'>): Record<string, RowPin> =>
   Object.fromEntries(report.items.map(i => [i.project_id, i.pinned ? { pinned: true } : { pinned: false, ...(i.why_not ? { why: i.why_not } : {}) }]))
@@ -1779,7 +1798,7 @@ export const rowPinsOf = (report: Pick<PinReport, 'items'>): Record<string, RowP
 export function notPinnedNote(rows: readonly { client: string; pin: RowPin | undefined }[]): string {
   const said = rows
     .filter(r => r.client && r.pin && r.pin.pinned !== true && r.pin.why !== 'write_cap')
-    .map(r => `${r.client} (${r.pin?.why === 'no_thread' ? 'its thread is in another Claude profile' : rowPinWords(r.pin as RowPin).replace(/^not pinned(?::\s*)?/, '') || 'no reason on record'})`)
+    .map(r => `${r.client} (${r.pin?.why === 'no_thread' ? 'its thread is in another Claude profile' : pinWhyWords(r.pin as RowPin) || 'no reason on record'})`)
   if (!said.length) return ''
   return `Not pinned here: ${said.slice(0, 3).join(', ')}${said.length > 3 ? ` and ${said.length - 3} more` : ''}.`
 }
@@ -2925,6 +2944,18 @@ export function openCommand(thread: { sessionId: string; link?: unknown } | unde
 }
 
 /**
+ * (0.7.177) The one command that opens a client's thread on the person's own server, as an argument array: the platform's
+ * opener, then the thread's web address as its last argument, alone. Undefined for a link of any other form than a server
+ * thread's own (server-home.ts `serverLink`), or on a platform that is not known: nothing is started then.
+ * ⛔ As `openCommand`: never a string for a shell, and nothing is ever joined into an argument.
+ */
+export function serverOpenCommand(platform: Platform | undefined, link: unknown): readonly string[] | undefined {
+  const url = serverLink(link)
+  if (!url || !platform || !Object.hasOwn(OPENERS, platform)) return undefined
+  return [...OPENERS[platform], url]
+}
+
+/**
  * (0.7.80, Shezan in #mmai-it-support 2026-11-25, Discord 1575178267260887081: every Open thread press on his Ubuntu
  * computer said `Open "<title>" under Pinned.`, and nobody could tell why) Why the system's opener did not take the person
  * to the thread:
@@ -2978,8 +3009,8 @@ export const OPEN_DETAIL_MAX = 120
 
 /**
  * (0.7.80) The first non-empty line of what an opener wrote, or of an error, kept for the log and OW: the link and any
- * `claude://` address are taken out, a home folder becomes `~`, control characters become spaces, and it is cut at
- * OPEN_DETAIL_MAX. null when nothing is left.
+ * `claude://` address are taken out ((0.7.177) and a server thread's web address), a home folder becomes `~`, control
+ * characters become spaces, and it is cut at OPEN_DETAIL_MAX. null when nothing is left.
  */
 export function detailLine(text: unknown): string | null {
   if (typeof text !== 'string') return null
@@ -2987,6 +3018,7 @@ export function detailLine(text: unknown): string | null {
   if (!line) return null
   const clean = line
     .replace(/claude:\/\/[^\s'"<>]*/g, '<link>')
+    .replace(/https:\/\/claude\.ai\/code\/[^\s'"<>]*/g, '<link>')
     .replace(/\/(?:home|Users)\/[^\s/'"]+/g, '~')
     .replace(/[A-Za-z]:\\Users\\[^\s\\'"]+/g, '~')
     // eslint-disable-next-line no-control-regex
@@ -3114,7 +3146,10 @@ export function rowFor(it: QueueItem, rec: Recommendation, now: number, opts: Ro
   const self = rec.state === 'update' && !guess ? opts.self ?? '' : ''
   // (0.7.11) and, where Start would have been for a quiet client, why there is none
   const quiet = rec.dormant === true && rec.state === 'start' && !rec.archived ? DORMANT_REASON : ''
-  const extra = withMate || still || checking ? '' : [rowExtra(it), guess, self, quiet].filter(Boolean).join(' · ')
+  // (0.7.177) and a thread of the client's on the person's server: the one place a row says so (a `here` row's reason is
+  // the same words, and no surface draws a row's reason)
+  const server = rec.server ? markWords(rec.server) : ''
+  const extra = withMate || still || checking ? '' : [rowExtra(it), guess, self, quiet, server].filter(Boolean).join(' · ')
   // (the founder) a package flagged for his OK that a teammate has, theirs to decide until its reply is due:
   // the row's sentence is followed by Opus's words, R2. A row with no sentence (a prepared package) gets no
   // line of them alone: its title and waiting text already say it (Opus, 10-13).
@@ -3138,6 +3173,8 @@ export function rowFor(it: QueueItem, rec: Recommendation, now: number, opts: Ro
     // whatever the thread's length: a long thread is compacted, not replaced)
     ...(still ? { stillOpen: [...still.items], claim: true } : {}),
     ...(checking ? { checking: true as const } : {}),
+    // (0.7.177) the client's thread on the person's server: what its button opens when it is this profile's
+    ...(rec.server ? { server: rec.server } : {}),
   }
 }
 
@@ -3151,9 +3188,12 @@ const notMine = (row: Row): boolean => Boolean(row.note) || row.theirs === true 
  * The buttons on a row: ONE action, chosen by its state, then Drafts (Rob, 2026-10-12: "it should be
  * 'update thread', 'open thread', or 'start thread'... depending on whether you know what we should do").
  * A row under `With a teammate` is not the viewer's to act on: Drafts alone.
+ * (0.7.177) A client whose thread is on the person's server, on this profile: Open thread, which opens it on the web, and never
+ * Start or Update. With no link to it (or a private one) there is nothing to open: Drafts alone.
  */
 export function rowButtons(row: Row): RowButton[] {
   if (notMine(row)) return ['drafts']
+  if (row.server?.how === 'here') return serverLink(row.server.link) && !row.server.private ? ['open', 'drafts'] : ['drafts']
   // R8: Claim in this thread ((0.5.11) whatever the thread's length; a row an older version drew with no Claim keeps none)
   if (isStillOpenRow(row)) return row.claim ? ['claim', 'drafts'] : ['drafts']
   const state = rowState(row)
@@ -3200,8 +3240,11 @@ export function buttonLabel(verb: RowButton, row: Row, here: string | undefined)
  */
 export const bandWords = (text: string, hasButton: boolean): string => (hasButton ? text : `${text} · type /mm to open the list`)
 
-/** A row for a client that has no thread at all: the ones to notice first. ((0.7.6) A thread's age or length never makes one.) */
-export const isNewRow = (row: Row): boolean => row.fresh ?? (rowState(row) === 'start' && !row.target)
+/**
+ * A row for a client that has no thread at all: the ones to notice first. ((0.7.6) A thread's age or length never makes one;
+ * (0.7.177) nor does a client whose thread is on the person's server, on this profile.)
+ */
+export const isNewRow = (row: Row): boolean => row.server?.how !== 'here' && (row.fresh ?? (rowState(row) === 'start' && !row.target))
 
 /** The mark before the number of a row with no thread yet. */
 export const NEW_MARK = '◆ '
@@ -3685,7 +3728,12 @@ export function pinReport(o: {
   capped: ReadonlySet<string>
   /** (0.7.59) The threads whose pin the app refused this pass, or whose refusal still holds them back: thread id → the app's words. */
   refused?: ReadonlyMap<string, string>
-  /** (0.7.23) The clients (project ids) whose thread the pass named through the checking loop (R8). */
+  /**
+   * (0.7.23) The clients (project ids) whose thread the pass named through the checking loop (R8).
+   * ⛔ (0.7.177) And the ones whose thread is on the person's server, on this profile (server-home.ts `here`): the server's own
+   * report says whether that thread is pinned, so this computer's says nothing of them, never `no_thread`. An old thread of such
+   * a client still pinned here is in `extra`, as any pinned thread whose client is not in `items`.
+   */
   checkedOff?: ReadonlySet<string>
   /**
    * ⛔ (0.7.68) The client threads whose own declaration (`mm waiting`) should pin them this pass, the feed not pinning them:

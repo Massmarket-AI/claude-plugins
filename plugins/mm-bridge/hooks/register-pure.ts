@@ -31,6 +31,8 @@ import type { RcView } from './rc'
 import { serverRoomOf } from './load'
 import type { CapHeld } from './load'
 import { serverRow } from './devices'
+import { readMark } from './server-home'
+import type { ServerHome, ServerMark } from './server-home'
 import type { AwayAsk } from './waits'
 import type { DeptPart } from './departments'
 
@@ -461,6 +463,12 @@ export type Last = {
    * again at its next tick when the sync on record is an older bridge's (`olderSync`).
    */
   version?: string
+  /**
+   * (0.7.177) The threads the person's own servers showed at this sync, and the Claude profile this computer was signed in to
+   * (server-home.ts). Read as data, with `readHome`, never as it stands. Absent for a person with no server. The control
+   * tower's profile-switch skill (skills/profile-switch/switch-plan.py) reads it too: a change of its shape goes there as well.
+   */
+  server?: ServerHome
 }
 /**
  * (0.7.11) The away clients the last sync found, each checked again (a uuid project, an app thread id, a name), and only
@@ -929,7 +937,9 @@ export function storedRec(last: Last | null, projectId: string): Recommendation 
   const archived = state === 'start' && typeof was.archived === 'string' && THREAD_ID.test(was.archived) ? was.archived : undefined
   // (0.7.11) a quiet client's start: no Start
   const dormant = state === 'start' && !archived && was.dormant === true
-  return { state, reason: was.reason, ...(target ? { target } : {}), ...(fresh ? { fresh: true as const } : {}), ...(was.away === true ? { away: true as const } : {}), ...(archived ? { archived } : {}), ...(dormant ? { dormant: true as const } : {}) }
+  // (0.7.177) the client's thread on the person's server, as the sync marked it
+  const server = readMark(was.server)
+  return { state, reason: was.reason, ...(target ? { target } : {}), ...(fresh ? { fresh: true as const } : {}), ...(was.away === true ? { away: true as const } : {}), ...(archived ? { archived } : {}), ...(dormant ? { dormant: true as const } : {}), ...(server ? { server } : {}) }
 }
 
 /**
@@ -1868,7 +1878,9 @@ export function inFolder(dir: string, root: string): boolean {
  * never says Start for its age any more, and a client whose own thread is archived gets it back before it is counted
  * here; a client whose linked thread is in another Claude profile still is.) (0.7.10) One whose own thread stays archived
  * has Restore thread, not Start, and is never counted here. One whose kickoff is pending still is (the button stays until
- * its thread exists): `kickoffs` holds it back (`pendingKickoffs`).
+ * its thread exists): `kickoffs` holds it back (`pendingKickoffs`). (0.7.177) One whose thread is on the person's server, on this
+ * profile, is not: its recommendation is `current` (server-home.ts `here`). One there on another account, or on a server that has
+ * gone quiet, is.
  */
 export function needingThreads(last: Last, links: Readonly<Record<string, string>>, now: number): QueueItem[] {
   if (!Array.isArray(last.items)) return []
@@ -1915,6 +1927,11 @@ export type Need = {
    * `last thread is from Oct 2` for an old thread the person unlinked): what its card, put up by itself, logs as its reason (0.5.24).
    */
   why?: string
+  /**
+   * (0.7.177) For a client with no thread here that has one on the person's server the sync could not count (`other`, `unchecked`):
+   * its card and its thread's first message say so once (devices.ts `withCardLine`), so no second copy starts unawares.
+   */
+  server?: ServerMark
 }
 
 /** (0.5.4) What one thread knows, from the store, to decide which chips are its own to hold. */
@@ -1989,7 +2006,7 @@ export function needsFor(last: Last, w: ChipWorld, now: number): Need[] {
       // (0.7.35) its last thread in the other profile: which one, and the end of its transcript to read first, as `kickoffs` gives it
       const handover = away ? awayHandoverText(it.projectName, away) : ''
       const body = startKickoff(it, replaces, now)
-      out.push({ it, signature, need: 'start', title: startTitle(it), tldr: startTldr(it, now), prompt: handover ? `${body}\n\n${handover}` : body, kind: 'nothread', why: rec.reason })
+      out.push({ it, signature, need: 'start', title: startTitle(it), tldr: startTldr(it, now), prompt: handover ? `${body}\n\n${handover}` : body, kind: 'nothread', why: rec.reason, ...(rec.server ? { server: rec.server } : {}) })
       continue
     }
     // C1: only the client's own thread; C2: every other thread mints nothing for it

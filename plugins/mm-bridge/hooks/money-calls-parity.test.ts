@@ -1,4 +1,4 @@
-// (0.7.176) Money calls (2026-12-27). The page prints "### Money calls" and the card draws it, but the check did not know the heading, so a
+// (0.7.177) Money calls (2026-12-27). The page prints "### Money calls" and the card draws it, but the check did not know the heading, so a
 // package with money calls answered "card not ready" and the thread printed the whole page.
 import { describe, expect, test } from 'claude-code/testing'
 
@@ -15,7 +15,7 @@ const LINES = [
   '- ⚠️ A concession on draft 1 has no money call: add one.',
 ]
 
-describe('0.7.176 money calls: the card holds the page', () => {
+describe('0.7.177 money calls: the card holds the page', () => {
   test('the page prints one that stands, one whose words are gone and a concession with no call', () => {
     expect(page).toContain(['### Money calls', ...LINES].join('\n'))
   })

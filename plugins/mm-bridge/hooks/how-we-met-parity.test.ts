@@ -1,4 +1,4 @@
-// (0.7.176) How we met them (Rob, 2026-12-27: "id like reply packages from new people to show where we found them and
+// (0.7.178) How we met them (Rob, 2026-12-27: "id like reply packages from new people to show where we found them and
 // their post, our outreach to them before their response so im fully filled in."). A person's first package carries
 // "### How we met them"; the card must hold every line of it, or `mm card` answers not ready and the thread prints the
 // whole page instead.
@@ -11,7 +11,7 @@ import { HOW_WE_MET_PAIRS } from './how-we-met-pairs.test-helper'
 
 const HEADING = '### How we met them'
 const treeOf = (tree: unknown) => readTree(JSON.parse(JSON.stringify(tree))) as MmCardTree
-describe('0.7.176 how we met them: the card holds the page', () => {
+describe('0.7.178 how we met them: the card holds the page', () => {
   test('the pairs carry the block', () => {
     expect(Object.keys(HOW_WE_MET_PAIRS)).toEqual(['every part', 'they wrote first', 'nothing found'])
   })

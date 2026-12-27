@@ -364,7 +364,7 @@ export async function placeAsks(
     /** The client a thread here is linked to, or undefined (no client's thread). */
     clientOf: (sid: string) => string | undefined
     /** A question's client as this computer knows it: its name, its thread here ('unknown': not looked at), whether its own start opens one. */
-    client: (projectId: string) => { name: string; holder?: string | undefined; starts: boolean } | undefined
+    client: (projectId: string) => { name: string; holder?: string | undefined; starts: boolean; /** (0.7.177) Its thread is on the person's server: no thread here takes the question back or over. */ onServer?: true } | undefined
     said: (sid: string) => { transcript?: string | undefined; title?: string | undefined }
   },
 ): Promise<{ fromOw: Record<string, Declared>; adopt: Record<string, Declared>; asks: AwayAsk[] }> {
@@ -403,7 +403,7 @@ export async function placeAsks(
     const free = (sid: string): boolean => ![o.declared, fromOw, adopt].some(m => Object.hasOwn(m, sid))
     held ??= heldOf(await storeGet<unknown>($, HELD, {}).catch(() => ({})))
     const carried = held[w.id]?.sids ?? []
-    const back = holder ? undefined : [...carried].reverse().concat(w.from ?? []).find(sid => sid !== w.sid && o.place(sid) === 'here' && free(sid))
+    const back = holder || c?.onServer ? undefined : [...carried].reverse().concat(w.from ?? []).find(sid => sid !== w.sid && o.place(sid) === 'here' && free(sid))
     if (back) {
       const loose = o.clientOf(back) === undefined
       const took = await takeWait($, o.ow, w.id, back, o.now, { type: w.type, ask: w.ask, loose })
