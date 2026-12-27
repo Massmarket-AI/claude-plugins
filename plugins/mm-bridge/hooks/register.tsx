@@ -24,7 +24,7 @@ import {
   draftsComing, prepDue,
   buildHeading, buildMore, buildOf, buildShown,
   teamHeading, teamOf, teamPane, teamPerson,
-  START_ALL_MAX, startAllKickoff, START_MISSING, notStartedText, packageReady, readyPackages, rowPinWords, rowPinsOf, startMissingLabel, AWAY_REASON, ownThreads, START_ALL_WORDS, startWords, kickoffsAnswer,
+  START_ALL_MAX, startAllKickoff, START_MISSING, notStartedText, packageReady, readyPackages, pinWhyWords, rowPinWords, rowPinsOf, startMissingLabel, AWAY_REASON, ownThreads, START_ALL_WORDS, startWords, kickoffsAnswer,
   ARCHIVED_REASON, KICKOFF_PENDING_MS,
   fitPinReport, lookupOrder, pinReport, pinReportForOlderOw, refusedPinCount, refusedPinsText,
   awayHandoverText, awayPromptLine, awaySorted, carryKickoff, switchPromptLine, transcriptPath,
@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.175'
+export const VERSION = '0.7.177'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -535,7 +535,7 @@ async function knownActivity($: EngineInterface, feed: Feed, now: number): Promi
  * out a client with no thread here, which may ask the app for up to KICKOFF_NAMED_LOOKUPS threads past its list.
  * ⛔ Sends nothing and starts nothing.
  */
-async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { deep?: boolean } = {}): Promise<Pass> {
+async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { deep?: boolean; readOnly?: boolean } = {}): Promise<Pass> {
   const now = await $.clock.now()
   // (0.7.143, chip routing) the server's room as the feed carries it, for `routeNow`; none sent, none kept
   await $.store.set(SERVER_ROOM_KEY, serverRoomOf(feed.server_room)).catch(() => {})
@@ -580,6 +580,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const state = was?.state ?? was?.action
     const known = state === 'update' || state === 'start' || state === 'current'
     if (!was || !known || typeof was.reason !== 'string') return recommend([], undefined, now)
+    // (0.7.177) `on your server` is the server's word at that sync, never carried: `held` asks for it again, below
+    if (readMark(was.server)?.how === 'here') return recommend([], undefined, now)
     // whether the client has no thread at all is carried too: a thread that cannot be seen now is still a thread
     const fresh = was.state !== undefined ? was.fresh === true : state === 'start' && !was.target
     // (0.7.10) and a client whose own thread is archived keeps its Restore
@@ -596,8 +598,72 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const lastFrom = await knownActivity($, feed, now)
   const internalNow = internalProjects(feed)
   const canStart = (it: QueueItem): boolean => mayStart(it, lastFrom.get(it.projectId), now, internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId))
+  /**
+   * ⛔ (0.7.177, Rob 2026-12-27: "the start missing threads should be accurate no matter if the client threads are open on my mac or the
+   * server, it needs to be based off the profile im in") The threads the person's own servers hold, read once a pass (devices.ts), and
+   * what the one rule says of a client's (`holdOf`, server-home.ts). Undefined for a person with no server: nothing below changes.
+   */
+  const serverHome = await serverHomeOf($, { ...owOf($, now), member: async () => (member ? member.toLowerCase() : null), key: () => profileKeyOf($) })
+  /**
+   * (0.7.177) A client's recommendation with the server's word on it: held there, it is that word alone; otherwise the ordinary one, marked.
+   * ⛔ A non-client project with a live thread `here` keeps the ordinary one, unmarked: its threads are the person's (`onServer`).
+   */
+  const held = (it: QueueItem, ordinary: () => Recommendation, here = false): Recommendation => {
+    const mark = holdOf(serverHome, it.projectId, now)
+    if (!mark || (mark.how === 'here' && here && (internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId)))) return ordinary()
+    return mark.how === 'here' ? { state: 'current', reason: ON_SERVER, server: mark } : { ...ordinary(), server: mark }
+  }
+  /** (0.7.177) The pin of a client whose thread a server holds: what that server's report says, or that it said nothing. */
+  const pinThere = (pid: string): RowPin => {
+    const there = serverHome?.threads[pid.toLowerCase()]?.pinned
+    return there === true ? { pinned: true } : { pinned: false, why: there === false ? 'server' : 'server_unknown' }
+  }
   /** (0.7.11) A `start` for a client that may have no new thread: no Start on its row. */
   const quietened = (it: QueueItem, rec: Recommendation): Recommendation => (rec.state === 'start' && !rec.archived && !canStart(it) ? { ...rec, dormant: true } : rec)
+
+  // ⛔ (0.7.177) `/mm pause` (`pausedPass`): the list as OW has it now, on the links and threads as they are, and out again before
+  // anything below. No pin, name, link, lookup, note, alert or report of any kind: the store's sync record and the pane alone.
+  if (opts.readOnly && listed !== null) {
+    const linked = await storeGet<Record<string, string>>($, 'mm.links', {})
+    const given = await storeGet<Record<string, Sent>>($, 'mm.sent', {})
+    const threadOf = (pid: string): AppThread | undefined => {
+      const s = live.get(linked[pid] ?? '')
+      return s && !s.isArchived ? s : undefined
+    }
+    const index = threadIndex(feedThreads, {})
+    const found = (it: QueueItem): Recommendation => {
+      const had = given[it.projectId]
+      const own = threadOf(it.projectId) ? clientThreads(it.projectId, linked, feedThreads, {}, live, {}, index).filter(t => t.sid === linked[it.projectId]) : []
+      if (own.length) return recommend(own, undefined, now, { sent: had, signature: had && hasWaiting(had.sig, it) ? had.sig : signatureOf(it) })
+      return { ...carried(it, true), ...(storedRec(before, it.projectId)?.away ? { away: true as const } : {}) }
+    }
+    const recs: Record<string, Recommendation> = {}
+    for (const it of [...items, ...quiet, ...checking]) recs[it.projectId] = held(it, () => quietened(it, found(it)), threadOf(it.projectId) !== undefined)
+    const rowPins: Record<string, RowPin> = {}
+    // who needs the person, as a whole pass counts them: a question or an open box in the client's thread counts whatever is due, and one
+    // held off by a scheduled wait (`Last.held`, as the last whole pass left it) does not
+    const said = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
+    for (const it of items) {
+      const pid = it.projectId
+      const own = linked[pid] ?? ''
+      const asks = (Object.hasOwn(said, own) && said[own]?.answered === undefined) || before?.boxes?.[own] !== undefined
+      if (!asks && (!pinsFor(it, now) || before?.held?.[pid] !== undefined)) continue
+      const s = threadOf(pid)
+      const [there, was] = [heldThere(serverHome, pid, now) && !(s && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))), before?.rowPins?.[pid]]
+      if (there) rowPins[pid] = pinThere(pid)
+      else if (s) rowPins[pid] = s.pinned ? { pinned: true } : was && !was.pinned ? was : { pinned: false }
+      else if (was) rowPins[pid] = was
+    }
+    const away = (Array.isArray(before?.away) ? before.away : []).filter(a => a && typeof a.projectId === 'string' && !heldThere(serverHome, a.projectId, now))
+    const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size
+    // (what only a whole pass finds out stays as the last one left it)
+    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'held', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
+    const last: Last = { ...kept, at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
+    await storeLast($, feed, last)
+    const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
+    await showQueue($, member, items, rowsOf(items, true), pinned, now, { teammate: rowsOf(lists.teammate.filter(it => !teamLateOnly(it))), checking: rowsOf(checking), team: teamPane([...items, ...quiet, ...checking], now) }, now, last)
+    return { last, live, pairs: {}, listed: false, unseen: new Set() }
+  }
 
   // No thread list here (a terminal session, or an answer from the app that is not a list of threads): the
   // list of clients is shown, each with the recommendation the last sync in the app gave it, and nothing
@@ -605,9 +671,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // ⛔ No recommendation carries a thread: with no list there is nothing for Update to act on.
   if (listed === null) {
     const recs: Record<string, Recommendation> = {}
-    for (const it of [...items, ...quiet, ...checking]) recs[it.projectId] = quietened(it, carried(it, true))
+    for (const it of [...items, ...quiet, ...checking]) recs[it.projectId] = held(it, () => quietened(it, carried(it, true)))
+    // (0.7.177) and none of them is a client whose thread a server of theirs holds
+    const stillGone = Array.isArray(before?.away) ? before.away.filter(a => !a || typeof a.projectId !== 'string' || !heldThere(serverHome, a.projectId, now)) : []
     // (0.7.11) with no list, where each client's thread is cannot be told: the away clients the last sync found are kept
-    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(Array.isArray(before?.away) && before.away.length ? { away: before.away } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
+    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     // (0.7.21) a client listed by the founder's teammates' late tickets alone is Team · late's, not With a teammate's
@@ -632,6 +700,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const privateNow = new Set(ownerPrivateProjects(feed).map(p => p.projectId))
   const nonClientProject = (pid: string | undefined): boolean => pid !== undefined && (internal.has(pid) || INTERNAL_PROJECTS.has(pid) || privateNow.has(pid))
   const nonClientPin = (pin: Pin | undefined): boolean => Boolean(pin && (internalPin(pin) || nonClientProject(pin.projectId)))
+  /**
+   * ⛔ (0.7.177) A client whose thread a server of theirs holds: nothing is done to an old thread of it on this computer (no pin, name,
+   * update or return from the archive), and the bridge's own pin comes off it. Never a non-client project: its threads are the person's.
+   */
+  const onServer = (pid: string | undefined): boolean => pid !== undefined && heldThere(serverHome, pid, now) && !nonClientProject(pid)
   /** (R18; fix round 1, L8) What an unpin becomes on an internal project's thread. ⛔ (0.7.140) Nothing comes off: no unpin. */
   const unpinFor = (it: QueueItem, unpin: 'ours' | 'any'): 'ours' | 'any' | false => (it.internal || nonClientProject(it.projectId) ? false : unpin)
   /** A pin record for a client: (R18) marked when the client is internal. */
@@ -1163,7 +1236,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
           const internalItem = it.internal === true || internal.has(pid) || INTERNAL_PROJECTS.has(pid)
           // (0.7.11) a client off the list is never brought back from the archive by itself, as before
           // (0.7.11) nor a quiet client's (`canStart`): its row offers Restore, the person's to press
-          if (!onList || paused || internalItem || !canStart(it) || !autoUpdatable(it, now) || !mayRevive(tried[sid], it)) there = 'skip'
+          // (0.7.177) nor one whose thread a server of theirs holds (`onServer`)
+          if (!onList || paused || internalItem || onServer(pid) || !canStart(it) || !autoUpdatable(it, now) || !mayRevive(tried[sid], it)) there = 'skip'
           else if (revivals >= REVIVALS_PER_SYNC) there = 'stop'
           else {
             revivals++
@@ -1325,9 +1399,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   /**
    * (0.7.16) The linked client threads live in this profile: open in the app here and not archived, never another
    * profile's (`away`) or one this pass cannot see, never one whose pin record is another client's, and ⛔ never an
-   * internal project's (R18: the bridge never takes the person's pin off such a thread).
+   * internal project's (R18: the bridge never takes the person's pin off such a thread). ⛔ (0.7.177) Nor the old thread of a client
+   * whose thread a server holds (`onServer`), except one with an approval box or a question open in it now (`open`, boxes.ts):
+   * that click waits in this very thread, and is never hidden.
    */
-  const clientThreadsHere = (): Array<{ pid: string; sid: string; s: AppThread }> => {
+  const clientThreadsHere = (open: Readonly<Record<string, number>> = {}): Array<{ pid: string; sid: string; s: AppThread }> => {
     const out: Array<{ pid: string; sid: string; s: AppThread }> = []
     for (const [pid, sid] of Object.entries(links)) {
       const s = live.get(sid)
@@ -1335,6 +1411,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       const had = pins[sid]
       if (had !== undefined && had.projectId !== pid) continue
       if (listedNow.get(pid)?.internal === true || internal.has(pid) || INTERNAL_PROJECTS.has(pid) || internalPin(had)) continue
+      if (onServer(pid) && open[sid] === undefined) continue
       out.push({ pid, sid, s })
     }
     return out
@@ -1477,7 +1554,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   for (const it of [...items, ...quiet]) {
     const sid = links[it.projectId]
     const s = sid ? live.get(sid) : undefined
-    if (!sid || !s) continue
+    // (0.7.177) an old thread of a client whose thread a server holds: the bridge takes its own pin off it, and nobody's unpin is read there
+    if (!sid || !s || onServer(it.projectId)) continue
     if (s.pinned) {
       delete unpinned[sid] // pinned again, by the person
       continue
@@ -1519,6 +1597,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
           const it = listedNow.get(pid)
           const name = cleanName(it?.client ?? '') || cleanName(shortName(String(feed.projects?.find(p => p && p.project_id === pid)?.name ?? '')))
           if (!name) return undefined
+          // ⛔ (0.7.177) its thread is on their server: no thread here takes the question, and none is opened for it (`bringHere`)
+          if (onServer(pid)) return { name, starts: false, onServer: true }
           const sid = links[pid]
           const s = sid ? live.get(sid) : undefined
           const holder = !sid || away.has(sid) || gone.has(sid) || notHere.has(sid) ? undefined : s && !s.isArchived && !unseen.has(sid) ? sid : 'unknown'
@@ -1544,7 +1624,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // ⛔ (0.7.68) The person took the pin off a thread its declaration pinned (`Pin.waiting`, ours or theirs), on any client's thread
   // here, on a list or not (the loop above reads only a listed client's, and only our pin): remembered as every unpin of theirs
   // is, so that declaration does not pin it again. A thread pinned again (by them) drops the record, as above.
-  for (const { pid, sid, s } of clientThreadsHere()) {
+  for (const { pid, sid, s } of clientThreadsHere(boxes)) {
     const pin = pins[sid]
     if (s.pinned) {
       if (!listedNow.has(pid) && (asksHere[sid] || pin?.waiting)) delete unpinned[sid]
@@ -1598,6 +1678,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const checkedOff = new Set<string>()
   for (const it of checking) {
     const sid = links[it.projectId]
+    // (0.7.177) here and in the three loops below: no name and no pin for the old thread of a client whose thread a server holds
+    if (onServer(it.projectId)) continue
     const fast = fastState(it, now)
     if (sid && live.has(sid) && !named.has(sid) && fast) {
       named.set(sid, { it, unpin: unpinFor(it, 'any'), title: checkingTitle(it.client, fast.at, now) })
@@ -1608,7 +1690,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const stayedOff = new Set<string>()
   for (const it of [...items, ...quiet]) {
     const sid = links[it.projectId]
-    if (sid && live.has(sid) && !named.has(sid) && staysOff(sid, it)) {
+    if (sid && live.has(sid) && !named.has(sid) && !onServer(it.projectId) && staysOff(sid, it)) {
       named.set(sid, { it, unpin: false, title: threadTitle(it, now) })
       stayedOff.add(sid)
     }
@@ -1617,7 +1699,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.34) for the PM: such a client's thread is named and our pin comes off it (0.7.18 to 0.7.33 pinned it for them)
   for (const it of quiet) {
     const sid = links[it.projectId]
-    if (!sid || !live.has(sid) || named.has(sid)) continue
+    if (!sid || !live.has(sid) || named.has(sid) || onServer(it.projectId)) continue
     if (pinsFor(it, now)) want.set(sid, it)
     else named.set(sid, { it, unpin: unpinFor(it, 'ours'), title: titleFor(it, now) })
   }
@@ -1638,7 +1720,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // 0.7.33 pinned only for that (the founder's, then the PM's) is named for what is its own and our pin comes off (`unpin: 'ours'`).
   for (const it of items) {
     const sid = links[it.projectId]
-    if (!sid || !live.has(sid) || want.has(sid) || named.has(sid)) continue
+    if (!sid || !live.has(sid) || want.has(sid) || named.has(sid) || onServer(it.projectId)) continue
     if (pinsFor(it, now)) want.set(sid, it)
     else named.set(sid, { it, unpin: unpinFor(it, 'ours'), title: threadTitle(it, now) })
   }
@@ -1672,7 +1754,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (w.project === undefined) continue
     const pid = ownerOf(sid, links)
     const s = live.get(sid)
-    if (!pid || !s || s.isArchived || !isUuid(pid) || away.has(sid) || unseen.has(sid) || gone.has(sid)) continue
+    // (0.7.177) an old thread of a client whose thread a server holds: its wait stays on record, and pins or names nothing here
+    if (!pid || !s || s.isArchived || !isUuid(pid) || away.has(sid) || unseen.has(sid) || gone.has(sid) || onServer(pid)) continue
     if (pins[sid] !== undefined && pins[sid]?.projectId !== pid) continue
     const it = listedNow.get(pid)
     // (a wait declared before this bridge's first sync stored its item's ticket ids: what the client has now is its baseline)
@@ -1730,7 +1813,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const askHeld = new Set<string>()
   /** (0.7.68) The name of each client a declaration pins or would pin, for the pin report. */
   const askNames = new Map<string, string>()
-  for (const { pid, sid, s } of clientThreadsHere()) {
+  for (const { pid, sid, s } of clientThreadsHere(boxes)) {
     const d = asksHere[sid]
     if (!d || want.has(sid)) continue
     // (the name in its pin record: the client's as listed, else on record, else as the feed names its project anywhere)
@@ -1968,6 +2051,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   for (const sid of undone) {
     if (want.has(sid) || named.has(sid)) continue
     const s = live.get(sid)
+    // ⛔ (0.7.177) an old thread of a client whose thread a server holds: no name is changed. It waits on the list to give back, and
+    // the bridge's own pin comes off it in the loop over the pin records, below
+    if (s && onServer(pins[sid]?.projectId ?? marked[sid])) {
+      if (!waiting.includes(sid)) waiting.push(sid)
+      continue
+    }
     // ⛔ (0.7.140) a non-client thread's pin stays, whoever put it there
     if (s && pins[sid]?.byUs && s.pinned && !nonClientPin(pins[sid])) {
       // (0.7.28) refused: its records stay, and the loop over the pin records below finishes it on a later sync
@@ -2069,7 +2158,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const base: Pin = pinFor(a.pid, sid, false) ?? { projectId: a.pid, client: a.name, byUs: false }
     const record = (byUs: boolean, marked: boolean): Pin => keepCarried(sid, { ...base, byUs, ...(marked ? { waiting: true as const } : {}) })
     await recordPin(sid, s.pinned ? record(pins[sid]?.byUs ?? false, true) : record(false, false))
-    if (s.title !== a.title && !(await rename(s, a.title)) && !live.has(sid)) continue
+    // (0.7.177) an old thread of a client whose thread a server holds gets the pin for its open box, never a name
+    if (s.title !== a.title && !onServer(a.pid) && !(await rename(s, a.title)) && !live.has(sid)) continue
     if (!s.pinned) {
       if (heldBack(sid, true)) continue
       await recordPin(sid, record(true, true))
@@ -2187,6 +2277,18 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       continue
     }
     if (writes >= MAX_WRITES) continue
+    // ⛔ (0.7.177) An old thread of a client whose thread a server of theirs holds: the bridge's OWN pin comes off, on record as not ours
+    // any more (so it is never read as the person's unpin), and nothing else of it changes. A pin the person put there stays.
+    if (!nonClientPin(pin) && (onServer(pin.projectId) || onServer(ownerOf(sid, links)))) {
+      if (!pin.byUs) continue
+      if (s.pinned) {
+        if (!(await setPin(sid, false))) continue
+        s.pinned = false
+        writes++
+      }
+      pins[sid] = { projectId: pin.projectId, client: pin.client, byUs: false }
+      continue
+    }
     {
       const stillTheirs = ownerOf(sid, links) === pin.projectId
       // ⛔ The tick is for a client with nothing left in play for the person: in none of the lists.
@@ -2258,6 +2360,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.44) nor a thread a handover carried, on that pass
     // (0.7.68) nor a thread a declaration pins this pass: its clear is acted on once the declaration goes
     if (asking.has(sid)) continue
+    // (0.7.177) nor an old thread of a client whose thread a server holds: its clear is acted on once this computer has the client again
+    if (onServer(pid)) continue
     if (s.pinned && !pastCut.has(pid) && !carriedNow.has(sid)) {
       if (writes >= MAX_WRITES) continue
       // (0.7.28) refused: not recorded as cleared, so the next sync tries again
@@ -2303,7 +2407,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.5.23) A client whose thread is in the person's other Claude profile: Start here, nothing by itself.
     // (0.7.11) a client linked to another profile's thread whose own thread here is archived: Restore here, never Start
     const shelved = linked && !away.has(linked) ? undefined : restore.get(it.projectId)
-    const found: Recommendation =
+    const found = (): Recommendation =>
       shelved
         ? // (0.7.10) its own thread is archived: Restore, never Start
           { state: 'start', reason: ARCHIVED_REASON, archived: shelved }
@@ -2316,8 +2420,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
             // (a package the person holds, in the thread that was given it, is not new for that thread: hasWaiting)
             signature: had && hasWaiting(had.sig, it) ? had.sig : signatureOf(it),
           })
-    // (0.7.11) a quiet client: no Start
-    const rec = quietened(it, found)
+    // (0.7.11) a quiet client: no Start. ⛔ (0.7.177) And first of all: a thread their server holds is the client's thread (`held`)
+    const own = live.get(links[it.projectId] ?? '')
+    const rec = held(it, () => quietened(it, found()), own !== undefined && !own.isArchived)
     recs[it.projectId] = rec
     return rowFor(it, chipLine(it, rec), now, { needsYou, ...(needsYou ? { self: selfOf(it, rec) } : {}) })
   }
@@ -2335,7 +2440,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.11, 10-30: the status said 3 pinned while the sidebar showed 8) the client threads this profile's app shows
   // pinned once the pass is done: what the sidebar shows, never a pin record, and never a thread of another profile
   const pinnedHere = new Set(Object.values(links).filter(sid => live.get(sid)?.pinned === true && !gone.has(sid))).size
-  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}) }
+  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}), ...(serverHome ? { server: serverHome } : {}) }
   // (0.7.23, Rob 2026-11-05: "it should be everything that should be pinned, and there should be another indicator, like a
   // green light beside it, to show if it is or not.") What should be pinned and whether it is, once the pass is done: sent to
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
@@ -2344,6 +2449,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.155) why a client's thread was not started here, and when the person last typed on this computer
   const startWhy = await startWhyNow($, now)
   const typed = await typedAt($)
+  /**
+   * (0.7.177) The clients whose thread a server holds: their pin is the one its report says. (A non-client project's thread here is the
+   * person's to pin and read as always: the server's word only where there is none.)
+   */
+  const saidThere = new Set([...items, ...quiet, ...checking].map(it => it.projectId).filter(pid => heldThere(serverHome, pid, now) && (onServer(pid) || !live.has(links[pid] ?? ''))))
   try {
     const listedNow = [...items, ...quiet, ...checking]
     report = pinReport({
@@ -2361,7 +2471,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // (`mcpJson` puts `ccd_sidebar.set_pinned: ` before the app's own words: OW gets the app's words alone)
       refused: new Map(refused.filter(r => r.pinned && !r.why.includes(SCHEDULED_RUN)).map(r => [r.thread, r.why.replace(/^ccd_sidebar\.set_pinned:\s*/, '')])),
       // (0.7.70) and a client whose thread a scheduled wait holds unpinned: off the person's plate until the run says otherwise
-      checkedOff: new Set([...checkedOff, ...runHeld]),
+      // ⛔ (0.7.177) and a client whose thread a server of theirs holds: that server's own report says its pin
+      checkedOff: new Set([...checkedOff, ...runHeld, ...saidThere]),
       // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread
       waiting: new Map([...asking, ...[...askHeld].map(sid => [sid, { pid: ownerOf(sid, links) ?? '' }] as const)].map(([sid, a]) => [a.pid, sid] as const)),
       // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
@@ -2379,6 +2490,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     })
     // (0.7.34, Rob 2026-11-07: "what is pinned needs to be easy to see") and on the sync record, for the pane's marks
     last.rowPins = rowPinsOf(report)
+    // (0.7.177) a client whose thread a server holds: its pin is the one the server's report says, or that it said nothing of it
+    for (const it of items) {
+      if (saidThere.has(it.projectId) && pinsFor(it, now)) last.rowPins[it.projectId] = pinThere(it.projectId)
+    }
   } catch {
     report = undefined
   }
@@ -2501,6 +2616,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const found: AwayClient[] = []
     for (const [pid, sid] of Object.entries(links)) {
       if (!away.has(sid) || !isUuid(pid) || !THREAD_ID.test(sid) || restore.has(pid)) continue
+      // (0.7.177) never one whose thread a server of theirs holds: it is not missing here
+      if (heldThere(serverHome, pid, now)) continue
       const said = records.said(sid)
       const at = where.get(pid)
       // ⛔ (0.7.13, Rob 10-30: "its saying i have 15 missing client threads which cant be right"; "clients that need me
@@ -2683,7 +2800,15 @@ async function showQueue(
 }
 
 async function sync($: EngineInterface): Promise<Last> {
-  return (await syncPass($)).last
+  return (await lookPass($, await fetchFeed($))).last
+}
+
+/**
+ * ⛔ (0.7.177) A pass for a look at the list (`/mm`, the pane, Refresh): under `/mm pause` it reads and pins nothing, as the timer's does
+ * (`pausedPass`). What the person asks for by name (a start, an update, a link) still makes a whole one.
+ */
+async function lookPass($: EngineInterface, feed: Feed): Promise<Pass> {
+  return reconcile($, feed, undefined, { readOnly: Boolean(await $.store.get('mm.paused')) })
 }
 
 /** (0.7.44) A sync, and the pass it made: what `topLevelPass` reads the app's threads from. */
@@ -2843,9 +2968,12 @@ import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPi
 import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE_MS, RC_TEAM_ON_SAID, rcAdopt, rcBoxWhy, rcDone, rcForNeeded, rcNowOf, rcPlan, rcStale } from './rc'
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
-import { deviceStartOf, inUseElsewhere, withCardLine } from './devices'
+import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
+import { ON_SERVER, heldThere, holdOf, markLine, readHome, readMark, serverLink } from './server-home'
+import type { ServerHome, ServerMark } from './server-home'
+import { serverOpenCommand } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
-import { keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleProfile, typedAt } from './here'
+import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleBy, staleProfile, typedAt } from './here'
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
@@ -2914,7 +3042,7 @@ import {
   hookLogged, inboundRead, keepClaims, keepShown, knownKey, knownSelf, leaseHeld, lineAsk, lineOfCall, lineWrittenOf, liveAsked, loadNow, lookAgainSoon,
   lookedAgain, mintedHere, minting, mintPause, newDraw, newerMod, noteAwake, noteInbound, noteRow, noteSeen, notFinishedBy, oneAtATime, ownCheck, ownChips,
   ownIn, ownWork, paneTitle, partsDrawn, pendingTasks, pickups, placeChip, placedSearched, pressing, primaryTitleOf, putStatus, RC_PROCESS, rcAsked, rcCapNow,
-  rcCut, rcLookUp, rcPassing, recentAskPages, recordSelf, replacedNote, resolving, roomNow, sawTools, selfId, selfLooks, sending, sentHere, sessionTools,
+  rcCut, rcLookUp, rcPassing, recentAskPages, recordSelf, replacedNote, resolving, roomNow, sawTools, selfId, selfLooks, sending, sentHere, sessionTools, sessionToolsSoon,
   paneStore, setCurrent, shownKept, shownRec, skillsAsked, startAllOffer, stopNote, stoppedPass, storedNeeds, switchPrepPressed, tellBuildUnpinned, tellDrawFailed,
   threadKey, timeWaits, topLevelNow, versionChecked, viewTried, withdrawing, withdrawnHere, youLooking,
 } from './register-state'
@@ -3596,7 +3724,7 @@ async function showList($: EngineInterface, press: boolean): Promise<string> {
   const reading = finish()
   let last: Last
   try {
-    last = (await reconcile($, press ? await recentFeed($) : await fetchFeed($))).last
+    last = (await lookPass($, press ? await recentFeed($) : await fetchFeed($))).last
   } catch (err) {
     // the list it opened with stays, and the pane says it is the one last loaded (L3). A typed /mm still
     // answers with the failure (`didNotFinish`); the band's button has said all there is to say.
@@ -3907,7 +4035,8 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   const asks = Array.isArray(last.asks) ? last.asks : []
   const unpinnedHere = notPinnedNote(
     items
-      .filter(i => links[i.projectId] !== undefined && pinsFor(i, now))
+      // (0.7.177) or on the person's server, on this profile: its pin there, as that server reported it
+      .filter(i => (links[i.projectId] !== undefined || storedRec(last, i.projectId)?.server?.how === 'here') && pinsFor(i, now))
       .map(i => ({ client: cleanName(i.client), pin: last.rowPins?.[i.projectId], id: i.projectId }))
       // (one linked since the last sync still reads `no_thread` there: only a thread the sync found in another profile is said)
       .filter(r => r.pin?.why !== 'no_thread' || last.away?.some(a => a.projectId === r.id)),
@@ -4693,7 +4822,7 @@ async function youPass($: EngineInterface): Promise<void> {
     // 1. the clients whose thread should be pinned for the person (the pin report's rows), and whether each is
     const needing = Object.entries(last?.rowPins ?? {})
       .filter(([pid, pin]) => isUuid(pid) && pin && typeof pin === 'object')
-      .map(([pid, pin]) => ({ client: nameOf(pid), pinned: pin.pinned === true, ...(pin.pinned !== true ? { why: rowPinWords(pin).replace(/^not pinned(?:: )?/, '') } : {}) }))
+      .map(([pid, pin]) => ({ client: nameOf(pid), pinned: pin.pinned === true, ...(pin.pinned !== true ? { why: pinWhyWords(pin) } : {}) }))
       .map(n => (n.why ? n : { client: n.client, pinned: n.pinned }))
     // 2. past due: a client's own date (late), else a team clock that has passed (behind, 0.7.61)
     const overdue: Overdue[] = []
@@ -4816,6 +4945,48 @@ async function renewLease($: EngineInterface): Promise<void> {
   }
 }
 
+/** ⛔ (0.7.177) What `/mm pause` answers, and /mm status while it is on. */
+const PAUSED_SAID = 'Paused: the numbers stay live; nothing is pinned, renamed, updated or started on its own.'
+
+/**
+ * ⛔ (0.7.177) A tick under `/mm pause` alone (never a satellite or an idle computer, which stay as they were): the reads that keep the
+ * pane's numbers live, and nothing else. On 2026-12-27 the usage had stopped with the pause, so all five plans read "no reading in the
+ * last day". One thread asks OW, by the same lease as `tick`; every other draws what the store holds.
+ * ⛔ Nothing here pins, renames, links, updates, starts, sounds or reports: a pass that does belongs in `tick`, past its pause.
+ */
+async function pausedPass($: EngineInterface): Promise<void> {
+  try {
+    const now = await $.clock.now()
+    const id = await instanceId($)
+    await usageWanted($, 'tick')
+    const other = behindBy(id) || staleBy(hereOfStore(await $.store.get(HERE_KEY)), await profileKeyOf($), now)
+    const syncs = !other && mayTakeLease(await storeGet<unknown>($, 'mm.lease', null), id, now)
+    if (syncs) {
+      await $.store.set('mm.lease', { owner: id, until: now + LEASE_MS, version: VERSION } satisfies Lease)
+      leaseHeld.add(id)
+      const last = await storeGet<Last | null>($, 'mm.last', null)
+      if (!last || now - last.at >= SYNC_MS) {
+        await fetchFeed($)
+          .then(feed => reconcile($, feed, undefined, { readOnly: true }))
+          .catch(async err => {
+            await noteFailure($, 'the paused pass: the list', err).catch(() => {})
+            const fresh = await storeGet<Last | null>($, 'mm.last', null)
+            if (fresh && fresh.at === last?.at) await $.store.set('mm.last', { ...fresh, error: short(String(err), 300) })
+          })
+      }
+      await teamPass($)
+      await statsPass($)
+      void usagePass($).catch(() => {})
+    } else leaseHeld.delete(id)
+    await healthTick($, syncs)
+    await hqTick($, syncs)
+    await drawTeam($)
+    await drawStats($)
+  } catch (err) {
+    await noteFailure($, 'the paused pass', err).catch(() => {})
+  }
+}
+
 /**
  * (0.7.117) This thread's copy of the stopped threads, from the store (`mm.stopped`), less itself and any that has ticked again
  * since: what its band and its pane's rows draw. Written only when it changed. Store reads only.
@@ -4851,6 +5022,7 @@ async function tick($: EngineInterface): Promise<void> {
     if (await pausedHere($)) {
       // (0.7.155) on the server: a question answered there that OW has not been told is over yet
       if (await satelliteHere($)) await flushClears($, owOf($))
+      else if (!(await idleHere($))) await pausedPass($) // (0.7.177) `/mm pause` alone
       await refreshBand($) // paused: the band goes with the pins
       return
     }
@@ -5000,7 +5172,9 @@ async function noteInUse($: EngineInterface, typed: boolean): Promise<void> {
 
 /** ⛔ (0.7.155) The questions that wait on the person in threads this app does not have, brought here (waits.ts `bringAsks`), by the thread that synced. */
 async function bringHere($: EngineInterface, last: Last, now: number): Promise<void> {
-  const asks = Array.isArray(last.asks) ? last.asks : []
+  // ⛔ (0.7.177) never one of a client whose thread a server of theirs holds: the pane and the band list it, and no second thread opens here
+  const there = readHome(last.server)
+  const asks = (Array.isArray(last.asks) ? last.asks : []).filter(a => !a.projectId || !heldThere(there, a.projectId, now))
   if (!asks.some(a => !a.feed)) return
   const me = await knownSelf($)
   if (!me) return
@@ -5199,7 +5373,7 @@ async function startReady($: EngineInterface, n: Need, now: number, tools: { sta
   const host = computerShort(room.held, room.room) ? await serverForStart($, now, room) : undefined
   if (room.room <= 0 && !host) return no('card', 'no_room')
   // ⛔ (0.7.148) per device (devices.ts `deviceCall`); OW with no `devices`: 0.7.141's rule, one computer in 4 days (`computersSeen`)
-  const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now }, pid, client, await typedAt($))
+  const dev = await deviceStartOf($, { ext: EXT, member: () => currentMember($), headers: () => authHeaders($), now, key: () => profileKeyOf($) }, pid, client, await typedAt($))
   if (dev === null ? (await computersSeen($, now)) !== 1 : !dev) return no('card', 'other_device')
   // in the member's client-thread folder, as `kickoffs` starts one (with none known, the folder of the thread that holds the client's
   // card, which is never a thread outside the client folder: `noThreadHolder`); on a shared login, only in the current member's
@@ -5441,6 +5615,8 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
   // ⛔ (0.7.127) the bridge's own card for a client with no thread here (`chipsTick`), still up: a client entry puts up no second one
   const bridgeCards = (await chipsOf($, now)).filter(c => isCard(c) && !c.superseded)
   const results: CardResult[] = []
+  /** (0.7.177) The person's server threads, read once and only for a client's entry. */
+  let theirHome: { v: ServerHome | undefined } | undefined
   const inFile = new Set<string>()
   let count = 0
   for (const r of read.entries) {
@@ -5472,6 +5648,12 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
     const theirs = !again && e.client ? bridgeCards.find(c => c.projectId.toLowerCase() === e.client?.toLowerCase()) : undefined
     if (theirs) {
       results.push({ title, state: 'already', taskId: theirs.taskId, at: theirs.at, why: `the bridge's own card for this client is up since ${clockText(theirs.at, now)} ET`, ...kind })
+      continue
+    }
+    // ⛔ (0.7.177) nor for one whose thread is on their server, on this profile: a plan written before the move still lists it
+    const there = !again && e.client ? holdOf((theirHome ??= { v: await serverHomeOf($, { ...owOf($, now), member: () => currentMember($), key: () => profileKeyOf($) }) }).v, e.client, now) : null
+    if (there?.how === 'here') {
+      results.push({ title, state: 'invalid', why: `its thread is on your server${there.link ? `: ${there.link}` : ''}`, ...kind })
       continue
     }
     const had = up[key]
@@ -5664,6 +5846,8 @@ async function autoUpdates($: EngineInterface): Promise<void> {
     // (0.7.14) the thread has this, sent while its drafts could still come, and none came: it is asked for prep now
     const prep = prepDue(sent[pid], links[pid] ?? '', it, now, seenOf(seen, pid, signatureOf(it)))
     // the linked thread its row says Update for ((0.7.6) however old it is; (0.7.14) or that has it, for that follow-up)
+    // ⛔ (0.7.177) never an old thread of a client whose thread a server of theirs holds
+    if (storedRec(last, pid)?.server?.how === 'here') continue
     const pick = autoUpdateTarget(storedRec(last, pid), links[pid], prep)
     if (!pick || !isUuid(pid)) continue
     const sid = pick.sid
@@ -6105,6 +6289,8 @@ async function topLevelPass($: EngineInterface, pass: Pass): Promise<void> {
   for (const [sid, { pid, linked }] of ofClients) {
     const s = pass.live.get(sid)
     if (!s || s.isArchived || s.scheduled || !isChildThread(s) || (!linked && !s.pinned) || !may(sid)) continue
+    // (0.7.177) an old thread of a client whose thread a server of theirs holds is asked nothing
+    if (!internalIds.has(pid) && storedRec(pass.last, pid)?.server?.how === 'here') continue
     chosen.add(sid)
     const client = nameOf(pid, sid)
     asks.push({ sid, pid, client, line: `top level: asked ${sid} (${client}) to detach itself (${s.pinned ? 'pinned' : 'linked'})` })
@@ -6538,6 +6724,9 @@ async function startCard($: EngineInterface, it: QueueItem, me: string, now: num
  * client's chip where it gives only spawn_task (`startThread`).
  */
 async function startFor($: EngineInterface, it: QueueItem, pass: Pass, typed: boolean): Promise<string> {
+  // ⛔ (0.7.177) its thread is on the person's server: no second one, typed or pressed
+  const there = pass.last.recs[it.projectId]?.server
+  if (there?.how === 'here') return onServerWords(there, it.client)
   const start = (await sessionTools($)).start
   // ⛔ (0.7.55) on a shared login: a kickoff only into the current member's work folder, a card only from a thread in it
   const refused = await sharedStartRefusal($, !start)
@@ -6613,6 +6802,9 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
       const other = foundAway[0]
       if (!it && !other) return noClient(arg)
       const w: Want = it ? { pid: it.projectId, client: cleanName(it.client), it, away: awayFor(it.projectId) } : { pid: other?.projectId ?? '', client: other?.client ?? '', away: awayFor(other?.projectId ?? '') }
+      // ⛔ (0.7.177) its thread is on the person's server: where, and nothing is handed out
+      const there = storedRec(last, w.pid)?.server
+      if (there?.how === 'here') return onServerWords(there, w.client)
       if (storedRec(last, w.pid)?.archived) held.restore.push(w.client)
       else if (pending.has(w.pid)) held.pending.push(w.client)
       else if (carded.has(w.pid.toLowerCase())) held.carded.push(w.client)
@@ -6661,6 +6853,8 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
   const cwd = folder.dir
   const kicks: Kickoff[] = []
   const skipped: Array<{ client: string; why: string }> = []
+  /** (0.7.177) What the sync knows of a thread on the person's server for a client handed out all the same: said in its prompt and the answer. */
+  const alsoThere: string[] = []
   // ⛔ (0.7.136, Rob 2026-12-15: "We need to be very careful about how many threads we're running in parallel so their machines don't
   // crash") no more new threads than this computer has room for now (`roomNow`, the app's list read now: this is the person's own
   // turn), START_ALL_MAX at most. The rest wait, soonest due first, as they always did past START_ALL_MAX: nothing is claimed or
@@ -6687,6 +6881,12 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
       const handover = away ? awayHandoverText(it.projectName, away) : ''
       prompt = handover ? `${body}\n\n${handover}` : body
     } else prompt = carryKickoff(w.pid, client, away as AwayClient)
+    const elsewhere = storedRec(last, w.pid)?.server
+    if (elsewhere) {
+      const line = onServerWords(elsewhere, client)
+      prompt = `${prompt}\n\n${line}`
+      alsoThere.push(line)
+    }
     // ⛔ (0.7.44, Rob 2026-11-10: "we always want it to be parent threads") the new thread detaches itself first: the step is its
     // prompt's second paragraph, in the record too, so the thread that opens with this prompt is known by it (`handedFor`)
     prompt = withPlaybooks(withTopLevelStep(prompt), w.pid)
@@ -6702,7 +6902,7 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
   }
   const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: room.founder ? founderWhy(room.held) : capWhy(room.held) } : undefined
   if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
-  return kickoffsAnswer(kicks, skipped, want.length - reached, held, full)
+  return [kickoffsAnswer(kicks, skipped, want.length - reached, held, full), ...alsoThere].join('\n\n')
 }
 
 // ---------------------------------------------------------------- (0.5.12) Start all
@@ -7115,15 +7315,16 @@ async function withdrawNow($: EngineInterface, me: string, needs: readonly Need[
  *    Mac app does: CFBundleURLSchemes `claude`); this asks the computer where it failed. An empty answer means no app is set
  *    to open those links, and the person's one-time step is in the PR that added this (claude-plugins, mm-bridge 0.7.80).
  */
-async function openThread($: EngineInterface, thread: AppThread | undefined, what = 'a thread'): Promise<{ ok: true } | { ok: false; why: OpenWhy }> {
+async function openThread($: EngineInterface, thread: AppThread | undefined, what = 'a thread', web?: string): Promise<{ ok: true } | { ok: false; why: OpenWhy }> {
   const platform = platformOf({ OS: await $.env.get('OS'), HOME: await $.env.get('HOME') }) ?? null
   const program = platform ? OPENERS[platform][0] : null
   const fail = async (why: OpenWhy): Promise<{ ok: false; why: OpenWhy }> => {
     await noteOpenFailed($, why, what)
     return { ok: false, why }
   }
-  if (!threadLink(thread)) return fail({ reason: 'no_link', platform, program: null, code: null, detail: null })
-  const argv = openCommand(thread, platform ?? undefined)
+  // (0.7.177) `web`: a thread on the person's server, by its own address (`serverLink`'s one form), in their browser
+  if (!(web === undefined ? threadLink(thread) : serverLink(web))) return fail({ reason: 'no_link', platform, program: null, code: null, detail: null })
+  const argv = web === undefined ? openCommand(thread, platform ?? undefined) : serverOpenCommand(platform ?? undefined, web)
   if (!argv || !platform) return fail({ reason: 'no_platform', platform: null, program: null, code: null, detail: null })
   const started = await $.clock.now()
   let ran: Awaited<ReturnType<EngineInterface['process']['run']>>
@@ -7132,7 +7333,7 @@ async function openThread($: EngineInterface, thread: AppThread | undefined, wha
   } catch (err) {
     const { reason, detail } = openRejection(err, (await $.clock.now()) - started, OPEN_WAIT_MS)
     const why: OpenWhy = { reason, platform, program, code: null, detail }
-    if (reason === 'timeout' && platform === 'linux') why.handler = await schemeHandler($)
+    if (reason === 'timeout' && platform === 'linux' && web === undefined) why.handler = await schemeHandler($)
     return fail(why)
   }
   if (ran.exitCode === 0) {
@@ -7140,9 +7341,12 @@ async function openThread($: EngineInterface, thread: AppThread | undefined, wha
     return { ok: true }
   }
   const why: OpenWhy = { reason: 'exit', platform, program, code: ran.exitCode, detail: detailLine(ran.stderr) ?? detailLine(ran.stdout) }
-  if (platform === 'linux') why.handler = await schemeHandler($)
+  if (platform === 'linux' && web === undefined) why.handler = await schemeHandler($)
   return fail(why)
 }
+
+/** (0.7.177) The one answer about a client whose thread is on the person's server: where it is, and its address when the report gave one. */
+const onServerWords = (mark: ServerMark, client: string): string => `${markLine(mark, cleanName(client))}${mark.link ? ` ${mark.link}` : ''}`
 
 /**
  * (0.7.80) A failed open, told: one line in bridge-notices.log with what was pressed and why, and the record the pin report
@@ -7189,6 +7393,9 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
   if (!pass.listed) return { said: NO_THREAD_LIST }
   // (0.7.145) pressed or typed: each department part with something new goes now, never held for the hour (departments.ts)
   const flushed = it.projectId === INTERNAL_OPS && partsOf(pass.last).length ? await departmentUpdates(partsOf(pass.last).filter(p => !isSalesOwn(p)), deptDeps($, (await selfId($)) ?? '', await $.clock.now()), true).catch(() => 0) : 0
+  // ⛔ (0.7.177) its thread is on the person's server: nothing goes into an old one here
+  const there = pass.last.recs[it.projectId]?.server
+  if (there?.how === 'here') return { said: onServerWords(there, it.client) }
   const target = pass.last.recs[it.projectId]?.target
   const links = await storeGet<Record<string, string>>($, 'mm.links', {})
   // The same for a client whose linked thread the app's list left out and the app did not answer for.
@@ -7563,6 +7770,14 @@ async function act($: EngineInterface, verb: Verb, row: Row, again = false): Pro
   }
   // S2: from what the row was drawn from, the list brought up to date after the answer
   const after = async (): Promise<void> => void (await refreshList($))
+  // ⛔ (0.7.177) The client's thread is on the person's server now, by the last sync's record: Open thread opens it there by its address,
+  // and any other press (a row drawn before the server had it) starts, updates and brings back nothing here
+  const there = holdOf(readHome((await storeGet<Last | null>($, 'mm.last', null))?.server), row.projectId, await $.clock.now())
+  if (there?.how === 'here') {
+    if (verb !== 'open' || !there.link) return { said: onServerWords(there, row.client), after }
+    const opened = await openThread($, undefined, `${row.client}, Open thread`, there.link)
+    return { said: opened.ok ? '' : `Couldn't open the thread for ${cleanName(row.client)} on your server: ${openWhyWords(opened.why, OPEN_WAIT_MS)}. Its address: ${there.link}`, after }
+  }
   const quick = await storedPass($, verb, row)
   if (quick && 'said' in quick) return { said: quick.said, after }
   if (quick) {
@@ -8142,7 +8357,10 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (by !== 'person' && (verb === 'update' || verb === 'start')) return ONLY_THE_PERSON[verb]
   if (verb === 'pause' || verb === 'resume') {
     await $.store.set('mm.paused', verb === 'pause')
-    return verb === 'pause' ? 'Paused on this computer: no pins or renames until /mm resume.' : 'Resumed.'
+    if (verb === 'pause') return PAUSED_SAID
+    // (0.7.177) the list on record may be a paused pass's, made this very moment: the next tick makes a whole one all the same
+    await $.store.set('mm.ask', (await $.clock.now()) + 1)
+    return 'Resumed.'
   }
   // (0.5.7) whether threads start by themselves on this computer (on unless turned off); (0.5.11) and whether a
   // client's thread is updated by itself: the same switch. (0.5.23) A linked thread older than 7 business days is
@@ -8224,7 +8442,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      `paused: ${Boolean(await $.store.get('mm.paused'))}`, ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
+      (await $.store.get('mm.paused')) ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
@@ -10315,6 +10533,8 @@ async function runSwitchPlan($: EngineInterface, h: string, script: string, at: 
   await logAuto($, `switch plan for --at ${at}: ${state} in ${Math.round((done - started) / 1000)}s${why ? ` (${why})` : ''}`)
 }
 
+/** (0.7.177) The sessions `awayNote` has looked at again for the app's tools (`sessionToolsSoon`): once each. */
+const lookedSoon = new Set<string>()
 /**
  * (0.7.11, Rob 2026-10-30: "switching profiles all the time. It needs to be able to detect and adapt to that.") The one
  * line the first prompt the person types after a switch of Claude profiles carries for Claude (`awayPromptLine`): the
@@ -10349,15 +10569,27 @@ async function awayNote($: EngineInterface, text: string, origin: string | undef
   // ⛔ (0.7.119, 12-03 switch fix 5) a client whose switch card is up since this switch is left out: the person presses that card
   const carded = await cardedSince($, await $.clock.now())
   const list = stillAway(last, await storeGet<Record<string, string>>($, 'mm.links', {})).filter(a => !carded.has(a.projectId.toLowerCase()))
-  const routine = typeof profile?.from === 'string' && profile.from !== '' && since > 0 && (await sessionTools($)).start
+  const from = typeof profile?.from === 'string' && profile.from !== '' && since > 0
   const now = await $.clock.now()
   // (0.7.44) the account this prompt runs in, against the one on record: a switch is claimed only by a prompt that can
   // carry its line (a thread with start_session); a thread without one leaves it for the next that has one
   const key = await accountKey($)
+  // ⛔ (0.7.177) With a switch pending (this account is not the one on record, or this switch's routine line is not told yet) a thread
+  // seconds old is looked at again for the app's tools (`sessionToolsSoon`), once a session: on 2026-12-27 a new thread's first message, 11
+  // seconds after the hop, found none and carried no line. With none pending nothing waits.
+  const onRecord = await storeGet<{ key?: unknown; since?: unknown; from?: unknown }>($, 'mm.account', {})
+  const toldNow = await storeGet<{ since?: unknown; routine?: unknown; account?: unknown }>($, 'mm.awayTold', {})
+  const hopped = Boolean(key) && typeof onRecord.key === 'string' && onRecord.key !== '' && onRecord.key !== key
+  const onAcct = onRecord.key === key && Number(onRecord.since) > 0 && toldNow.account === Number(onRecord.since) && since >= Number(onRecord.since) && since - Number(onRecord.since) <= SWITCH_SAME_MS
+  const untold = from && !(toldNow.routine === true && (toldNow.since === since || onAcct))
+  const id = await instanceId($)
+  const look = (hopped || untold) && !lookedSoon.has(id)
+  if (look) lookedSoon.add(id)
+  const start = (await (look ? sessionToolsSoon($) : sessionTools($))).start
+  const routine = from && start
   let switched = false
   let acct: number | undefined
   if (key) {
-    const start = (await sessionTools($)).start
     const rec = await patchStore<{ key?: unknown; since?: unknown; from?: unknown }>($, 'mm.account', {}, fresh => {
       if (fresh.key === key) return false
       const old = typeof fresh.key === 'string' && fresh.key !== '' ? fresh.key : undefined

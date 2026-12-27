@@ -1178,6 +1178,10 @@ export async function rcLowThreads($: EngineInterface): Promise<Set<string>> {
  * ⛔ (0.7.156) The threads that need the person now, each with how much (`rcNeedOf`): from the last sync's Needs-you
  * list, this computer's pins and links, and what threads declared. ⛔ A teammate holding a client's drafts makes it no need of this
  * person's (`needsYouSet`). Nothing on record: only what the app itself shows waiting.
+ * ⛔ (0.7.177) A client whose thread is on the person's server, by the last sync's recommendation (`server` with `here`), gives its
+ * old thread on this computer no need: neither the client's clock nor what that thread last said it waited for. What the app shows
+ * waiting in it (`asks`: an approval, a question) still counts, as it still pins. Never a project that is not a client's: its
+ * threads here are the person's own, whatever a server runs.
  */
 export async function rcNeedsNow($: EngineInterface, threads: readonly RcView[], now: number): Promise<Map<string, RcNeed>> {
   const projects = new Map<string, string[]>()
@@ -1190,11 +1194,17 @@ export async function rcNeedsNow($: EngineInterface, threads: readonly RcView[],
     needs = last ? new Set(needsYouSet(items, last.rowPins, last.at)) : needs
     red = new Set(items.filter(it => it && needs.has(it.projectId) && isRed(it, now)).map(it => it.projectId))
     waiting = new Set(Object.keys(declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))))
+    const there = new Set(Object.keys(last?.recs ?? {}).filter(pid => storedRec(last, pid)?.server?.how === 'here' && !INTERNAL_PROJECTS.has(pid)))
+    if (there.size) for (const x of await skillList($).catch(() => [])) if (x.kind !== 'client') there.delete(x.project_id)
+    const left = new Set<string>()
     const add = (sid: unknown, pid: unknown) => {
-      if (typeof sid === 'string' && isUuid(pid)) projects.set(sid, [...(projects.get(sid) ?? []), pid])
+      if (typeof sid !== 'string' || !isUuid(pid)) return
+      if (there.has(pid)) left.add(sid)
+      else projects.set(sid, [...(projects.get(sid) ?? []), pid])
     }
     for (const [sid, p] of Object.entries(await storeGet<Record<string, Pin>>($, 'mm.pins', {}))) add(sid, p?.projectId)
     for (const [pid, sid] of Object.entries(await storeGet<Record<string, string>>($, 'mm.links', {}))) add(sid, pid)
+    for (const sid of left) if (!projects.has(sid)) waiting.delete(sid)
   } catch {
     // no record to read: what the app shows waiting still ranks first
   }

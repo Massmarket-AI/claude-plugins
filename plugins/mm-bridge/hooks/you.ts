@@ -56,7 +56,7 @@ import {
   soonerPartOf,
 } from './queue'
 import type { RowPin } from './threads'
-import { packageReady, rowPinWords } from './threads'
+import { packageReady, pinWhyWords } from './threads'
 import type { MmYouRow, MmYouSource, MmYouWait } from '../types'
 
 export type YouRow = MmYouRow
@@ -216,7 +216,7 @@ export function youWhy(it: QueueItem, now: number, clock: YouRow['clock'], from:
 export function youPin(pin: RowPin | undefined): Pick<YouRow, 'pin' | 'pinWhy'> {
   if (!pin || typeof pin !== 'object') return { pin: 'later' }
   if (pin.pinned === true) return { pin: 'pinned' }
-  return { pin: 'needs_pin', pinWhy: rowPinWords(pin).replace(/^not pinned(?::\s*)?/, '') || 'not pinned' }
+  return { pin: 'needs_pin', pinWhy: pinWhyWords(pin) || 'not pinned' }
 }
 
 /** The row's pin as the pane says it: `pinned`, `needs a pin: you unpinned it`, `no pin needed yet`. */

@@ -78,6 +78,13 @@ export type MmRow = {
   dormant?: true
   /** (0.7.34) On a row of `Needs you now` that should be pinned: whether its thread is, and why not, as the pin report says. */
   pin?: { pinned: boolean; why?: string }
+  /**
+   * (0.7.177) The client has a thread on the person's own server. `here`: it is this client's thread, on this Claude profile, so
+   * the row's action is Open thread (`link`, its address on the web) or, with no link or a `private` one, none. `other`: it is on
+   * another Claude account (`account` when its name is known), and `unchecked`: the server has not reported for an hour; both only
+   * add a few words to `extra`, and the row is otherwise as it would be. Absent for a person with no server.
+   */
+  server?: { how: 'here' | 'other' | 'unchecked'; account?: string; link?: string; private?: true }
 }
 
 /**

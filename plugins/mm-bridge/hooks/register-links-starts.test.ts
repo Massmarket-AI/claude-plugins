@@ -556,7 +556,7 @@ describe('R6: the commands', () => {
     // neither verb is offered to Claude as something the tool takes
     expect(w.registered[1]).not.toContain('"update <client>"')
     expect(w.registered[1]).not.toContain('"start <client>"')
-    expect(await mm($, 'pause')).toBe('Paused on this computer: no pins or renames until /mm resume.')
+    expect(await mm($, 'pause')).toBe('Paused: the numbers stay live; nothing is pinned, renamed, updated or started on its own.')
     expect(await mm($, 'resume')).toBe('Resumed.')
     expect(await mm($, 'status')).toContain(`this thread: ${SELF}`)
     expect(await mm($, 'view')).toBe('This thread is not linked to a client. Use /mm link <client>.')
