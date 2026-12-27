@@ -797,13 +797,20 @@ export async function claimUsed($: EngineInterface): Promise<void> {
  * MCP ones as `mcp__<server>__<tool>`), at most once in TOOLS_EVERY_MS for a session; never from a version. A listing
  * that names neither says nothing: spawn_task first, as before 0.5.7, and the app's "no connected MCP tool" answer
  * then says which it is (`noTool`, `sawTools`).
+ * ⛔ (0.7.177) A listing with none of the app's session tools (`mcp__ccd_session__*`) is not kept at all: a thread a few seconds
+ * old does not list them yet. On 2026-12-27 a new thread's first message, 11 seconds after a profile switch, found none, and the
+ * switch line waited for the next message (`sessionToolsSoon`). Until 0.7.177 that answer stood for TOOLS_EVERY_MS.
  */
 const toolsSeen = new Map<string, { start: boolean; spawn: boolean; at: number }>()
 export async function sessionTools($: EngineInterface): Promise<{ start: boolean; spawn: boolean }> {
+  const was = toolsSeen.get(await instanceId($))
+  if (was && (await $.clock.now()) - was.at < TOOLS_EVERY_MS) return was
+  return lookTools($)
+}
+/** One look at the listing, whatever the last one said, kept as `sessionTools` says. */
+async function lookTools($: EngineInterface): Promise<{ start: boolean; spawn: boolean }> {
   const id = await instanceId($)
   const now = await $.clock.now()
-  const was = toolsSeen.get(id)
-  if (was && now - was.at < TOOLS_EVERY_MS) return was
   let names: string[] = []
   try {
     names = (await $.tool.list()).map(t => t.name)
@@ -813,8 +820,26 @@ export async function sessionTools($: EngineInterface): Promise<{ start: boolean
   const start = names.includes('mcp__ccd_session__start_session')
   const spawn = names.includes('mcp__ccd_session__spawn_task')
   const seen = start || spawn ? { start, spawn, at: now } : { start: false, spawn: true, at: now }
-  toolsSeen.set(id, seen)
+  if (names.some(n => n.startsWith('mcp__ccd_session__'))) toolsSeen.set(id, seen)
+  else toolsSeen.delete(id)
   return seen
+}
+/** (0.7.177) How long `sessionToolsSoon` waits between two looks. */
+const TOOLS_LOOK_MS = 500
+/**
+ * (0.7.177) `sessionTools` for a thread that may be seconds old: with no start_session listed in a thread of the desktop app, it
+ * looks again every TOOLS_LOOK_MS for at most `ms`, and answers as soon as it is there. Anywhere else, one look.
+ * ⛔ Only where the answer is worth the wait (a profile switch is pending): its waits are the hook's own time (`aSecond`), of
+ * which a hook has 10 seconds, so `ms` stays a few seconds.
+ */
+export async function sessionToolsSoon($: EngineInterface, ms = 3_000): Promise<{ start: boolean; spawn: boolean }> {
+  let tools = await sessionTools($)
+  if (tools.start || (await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return tools
+  for (let waited = 0; !tools.start && waited + TOOLS_LOOK_MS <= ms; waited += TOOLS_LOOK_MS) {
+    await $.clock.sleep(TOOLS_LOOK_MS)
+    tools = await lookTools($)
+  }
+  return tools
 }
 export async function sawTools($: EngineInterface, tools: { start: boolean; spawn: boolean }): Promise<void> {
   toolsSeen.set(await instanceId($), { ...tools, at: await $.clock.now() })

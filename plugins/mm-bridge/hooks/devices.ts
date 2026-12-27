@@ -8,6 +8,9 @@
 
 import type { EngineInterface } from 'claude-code'
 import { machineIdOf } from './machine'
+import { holdOf, markLine, readHome, serverRows, serverThreads } from './server-home'
+import type { ServerHome, ServerMark, ServerRow } from './server-home'
+import { cleanName } from './queue'
 
 /**
  * §2: a device's role as its setup report says it (`device_role`): null until the hook sends one. (Resource feed v2: OW's typed
@@ -34,6 +37,8 @@ export type PinDevice = {
   current: boolean
   reportedAt: number
   threads: string[]
+  /** (0.7.177) A server's threads by project id, each with what its report says of it (server-home.ts). Absent: no server, or a list an older version kept. */
+  there?: Record<string, ServerRow>
   /** (0.7.155) When the person was last active there, as that computer said it (its last typed prompt). Absent: not known. */
   activeAt?: number
 }
@@ -80,6 +85,7 @@ export function devicesOf(body: unknown, myId: string): PinDevice[] | null {
       current: d.current === true,
       reportedAt: Date.parse(String(d.reported_at ?? '')),
       threads,
+      ...(server ? { there: serverRows(d.items, d.extra) } : {}),
       ...(Number.isFinite(Date.parse(String(d.last_active_at ?? ''))) ? { activeAt: Date.parse(String(d.last_active_at)) } : {}),
     })
   }
@@ -92,16 +98,6 @@ export function onNow(mine: readonly PinDevice[], myId: string, now: number): Pi
   return mine.filter(x => x.id === myId || x.server || Math.abs(now - x.reportedAt) < COMPUTER_ON_MS)
 }
 
-/**
- * (0.7.174) Whether a server of theirs shows a thread for this client now. A thread that runs on the server with no app (the
- * control tower's skills/profile-switch, `server-clocks.mjs`) is reported by that job every half hour at the latest, as the
- * server's own pin report; a thread started there from this computer's app is in this app's list and is not. Silence for
- * COMPUTER_ON_MS is a job that stopped or a person with no such thread left, and then nothing is held back. Pure.
- */
-export function onTheirServer(mine: readonly PinDevice[], myId: string, projectId: string, now: number): boolean {
-  return mine.some(x => x.server && x.id !== myId && Math.abs(now - x.reportedAt) < COMPUTER_ON_MS && x.threads.includes(projectId.toLowerCase()))
-}
-
 /** (0.7.148) What this device does about a client with no thread: start it, or put up its card with one added line (or none). */
 export type DeviceCall = { start: true } | { start: false; line: string | null }
 
@@ -110,11 +106,14 @@ export type DeviceCall = { start: true } | { start: false; line: string | null }
  * Two or more: start only when (a) no other device in D shows a thread for this client, and (b) this device is the `current` one.
  * Otherwise the card, with its line, placed verbatim. ⛔ (0.7.159) D holds only computers that are on now (`onNow`); with the
  * `current` one off, the one of the rest they were active on last starts it. ⛔ (0.7.174) Before all of that: a thread their own
- * server shows for this client (`onTheirServer`) is that client's thread, so no computer starts a second one. Pure.
+ * server shows for this client is that client's thread, so no computer starts a second one. ⛔ (0.7.177) Nor does one start it by
+ * itself beside a thread there on another Claude account than `key`, or while the server has been silent for an hour to a day: the
+ * card says which (server-home.ts `holdOf`), and the person starts it. Pure.
  */
-export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number, typed: number | null = null): DeviceCall {
+export function deviceCall(mine: readonly PinDevice[], myId: string, projectId: string, client: string, now: number, typed: number | null = null, key = ''): DeviceCall {
   const pid = projectId.toLowerCase()
-  if (onTheirServer(mine, myId, pid, now)) return { start: false, line: `The thread for ${client} is on your server.` }
+  const there = holdOf({ key, threads: serverThreads(mine, myId) }, pid, now)
+  if (there) return { start: false, line: markLine(there, client) }
   const d = onNow(mine, myId, now).filter(x => !x.server)
   if (d.length <= 1) return { start: true }
   const has = d.find(x => x.id !== myId && x.threads.includes(pid))
@@ -144,7 +143,14 @@ export function deviceInUse(mine: readonly PinDevice[], myId: string, typed: num
   return typed !== null && typed >= cur.activeAt ? null : cur
 }
 
-/** (0.7.148) The person's devices as last read (`mm.devices`): `{ at, member, id, mine }`, mine null when not known. */
+/** What a read of the devices needs; `key`: the profile this session is signed in to (`here.ts` `profileKeyOf`, passed in: here.ts imports this file's readers). */
+export type DevicesAsk = { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number; key?: () => Promise<string> }
+
+/**
+ * (0.7.148) The person's devices as last read (`mm.devices`): `{ at, member, id, mine }`, mine null when not known. (0.7.177) `servers`:
+ * the threads their servers held at the last read that worked, in this record so that no second one is read (0.7.101: a read of the
+ * store parses all of it); absent when they have no server.
+ */
 const DEVICES_KEY = 'mm.devices'
 /** As `computersSeen` caches today (COMPUTERS_READ_MS, COMPUTERS_RETRY_MS). */
 const DEVICES_READ_MS = 30 * 60_000
@@ -158,8 +164,17 @@ const DEVICES_SHARED_MS = 10 * 60_000
  */
 export async function devicesSeenOf(
   $: EngineInterface,
-  o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
+  o: DevicesAsk,
 ): Promise<{ id: string; mine: PinDevice[] } | null> {
+  const seen = await devicesReadOf($, o)
+  return seen?.mine ? { id: seen.id, mine: seen.mine } : null
+}
+
+/** The same with `servers`, which outlives a read that failed: `mine` is null then. */
+async function devicesReadOf(
+  $: EngineInterface,
+  o: DevicesAsk,
+): Promise<{ id: string; mine: PinDevice[] | null; servers?: unknown } | null> {
   try {
     const id = await machineIdOf($)
     const member = id ? await o.member() : null
@@ -167,8 +182,11 @@ export async function devicesSeenOf(
     const had = obj(await $.store.get(DEVICES_KEY))
     const age = o.now - Number(had?.at)
     const known = Array.isArray(had?.mine)
-    const every = !known ? DEVICES_RETRY_MS : (had?.mine as PinDevice[]).filter(d => !d.server).length > 1 ? DEVICES_SHARED_MS : DEVICES_READ_MS
-    if (had && had.member === member && had.id === id && age >= 0 && age < every) return known ? { id, mine: had.mine as PinDevice[] } : null
+    // (0.7.177) and as often while a server of theirs shows threads: what it says is an hour's word (server-home.ts SERVER_SEEN_MS)
+    const shared = known && ((had?.mine as PinDevice[]).filter(d => !d.server).length > 1 || (had?.mine as PinDevice[]).some(d => d.server && d.id !== id && d.threads.length > 0))
+    const every = !known ? DEVICES_RETRY_MS : shared ? DEVICES_SHARED_MS : DEVICES_READ_MS
+    const ours = had?.member === member && had?.id === id
+    if (had && ours && age >= 0 && age < every) return { id, mine: known ? (had.mine as PinDevice[]) : null, servers: had.servers }
     let mine: PinDevice[] | null = null
     try {
       const r = await $.http.fetch(`${o.ext}/bridge-pins`, { headers: await o.headers(), timeoutMs: 15_000 })
@@ -176,17 +194,37 @@ export async function devicesSeenOf(
     } catch {
       mine = null
     }
-    await $.store.set(DEVICES_KEY, { at: o.now, member, id, mine })
-    return mine ? { id, mine } : null
+    // (0.7.177) a read that failed leaves the last one to age: `holdOf` stops vouching for it after an hour and drops it after a day
+    const held = mine ? serverThreads(mine, id) : null
+    const servers = held ? (Object.keys(held).length ? held : undefined) : ours ? had?.servers : undefined
+    await $.store.set(DEVICES_KEY, { at: o.now, member, id, mine, ...(servers ? { servers } : {}) })
+    return { id, mine, servers }
   } catch {
     return null
+  }
+}
+
+/**
+ * ⛔ (0.7.177) The threads the person's servers hold, beside the profile they are signed in to on this computer: what `holdOf` reads.
+ * Undefined when they have none, or none is known. The read is `devicesSeenOf`'s, kept as long as that keeps it: every sync asks it, so
+ * a person with no server makes that request too (about two an hour), which is how a first server is found. Never throws.
+ */
+export async function serverHomeOf(
+  $: EngineInterface,
+  o: DevicesAsk,
+): Promise<ServerHome | undefined> {
+  try {
+    const seen = await devicesReadOf($, o)
+    return seen?.servers ? readHome({ key: (await o.key?.()) ?? '', threads: seen.servers }) : undefined
+  } catch {
+    return undefined
   }
 }
 
 /** ⛔ (0.7.155) The computer the person is on now, when it is another than this one (`deviceInUse`), or null. Never throws. */
 export async function inUseElsewhere(
   $: EngineInterface,
-  o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
+  o: DevicesAsk,
   typed: number | null,
 ): Promise<PinDevice | null> {
   const seen = await devicesSeenOf($, o)
@@ -202,22 +240,33 @@ const cardLines = new Map<string, { at: number; line: string }>()
  */
 export async function deviceStartOf(
   $: EngineInterface,
-  o: { ext: string; member: () => Promise<string | null>; headers: () => Promise<Record<string, string>>; now: number },
+  o: DevicesAsk,
   projectId: string,
   client: string,
   typed: number | null = null,
 ): Promise<boolean | null> {
   cardLines.delete(projectId)
   const seen = await devicesSeenOf($, o)
-  if (!seen) return null
-  const call = deviceCall(seen.mine, seen.id, projectId, client, o.now, typed)
+  if (!seen) {
+    // (0.7.177) the devices could not be read now: a thread their server showed in the last day still holds a start back
+    const there = holdOf(await serverHomeOf($, o), projectId, o.now)
+    if (!there) return null
+    cardLines.set(projectId, { at: o.now, line: markLine(there, client) })
+    return false
+  }
+  const call = deviceCall(seen.mine, seen.id, projectId, client, o.now, typed, (await o.key?.()) ?? '')
   if (!call.start && call.line) cardLines.set(projectId, { at: o.now, line: call.line })
   return call.start
 }
 
-/** (0.7.148) A card with the line the device check gave it this tick: on its line under the title and at the end of its brief. */
-export function withCardLine<C extends { it: { projectId: string }; tldr: string; prompt: string }>(c: C, now: number): C {
+/**
+ * (0.7.148) A card with the line the device check gave it this tick: on its line under the title and at the end of its brief.
+ * (0.7.177) A card that went up before that check was reached (`/mm autostart off`, no room, a start that was refused) says what the
+ * sync knows of a thread on the person's server (`server`, register-pure.ts `Need`). One line, never both.
+ */
+export function withCardLine<C extends { it: { projectId: string; client?: string }; tldr: string; prompt: string; server?: ServerMark }>(c: C, now: number): C {
   const kept = cardLines.get(c.it.projectId)
-  if (!kept || kept.at !== now) return c
-  return { ...c, tldr: `${c.tldr}\n${kept.line}`, prompt: `${c.prompt}\n\n${kept.line}` }
+  const line = kept && kept.at === now ? kept.line : c.server ? markLine(c.server, cleanName(c.it.client ?? '')) : ''
+  if (!line) return c
+  return { ...c, tldr: `${c.tldr}\n${line}`, prompt: `${c.prompt}\n\n${line}` }
 }

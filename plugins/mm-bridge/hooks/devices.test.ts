@@ -6,7 +6,7 @@
 // Every client, person and device below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
-import { deviceCall, deviceInUse, devicesOf, isServer, onNow, onTheirServer, roleOf, withCardLine } from './devices'
+import { deviceCall, deviceInUse, devicesOf, isServer, onNow, roleOf, serverHomeOf, withCardLine } from './devices'
 import type { PinDevice } from './devices'
 import { VERSION, computersIn } from './register'
 import { teamFrom, teamText } from './team'
@@ -85,9 +85,18 @@ describe('0.7.148 BR-2: the device rule, pure', () => {
     expect(deviceCall([pd(), server()], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual(held)
     // whichever computer asks, and before which of them is the current one
     expect(deviceCall([pd({ current: false }), other({ current: true }), server()], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual(held)
-    // ⛔ only while the server still says so: its job stopped, or the report has no time
-    expect(deviceCall([pd(), server({ reportedAt: NOW - HOUR })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+    // ⛔ (0.7.177) silent for an hour: still no second thread by itself, and the card says why; after a day, or with no time, nothing
+    const silent = { start: false, line: "I couldn't check your server. Cedar Dental had a thread there at the last look, so look there before you start a second one." }
+    expect(deviceCall([pd(), server({ reportedAt: NOW - HOUR })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual(silent)
+    expect(deviceCall([pd(), server({ reportedAt: NOW - 24 * HOUR })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
     expect(deviceCall([pd(), server({ reportedAt: Number.NaN })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
+    // ⛔ (0.7.177) on another Claude account than the one signed in to here: the card names it
+    const goso = server({ there: { [CEDAR]: { key: 'b'.repeat(16), account: 'goso' } } })
+    expect(deviceCall([pd(), goso], MINE, CEDAR, 'Cedar Dental', NOW, null, 'a'.repeat(16))).toEqual({
+      start: false,
+      line: 'Cedar Dental also has a thread on your server, under the goso Claude account. Read it before you start a second one.',
+    })
+    expect(deviceCall([pd(), goso], MINE, CEDAR, 'Cedar Dental', NOW, null, 'b'.repeat(16))).toEqual(held)
     // another client's thread there holds nothing back
     expect(deviceCall([pd(), server({ threads: ['11111111-2222-4333-8444-555555555555'] })], MINE, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
     // a thread with nothing due counts too, from a server's report only: a computer's rows read as they did
@@ -95,7 +104,7 @@ describe('0.7.148 BR-2: the device rule, pure', () => {
     const read = devicesOf({ devices: [rows('computer', MINE, 'darwin'), rows('server', HEL, 'linux')] }, MINE)
     expect(read?.map(d => d.threads)).toEqual([[], [CEDAR]])
     // and the server's own report never holds the server itself back
-    expect(onTheirServer([server()], HEL, CEDAR, NOW)).toBe(false)
+    expect(deviceCall([server()], HEL, CEDAR, 'Cedar Dental', NOW)).toEqual({ start: true })
   })
 
   test('D of two: (a) another device that is on shows the thread: the card, its line', () => {

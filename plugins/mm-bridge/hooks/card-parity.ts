@@ -75,6 +75,8 @@ const SEND_BODY = /\brp-(?:mail-body|bub-out|dc-body|pre|quote)\b/
 const STEP_HEAD = /^\*\*\d+\. /
 const SECTIONS: Record<string, string> = {
   'Every question answered?': 'Every question answered?',
+  // (0.7.177, 2026-12-27) The page has printed Money calls since 2026-11-29 and the card draws it; without this every such package was "not ready".
+  'Money calls': 'Money calls',
   'ETA or proof for every open ticket?': 'ETA or proof for every open ticket?',
   'What we said before': 'What we said before',
   'Their message': 'Their message',
