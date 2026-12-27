@@ -1741,6 +1741,11 @@ export const readyPackages = (items: readonly Pick<QueueItem, 'kind' | 'packageI
  * or the bridge reloading, does not jump.
  */
 export const packageArrived = (had: readonly string[] | null, ready: readonly string[]): boolean => had !== null && ready.some(id => !had.includes(id))
+/** (0.7.175) The most packages a thread remembers as seen: the newest stay. */
+export const SEEN_PACKAGES_MAX = 200
+/** (0.7.175) What a thread has seen, with what is ready now: a package stays seen after it leaves the list. */
+export const keptPackages = (had: readonly string[] | null, ready: readonly string[]): string[] =>
+  [...(had ?? []).filter(id => !ready.includes(id)), ...ready].slice(-SEEN_PACKAGES_MAX)
 
 /** (0.7.34) Whether a client's mail still waits for its package, up to `wait` after the newest message: no chip for its new thread yet. */
 export const awaitingPackage = (it: Pick<QueueItem, 'messages' | 'packageId' | 'newest'>, now: number, wait: number): boolean =>

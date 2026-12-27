@@ -12,7 +12,7 @@ import {
 import type { Feed, FeedThread, QueueItem } from './queue'
 import {
   autoLinkFate, cardedClients, declaredOf, declaredOther, FRESH_SAVING, freshParagraph, freshReading, HANDLER_QUERY, HANDLER_WAIT_MS, handlerOf,
-  KICKOFF_PENDING_MS, onlyClients, ownerOf, packageArrived, readyPackages, recordLooksFinished, recordPrs, runState, runWaitsOf, runWaitSuffix, runWaitWhy,
+  KICKOFF_PENDING_MS, keptPackages, onlyClients, ownerOf, packageArrived, readyPackages, recordLooksFinished, recordPrs, runState, runWaitsOf, runWaitSuffix, runWaitWhy,
   seenNow, signatureOf, startFillSaid, THREAD_ID,
 } from './threads'
 import type { AppThread, CacheLife, CostSeen, FirstSeen, Pairs, Replaced, Row, Sent } from './threads'
@@ -794,12 +794,15 @@ export async function claim($: EngineInterface, projectId: string | undefined, s
  * (`packageArrived`) scrolls the pane to its top, where the client part and Needs you now are. A pane that is not drawn, or a
  * surface that does not scroll it, says why (`deny`) or throws, and nothing else happens. (The test kit has no window to move:
  * its engine answers this call "no implementation", so the tests cover `packageArrived` and the order, not the move.)
+ * (0.7.175) A package that left the list for one sync and came back is not one that arrived: what was seen stays seen
+ * (`keptPackages`), so the pane never goes back to its top twice for the same package while a person is scrolling it.
  */
 export async function revealNewPackages($: EngineInterface, items: readonly QueueItem[]): Promise<void> {
   const ready = readyPackages(items)
   const { value: seen } = await $.state.get(SEEN_PACKAGES)
   const had = Array.isArray(seen) ? seen : null
-  if (!had || had.length !== ready.length || had.some((id, n) => id !== ready[n])) await $.state.set(SEEN_PACKAGES, ready)
+  const kept = keptPackages(had, ready)
+  if (!had || had.length !== kept.length || had.some((id, n) => id !== kept[n])) await $.state.set(SEEN_PACKAGES, kept)
   if (!packageArrived(had, ready)) return
   try {
     await $.ui.scroll({ in: PANE_QUEUE, to: 'start', block: 'start' })

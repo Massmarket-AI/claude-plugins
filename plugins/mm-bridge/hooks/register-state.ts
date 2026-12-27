@@ -128,6 +128,42 @@ export async function selfId($: EngineInterface): Promise<string> {
   return me.sessionId
 }
 
+/**
+ * (0.7.175) What the pane drew from the store last, by surface: `ask` is the whole of what it was asked with but the scroll's place.
+ * A store read takes the whole file again (1.8 MB on Rob's Mac, three reads a draw: 35 to 75 ms), and the engine asks for the pane
+ * again at every step of a scroll. So a draw of a place already passed was done after the scroll had gone on, and in the desktop app
+ * the panel jumped back up (Rob, 2026-12-26: "Side panel keeps getting stuck when I try to scroll down. It jumps back up").
+ */
+const paneKept = new Map<string, { ask: string; offset: number; at: number; panel: unknown; offer: number }>()
+/** How long a scroll goes on with what was read: the store is read again at the first draw after it. */
+export const PANE_KEPT_MS = 15_000
+
+/** The pane's ask in two parts: the scroll's place, and everything else. */
+export function paneAsk(e: { surface: unknown; requestId?: unknown; viewport?: unknown; props?: unknown }): { ask: string; offset: number } {
+  const scroll = (e.props as { scroll?: { offset?: unknown } } | undefined)?.scroll
+  const ask = JSON.stringify([e.surface, e.requestId, e.viewport, e.props], (k, v) => (k === 'offset' ? undefined : v))
+  return { ask, offset: Number(scroll?.offset) || 0 }
+}
+
+/**
+ * What the pane needs of the store: read, or, when only the scroll moved since the last draw there, what that draw read. ⛔ Every
+ * `$.state` value is still read at each draw, so nothing the bridge learns waits for the scroll to end; a press writes state too, and
+ * the draw it asks for is at the same place, so it reads the store. `scrolled` says which it was. `list` is the version of the client list: a new one reads it too.
+ */
+export async function paneStore<P>(e: Parameters<typeof paneAsk>[0], list: number, now: number, read: () => Promise<{ panel: P; offer: number }>): Promise<{ panel: P; offer: number; scrolled: boolean }> {
+  const surface = String(e.surface)
+  const { ask: asked, offset } = paneAsk(e)
+  const ask = `${list} ${asked}`
+  const kept = paneKept.get(surface)
+  if (kept && kept.ask === ask && kept.offset !== offset && now - kept.at >= 0 && now - kept.at < PANE_KEPT_MS) {
+    kept.offset = offset
+    return { panel: kept.panel as P, offer: kept.offer, scrolled: true }
+  }
+  const got = await read()
+  paneKept.set(surface, { ask, offset, at: now, ...got })
+  return { ...got, scrolled: false }
+}
+
 /** This thread's id as the timer already learnt it, or '': no app call is made to find it out. */
 export async function knownSelf($: EngineInterface): Promise<string> {
   return selves.get(await instanceId($)) ?? ''
