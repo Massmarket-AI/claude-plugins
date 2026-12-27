@@ -2643,7 +2643,10 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
 
     test('a thread without start_session leaves the switch on record as it was, for a thread that can carry its line', async ($, on) => {
       const w = inBEnv(on, envOf(ACCT_B, ORG_B), { 'mm.account': { key: KEY_A, since: NOW - DAYS } }, 'spawn')
-      await say($, 'morning')
+      // (0.7.177) with a switch on record it looks again for the app's tools, for 3 seconds of this clock (`sessionToolsSoon`)
+      const said = say($, 'morning')
+      for (let i = 0; i < 7; i++) await w.clock.advance(500)
+      await said
       expect(routineLines(w)).toHaveLength(0)
       expect(w.stored['mm.account']).toEqual({ key: KEY_A, since: NOW - DAYS })
     })
