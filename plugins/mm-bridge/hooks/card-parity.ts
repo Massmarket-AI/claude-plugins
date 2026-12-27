@@ -76,6 +76,8 @@ const STEP_HEAD = /^\*\*\d+\. /
 const SECTIONS: Record<string, string> = {
   'Every question answered?': 'Every question answered?',
   'ETA or proof for every open ticket?': 'ETA or proof for every open ticket?',
+  // (0.7.176) A person's first package: where we found them, their post and what we sent before they replied.
+  'How we met them': 'How we met them',
   'What we said before': 'What we said before',
   'Their message': 'Their message',
   'Client reply': 'Our reply to the client',
