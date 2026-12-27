@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.174'
+export const VERSION = '0.7.175'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2915,7 +2915,7 @@ import {
   lookedAgain, mintedHere, minting, mintPause, newDraw, newerMod, noteAwake, noteInbound, noteRow, noteSeen, notFinishedBy, oneAtATime, ownCheck, ownChips,
   ownIn, ownWork, paneTitle, partsDrawn, pendingTasks, pickups, placeChip, placedSearched, pressing, primaryTitleOf, putStatus, RC_PROCESS, rcAsked, rcCapNow,
   rcCut, rcLookUp, rcPassing, recentAskPages, recordSelf, replacedNote, resolving, roomNow, sawTools, selfId, selfLooks, sending, sentHere, sessionTools,
-  setCurrent, shownKept, shownRec, skillsAsked, startAllOffer, stopNote, stoppedPass, storedNeeds, switchPrepPressed, tellBuildUnpinned, tellDrawFailed,
+  paneStore, setCurrent, shownKept, shownRec, skillsAsked, startAllOffer, stopNote, stoppedPass, storedNeeds, switchPrepPressed, tellBuildUnpinned, tellDrawFailed,
   threadKey, timeWaits, topLevelNow, versionChecked, viewTried, withdrawing, withdrawnHere, youLooking,
 } from './register-state'
 export {
@@ -10951,8 +10951,10 @@ export const register: Register = on => {
     // satellite's list is the one stored there before it was one (Dec 15), with no links: every client on it with a thread on the
     // person's computer counted as not started, with a Start. So there the list, its count, its Starts and the dots are not drawn.
     const away = await satelliteHere($)
-    const { value: listed } = await $.state.get(QUEUE)
+    const { value: listed, version: listVersion } = await $.state.get(QUEUE)
     const queue = away ? undefined : listed
+    // Nothing synced yet, or a value an older version of this plugin left in this session.
+    const hasList = Boolean(queue && Array.isArray(queue.rows))
     const { value: notice } = await $.state.get(NOTICE)
     // (0.7.80) the row a failed Open thread offered its one press for: only while it still reads Open thread for that thread
     const openOffer = notice?.text ? notice.offer : undefined
@@ -10962,7 +10964,12 @@ export const register: Register = on => {
         : undefined
     const { value: folds } = await $.state.get(FOLDS)
     // (0.7.34) the two parts that fold: each thread's own press, else this computer's last one
-    const panel = await storeGet<Panel>($, 'mm.panel', {})
+    // ⛔ (0.7.175) the store's part of the pane, with (0.5.12) the Start all button: two or more clients that need a new thread. A
+    // scroll does not read the store again (`paneStore`)
+    const { panel, offer, scrolled } = await paneStore(e, listVersion, await $.clock.now(), async () => ({
+      panel: await storeGet<Panel>($, 'mm.panel', {}),
+      offer: hasList ? await startAllOffer($) : 0,
+    }))
     const needsOpen = folds?.needs ?? panel.needs ?? true
     const teamOpen = folds?.teamNow ?? panel.teamNow ?? false
     const { value: teamNow } = await $.state.get(TEAMNOW)
@@ -11008,8 +11015,6 @@ export const register: Register = on => {
     // (0.6.0) this thread's Tracking part: what it is counted to, and the time tracked to that project
     const { value: track } = await $.state.get(TRACK)
     const tracking = track && track.pid && Array.isArray(track.lines) && track.lines.length ? track : undefined
-    // Nothing synced yet, or a value an older version of this plugin left in this session.
-    const hasList = Boolean(queue && Array.isArray(queue.rows))
     // ⛔ (0.7.103) the usage band, at the very top: the person's Claude credit and GPT portions, one quiet line a piece; nothing at
     // all while there is no good read (a failed or late read hides it). Anything wrong in it draws no band and nothing else.
     let usage: UsageLine[] = []
@@ -11049,8 +11054,6 @@ export const register: Register = on => {
     const here = await knownSelf($)
     // (0.7.117, OW ticket 5ca6ac05) the threads whose bridge stopped, by app id: a row whose thread is one says so under it
     const stoppedBy = new Map(((await $.state.get(STOPPED)).value?.threads ?? []).map(t => [t.sid, t.title] as const))
-    // (0.5.12) the Start all button, from what is stored: two or more clients that need a new thread
-    const offer = hasList ? await startAllOffer($) : 0
     const drawRow = (row: Row, lead: string) => (
       <Box flexDirection="column" marginTop={1}>
         {/* (0.7.34) what is pinned is easy to see: the photo's marks. A thread that should be pinned and is not says why; a row with no thread already says so */}
@@ -11243,7 +11246,8 @@ export const register: Register = on => {
     }
     // (0.7.73) the "You" section: the strip's dots (each press opens its line under them), then the clients that need the person
     const { value: you } = await $.state.get(YOU)
-    if (!you && !away) void youPass($)
+    // ⛔ (0.7.175) never started by a scroll: a pass that failed or has not ended would start again at every step, reading the store
+    if (!you && !away && !scrolled) void youPass($)
     const youShown = !away && you && Array.isArray(you.dots) ? you.dots : []
     const youOpen = youShown.find(d => d.key === you?.open)
     // (0.7.85) today's numbers: the person's own line under the dots (a press says what it counts), and the team's for Team now
