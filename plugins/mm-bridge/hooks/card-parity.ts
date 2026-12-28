@@ -78,6 +78,8 @@ const SECTIONS: Record<string, string> = {
   // (0.7.177, 2026-12-27) The page has printed Money calls since 2026-11-29 and the card draws it; without this every such package was "not ready".
   'Money calls': 'Money calls',
   'ETA or proof for every open ticket?': 'ETA or proof for every open ticket?',
+  // (0.7.183) A person's first package: where we found them, their post and what we sent before they replied.
+  'How we met them': 'How we met them',
   'What we said before': 'What we said before',
   'Their message': 'Their message',
   'Client reply': 'Our reply to the client',
