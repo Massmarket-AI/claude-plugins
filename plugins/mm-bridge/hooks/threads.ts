@@ -2362,7 +2362,7 @@ export const RUN_WAIT_TOOL_TEXT = `"waiting queued <when>[, <when>] ticket <tick
 export const RUN_WAIT_REFUSED = 'Not recorded: say "waiting queued <when>[, <when>] ticket <ticket id> note "<words>" -- <what the run checks>", each <when> as YYYY-MM-DD HH:MM New York time (or an ISO time with its offset), no earlier than 2 hours ago and within 14 days, at most 6 runs, the full id of the OW ticket the runs note their results on, and in quotes the words (4 to 80 characters) every run\'s own note on it carries. Add fail "<word>" for each word besides SHORT that means a run failed, at most 4.'
 
 /** (0.7.84) The fail words a wait is read for, for its answers: `SHORT`, or `SHORT or FAILED`. */
-const failWordsText = (w: Pick<RunWait, 'fails'>): string => failWordsOf(w).join(' or ')
+export const failWordsText = (w: Pick<RunWait, 'fails'>): string => failWordsOf(w).join(' or ')
 
 /** (0.7.70) What it answers once the wait is on record. (0.7.115) As Queued. */
 export function runWaitNoted(w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string {

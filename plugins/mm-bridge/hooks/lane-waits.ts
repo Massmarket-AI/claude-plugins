@@ -8,12 +8,14 @@
 //   the bridge in the thread   writes it, notes the person's answer, and takes it off when the turn that acts on the answer ends (lane-ask.ts)
 //   a job on the server        reads it from the store's file every few minutes and pins the thread (control tower,
 //                              skills/profile-switch/server-clocks.mjs, which imports this file from the newest installed bridge, as it
-//                              does server-names.ts). ⛔ The key and the shape are what that job reads: a change of either goes there too.
+//                              does server-names.ts). ⛔ The keys and the shapes are what that job reads: a change of either goes there too.
 //
 // ⛔ Nothing here needs the engine: a plain Node process imports it.
 
 import { isAnswerType } from './queue'
 import type { AnswerType } from './queue'
+import { dueText, failWordsText, runWaitsOf } from './threads'
+import type { RunWait } from './threads'
 
 /** The store's key for these questions, by session id. */
 export const LANE_WAITS = 'mm.lanewaits'
@@ -55,6 +57,30 @@ export const laneWaitNoted = (kind: string): string =>
 /** ⛔ What it answers when this server's store did not keep it: nothing else can. */
 export const LANE_WAIT_NOT_KEPT = 'Not recorded: this thread runs on the server, and its record could not be written, so nothing would be pinned. Ask the person here, and call this again in a minute.'
 /** What `waiting clear` answers there. */
-export const LANE_WAIT_CLEARED = 'Cleared: this thread no longer says it waits on the person. Within about 15 minutes its pin follows what is due for the client again.'
-/** What `waiting queued ...` answers there: refused, and why. */
-export const LANE_NO_QUEUED = 'Not recorded: "waiting queued" does not work in a thread that runs on the server by itself. Its pin follows what is due for the client: it is pinned while something is, and comes off when nothing is. Say in your reply what runs and when.'
+export const LANE_WAIT_CLEARED = 'Cleared: this thread no longer says it waits on the person or on a run. Within about 15 minutes its pin follows what is due for the client again.'
+// ---------------------------------------------------------------- (0.7.182) a thread that waits only on runs already armed
+
+/**
+ * (0.7.182, Rob 2026-12-27: "yeah when a send is scheduled its supposed to unpin") What `mm waiting queued ...` keeps there, by session id:
+ * the wait a linked thread keeps on a computer (`RunWait`, threads.ts), with no baseline and no project. The bridge keeps the words alone;
+ * the job on the server takes the baseline, reads the ticket's notes and moves the pin (control tower, skills/profile-switch/server-queued.mjs).
+ */
+export const LANE_RUNS = 'mm.laneruns'
+/** ⛔ How long after its last run a wait still counts. */
+export const LANE_RUN_MS = LANE_WAIT_MS
+
+/** ⛔ The waits on record, each checked again by the one reader of such a wait (`runWaitsOf`); one whose last run is over LANE_RUN_MS past is none. Never throws. */
+export function laneRunsOf(value: unknown, now: number): Record<string, RunWait> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  // (that reader takes the app's thread ids: a session's id goes in as one and comes out as itself)
+  const asThreads = Object.fromEntries(Object.entries(value as Record<string, unknown>).flatMap(([key, w]) => (laneId(key) ? [[`local_${laneId(key)}`, w]] : [])))
+  return Object.fromEntries(
+    Object.entries(runWaitsOf(asThreads))
+      .filter(([, w]) => now - Math.max(...w.runs.map(r => r.at)) <= LANE_RUN_MS)
+      .map(([sid, w]) => [sid.slice('local_'.length), w]),
+  )
+}
+
+/** What it answers once the wait is kept. */
+export const laneRunNoted = (w: Pick<RunWait, 'runs' | 'ticket' | 'tag' | 'fails'>): string =>
+  `Recorded: this thread is Queued. It waits only on what is already armed: ${w.runs.map(r => dueText(r.at)).join(', ')}, each noting ticket ${w.ticket.slice(0, 8)} with "${w.tag ?? ''}". Within about 15 minutes its pin comes off, and it comes back when something new reaches the client, when a run has not noted the ticket 2 hours after its time, or when a run's note says ${failWordsText(w)}. "waiting clear" takes it back.`

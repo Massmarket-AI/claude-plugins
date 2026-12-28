@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.181'
+export const VERSION = '0.7.182'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -613,7 +613,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const held = (it: QueueItem, ordinary: () => Recommendation, here = false): Recommendation => {
     const mark = holdOf(serverHome, it.projectId, now)
     if (!mark || (mark.how === 'here' && here && (internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId)))) return ordinary()
-    return mark.how === 'here' ? { state: 'current', reason: ON_SERVER, server: mark } : { ...ordinary(), server: mark }
+    return mark.how === 'here' ? { state: 'current', reason: markWords(mark), server: mark } : { ...ordinary(), server: mark }
   }
   /** (0.7.177) The pin of a client whose thread a server holds: what that server's report says, or that it said nothing. */
   const pinThere = (pid: string): RowPin => {
@@ -646,13 +646,16 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // who needs the person, as a whole pass counts them: a question or an open box in the client's thread counts whatever is due, and one
     // held off by a scheduled wait (`Last.held`, as the last whole pass left it) does not
     const said = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
+    // (0.7.182) and one queued on their server, as its report says now (never a non-client project with a live thread here: its pin is read here)
+    const ownHere = (pid: string): boolean => threadOf(pid) !== undefined && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))
+    const heldNow = heldWith(before?.held, items.map(it => it.projectId).filter(pid => !ownHere(pid)), serverHome, now)
     for (const it of items) {
       const pid = it.projectId
       const own = linked[pid] ?? ''
       const asks = (Object.hasOwn(said, own) && said[own]?.answered === undefined) || before?.boxes?.[own] !== undefined
-      if (!asks && (!pinsFor(it, now) || before?.held?.[pid] !== undefined)) continue
+      if (!asks && (!pinsFor(it, now) || heldNow?.[pid] !== undefined)) continue
       const s = threadOf(pid)
-      const [there, was] = [heldThere(serverHome, pid, now) && !(s && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))), before?.rowPins?.[pid]]
+      const [there, was] = [heldThere(serverHome, pid, now) && !ownHere(pid), before?.rowPins?.[pid]]
       if (there) rowPins[pid] = pinThere(pid)
       else if (s) rowPins[pid] = s.pinned ? { pinned: true } : was && !was.pinned ? was : { pinned: false }
       else if (was) rowPins[pid] = was
@@ -661,8 +664,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.181) with the clients pinned on their server (server-pins.ts), as in a whole pass
     const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size + pinnedThere(rowPins, pid => heldThere(serverHome, pid, now), pid => live.get(linked[pid] ?? '')?.pinned === true)
     // (what only a whole pass finds out stays as the last one left it)
-    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'held', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
-    const last: Last = { ...kept, at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
+    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
+    const last: Last = { ...kept, ...(heldNow ? { held: heldNow } : {}), at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     await showQueue($, member, items, rowsOf(items, true), pinned, now, { teammate: rowsOf(lists.teammate.filter(it => !teamLateOnly(it))), checking: rowsOf(checking), team: teamPane([...items, ...quiet, ...checking], now) }, now, last)
@@ -2471,7 +2474,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * there), a project it never lists, or a client it has not caught up with. Rob, 2026-12-27: "my private projects are on nobody's
    * needs-you list". Each stays an item of this computer's own report, still with no pin, name, start or return from the archive here.
    */
-  const unlistedThere = new Set([...saidThere].filter(pid => serverHome?.threads[pid.toLowerCase()]?.pinned === undefined))
+  const unlistedThere = new Set([...saidThere].filter(pid => serverHome?.threads[pid.toLowerCase()]?.pinned === undefined && !queuedThere(serverHome, pid, now)))
   try {
     const listedNow = [...items, ...quiet, ...checking]
     report = pinReport({
@@ -2512,11 +2515,14 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     last.rowPins = rowPinsOf(report)
     // (0.7.177) a client whose thread a server holds: its pin is the one the server's report says, or that it said nothing of it
     for (const it of items) {
-      if (saidThere.has(it.projectId) && pinsFor(it, now)) last.rowPins[it.projectId] = pinThere(it.projectId)
+      // ⛔ (0.7.182) one queued there has none: it does not need the person until the server says so again (`queuedThere`)
+      if (saidThere.has(it.projectId) && pinsFor(it, now) && !queuedThere(serverHome, it.projectId, now)) last.rowPins[it.projectId] = pinThere(it.projectId)
     }
   } catch {
     report = undefined
   }
+  const heldAll = heldWith(last.held, [...saidThere], serverHome, now)
+  if (heldAll) last.held = heldAll
   // ⛔ What this pass changed, and nothing else: a link, a pin, a name or a record another session wrote
   // while it ran is the store's, and stays. (A map the store does not hold yet is written, empty or not, as
   // a sync always left these five.)
@@ -3024,7 +3030,7 @@ import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
 import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
-import { ON_SERVER, SERVER_KNOWN_MS, heldThere, holdOf, markLine, readHome, readMark, serverLink } from './server-home'
+import { SERVER_KNOWN_MS, heldThere, heldWith, holdOf, markLine, markWords, queuedThere, readHome, readMark, serverLink } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
 import { serverOpenCommand } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
@@ -3032,11 +3038,11 @@ import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, pr
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
-import { dropLaneWait, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
+import { dropLaneRun, dropLaneWait, keepLaneRun, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
 import { hubOf } from './hub-name'
 import { pinnedThere, serverPins } from './server-pins'
 import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
-import { LANE_GUARD_LEAD, LANE_NO_QUEUED, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneWaitNoted } from './lane-waits'
+import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
@@ -4096,10 +4102,12 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   // needs to be pinned that's not pinned on this profile") the clients whose thread should be pinned here and is not, with why, and the
   // questions whose threads are not in this app
   const asks = Array.isArray(last.asks) ? last.asks : []
+  /** (0.7.182) Queued on their server: nothing to pin, and nothing that needs them. */
+  const armedThere = (i: QueueItem): boolean => storedRec(last, i.projectId)?.server?.queued === true
   const unpinnedHere = notPinnedNote(
     items
       // (0.7.177) or on the person's server, on this profile: its pin there, as that server reported it
-      .filter(i => (links[i.projectId] !== undefined || storedRec(last, i.projectId)?.server?.how === 'here') && pinsFor(i, now))
+      .filter(i => (links[i.projectId] !== undefined || storedRec(last, i.projectId)?.server?.how === 'here') && pinsFor(i, now) && !armedThere(i))
       .map(i => ({ client: cleanName(i.client), pin: last.rowPins?.[i.projectId], id: i.projectId }))
       // (one linked since the last sync still reads `no_thread` there: only a thread the sync found in another profile is said)
       .filter(r => r.pin?.why !== 'no_thread' || last.away?.some(a => a.projectId === r.id)),
@@ -4129,7 +4137,7 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   const text = bandText({
     pinned: Number(last.pinned) || 0,
     // (fix round 1, L7) anything due within the window, with a thread or not, says Needs you
-    pinsNow: asks.length > 0 || items.some(i => pinsFor(i, now)),
+    pinsNow: asks.length > 0 || items.some(i => pinsFor(i, now) && !armedThere(i)),
     noThread: noThread.map(i => ({ client: cleanName(i.client), due: clockText(i.dueAt, now), chipIn: chipIn(i.projectId), chipHere: Boolean(me) && liveChip(chips, i.projectId)?.threadId === me })),
     chipsElsewhere: [...elsewhere.values()],
     stillOpen: stillOpen ? cleanName(stillOpen.client) : undefined,
@@ -10186,16 +10194,20 @@ async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   const me = there ? await serverSelf($) : await selfId($)
   // ⛔ (0.7.181) a server thread the app draws nothing for: its question is kept there under its session, and the server pins it (lane-waits.ts)
   const lane = me ? '' : await laneHere($)
-  if (queued) return lane ? LANE_NO_QUEUED : runWaitCommand($, arg)
+  if (queued) return lane ? laneRunCommand($, lane, arg) : runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
   if (lane) {
     if ('clear' in asked) {
       await dropLaneWait($, lane)
+      await dropLaneRun($, lane)
       return LANE_WAIT_CLEARED
     }
     const at = await $.clock.now()
-    return (await keepLaneWait($, lane, { type: asked.type, ask: asked.ask, at })) ? laneWaitNoted(ANSWER_LABEL[asked.type]) : LANE_WAIT_NOT_KEPT
+    if (!(await keepLaneWait($, lane, { type: asked.type, ask: asked.ask, at }))) return LANE_WAIT_NOT_KEPT
+    // (0.7.182) a question replaces a wait on runs, as on a computer: the thread waits on the person now
+    await dropLaneRun($, lane)
+    return laneWaitNoted(ANSWER_LABEL[asked.type])
   }
   if ('clear' in asked) {
     if (me) {
@@ -10279,6 +10291,20 @@ async function runWaitCommand($: EngineInterface, arg: string): Promise<string> 
   // ⛔ (0.7.140) a thread of an internal project keeps its pin while it is Queued, as a thread linked to no project does
   const nonClient = pid !== undefined && (INTERNAL_PROJECTS.has(pid) || it?.internal === true || (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]?.internal === true)
   return pid && !nonClient ? runWaitNoted(wait) : runWaitNotedUnlinked(wait)
+}
+
+/**
+ * ⛔ (0.7.182, Rob 2026-12-27: "im not sure why it doesnt work same as bridge here that should have been automatic") The same words in one
+ * of the person's own server threads: kept there under its session, in place of a question it asked, and the server's job moves the pin.
+ */
+async function laneRunCommand($: EngineInterface, lane: string, arg: string): Promise<string> {
+  const now = await $.clock.now()
+  const asked = runWaitArgs(arg, now)
+  if (typeof asked === 'string') return asked
+  const wait: RunWait = { what: asked.what, ticket: asked.ticket, at: now, runs: asked.runs.map(at => ({ at })), tag: asked.tag, ...(asked.fails.length ? { fails: asked.fails } : {}) }
+  if (!(await keepLaneRun($, lane, wait))) return LANE_WAIT_NOT_KEPT
+  await dropLaneWait($, lane)
+  return laneRunNoted(wait)
 }
 
 /**

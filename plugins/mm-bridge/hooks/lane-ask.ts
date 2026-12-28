@@ -1,9 +1,10 @@
 // (0.7.181) The bridge's own half of a server thread's question (lane-waits.ts): where it is one, and the record it writes.
 import type { EngineInterface } from 'claude-code'
 import { satelliteHere, patchStore } from './register-engine'
-import { LANE_WAITS, laneId, laneWaitsOf } from './lane-waits'
+import { LANE_RUNS, LANE_WAITS, laneId, laneRunsOf, laneWaitsOf } from './lane-waits'
 import type { LaneWait } from './lane-waits'
 import { capped } from './register-pure'
+import type { RunWait } from './threads'
 
 /** Under the home folder of a server that runs threads on its own: the threads themselves, as the job there starts and lists them. */
 export const LANES_FILE = '.massmarket-server-lanes/lanes.json'
@@ -47,6 +48,28 @@ export async function keepLaneWait($: EngineInterface, id: string, wait: LaneWai
   } catch {
     return false
   }
+}
+
+/** (0.7.182) Keeps the wait on armed runs, over any before it. ⛔ false when the store did not take it. */
+export async function keepLaneRun($: EngineInterface, id: string, wait: RunWait): Promise<boolean> {
+  try {
+    await patchStore<Record<string, RunWait>>($, LANE_RUNS, {}, fresh => {
+      delete fresh[id]
+      fresh[id] = wait
+      capped(fresh)
+    })
+    return laneRunsOf(await $.store.get(LANE_RUNS), wait.at)[id]?.at === wait.at
+  } catch {
+    return false
+  }
+}
+
+/** (0.7.182) Takes this session's wait on armed runs off. The person writing in the thread does not: only a question, `clear` or the server's job ends it. */
+export async function dropLaneRun($: EngineInterface, id: string): Promise<void> {
+  await patchStore<Record<string, RunWait>>($, LANE_RUNS, {}, fresh => {
+    if (!Object.hasOwn(fresh, id)) return false
+    delete fresh[id]
+  })
 }
 
 /** Takes this session's question off: `at` is the answer it must still carry (a question asked since has none, and stands). */
