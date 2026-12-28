@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.184'
+export const VERSION = '0.7.185'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2493,10 +2493,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // (0.7.59) a pin the app refused this pass, or one a refusal still holds back, by its words; never a scheduled run let go
       // (`mcpJson` puts `ccd_sidebar.set_pinned: ` before the app's own words: OW gets the app's words alone)
       refused: new Map(refused.filter(r => r.pinned && !r.why.includes(SCHEDULED_RUN)).map(r => [r.thread, r.why.replace(/^ccd_sidebar\.set_pinned:\s*/, '')])),
-      // (0.7.70) and a client whose thread a scheduled wait holds unpinned: off the person's plate until the run says otherwise
+      // (0.7.70) a client whose thread a scheduled wait holds unpinned is off the person's plate until the run says otherwise.
+      // ⛔ (0.7.185) The report says so (`queued`); before, it said nothing of such a client, and a page could not tell it from one nobody holds
+      queued: runHeld,
       // ⛔ (0.7.177) and a client whose thread a server of theirs holds: that server's own report says its pin. (0.7.179) Only once it
       // lists the client: one it says nothing due of is said here, or nobody would say it
-      checkedOff: new Set([...checkedOff, ...runHeld, ...[...saidThere].filter(pid => !unlistedThere.has(pid))]),
+      checkedOff: new Set([...checkedOff, ...[...saidThere].filter(pid => !unlistedThere.has(pid))]),
       there: unlistedThere,
       // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread
       waiting: new Map([...asking, ...[...askHeld].map(sid => [sid, { pid: ownerOf(sid, links) ?? '' }] as const)].map(([sid, a]) => [a.pid, sid] as const)),

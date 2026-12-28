@@ -22,7 +22,7 @@ import { buildOf, paneText, recommend, rowFor, teamCount, teamHeading, teamLines
 import { isRed, replyDueOf, shownDueOf, soonerPartOf } from './queue'
 import { ASK_MAX, PIN_REPORT_BYTES_MAX, PIN_REPORT_IDS_MAX, fitPinReport, pinReport } from './threads'
 import type { Declared, PinReport } from './threads'
-import { youRow } from './you'
+import { youDetails, youRow } from './you'
 
 // Most tests here run on clocks in early October 2026, before the list's floor (LIST_FLOOR_MS, Wed Oct 14 12:00 AM
 // ET). On such a clock the list still reaches 3 business days back (WINDOW_BACK_MS), as it did when they were
@@ -93,6 +93,22 @@ describe('what is listed and what pins (Rob, 2026-10-20: everything still open s
     expect(buildQueue(feed({ drafts: [d(P2, -1), d(P1, -20)] }), NOW).map(i => i.projectId)).toEqual([P1, P2])
     // a time that does not parse is no picked time
     expect(buildQueue(feed({ drafts: [d(P1, -20), d(P2, -1, 'Monday 10 AM')] }), NOW).map(i => i.projectId)).toEqual([P1, P2])
+  })
+
+  test('(0.7.185) a package back after a scheduled send that did not go says so: on its row, in its specifics and in why its thread is pinned', async () => {
+    const said = 'The send set for Mon 10:00 AM did not go.'
+    const d = (note?: string) => ({
+      package_id: P1.replace(/^.{8}/, 'aaaaaaaa'), project_id: P1, project_name: 'Northwind Dental — Building', status: 'prepared',
+      covers_through: iso(-3), drafts_ready: 1, project_owner_email: 'builder-a@example.com', ...(note === undefined ? {} : { scheduled_send_note: note }),
+    })
+    const of = (note?: string): QueueItem => buildQueue(feed({ drafts: [d(note)] }), NOW)[0] as QueueItem
+    const row = (it: QueueItem) => rowFor(it, recommend([], undefined, NOW), NOW)
+    const back = of(said)
+    expect([back.sendNote, row(back).note, youDetails(back, NOW, 'package').includes(said)]).toEqual([said, said, true])
+    expect(pinReason(back, NOW)).toBe(`${pinReason(of(), NOW)} ${said}`)
+    for (const it of [of(), of('')]) expect([it.sendNote, row(it).note]).toEqual([undefined, undefined])
+    // feed text is data: a bracket, a quote or a line break in it goes, the time stays whole
+    expect(of('The send set for Mon 10:00 AM failed.\n["open"] seat busy').sendNote).toBe('The send set for Mon 10:00 AM failed. open seat busy')
   })
 })
 

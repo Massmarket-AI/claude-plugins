@@ -12,7 +12,7 @@ import type { Last } from './register-pure'
 import { ON_SERVER, markLine } from './server-home'
 import type { ServerMark } from './server-home'
 import {
-  AWAY_REASON, OPENERS, detailLine, isNewRow, notPinnedNote, openFailureFor, paneText, pinReport, pinWhyWords, recommend, rowButtons, rowDetail, rowFor, rowGroups,
+  AWAY_REASON, OPENERS, detailLine, isNewRow, notPinnedNote, openFailureFor, paneText, pinReport, pinWhyWords, recommend, rowButtons, rowDetail, rowFor, rowGroups, rowPinsOf,
   rowPinWords, serverOpenCommand,
 } from './threads'
 import type { AppThread, AwayClient, Platform, Recommendation, Row } from './threads'
@@ -238,5 +238,20 @@ describe("this computer's own pin report", () => {
   test('an old thread of it still pinned here is a pinned thread like any other: named, never as missing', () => {
     const r = report({ checkedOff: there, links, thread: () => thread })
     expect([r.items, r.extra]).toEqual([[], [{ project_id: CEDAR, client: 'Cedar Dental', by: 'bridge' }]])
+  })
+
+  test('⛔ (0.7.185) a client whose thread waits on an armed run is said, as queued; it is no row and no count here', () => {
+    const r = report({ queued: there, links, thread: () => ({ ...thread, pinned: false }) })
+    expect(r.items.map(i => [i.project_id, i.kind, i.pinned, i.why_not])).toEqual([[CEDAR, 'queued', false, 'unknown']])
+    expect(r.items[0]?.due_at).toBe(report({ links, thread: () => thread }).items[0]?.due_at)
+    expect(rowPinsOf(r)).toEqual({})
+    // pinned all the same: a pinned thread like any other, as before
+    const kept = report({ queued: there, links, thread: () => thread })
+    expect([kept.items, kept.extra.length]).toEqual([[], 1])
+    // a question of its own calls the person to it, queued or not
+    const asks = report({ queued: there, waiting: new Map([[CEDAR, 'local_old']]), links, thread: () => thread })
+    expect(asks.items.map(i => [i.kind, i.pinned])).toEqual([['waiting', true]])
+    // on the person's server: that report's to say
+    expect(report({ queued: there, checkedOff: there, links, thread: () => ({ ...thread, pinned: false }) }).items).toEqual([])
   })
 })

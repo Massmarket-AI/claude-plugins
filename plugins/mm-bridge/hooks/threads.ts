@@ -1790,7 +1790,8 @@ export const rowPinWords = (pin: RowPin): string => (pin.pinned ? 'pinned' : (pi
 export const pinWhyWords = (pin: RowPin): string => rowPinWords(pin).replace(/^not pinned(?::\s*|$)/, '')
 /** (0.7.34) The report's rows by client, for the pane's marks. */
 export const rowPinsOf = (report: Pick<PinReport, 'items'>): Record<string, RowPin> =>
-  Object.fromEntries(report.items.map(i => [i.project_id, i.pinned ? { pinned: true } : { pinned: false, ...(i.why_not ? { why: i.why_not } : {}) }]))
+  // ⛔ (0.7.185) never a queued one: nobody is called to it, so it is on no list and in no count here (`QUEUED_KIND`)
+  Object.fromEntries(report.items.filter(i => !isQueuedItem(i)).map(i => [i.project_id, i.pinned ? { pinned: true } : { pinned: false, ...(i.why_not ? { why: i.why_not } : {}) }]))
 
 /**
  * ⛔ (0.7.155, Rob 2026-12-22: "it should be showing it something in the side panel and on the bar above my command bar if something needs to
@@ -3157,7 +3158,8 @@ export function rowFor(it: QueueItem, rec: Recommendation, now: number, opts: Ro
   // the row's sentence is followed by Opus's words, R2. A row with no sentence (a prepared package) gets no
   // line of them alone: its title and waiting text already say it (Opus, 10-13).
   const hold = withMate ? holdSentence(it) : ''
-  const note = hold && it.theirs && it.kind === 'ok' ? `${hold} · ${MAY_NEED_OK}` : hold
+  // (0.7.185) and, under the viewer's own row, why a package whose send was scheduled is back (`sendNote`)
+  const note = hold && it.theirs && it.kind === 'ok' ? `${hold} · ${MAY_NEED_OK}` : hold || (withMate ? '' : it.sendNote ?? '')
   return {
     projectId: it.projectId, client: it.client, title, waiting: waitingText(it), state: rec.state, reason: rec.reason,
     // no thread of any kind: the row goes in the first group, marked
@@ -3556,6 +3558,13 @@ export type PinWhyNot = 'no_thread' | 'unseen' | 'person_unpinned' | 'write_cap'
 export const PIN_REPORT_WHY_TEXT_MAX = 120
 
 /** (0.7.23) One client in the pin report: one that should be pinned (R1, `pinsFor`), and whether it is. */
+/**
+ * ⛔ (0.7.185) The kind of a client whose thread waits only on a run already armed (`mm waiting queued`), not pinned. The report says
+ * it is there and queued, as a server's report does (server-clocks.mjs), so a page can tell it from one nobody holds; every list and
+ * count of what needs the person leaves it out, here and in OW. Until 0.7.185 the report said nothing of it.
+ */
+export const QUEUED_KIND = 'queued'
+export const isQueuedItem = (i: { kind?: unknown; pinned?: unknown }): boolean => i.kind === QUEUED_KIND && i.pinned !== true
 export type PinReportItem = {
   project_id: string
   client: string
@@ -3740,6 +3749,12 @@ export function pinReport(o: {
    */
   checkedOff?: ReadonlySet<string>
   /**
+   * ⛔ (0.7.185) The clients whose thread a scheduled run holds unpinned (register.tsx `runHeld`): each is an item of kind `queued`
+   * (`QUEUED_KIND`). One whose thread is pinned all the same is in `extra`, as before; one a declaration calls the person to is
+   * that declaration's item (`waiting`).
+   */
+  queued?: ReadonlySet<string>
+  /**
    * ⛔ (0.7.179) The clients whose thread is on the person's server and whom that server's report does not list as due (a private
    * thread says only that it is there). They are items of this report, so somebody says they are due. The thread exists, so it is
    * never `no_thread` and no reason for a missing start goes with it: `unknown`, unless a thread of theirs here is pinned.
@@ -3778,9 +3793,11 @@ export function pinReport(o: {
     const sid = o.links[it.projectId]
     const s = sid ? o.thread(sid) : undefined
     const pinned = s?.pinned === true
+    const queued = o.queued?.has(it.projectId) === true
+    if (queued && (pinned || o.waiting?.has(it.projectId))) continue
     const whyNot: PinWhyNot | null = pinned
       ? null
-      : o.there?.has(it.projectId)
+      : queued || o.there?.has(it.projectId)
       ? 'unknown'
       : !sid || o.elsewhere?.(sid)
         ? 'no_thread'
@@ -3814,10 +3831,10 @@ export function pinReport(o: {
       const one = { project_id: it.projectId, client: capText(cleanText(it.client, 80), 80), pinned, why_not: whyNot, ...(whyText ? { why_text: whyText } : {}), ...started }
       // (0.7.124) the reply's item carries the package (and the declaration, on the first of the two); the sooner part's, the
       // tickets and asks
-      items.push({ ...one, kind: capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client', ...packageRef(it), ...waits })
+      items.push({ ...one, kind: queued ? QUEUED_KIND : capText(String(it.kind ?? ''), 16), tone: reply <= o.now ? 'red' : 'yellow', due_at: new Date(reply).toISOString(), clock: 'client', ...packageRef(it), ...waits })
       items.push({
         ...one,
-        kind: part.internal && part.due < o.now ? 'behind' : part.kind,
+        kind: queued ? QUEUED_KIND : part.internal && part.due < o.now ? 'behind' : part.kind,
         tone: !part.internal && part.due <= o.now ? 'red' : 'yellow',
         due_at: new Date(part.due).toISOString(),
         clock: part.internal ? 'internal' : 'client',
@@ -3836,7 +3853,7 @@ export function pinReport(o: {
     items.push({
       project_id: it.projectId,
       client: capText(cleanText(it.client, 80), 80),
-      kind: capText(status ? status.kind : notStarted ? 'behind' : String(it.kind ?? ''), 16),
+      kind: queued ? QUEUED_KIND : capText(status ? status.kind : notStarted ? 'behind' : String(it.kind ?? ''), 16),
       tone: status ? REPORT_TONE[status.dot] : Number.isFinite(at) && at <= o.now && !internal ? 'red' : 'yellow',
       due_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
       pinned,

@@ -16,7 +16,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Feed } from './queue'
 import {
   RUN_GRACE_MS, RUN_WAIT_REFUSED, RUN_WAIT_TOOL_TEXT, baselineOf, failWordIn, newSince, noteEntries, reportedAt, runMissedTitle, runReport, runState,
-  runTime, runWaitArgs, runWaitNoted, runWaitNotedUnlinked, runWaitSuffix, runWaitWhy, runWaitsOf,
+  runTime, runWaitArgs, runWaitNoted, runWaitNotedUnlinked, runWaitSuffix, runWaitWhy, runWaitsOf, rowPinsOf,
 } from './threads'
 import type { PinReport, RunWait } from './threads'
 import type { WorldOptions } from './register-world.test-helper'
@@ -212,9 +212,11 @@ describe('0.7.70: a thread that waits only on a scheduled run is unpinned until 
     expect(pinRecord(w)?.byUs).toBe(false)
     await minutesOn(w, 11)
     expect(pinnedHere(w)).toBe(false)
-    // and the pin report does not count it as a client that should be pinned
+    // and the pin report says it is there, queued and not pinned (0.7.185; before, it said nothing of it), never as a client that
+    // should be pinned: no list and no count here has it
     const sent = w.pinPosts.at(-1)?.body as PinReport | undefined
-    expect(sent?.items.some(i => i.project_id === ACME)).toBe(false)
+    expect(sent?.items.filter(i => i.project_id === ACME).map(i => [i.kind, i.pinned])).toEqual([['queued', false]])
+    expect(sent ? rowPinsOf(sent)[ACME] : 'no report').toBeUndefined()
   })
 
   test('declared before this bridge\'s first sync (the stored item has no ticket ids): the first pass takes the baseline, and the wait stands', LONG, async ($, on) => {
