@@ -278,6 +278,8 @@ export function youDetails(it: QueueItem, now: number, from: YouSource, max = YO
     const at = Date.parse(it.coversThrough)
     if (Number.isFinite(at)) out.push(`Reply package: ready, covers mail through ${clockText(at, now)}`)
   }
+  // (0.7.185) why a package whose send was scheduled is back
+  if (it.sendNote) out.push(it.sendNote)
   const asks = openAsks(it).slice(from === 'ask' ? 1 : 0)
   if (asks.length) {
     const a = asks[0]

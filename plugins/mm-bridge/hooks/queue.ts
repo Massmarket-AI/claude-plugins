@@ -119,6 +119,11 @@ export type FeedDraft = {
    * slot passed on 12/1 while its package waited on a go. Absent otherwise, and on a server that does not send it yet.
    */
   picked_time?: string | null
+  /**
+   * (0.7.185, OW `scheduled_send_note`, 2026-12-27) Why a package whose send was scheduled is back on the list, in one sentence:
+   * `The send set for Mon 10:00 AM did not go.` Absent otherwise, and on a server that does not send it yet.
+   */
+  scheduled_send_note?: string | null
   checked_at?: string | null
   checked_send_at?: string | null
   last_outbound_at?: string | null
@@ -779,6 +784,8 @@ export type QueueItem = {
    * item an older version stored.
    */
   pickedAt?: number
+  /** (0.7.185) Why the client's package is back after a send that was scheduled did not go (the feed's `scheduled_send_note`). Absent otherwise. */
+  sendNote?: string
   /** (0.7.27) The viewer's own pace on this client (the row they hold). Absent with none, and on an item an older version stored: read `paceOf(it)`. */
   pace?: PaceRef
   /** (0.7.27) The earliest start-by of the viewer's own tickets here whose work has not started (OW status `in_progress` is the one sign it has). Past it, the client is `behind · not started`. */
@@ -1914,6 +1921,12 @@ export function senderName(sender: unknown): string {
 
 const several = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
 
+/** (0.7.185) The most characters of a scheduled send's note (`sendNote`) a sentence carries. */
+const SEND_NOTE_MAX = 200
+/** The note as it may be shown (`cleanText`), its times whole: a colon between digits stays (`10:00 AM`). */
+const sendNoteOf = (note: unknown): string =>
+  (typeof note === 'string' ? note : '').split(/(?<=\d):(?=\d{2})/).map(part => cleanText(part, SEND_NOTE_MAX)).join(':').slice(0, SEND_NOTE_MAX).trim()
+
 /** (0.7.25) The first thing of the viewer's own on a client, in plain words: what a pinned thread's reason names. */
 function ownReason(it: QueueItem): string {
   const o = it.open ?? null
@@ -1993,14 +2006,16 @@ export function pinReason(it: QueueItem, now: number): string {
   // (0.7.27) what the client's name says, when a status names it (`statusOf`)
   const status = statusOf(it, now)
   if (ownPins(it, now)) {
-    if (status?.why) return status.why
+    // (0.7.185) and, on a package back from a scheduled send that did not go, that it did not
+    const back = it.sendNote ? ` ${it.sendNote}` : ''
+    if (status?.why) return `${status.why}${back}`
     let own = ownActBy(it)
     // ⛔ (0.7.82, Rob 2026-11-25) on a reply row, what pins before the reply is the part due before it (`soonerPartOf`): the
     // sentence names that part with its clock, and closes on the reply's own (`replyClause`), never the reply with a ticket's date
     const reply = replyDueOf(it)
     const part = soonerPartOf(it)
     const reason = (at: number): string => (part && at < reply ? partReason(it, part) : ownReason(it))
-    const close = (at: number): string => (part && at < reply ? replyClause(it, reply, now) : '')
+    const close = (at: number): string => `${part && at < reply ? replyClause(it, reply, now) : ''}${back}`
     // ⛔ (0.7.60) what pins is an internal clock that has passed: `behind`, never `late`. Where a client clock pins too, the
     // sentence is the client clock's.
     const clientOwn = clientOwnOf(it)
@@ -2010,7 +2025,7 @@ export function pinReason(it: QueueItem, now: number): string {
     }
     // (0.7.37) pinned with no time to count from, as the viewer's own go on follow-up steps whose first step OW could not
     // date (`go_first_at` null): there is no due time to print, and formatting Infinity threw a RangeError (Invalid Date)
-    if (!Number.isFinite(own)) return `Pinned for you, no due date: ${ownReason(it)}.`
+    if (!Number.isFinite(own)) return `Pinned for you, no due date: ${ownReason(it)}.${back}`
     // a start-by (the work's own estimate at the client's pace) came before every due time: the work must start
     if (own < it.dueAt && committedCount(it) > 0 && it.messages === 0) {
       const due = clockText(shownDue(it.dueAt), now)
@@ -3223,6 +3238,10 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       const picked = typeof d.picked_time === 'string' ? ms(d.picked_time) : NaN
       if (Number.isFinite(picked)) it.pickedAt = picked
       else delete it.pickedAt
+      // (0.7.185) its scheduled send failed or never reported: the row and its thread say so
+      const back = sendNoteOf(d.scheduled_send_note)
+      if (back) it.sendNote = back
+      else delete it.sendNote
       // (R8) what the server's check of our latest send found on this package
       it.check = checkOf(d)
       if (inReach) {

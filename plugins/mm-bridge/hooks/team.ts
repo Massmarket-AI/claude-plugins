@@ -13,6 +13,7 @@
 
 import type { MmTeamDevice, MmTeamItem, MmTeamPerson, MmTeamRead, MmTeamTask, MmTeamThread } from '../types'
 import { businessMsBetween } from './business-time'
+import { isQueuedItem } from './threads'
 
 /** What a pin row's kind reads as (the photo's words). Anything else is shown as sent. */
 const KIND: Readonly<Record<string, string>> = {
@@ -126,6 +127,8 @@ export function teamFrom(raw: unknown): TeamNow | null {
     const items: TeamItem[] = []
     for (const i of list(report?.items)) {
       const it = obj(i)
+      // ⛔ (0.7.185) a queued client is nobody's to pin until its run is over
+      if (it && isQueuedItem(it)) continue
       const client = shortClient(it?.client)
       const tone = it?.tone
       if (!it || !client || (tone !== 'red' && tone !== 'yellow' && tone !== 'green')) continue

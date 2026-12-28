@@ -33,6 +33,10 @@ describe('0.7.34: what OW answers, checked', () => {
     expect(team.people[0]?.running.length).toBe(1)
     expect(team.people[0]?.assigned.length).toBe(1)
   })
+  test('⛔ (0.7.185) a queued client is nobody\'s to pin; one pinned all the same is', () => {
+    const team = read([person({ report: report([item(), item({ client: 'Cedar Dental', kind: 'queued', pinned: false, why_not: 'unknown' }), item({ client: 'Bolt Staffing', kind: 'queued' })]) })])
+    expect(team.people[0]?.items.map(i => i.client)).toEqual(['Acme Legal', 'Bolt Staffing'])
+  })
   test("a client's long name reads as its first part", () => {
     const team = read([person({ report: report([item({ client: 'Sonya Vicars — AI Receptionist for Movers' })]), running: [thread({ client: "Creg McDonald - Stay a Little Longer / Life's Operating System" })] })])
     expect(team.people[0]?.items[0]?.client).toBe('Sonya Vicars')
