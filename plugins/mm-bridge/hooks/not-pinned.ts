@@ -10,15 +10,17 @@
 //              are the person's. ⛔ Never one the person unpinned here: that was their choice, not a miss.
 //   when       after NOT_PINNED_MS in a row: the server pins every 10 minutes and starts a missing thread every 5.
 //   what       a section at the top of the side panel; one notification with the bridge's sound, once a client an episode; and the
-//              person's own Remote Control thread here (HUB_LEAD) says how many in its name and is pinned.
+//              person's own Remote Control thread here (hub-name.ts) says how many in its name and is pinned.
 //
 // ⛔ What could not be read is said, never drawn as nothing. ⛔ Nothing here sends anything to anybody, starts a thread or unpins one.
 
 import type { EngineInterface } from 'claude-code'
 import type { MmNotPinned, MmNotPinnedRow } from '../types'
-import { ALERTS_DUE, ALERTS_SWITCH, alertsOn, cutAlert } from './alerts'
+import { ALERTS_DUE, ALERTS_SWITCH, alertsOn, cutAlert, dueKey } from './alerts'
 import type { AlertDue } from './alerts'
 import { DEVICES_KEY } from './devices'
+import { HUB_NAME_MS, hubName, hubOf } from './hub-name'
+import type { HubSays } from './hub-name'
 import { leadDueOf } from './queue'
 import type { QueueItem } from './queue'
 import { mayAlert, notifyOnce, patchStore, playArrival, satelliteHere } from './register-engine'
@@ -80,8 +82,8 @@ export function notPinnedNow(o: NotPinnedAsk): MmNotPinnedRow[] {
 
 /** `since`: the first pass of the run that found it unpinned. `told`: its notification went, or was held by `/mm alerts off`. */
 export type NotPinnedSeen = { since: number; told?: true }
-/** `hub`: the Remote Control thread whose name carries the count, and whether it was pinned for this run already. */
-export type NotPinnedKept = { at: number; clients: Record<string, NotPinnedSeen>; hub?: { sid: string; held?: true } }
+/** `hub`: the Remote Control thread whose name carries the state, whether it was pinned for this run already, and when it was named. */
+export type NotPinnedKept = { at: number; clients: Record<string, NotPinnedSeen>; hub?: { sid: string; held?: true; at?: number } }
 
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null)
 
@@ -97,7 +99,7 @@ export function notPinnedKept(raw: unknown): NotPinnedKept {
   return {
     at: typeof o?.at === 'number' && Number.isFinite(o.at) ? o.at : 0,
     clients,
-    ...(typeof hub?.sid === 'string' && hub.sid ? { hub: { sid: hub.sid, ...(hub.held === true ? { held: true as const } : {}) } } : {}),
+    ...(typeof hub?.sid === 'string' && hub.sid ? { hub: { sid: hub.sid, ...(hub.held === true ? { held: true as const } : {}), ...(typeof hub.at === 'number' ? { at: hub.at } : {}) } } : {}),
   }
 }
 
@@ -141,20 +143,6 @@ export function notPinnedAlert(rows: readonly MmNotPinnedRow[]): string {
 export const listUnread = (at: number): string => `Not checked since ${localClock(at)}: Onboarding Wizard couldn't be read.`
 export const serverUnread = (at: number): string => `Not checked on your server since ${localClock(at)}: its report couldn't be read.`
 
-/** The person's own thread for Remote Control on this computer, by how its name starts. */
-export const HUB_LEAD = 'Remote Control:'
-const COUNT = /(?: · \d+ not pinned)+$/u
-/** Its name with how many are not pinned, once, or as the person has it when there are none. Whatever else the name says is theirs. */
-export function hubName(title: string, n: number): string {
-  const own = title.replace(COUNT, '')
-  return n > 0 ? `${own} · ${n} not pinned` : own
-}
-/** ⛔ Exactly one open thread of that name, or none: with two, neither is touched. */
-export function hubOf(threads: Iterable<AppThread>): AppThread | undefined {
-  const found = [...threads].filter(t => t.isArchived !== true && typeof t.title === 'string' && t.title.startsWith(HUB_LEAD))
-  return found.length === 1 ? found[0] : undefined
-}
-
 // ---------------------------------------------------------------- the pass
 
 /** What a pass found, for the sync record (`Last.notPinned`), and what is left to do once it is drawn. */
@@ -192,6 +180,8 @@ export async function notPinnedPass($: EngineInterface, o: NotPinnedAsk): Promis
  */
 export async function notPinnedAfter($: EngineInterface, found: NotPinnedFound, o: {
   threads: readonly AppThread[]
+  /** What the name says beside how many are pinned nowhere: a person with a server alone (register.tsx). */
+  says: Omit<HubSays, 'loose'>
   rename: (sid: string, title: string) => Promise<boolean>
   pin: (sid: string) => Promise<boolean>
   /** This pass plays its sound already. */
@@ -201,23 +191,27 @@ export async function notPinnedAfter($: EngineInterface, found: NotPinnedFound, 
   const n = found.said.rows.length
   const hub = hubOf(o.threads)
   const was = notPinnedKept(await $.store.get(NOT_PINNED_KEY)).hub
-  const named = async (t: AppThread, count: number): Promise<void> => {
-    const want = hubName(t.title ?? '', count)
-    if (want !== t.title && (await o.rename(t.sessionId, want))) t.title = want
+  let at = was?.sid === hub?.sessionId ? was?.at : undefined
+  const named = async (t: AppThread, says: HubSays): Promise<void> => {
+    const want = hubName(t.title ?? '', says)
+    if (want === t.title || !(await o.rename(t.sessionId, want))) return
+    t.title = want
+    at = o.now
   }
   // the thread that carried the count and is no longer the one (renamed by the person, or a second one of the name): our words come off it
   const old = was && was.sid !== hub?.sessionId ? o.threads.find(t => t.sessionId === was.sid && t.isArchived !== true) : undefined
-  if (old) await named(old, 0)
+  if (old) await named(old, { loose: 0 })
   let held = n > 0 && was?.sid === hub?.sessionId && was?.held === true
   if (hub) {
-    await named(hub, n)
+    // (a sync the person asked for right after another: the next one names it)
+    if (!(at !== undefined && o.now >= at && o.now - at < HUB_NAME_MS)) await named(hub, { ...o.says, loose: n })
     if (n > 0 && hub.pinned === true) held = true
     else if (n > 0 && (!held || found.joined)) {
       held = await o.pin(hub.sessionId)
       if (held) hub.pinned = true
     }
   }
-  const next = hub && n > 0 ? { sid: hub.sessionId, ...(held ? { held: true as const } : {}) } : undefined
+  const next = hub && (at !== undefined || n > 0) ? { sid: hub.sessionId, ...(held ? { held: true as const } : {}), ...(at !== undefined ? { at } : {}) } : undefined
   if (JSON.stringify(next) !== JSON.stringify(was)) {
     await patchStore<Record<string, unknown>>($, NOT_PINNED_KEY, {}, fresh => {
       if (next) fresh.hub = next
@@ -226,17 +220,12 @@ export async function notPinnedAfter($: EngineInterface, found: NotPinnedFound, 
   }
   if (!found.tell.length || !alertsOn(await $.store.get(ALERTS_SWITCH))) return
   const text = notPinnedAlert(found.tell)
-  let handed = false
   if (hub) {
     await patchStore<Record<string, AlertDue>>($, ALERTS_DUE, {}, fresh => {
-      // (one of that thread's own that still waits is not written over)
-      if (fresh[hub.sessionId]) return false
-      fresh[hub.sessionId] = { text, key: 'notpinned', at: o.now }
-      handed = true
+      fresh[dueKey(hub.sessionId, 'notpinned')] = { text, key: 'notpinned', at: o.now }
     })
-  }
-  if (handed) await deliverAlerts($)
-  else await notifyOnce($, text, 'notpinned')
+    await deliverAlerts($)
+  } else await notifyOnce($, text, 'notpinned')
   if (!o.sounded) playArrival($)
 }
 

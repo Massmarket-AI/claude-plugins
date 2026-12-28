@@ -1,17 +1,22 @@
 // 0.7.181: the person's own computer calls out a client that needs them and is pinned nowhere (not-pinned.ts).
 //
 // Rob, 2026-12-27: "maybe we can make their pinned remote control thread on their local machine get their attention when something is not
-// pinned since it has the side panel."
+// pinned since it has the side panel." And: "need to make sure the bridge is aware of server threads and which are pinned even if it cant
+// load on my mac when i have a server thread in remote control so that its counts alerts and resource management work properly".
 //
 // Every client, person, device and thread below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
+import { planAlerts } from './alerts'
 import { profileHash } from './here'
-import { hubName, hubOf, notPinnedAlert, notPinnedKept, notPinnedNow, notPinnedSection, notPinnedStep } from './not-pinned'
+import { hubName, hubOf } from './hub-name'
+import { notPinnedAlert, notPinnedKept, notPinnedNow, notPinnedSection, notPinnedStep } from './not-pinned'
 import type { NotPinnedAsk } from './not-pinned'
 import type { QueueItem } from './queue'
 import type { Last } from './register-pure'
+import { rcPlan } from './rc'
 import type { ServerHome } from './server-home'
+import { pinnedThere, serverPins } from './server-pins'
 import {
   BOLT, CEDAR, HOUR, LONG, NOW, SELF, ago, buttons, cedarAlone, feed, lines, minutesOn, pane, thread, tickOnce, world,
 } from './register-world.test-helper'
@@ -43,7 +48,7 @@ function heard(on: On) {
     plays.push(e.clip)
     return { value: undefined }
   })
-  return { notes: () => notes.filter(t => t.includes('not pinned')), plays }
+  return { notes: () => notes.filter(t => t.includes('not pinned')), all: () => notes, plays }
 }
 /** Cedar's task due today, its thread on the server as `row` says, this computer's own thread the Remote Control one. `row` null: no server. */
 function home(on: On, row: { now: Rec | null | 'down' }, over: Opts = {}): W {
@@ -122,11 +127,17 @@ describe('20 minutes in a row, once an episode', () => {
 
 describe('the Remote Control thread\'s name', () => {
   test('the count once, updated, taken off; the person\'s own words kept', () => {
-    expect(hubName(HUB_NAME, 2)).toBe(`${HUB_NAME} · 2 not pinned`)
-    expect(hubName(`${HUB_NAME} · 2 not pinned`, 3)).toBe(`${HUB_NAME} · 3 not pinned`)
-    expect(hubName(`${HUB_NAME} · 2 not pinned · 2 not pinned`, 0)).toBe(HUB_NAME)
-    expect(hubName('Remote Control: my words · 2 not pinned', 1)).toBe('Remote Control: my words · 1 not pinned')
-    expect(hubName(HUB_NAME, 0)).toBe(HUB_NAME)
+    const n = (title: string, loose: number) => hubName(title, { loose })
+    expect(n(HUB_NAME, 2)).toBe(`${HUB_NAME} · 2 not pinned`)
+    expect(n(`${HUB_NAME} · 2 not pinned`, 3)).toBe(`${HUB_NAME} · 3 not pinned`)
+    expect(n(`${HUB_NAME} · 2 not pinned · 2 not pinned`, 0)).toBe(HUB_NAME)
+    expect(n('Remote Control: my words · 2 not pinned', 1)).toBe('Remote Control: my words · 1 not pinned')
+    expect(n(HUB_NAME, 0)).toBe(HUB_NAME)
+  })
+  test('the whole state: worst first, only what is not zero, replaced whole', () => {
+    expect(hubName(HUB_NAME, { late: 3, loose: 2, need: 11 })).toBe(`${HUB_NAME} · 3 late · 2 not pinned · 11 need you`)
+    expect(hubName(`${HUB_NAME} · 3 late · 2 not pinned · 11 need you`, { late: 0, loose: 0, need: 1, unread: true })).toBe(`${HUB_NAME} · 1 needs you · server not checked`)
+    expect(hubName(`${HUB_NAME} · 1 needs you · server not checked`, { late: 0, loose: 0, need: 0 })).toBe(HUB_NAME)
   })
   test('exactly one open thread of that name, or none', () => {
     const [a, b] = [thread('a', HUB_NAME, 1), thread('b', 'Remote Control: Windows', 1)]
@@ -153,13 +164,13 @@ describe('the bridge itself', () => {
     const w = home(on, row)
     await tickOnce($, w)
     await minutesOn(w, 14)
-    expect([said(w), ear.notes(), hub(w).title]).toEqual([[], [], HUB_NAME])
+    expect([said(w), ear.notes(), hub(w).title]).toEqual([[], [], `${HUB_NAME} · 1 needs you`])
     expect(Object.keys(kept(w).clients)).toEqual([CEDAR])
     await minutesOn(w, 14)
     expect(said(w)).toEqual([{ projectId: CEDAR, client: 'Cedar Dental', why: 'on your server, not pinned there' }])
     expect(ear.notes()).toEqual(['Cedar Dental needs you and is not pinned: on your server, not pinned there.'])
     expect(ear.plays).toHaveLength(1)
-    expect(hub(w)).toMatchObject({ title: `${HUB_NAME} · 1 not pinned`, pinned: true })
+    expect(hub(w)).toMatchObject({ title: `${HUB_NAME} · 1 not pinned · 1 needs you`, pinned: true })
     const ui = await pane($)
     const drawn = await lines(ui)
     expect(drawn[0]).toBe('Needs you, not pinned (1)')
@@ -168,14 +179,14 @@ describe('the bridge itself', () => {
     hub(w).pinned = false
     hub(w).title = 'Remote Control: my Mac'
     await minutesOn(w, 20)
-    expect(hub(w)).toMatchObject({ title: 'Remote Control: my Mac · 1 not pinned', pinned: false })
+    expect(hub(w)).toMatchObject({ title: 'Remote Control: my Mac · 1 not pinned · 1 needs you', pinned: false })
     expect(ear.notes()).toHaveLength(1)
     // pinned there now: over
     row.now = { pinned: true }
     await minutesOn(w, 20)
     expect(said(w)).toEqual([])
     expect(kept(w)).toMatchObject({ clients: {} })
-    expect(hub(w).title).toBe('Remote Control: my Mac')
+    expect(hub(w).title).toBe('Remote Control: my Mac · 1 needs you')
     expect((await lines(ui))[0]).not.toContain('not pinned')
   })
 
@@ -196,7 +207,7 @@ describe('the bridge itself', () => {
     await tickOnce($, w)
     await minutesOn(w, 28)
     expect([ear.notes(), ear.plays]).toEqual([[], []])
-    expect(hub(w).title).toBe(`${HUB_NAME} · 1 not pinned`)
+    expect(hub(w).title).toBe(`${HUB_NAME} · 1 not pinned · 1 needs you`)
   })
 
   test('⛔ two threads of the name: neither is touched, and the notification still goes', LONG, async ($, on) => {
@@ -229,5 +240,97 @@ describe('the bridge itself', () => {
     row.now = 'down'
     await minutesOn(w, 25)
     expect((await lines(await pane($))).slice(0, 2)).toEqual(['Needs you, not pinned', expect.stringContaining('Not checked on your server since')])
+  })
+})
+
+describe('a client pinned on the server is counted and called out here', () => {
+  const last = (w: W) => w.stored['mm.last'] as Last
+  const pinCount = (rowPins: NotPinnedAsk['rowPins'], there: boolean, here: boolean) => pinnedThere(rowPins, () => there, () => here)
+
+  test('counted once: not one pinned here too, and not on a report an hour old', () => {
+    const pins = { [CEDAR]: { pinned: true }, [BOLT]: { pinned: false } }
+    expect([pinCount(pins, true, false), pinCount(pins, true, true), pinCount(pins, false, false)]).toEqual([1, 0, 0])
+  })
+
+  test('its pin alerts when it is new, with the sig a pin here has; one pinned already is on record quietly', () => {
+    const it = item(CEDAR, 'Cedar Dental')
+    const o = { items: [it], rowPins: { [CEDAR]: { pinned: true as const } }, had: undefined, there: () => true, pin: () => ({ pid: CEDAR, sid: '', client: 'Cedar Dental', sig: 'task:1', text: 'Pinned for you: Cedar' }) }
+    const now = serverPins({ ...o, was: { [CEDAR]: { pinned: false } } })
+    expect(now).toEqual([{ pid: CEDAR, sid: '', client: 'Cedar Dental', sig: 'task:1', there: true, text: 'Pinned for you: Cedar · on your server' }])
+    const seen = { pins: { [CEDAR]: { sig: 'task:1', at: NOW } }, packages: [], at: NOW }
+    // (it moves here and back: the sig is on record)
+    expect(planAlerts(seen, { now: NOW, quiet: false, on: true, pins: now, ready: [] }).notify).toEqual([])
+    expect(serverPins({ ...o, was: { [CEDAR]: { pinned: true } } })[0]).toMatchObject({ calm: true })
+    expect(serverPins({ ...o, was: undefined })[0]).toMatchObject({ calm: true })
+    expect(serverPins({ ...o, there: () => false, was: {} })).toEqual([])
+  })
+
+  test('pinned there from the start: counted, no alert; pinned there later: one notification with the sound, naming the client, never again', LONG, async ($, on) => {
+    const ear = heard(on)
+    const row: { now: Rec } = { now: { pinned: true } }
+    const w = home(on, row)
+    await tickOnce($, w)
+    await minutesOn(w, 12)
+    expect(last(w).pinned).toBe(1)
+    expect([ear.all(), ear.plays]).toEqual([[], []])
+    row.now = { pinned: false }
+    await minutesOn(w, 12)
+    expect(last(w).pinned).toBe(0)
+    // the record of it is gone by hand, as if this were another item of the client's
+    ;(last(w).alerted as { pins: Rec }).pins = {}
+    row.now = { pinned: true }
+    await minutesOn(w, 12)
+    expect(ear.all().filter(t => t.startsWith('Pinned for you:'))).toHaveLength(1)
+    expect(ear.all()[0]).toMatch(/Cedar Dental.* · on your server$/)
+    row.now = { pinned: false }
+    await minutesOn(w, 12)
+    row.now = { pinned: true }
+    await minutesOn(w, 12)
+    expect(ear.all().filter(t => t.startsWith('Pinned for you:'))).toHaveLength(1)
+    expect(hub(w).title).toBe(`${HUB_NAME} · 1 needs you`)
+    // no rename when nothing changed
+    const names = w.calls.filter(c => c.tool === 'set_session_title').length
+    await minutesOn(w, 12)
+    expect(w.calls.filter(c => c.tool === 'set_session_title')).toHaveLength(names)
+  })
+
+  test('the server\'s report is read at every sync while it reported in the last hour; with no server, as before', LONG, async ($, on) => {
+    heard(on)
+    const reads: number[] = []
+    const row: { now: Rec | null } = { now: { pinned: true } }
+    const w = home(on, row, { pinsRead: () => {
+      reads.push(w.clock.now())
+      return { status: 200, body: { ok: true, reports: [], devices: [mac({ reported_at: nowIso(w) }), ...(row.now ? [server(row.now, nowIso(w))] : [])] } }
+    } })
+    await tickOnce($, w)
+    await minutesOn(w, 21)
+    const gaps = reads.slice(1).map((at, i) => (at - (reads[i] as number)) / 60_000)
+    expect(gaps.length).toBeGreaterThanOrEqual(3)
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(6)
+    row.now = null
+    await minutesOn(w, 10)
+    reads.length = 0
+    await minutesOn(w, 21)
+    expect(reads).toHaveLength(0)
+  })
+
+  test('a server that could not be checked is said in the name', LONG, async ($, on) => {
+    heard(on)
+    const row: { now: Rec | 'down' } = { now: { pinned: true } }
+    const w = home(on, row)
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    row.now = 'down'
+    await minutesOn(w, 12)
+    expect(hub(w).title).toContain(' · server not checked')
+    expect(hub(w).title).not.toContain('Cedar')
+  })
+})
+
+describe('the Remote Control thread keeps its Remote Control', () => {
+  test('⛔ on, whoever switched it on, pinned or not, with no place left: never switched off; any other thread is', () => {
+    const view = (sid: string, title: string) => ({ sid, title, pinned: false, on: true, activity: ago(9), running: false })
+    const plan = rcPlan([view('hub', HUB_NAME), view('other', 'Cedar intake')], { hub: { at: 1 }, other: { at: 1 } }, 0, NOW, { refused: new Set<string>(), by: 'p' } as never)
+    expect(plan.off).toEqual(['other'])
   })
 })

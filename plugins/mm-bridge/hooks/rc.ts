@@ -21,6 +21,8 @@
 // memory governor can unload nothing; right after a restart the memory number alone allowed 26. Worked out from the total the
 // reading already has: no new read, no hook and no process, and it can only switch Remote Control off.
 
+import { isHub } from './hub-name'
+
 /** A reading of this computer's memory in bytes: what the OS can give now, and the computer's total. Each is left out when it could not be read. */
 export type MemRead = { available?: number; total?: number }
 /** What N is and what it was worked out from (`mm.rccap`): `cand` and `agree`, a different N waiting for a second pass to agree; `read`, the last pass could read memory. */
@@ -214,7 +216,7 @@ export type RcRecord = Record<string, RcEntry>
  * person now (`rcNeedOf`), which ranks before all of that; left out for a thread that does not. `asks`: the app shows it waiting for
  * their input.
  */
-export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean; low?: boolean; need?: RcNeed; asks?: boolean }
+export type RcView = { sid: string; pinned: boolean; on: boolean; activity: string; running: boolean; low?: boolean; need?: RcNeed; asks?: boolean; title?: string }
 /** (0.7.156) 2: its client is late or due today. 1: it waits on the person, by the app, by its own word, or by its client's place on the Needs-you list. */
 export type RcNeed = 1 | 2
 
@@ -289,6 +291,13 @@ export function rcPlan(threads: readonly RcView[], record: Readonly<RcRecord>, c
   const rank = new Map<string, number>()
   for (const t of threads) {
     const e = entry(t.sid)
+    // ⛔ (0.7.181, Rob 2026-12-27: "we wont see the side panel unless the mac remote control thread gets our attention") the thread the
+    // person keeps on screen for the list is never switched off, whoever switched it on, pinned or not
+    if (t.on && isHub(t.title)) {
+      plan.held++
+      if (e) plan.forget.push(t.sid)
+      continue
+    }
     if (t.on && (!e || e.person || typeof e.dropped === 'number')) {
       // the person's own Remote Control: it uses a place and is never touched
       plan.held++

@@ -658,7 +658,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       else if (was) rowPins[pid] = was
     }
     const away = (Array.isArray(before?.away) ? before.away : []).filter(a => a && typeof a.projectId === 'string' && !heldThere(serverHome, a.projectId, now))
-    const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size
+    // (0.7.181) with the clients pinned on their server (server-pins.ts), as in a whole pass
+    const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size + pinnedThere(rowPins, pid => heldThere(serverHome, pid, now), pid => live.get(linked[pid] ?? '')?.pinned === true)
     // (what only a whole pass finds out stays as the last one left it)
     const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'held', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
     const last: Last = { ...kept, at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
@@ -2708,8 +2709,16 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.6.0) each thread's current project, from what this pass read and the links it wrote (once per feed)
   // (0.7.28) a scheduled task's run is `gone` to the links and pins alone: its current project is left as it is
   if (!known) await currentPass($, { now, links, was: was.links, moved: moves, live, gone: new Set([...gone].filter(sid => !Object.hasOwn(runs, sid))), feedThreads, pairs, complete: listed.complete, lookups: asked }).catch(() => {})
+  // ⛔ (0.7.181) A client whose thread a server of theirs holds is counted and called out here too, by what that server's report says of its
+  // pin (server-pins.ts): once a client, never one also pinned here, and never on a report an hour old
+  const onTheirs = (pid: string): boolean => heldThere(serverHome, pid, now)
+  const hereToo = (pid: string): boolean => live.get(links[pid] ?? '')?.pinned === true && !gone.has(links[pid] ?? '')
+  if (last.rowPins) last.pinned += pinnedThere(last.rowPins, onTheirs, hereToo)
+  const pinsThere = last.rowPins
+    ? serverPins({ items, rowPins: last.rowPins, was: before?.rowPins, had: alertedOf(before?.alerted)?.pins, there: pid => onTheirs(pid) && !hereToo(pid), pin: it => newPin(it, '', titleFor(it, now)) })
+    : []
   // (0.7.71) what this pass alerts for, on the record it writes: a new pin's notification, a landed package's sound
-  const alerts = await alertPlan($, { now, before, pins: newPins, ready: readyPackages(items) }).catch(err => {
+  const alerts = await alertPlan($, { now, before, pins: [...newPins, ...pinsThere], ready: readyPackages(items) }).catch(err => {
     void noteFailure($, 'alerts', err)
     return null
   })
@@ -2737,11 +2746,16 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   await showQueue($, member, items, rows, last.pinned, now, folds, now, last)
   // (0.7.71) a new pin for the person: one notification each and one quiet sound; a reply package of theirs that landed: the sound alone
-  await alertsAfter($, alerts, now).catch(err => noteFailure($, 'alerts', err))
-  // (0.7.181) and the person's own Remote Control thread says how many are not pinned, with one notification for the new ones
+  const seenHere = [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId))
+  await alertsAfter($, alerts, now, hubOf(seenHere)?.sessionId).catch(err => noteFailure($, 'alerts', err))
+  // (0.7.181) and the person's own Remote Control thread says how the list stands, with one notification for the clients pinned nowhere
   if (loose) {
+    const needs = needsYouSet(items, last.rowPins, now)
+    // (a person with no server has the list on every thread here: their name says only what is pinned nowhere)
+    const served = Object.values(serverHome?.threads ?? {}).some(t => now - t.seen < SERVER_KNOWN_MS)
     await notPinnedAfter($, loose, {
-      threads: [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId)),
+      threads: seenHere,
+      says: served ? { late: items.filter(it => needs.has(it.projectId) && youPace(it, now).level === 'red').length, need: needs.size, unread: loose.said.server !== undefined } : {},
       rename: setName, pin: sid => setPin(sid, true), sounded: alerts?.sound === true, now,
     }).catch(err => noteFailure($, 'not pinned', err))
   }
@@ -3010,7 +3024,7 @@ import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
 import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
-import { ON_SERVER, heldThere, holdOf, markLine, readHome, readMark, serverLink } from './server-home'
+import { ON_SERVER, SERVER_KNOWN_MS, heldThere, holdOf, markLine, readHome, readMark, serverLink } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
 import { serverOpenCommand } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
@@ -3019,6 +3033,8 @@ import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAsk
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
 import { dropLaneWait, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
+import { hubOf } from './hub-name'
+import { pinnedThere, serverPins } from './server-pins'
 import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
 import { LANE_NO_QUEUED, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
