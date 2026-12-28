@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.180'
+export const VERSION = '0.7.181'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2979,7 +2979,7 @@ import { ALERTS_EVERY_MS, ALERTS_SWITCH, alertedOf, alertsOn, pinAlertText, pinS
 import type { NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
 import type { Overdue, RateWindow } from './health'
-import { clientDueOf, internalBehindAt, quietNews } from './queue'
+import { ANSWER_LABEL, clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText } from './you'
 import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE_MS, RC_TEAM_ON_SAID, rcAdopt, rcBoxWhy, rcDone, rcForNeeded, rcNowOf, rcPlan, rcStale } from './rc'
@@ -2994,6 +2994,8 @@ import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, pr
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
+import { dropLaneWait, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
+import { LANE_NO_QUEUED, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
@@ -10113,10 +10115,22 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
 async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   // (0.7.70) a thread that waits on a scheduled run, not on the person. (0.7.115) The Queued state: `queued`, or the older `scheduled`
   const there = await satelliteHere($)
-  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return there ? SATELLITE_TEXT : runWaitCommand($, arg)
+  const queued = /^(?:queued|scheduled)\b/i.test(arg.trim())
+  if (queued && there) return SATELLITE_TEXT
+  const me = there ? await serverSelf($) : await selfId($)
+  // ⛔ (0.7.181) a server thread the app draws nothing for: its question is kept there under its session, and the server pins it (lane-waits.ts)
+  const lane = me ? '' : await laneHere($)
+  if (queued) return lane ? LANE_NO_QUEUED : runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
-  const me = there ? await serverSelf($) : await selfId($)
+  if (lane) {
+    if ('clear' in asked) {
+      await dropLaneWait($, lane)
+      return LANE_WAIT_CLEARED
+    }
+    const at = await $.clock.now()
+    return (await keepLaneWait($, lane, { type: asked.type, ask: asked.ask, at })) ? laneWaitNoted(ANSWER_LABEL[asked.type]) : LANE_WAIT_NOT_KEPT
+  }
   if ('clear' in asked) {
     if (me) {
       // (0.7.70) both: what it said it waits on, a question or a run
@@ -10249,6 +10263,8 @@ async function ticketNotes($: EngineInterface, ticket: string): Promise<string |
  * line cannot ride on it.
  */
 async function answeredHere($: EngineInterface, text: string): Promise<string | undefined> {
+  // (0.7.181) a server thread's own question, kept by its session: none on any other computer
+  await laneAnswered($).catch(() => {})
   const held = await storeGet<Record<string, Declared>>($, 'mm.waiting', {})
   if (!held || typeof held !== 'object' || Array.isArray(held) || !Object.keys(held).length) return undefined
   const there = await satelliteHere($)
@@ -10287,6 +10303,15 @@ async function answeredHere($: EngineInterface, text: string): Promise<string | 
  */
 async function answeredTurnEnded($: EngineInterface, e: { reason?: unknown; durationMs?: unknown }): Promise<void> {
   if (e.reason === 'error' || e.reason === 'refusal') return
+  // (0.7.181) a server thread's own question goes by the same rule (lane-waits.ts)
+  const lane = await laneAnswer($)
+  if (lane) {
+    if (turnActedOn(lane.at, await $.clock.now(), Number(e.durationMs))) return dropLaneWait($, lane.id, lane.at)
+    $.clock.after(NEXT_TURN_MS, () => {
+      if (!turnOpen) void dropLaneWait($, lane.id, lane.at).catch(() => {})
+    })
+    return
+  }
   const held = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
   if (!Object.values(held).some(d => d.answered !== undefined)) return
   const there = await satelliteHere($)
