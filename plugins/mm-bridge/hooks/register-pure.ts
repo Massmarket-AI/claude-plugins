@@ -33,6 +33,7 @@ import type { CapHeld } from './load'
 import { serverRow } from './devices'
 import { readMark } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
+import type { WorkOn } from './work-on'
 import type { AwayAsk } from './waits'
 import type { DeptPart } from './departments'
 
@@ -469,6 +470,15 @@ export type Last = {
    * tower's profile-switch skill (skills/profile-switch/switch-plan.py) reads it too: a change of its shape goes there as well.
    */
   server?: ServerHome
+  /** (0.7.184) Where the person's own new client threads open, as the feed said it (work-on.ts). Absent: the feed had neither word. */
+  workOn?: WorkOn
+  /** (0.7.184) With `workOn` 'server' alone: the projects whose threads are the person's own (internal, private), which open as before. Absent: none. */
+  openHere?: string[]
+  /**
+   * (0.7.181) The clients that need the person now and have been pinned nowhere for a while (not-pinned.ts), and since when the person's
+   * server could not be read. `kept`: the store holds a record of them (`mm.notPinned`). Read as data. Only a whole pass of the app finds them: absent on a paused pass.
+   */
+  notPinned?: { rows: Array<{ projectId: string; client: string; why: string }>; server?: number; kept?: true }
 }
 /**
  * (0.7.11) The away clients the last sync found, each checked again (a uuid project, an app thread id, a name), and only
@@ -1948,6 +1958,8 @@ export type Need = {
    * its card and its thread's first message say so once (devices.ts `withCardLine`), so no second copy starts unawares.
    */
   server?: ServerMark
+  /** (0.7.184) For a client with no thread: the person's new threads open on their server, so this one is left to it (work-on.ts). */
+  toServer?: true
 }
 
 /** (0.5.4) What one thread knows, from the store, to decide which chips are its own to hold. */

@@ -132,6 +132,11 @@ export type MmQueue = {
    * soonest first (hooks/you.ts `comingUpText`). Absent when there are none.
    */
   comingUp?: string
+  /**
+   * (0.7.184) Where the person's new client threads open, for the line at the bottom of Needs you and its button (hooks/work-on.ts
+   * `openOnShown`). Absent: nothing to say, or a thread on a server.
+   */
+  openOn?: 'server' | 'computer'
     /**
    * (0.7.21, for the founder) Team · late: his teammates' late internal tickets, by person, then client, each ticket one
    * line. A closed group `Team · late (n)` at the end of the line of groups under the list, drawn below the others once
@@ -678,6 +683,11 @@ export type MmYouRow = {
   target?: string
 }
 
+/** (0.7.181) A client that needs the person now and is pinned nowhere: who, and why in a few plain words. */
+export type MmNotPinnedRow = { projectId: string; client: string; why: string }
+/** (0.7.181) The section at the top of the pane: those clients, most urgent first, and one line for what could not be read. */
+export type MmNotPinned = { rows: MmNotPinnedRow[]; note?: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'mm-bridge': {
@@ -723,6 +733,8 @@ declare module 'claude-code' {
       usage: MmUsage
       /** (0.7.117) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
       stopped: MmStopped
+      /** (0.7.181) The clients that need the person and are pinned nowhere, as the sync on record found them. */
+      notPinned: MmNotPinned
     }
   }
 }

@@ -8,7 +8,7 @@
 
 import type { EngineInterface } from 'claude-code'
 import { machineIdOf } from './machine'
-import { holdOf, markLine, readHome, serverRows, serverThreads } from './server-home'
+import { SERVER_SEEN_MS, holdOf, markLine, readHome, serverRows, serverThreads } from './server-home'
 import type { ServerHome, ServerMark, ServerRow } from './server-home'
 import { cleanName } from './queue'
 
@@ -151,12 +151,14 @@ export type DevicesAsk = { ext: string; member: () => Promise<string | null>; he
  * the threads their servers held at the last read that worked, in this record so that no second one is read (0.7.101: a read of the
  * store parses all of it); absent when they have no server.
  */
-const DEVICES_KEY = 'mm.devices'
+export const DEVICES_KEY = 'mm.devices'
 /** As `computersSeen` caches today (COMPUTERS_READ_MS, COMPUTERS_RETRY_MS). */
 const DEVICES_READ_MS = 30 * 60_000
 const DEVICES_RETRY_MS = 5 * 60_000
 /** (0.7.155) With two or more computers of theirs, how soon it is read again: which one they are on changes during a day. */
 const DEVICES_SHARED_MS = 10 * 60_000
+/** (0.7.181, Rob 2026-12-27: "aware of server threads and which are pinned") Read this often while a server of theirs reported in the last hour. */
+const DEVICES_SERVER_MS = 3 * 60_000
 
 /**
  * (0.7.148) This device's id and the person's devices (`devicesOf`), read from OW at most every DEVICES_READ_MS, or null when either
@@ -184,7 +186,8 @@ async function devicesReadOf(
     const known = Array.isArray(had?.mine)
     // (0.7.177) and as often while a server of theirs shows threads: what it says is an hour's word (server-home.ts SERVER_SEEN_MS)
     const shared = known && ((had?.mine as PinDevice[]).filter(d => !d.server).length > 1 || (had?.mine as PinDevice[]).some(d => d.server && d.id !== id && d.threads.length > 0))
-    const every = !known ? DEVICES_RETRY_MS : shared ? DEVICES_SHARED_MS : DEVICES_READ_MS
+    const served = known && (had?.mine as PinDevice[]).some(d => d.server && d.id !== id && o.now - d.reportedAt < SERVER_SEEN_MS)
+    const every = !known ? DEVICES_RETRY_MS : served ? DEVICES_SERVER_MS : shared ? DEVICES_SHARED_MS : DEVICES_READ_MS
     const ours = had?.member === member && had?.id === id
     if (had && ours && age >= 0 && age < every) return { id, mine: known ? (had.mine as PinDevice[]) : null, servers: had.servers }
     let mine: PinDevice[] | null = null
