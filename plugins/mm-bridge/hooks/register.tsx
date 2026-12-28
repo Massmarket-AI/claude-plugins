@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.179'
+export const VERSION = '0.7.180'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -3017,7 +3017,7 @@ import {
   chipKey, CHIPS_PASS_MS, CLAIM_MS, claimedBy, claimHolds, claimMarks, CLAIMS_KEY, clientsNamed, clientThread, COMPUTERS_KEY, COMPUTERS_READ_MS,
   COMPUTERS_RETRY_MS, computersIn, copyOf, countedUpdates, CURRENT_MAX, currentIn, DAY_MS, desktopOnly, DISMISS_TRIES, EARLIER_WAIT_MS, errorText, exemptUsed,
   exemptWords, EXT, FEED_REUSE_MS, feedProjects, FeedReadError, feedThreadsOf, flat, heldUnread, isCard, isClientProject, isFresh, isOurTitle,
-  KICKOFF_NAMED_LOOKUPS, KICKOFF_PIN_MS, KNOWN_SKILLS, LEASE_MS, LEASE_RENEW_MS, LINE_KEYS_MAX, lineOf, linkable, listedIn, listSaid, liveChip, longWork,
+  KICKOFF_NAMED_LOOKUPS, KICKOFF_PIN_MS, KNOWN_SKILLS, LEASE_MS, LEASE_RENEW_MS, LINE_KEYS_MAX, lineOf, linkable, listedIn, listSaid, listText, liveChip, longWork,
   LOOKUPS_PER_SYNC, LOOKUPS_SEEN_MAX, MAKING_CHIP, MARKER, MAX_WRITES, mayAskDetach, mayRevive, MEDIA_FETCH_MS, memberText, MENU_LINK, MENU_LINK_SUB,
   MENU_LINK_TO, MENU_LINK_TYPE, MENU_UPDATE, MENU_UPDATE_SUB, MENU_VIEW, MENU_VIEW_SUB, MINT_PAUSE_MS, NAMED_LOOKUPS_PER_SYNC, NAMED_SEEN_MAX, needingThreads,
   newestOf, NO_ANSWER, NO_THREAD_LIST, noClient, noFeedClient, NOT_CONFIRMED, NOTE_SHOW_MS, NOTED_SIG_MAX, notedForm, notedSame, notInTime, noTool,
@@ -3756,7 +3756,10 @@ async function showList($: EngineInterface, press: boolean): Promise<string> {
     if (after) await showClient($, after, true)
     else await clearClient($)
   }
-  return listSaid(last)
+  // ⛔ (0.7.180) a thread that runs on another computer has no pane in the app: its answer is the list, in words
+  const app = await $.env.get('CLAUDE_CODE_ENTRYPOINT')
+  if (!app || app === 'claude-desktop') return listSaid(last)
+  return listText(last, (await $.state.get(QUEUE)).value)
 }
 
 /**
