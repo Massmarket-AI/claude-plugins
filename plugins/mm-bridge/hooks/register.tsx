@@ -8569,8 +8569,6 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       paused ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
-      // (0.7.184) where new client threads open: the person's own setting, as the last sync read it
-      await openOnSaid($, last),
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
       await (async () => {
         const now = await $.clock.now()
@@ -8578,6 +8576,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
         const w = workingOf(await $.store.get('mm.working'))
         return capLine(await loadNow($, now), w && now - w.at >= 0 && now - w.at < LOAD_EVERY_MS ? w.sids.length : null, await isFounder($))
       })(),
+      // (0.7.184) where new client threads open: the person's own setting, as the last sync read it
+      await openOnSaid($, last),
       // (0.7.87) and while it does: the cap, the memory it was set by, and each thread waiting with why
       ...(await rcStatusLines($)),
       // (0.7.115) each Queued wait on record here: the thread, what the automation does, where it stands
