@@ -3047,7 +3047,7 @@ import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxe
 import { dropLaneRun, dropLaneWait, keepLaneRun, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
 import { hubOf } from './hub-name'
 import { pinnedThere, serverPins } from './server-pins'
-import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
+import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass, notPinnedStatus } from './not-pinned'
 import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 // (0.7.184) where the person's new client threads open: their server, or this computer first
@@ -8545,6 +8545,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   }
   if (verb === 'status') {
     const last = await storeGet<Last | null>($, 'mm.last', null)
+    const paused = Boolean(await $.store.get('mm.paused'))
     const lease = await storeGet<{ owner: string; until: number } | null>($, 'mm.lease', null)
     const links = await storeGet<Record<string, string>>($, 'mm.links', {})
     // the pins the person took off and that are still off: of threads linked to a client now
@@ -8557,13 +8558,15 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
     return [
       `member: ${memberText(last?.member) || '?'}`,
       `last sync: ${last ? new Date(last.at).toISOString() : 'never'} · ${last ? needsYouSet(last.items, last.rowPins, last.at).size : 0} need you · ${last?.pinned ?? 0} pinned`,
+      // (0.7.184) and which of them are pinned nowhere, as the side panel says it. ⛔ Not on a server, nor paused: the stored copy is old there
+      ...(paused || (await satelliteHere($)) ? [] : notPinnedStatus(last)),
       ...(late > 0 ? [`${split.behind > 0 ? teamSplitText(split) : `${LATE_WITH_TEAM}: ${late}`} (${teamLateWho(team)})`] : []),
       `linked threads: ${Object.keys(links).length} · this thread: ${await selfId($)}`,
       // (0.6.0) every thread with a current project, and the second threads among them
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      (await $.store.get('mm.paused')) ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
+      paused ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // (0.7.184) where new client threads open: the person's own setting, as the last sync read it

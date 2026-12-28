@@ -254,6 +254,17 @@ export function notPinnedSection(last: Said | null | undefined): MmNotPinned | n
   return rows.length || note ? { rows, ...(note ? { note } : {}) } : null
 }
 
+/**
+ * (0.7.184) The same section as a line of `mm status`, which never said it: each client and why, then what could not be read. ⛔ "none"
+ * only when a sync checked and everything was read: a note with no rows is said alone, since then nobody knows. No line before a sync has
+ * checked at all. Pure.
+ */
+export function notPinnedStatus(last: Said | null | undefined): string[] {
+  const found = notPinnedSection(last)
+  if (!found) return obj(last?.notPinned) ? ['needs you, not pinned: none'] : []
+  return [`needs you, not pinned: ${[found.rows.map(r => `${r.client} (${r.why})`).join('; '), found.note ?? ''].filter(Boolean).join(' · ')}`]
+}
+
 /** This thread's copy of it, written only when it changed. ⛔ None on a server; while the bridge is paused the tick draws none, and a paused pass finds none. */
 export async function drawNotPinned($: EngineInterface, last: Said | null): Promise<void> {
   try {
