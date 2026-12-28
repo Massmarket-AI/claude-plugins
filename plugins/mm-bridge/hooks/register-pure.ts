@@ -472,7 +472,7 @@ export type Last = {
   server?: ServerHome
   /** (0.7.184) Where the person's own new client threads open, as the feed said it (work-on.ts). Absent: the feed had neither word. */
   workOn?: WorkOn
-  /** (0.7.184) With `workOn` 'server' alone: the listed projects whose threads are the person's own (internal, private), which open as before. Absent: none. */
+  /** (0.7.184) With `workOn` 'server' alone: the projects whose threads are the person's own (internal, private), which open as before. Absent: none. */
   openHere?: string[]
   /**
    * (0.7.181) The clients that need the person now and have been pinned nowhere for a while (not-pinned.ts), and since when the person's

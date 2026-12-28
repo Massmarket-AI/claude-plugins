@@ -563,7 +563,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     ...(lists.teammate.length ? { teammate: lists.teammate } : {}),
     ...(checking.length ? { checking } : {}),
     // (0.7.184) and where the person's new client threads open, as this feed says it: nothing when it does not
-    ...workOnKept(feed, items),
+    ...workOnKept(feed),
   }
   const member = memberText(feed.member)
   /** (0.7.27) What his page leaves out goes by this, on a redraw from the stored sync too. */
@@ -2747,7 +2747,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   else if (before?.notPinned) last.notPinned = before.notPinned
   await storeLast($, feed, last)
   // (0.7.184) a client left to the person's server that has a thread now, or left the list, is no longer waited for
-  await forgetHeld($, before?.workOn, last.workOn, new Set(items.map(it => it.projectId).filter(pid => recs[pid]?.state === 'start')))
+  await forgetHeld($, before?.workOn, last.workOn, new Set(items.map(it => it.projectId).filter(pid => recs[pid]?.state === 'start' && recs[pid]?.dormant !== true)))
   // (0.7.11) a sync in another profile than the last one: the person switched Claude profiles now (`awayNote` tells
   // Claude once a switch). Written after the sync record, so the switch is never seen before its away clients.
   // (0.7.13) with the profile left (`from`): only a sync that saw another profile before is a switch the routine runs for
@@ -3051,7 +3051,7 @@ import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinne
 import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 // (0.7.184) where the person's new client threads open: their server, or this computer first
-import { HERE_BECAUSE_ASKED, forgetHeld, heldNow, holdForServer, leftToServer, onTheServer, openOnLine, openOnShown, openOnWords, saveWorkOn, workOnKept, workOnOf } from './work-on'
+import { HERE_BECAUSE_ASKED, forgetHeld, heldNow, holdForServer, leftToServer, onTheServer, OPEN_ON_UNREAD, openOnLine, openOnShown, openOnWords, saveWorkOn, workOnKept, workOnOf } from './work-on'
 import type { WorkOn } from './work-on'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
@@ -6992,7 +6992,7 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
   if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
   // (0.7.184) the person's new client threads open on their server, and this one, which they asked for by name, opens here
   const only = one && kicks.length === 1 && kicks[0]?.args.target === undefined ? want[0] : undefined
-  const asked = only && leftToServer(last, { projectId: only.pid, internal: only.it?.internal }, now) ? [HERE_BECAUSE_ASKED] : []
+  const asked = only?.it && leftToServer(last, only.it, now) ? [HERE_BECAUSE_ASKED] : []
   return [kickoffsAnswer(kicks, skipped, want.length - reached, held, full), ...alsoThere, ...asked].join('\n\n')
 }
 
@@ -8501,10 +8501,9 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   // (0.7.184) where the person's own new client threads open: what the line under Needs you and its button do, in words
   if (verb === 'open-on') {
     const to = workOnOf(arg.trim().toLowerCase())
-    const there = await onTheServer($)
-    if (!to) return `${openOnWords(await storeGet<Last | null>($, 'mm.last', null), await $.clock.now(), there)} Type /mm open-on server or /mm open-on computer.`
+    if (!to) return `${await openOnSaid($, await storeGet<Last | null>($, 'mm.last', null))} Type /mm open-on server or /mm open-on computer.`
     const saved = await setOpenOn($, to)
-    return saved.ok ? `${saved.said} ${to === 'server' ? openOnLine(to).says : openOnWords({ workOn: to }, 0, there)}` : saved.said
+    return saved.ok ? `${saved.said} ${to === 'server' ? openOnLine(to).says : openOnWords({ workOn: to }, 0, await onTheServer($))}` : saved.said
   }
   // (0.5.19, Rob 10-20) whether Remote Control follows the pin on this computer (off unless turned on)
   if (verb === 'rc') {
@@ -8568,7 +8567,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // (0.7.184) where new client threads open: the person's own setting, as the last sync read it
-      openOnWords(last, await $.clock.now(), await onTheServer($)),
+      await openOnSaid($, last),
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
       await (async () => {
         const now = await $.clock.now()
@@ -9515,8 +9514,17 @@ async function setOpenOn($: EngineInterface, to: WorkOn): Promise<{ ok: boolean;
   if (!saved.ok) return saved
   const { value: queue } = await $.state.get(QUEUE)
   if (queue?.openOn && queue.openOn !== to) await $.state.set(QUEUE, { ...queue, openOn: to })
-  await askSync($).catch(() => {})
+  // (a thread on the server syncs nothing: the person's own computer reads it at its next sync)
+  if (!(await onTheServer($))) await askSync($).catch(() => {})
   return saved
+}
+
+/** (0.7.184) Which is on, in words: by the last sync, and in a thread on the server, where none runs, by OW's answer now. */
+async function openOnSaid($: EngineInterface, last: Last | null): Promise<string> {
+  const now = await $.clock.now()
+  if (!(await onTheServer($))) return openOnWords(last, now)
+  const read = await within($, fetchFeed($)).catch(() => null)
+  return read?.ok ? openOnWords({ workOn: workOnOf(read.value.work_on) }, now, true) : OPEN_ON_UNREAD
 }
 
 /** (0.7.184) A press on that button is in flight: another does nothing until OW has answered. */

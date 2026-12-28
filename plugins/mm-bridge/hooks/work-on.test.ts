@@ -46,13 +46,15 @@ describe('the rule (pure)', () => {
   })
 
   test('kept off the feed: nothing without a word; private and internal projects named only with "server"', () => {
-    const items = [it(ACME), it(INTERNAL), it(CEDAR)]
-    expect(workOnKept(feed(), items)).toEqual({})
-    expect(workOnKept(feed({ work_on: 'elsewhere' }), items)).toEqual({})
-    expect(workOnKept(feed({ work_on: 'computer' }), items)).toEqual({ workOn: 'computer' })
-    expect(workOnKept(feed({ work_on: 'server' }), items)).toEqual({ workOn: 'server', openHere: [INTERNAL] })
+    expect(workOnKept(feed())).toEqual({})
+    expect(workOnKept(feed({ work_on: 'elsewhere' }))).toEqual({})
+    expect(workOnKept(feed({ work_on: 'computer' }))).toEqual({ workOn: 'computer' })
+    // (the one the bridge knows as internal without the feed is not repeated)
+    expect(workOnKept(feed({ work_on: 'server' }))).toEqual({ workOn: 'server' })
+    const marked = feed({ work_on: 'server', mail: [], drafts: [], tickets: { due_today: [{ ticket_id: 't', project_id: ACME, project_name: 'Acme Roofing', title: 'x', internal: true }] } } as never)
+    expect(workOnKept(marked)).toEqual({ workOn: 'server', openHere: [ACME] })
     const own = feed({ work_on: 'server', role: 'founder', projects: [{ project_id: CEDAR, name: 'A project of their own', owner_private: true }] as never })
-    expect(workOnKept(own, [it(CEDAR)])).toEqual({ workOn: 'server', openHere: [CEDAR] })
+    expect(workOnKept(own)).toEqual({ workOn: 'server', openHere: [CEDAR] })
   })
 
   test('on their server: only with the word, a list under an hour old with no error, and a server seen in the last hour', () => {
@@ -276,6 +278,17 @@ describe('mm open-on, and mm status', () => {
     const said = await mm($, 'open-on computer')
     expect(said).toContain("Couldn't save: ")
     expect(said).not.toContain('Saved.')
+  })
+
+  test('in a thread on the server, over SSH: read from OW now, and it says so when OW does not answer', LONG, async ($, on) => {
+    let status = 200
+    const old = { at: NOW - 120 * HOUR, member: 'x', items: [], pinned: 0, recs: {}, workOn: 'computer' }
+    const w = home(on, 'server', { env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME: '/home/someone', CLAUDE_SSH_CHILD: '1' }, feedStatus: () => status, store: { 'mm.last': old } } as Opts)
+    expect(await mm($, 'status')).toContain(ON_SERVER)
+    w.setFeed(saying('computer'))
+    expect(await mm($, 'status')).toContain('New client threads open on your computer first.')
+    status = 500
+    expect(await mm($, 'status')).toContain('Where new client threads open could not be read just now.')
   })
 
   test('mm status with "computer", and help has it', LONG, async ($, on) => {

@@ -53,15 +53,13 @@ export const openOnLine = (on: WorkOn): { says: string; label: string; to: WorkO
 type Kept = Pick<Last, 'workOn' | 'openHere'>
 
 /**
- * What a pass keeps of the feed's word: nothing when it has none. With 'server', also the listed projects that open as before (`openHere`),
- * since a tick has no feed to tell them by. Pure.
+ * What a pass keeps of the feed's word: nothing when it has none. With 'server', also the projects that open as before (`openHere`: the
+ * ones the feed marks internal and the founder's private ones), since a tick has no feed to tell them by. Pure.
  */
-export function workOnKept(feed: Feed, items: readonly QueueItem[]): Kept {
+export function workOnKept(feed: Feed): Kept {
   const workOn = workOnOf(feed.work_on)
   if (workOn !== 'server') return workOn ? { workOn } : {}
-  const internal = internalProjects(feed)
-  const own = new Set(ownerPrivateProjects(feed).map(p => p.projectId))
-  const openHere = items.map(it => it.projectId).filter(pid => internal.has(pid) || INTERNAL_PROJECTS.has(pid) || own.has(pid))
+  const openHere = [...new Set([...internalProjects(feed), ...ownerPrivateProjects(feed).map(p => p.projectId)])].filter(pid => !INTERNAL_PROJECTS.has(pid))
   return { workOn, ...(openHere.length ? { openHere } : {}) }
 }
 
@@ -156,8 +154,10 @@ export async function openOnShown($: EngineInterface, last: Record_, now: number
 export function openOnWords(last: Record_ | null | undefined, now: number, there = false): string {
   const here = there ? 'your computer' : 'this computer'
   if (last?.workOn !== 'server') return `New client threads open on ${here} first.`
-  return opensOnServer(last, now) ? ON_SERVER : `New client threads are set to open on your server. It has not been seen in the last hour, so they open on ${here} for now.`
+  return there || seenIn(last.server, now, SERVER_SEEN_MS) ? ON_SERVER : `New client threads are set to open on your server. It has not been seen in the last hour, so they open on ${here} for now.`
 }
+/** In a thread on the server, whose bridge keeps no list of its own, when OW did not answer. */
+export const OPEN_ON_UNREAD = 'Where new client threads open could not be read just now.'
 
 /** The person's own setting, sent to OW. `ok` only once OW answered 200 with that same word. Never throws. */
 export async function saveWorkOn($: EngineInterface, o: { ext: string; headers: () => Promise<Record<string, string>> }, to: WorkOn): Promise<{ ok: boolean; said: string }> {
