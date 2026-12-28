@@ -18,7 +18,7 @@ import type { Current, How, ThreadLine, TimeProject } from './track'
 import { askedOf } from './card'
 import type { InboundMedia } from './media'
 import { stopNoteKey, stopNoteText, stopPins } from './scope-stops'
-import { ALERTS_DUE, ALERTS_SWITCH, alertsOn, claimDue, moreAlertText } from './alerts'
+import { ALERTS_DUE, ALERTS_SWITCH, alertsOn, claimDue, dueKey, moreAlertText } from './alerts'
 import type { AlertDue, AlertPlan } from './alerts'
 import { heldOf, memOfMac, memOfMeminfo, memOfWindows, rcSettle } from './rc'
 import type { MemRead, RcRecord } from './rc'
@@ -687,12 +687,15 @@ export async function declaredTask($: EngineInterface): Promise<string | null> {
  * (`ALERTS_DUE`), and this thread raises what is its own at once (`deliverAlerts`); the line for the rest, and the sound, come from here,
  * now. A notification or a sound the engine refuses is let go: the pin and the record stand. ⛔ Nothing goes to a client or a teammate.
  */
-export async function alertsAfter($: EngineInterface, plan: AlertPlan | null, now: number): Promise<void> {
+export async function alertsAfter($: EngineInterface, plan: AlertPlan | null, now: number, hub?: string): Promise<void> {
   if (!plan) return
-  const handed = plan.notify
+  // ⛔ (0.7.181) a thread on the person's server never looks at this computer's list: its pin is raised from the person's own Remote
+  // Control thread here (`hub`), or, with none, by this thread now
+  const handed = plan.notify.filter(p => !p.there || hub)
+  for (const p of plan.notify) if (p.there && !hub) await notifyOnce($, p.text, `pin:${p.pid}`)
   if (handed.length) {
     await patchStore<Record<string, AlertDue>>($, ALERTS_DUE, {}, fresh => {
-      for (const pin of handed) fresh[pin.sid] = { text: pin.text, key: `pin:${pin.pid}`, at: now }
+      for (const pin of handed) fresh[pin.there && hub ? dueKey(hub, pin.pid) : pin.sid] = { text: pin.text, key: `pin:${pin.pid}`, at: now }
     })
     await deliverAlerts($)
   }
