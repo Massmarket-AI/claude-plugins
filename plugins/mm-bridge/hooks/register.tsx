@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.177'
+export const VERSION = '0.7.180'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -615,8 +615,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   /** (0.7.177) The pin of a client whose thread a server holds: what that server's report says, or that it said nothing. */
   const pinThere = (pid: string): RowPin => {
-    const there = serverHome?.threads[pid.toLowerCase()]?.pinned
-    return there === true ? { pinned: true } : { pinned: false, why: there === false ? 'server' : 'server_unknown' }
+    const row = serverHome?.threads[pid.toLowerCase()]
+    if (row?.private) return { pinned: false, why: 'server_private' } // (0.7.178) it never says its pin
+    return row?.pinned === true ? { pinned: true } : { pinned: false, why: row?.pinned === false ? 'server' : 'server_unknown' }
   }
   /** (0.7.11) A `start` for a client that may have no new thread: no Start on its row. */
   const quietened = (it: QueueItem, rec: Recommendation): Recommendation => (rec.state === 'start' && !rec.archived && !canStart(it) ? { ...rec, dormant: true } : rec)
@@ -701,10 +702,16 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const nonClientProject = (pid: string | undefined): boolean => pid !== undefined && (internal.has(pid) || INTERNAL_PROJECTS.has(pid) || privateNow.has(pid))
   const nonClientPin = (pin: Pin | undefined): boolean => Boolean(pin && (internalPin(pin) || nonClientProject(pin.projectId)))
   /**
+   * ⛔ (0.7.178) A thread on this computer whose client or private project a server of theirs holds: an old copy. The bridge puts nothing
+   * new on it: no pin, name or return from the archive. (0.7.177 left the founder's private projects out, so the old copy of one was
+   * pinned again here while its thread ran there.) Never an internal project: it has several threads, and the one here may be in use.
+   */
+  const oldCopy = (pid: string | undefined): boolean => pid !== undefined && heldThere(serverHome, pid, now) && !internal.has(pid) && !INTERNAL_PROJECTS.has(pid)
+  /**
    * ⛔ (0.7.177) A client whose thread a server of theirs holds: nothing is done to an old thread of it on this computer (no pin, name,
    * update or return from the archive), and the bridge's own pin comes off it. Never a non-client project: its threads are the person's.
    */
-  const onServer = (pid: string | undefined): boolean => pid !== undefined && heldThere(serverHome, pid, now) && !nonClientProject(pid)
+  const onServer = (pid: string | undefined): boolean => oldCopy(pid) && !nonClientProject(pid)
   /** (R18; fix round 1, L8) What an unpin becomes on an internal project's thread. ⛔ (0.7.140) Nothing comes off: no unpin. */
   const unpinFor = (it: QueueItem, unpin: 'ours' | 'any'): 'ours' | 'any' | false => (it.internal || nonClientProject(it.projectId) ? false : unpin)
   /** A pin record for a client: (R18) marked when the client is internal. */
@@ -1237,7 +1244,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
           // (0.7.11) a client off the list is never brought back from the archive by itself, as before
           // (0.7.11) nor a quiet client's (`canStart`): its row offers Restore, the person's to press
           // (0.7.177) nor one whose thread a server of theirs holds (`onServer`)
-          if (!onList || paused || internalItem || onServer(pid) || !canStart(it) || !autoUpdatable(it, now) || !mayRevive(tried[sid], it)) there = 'skip'
+          if (!onList || paused || internalItem || oldCopy(pid) || !canStart(it) || !autoUpdatable(it, now) || !mayRevive(tried[sid], it)) there = 'skip'
           else if (revivals >= REVIVALS_PER_SYNC) there = 'stop'
           else {
             revivals++
@@ -1411,7 +1418,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       const had = pins[sid]
       if (had !== undefined && had.projectId !== pid) continue
       if (listedNow.get(pid)?.internal === true || internal.has(pid) || INTERNAL_PROJECTS.has(pid) || internalPin(had)) continue
-      if (onServer(pid) && open[sid] === undefined) continue
+      if (oldCopy(pid) && open[sid] === undefined) continue
       out.push({ pid, sid, s })
     }
     return out
@@ -1679,7 +1686,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   for (const it of checking) {
     const sid = links[it.projectId]
     // (0.7.177) here and in the three loops below: no name and no pin for the old thread of a client whose thread a server holds
-    if (onServer(it.projectId)) continue
+    if (oldCopy(it.projectId)) continue
     const fast = fastState(it, now)
     if (sid && live.has(sid) && !named.has(sid) && fast) {
       named.set(sid, { it, unpin: unpinFor(it, 'any'), title: checkingTitle(it.client, fast.at, now) })
@@ -1690,7 +1697,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const stayedOff = new Set<string>()
   for (const it of [...items, ...quiet]) {
     const sid = links[it.projectId]
-    if (sid && live.has(sid) && !named.has(sid) && !onServer(it.projectId) && staysOff(sid, it)) {
+    if (sid && live.has(sid) && !named.has(sid) && !oldCopy(it.projectId) && staysOff(sid, it)) {
       named.set(sid, { it, unpin: false, title: threadTitle(it, now) })
       stayedOff.add(sid)
     }
@@ -1699,7 +1706,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.34) for the PM: such a client's thread is named and our pin comes off it (0.7.18 to 0.7.33 pinned it for them)
   for (const it of quiet) {
     const sid = links[it.projectId]
-    if (!sid || !live.has(sid) || named.has(sid) || onServer(it.projectId)) continue
+    if (!sid || !live.has(sid) || named.has(sid) || oldCopy(it.projectId)) continue
     if (pinsFor(it, now)) want.set(sid, it)
     else named.set(sid, { it, unpin: unpinFor(it, 'ours'), title: titleFor(it, now) })
   }
@@ -1720,7 +1727,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // 0.7.33 pinned only for that (the founder's, then the PM's) is named for what is its own and our pin comes off (`unpin: 'ours'`).
   for (const it of items) {
     const sid = links[it.projectId]
-    if (!sid || !live.has(sid) || want.has(sid) || named.has(sid) || onServer(it.projectId)) continue
+    if (!sid || !live.has(sid) || want.has(sid) || named.has(sid) || oldCopy(it.projectId)) continue
     if (pinsFor(it, now)) want.set(sid, it)
     else named.set(sid, { it, unpin: unpinFor(it, 'ours'), title: threadTitle(it, now) })
   }
@@ -1755,7 +1762,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const pid = ownerOf(sid, links)
     const s = live.get(sid)
     // (0.7.177) an old thread of a client whose thread a server holds: its wait stays on record, and pins or names nothing here
-    if (!pid || !s || s.isArchived || !isUuid(pid) || away.has(sid) || unseen.has(sid) || gone.has(sid) || onServer(pid)) continue
+    if (!pid || !s || s.isArchived || !isUuid(pid) || away.has(sid) || unseen.has(sid) || gone.has(sid) || oldCopy(pid)) continue
     if (pins[sid] !== undefined && pins[sid]?.projectId !== pid) continue
     const it = listedNow.get(pid)
     // (a wait declared before this bridge's first sync stored its item's ticket ids: what the client has now is its baseline)
@@ -2159,7 +2166,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const record = (byUs: boolean, marked: boolean): Pin => keepCarried(sid, { ...base, byUs, ...(marked ? { waiting: true as const } : {}) })
     await recordPin(sid, s.pinned ? record(pins[sid]?.byUs ?? false, true) : record(false, false))
     // (0.7.177) an old thread of a client whose thread a server holds gets the pin for its open box, never a name
-    if (s.title !== a.title && !onServer(a.pid) && !(await rename(s, a.title)) && !live.has(sid)) continue
+    if (s.title !== a.title && !oldCopy(a.pid) && !(await rename(s, a.title)) && !live.has(sid)) continue
     if (!s.pinned) {
       if (heldBack(sid, true)) continue
       await recordPin(sid, record(true, true))
@@ -2289,6 +2296,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       pins[sid] = { projectId: pin.projectId, client: pin.client, byUs: false }
       continue
     }
+    // ⛔ (0.7.178) and the old copy of a private project: its pin is the person's to take off (0.7.140), and nothing else of it changes
+    if (oldCopy(pin.projectId) || oldCopy(ownerOf(sid, links))) continue
     {
       const stillTheirs = ownerOf(sid, links) === pin.projectId
       // ⛔ The tick is for a client with nothing left in play for the person: in none of the lists.
@@ -2453,7 +2462,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * (0.7.177) The clients whose thread a server holds: their pin is the one its report says. (A non-client project's thread here is the
    * person's to pin and read as always: the server's word only where there is none.)
    */
-  const saidThere = new Set([...items, ...quiet, ...checking].map(it => it.projectId).filter(pid => heldThere(serverHome, pid, now) && (onServer(pid) || !live.has(links[pid] ?? ''))))
+  const saidThere = new Set([...items, ...quiet, ...checking].map(it => it.projectId).filter(pid => heldThere(serverHome, pid, now) && (oldCopy(pid) || !live.has(links[pid] ?? ''))))
+  /**
+   * ⛔ (0.7.179) And of those, the ones that server's report does not list as something due: a private thread (it says only that it is
+   * there), a project it never lists, or a client it has not caught up with. Rob, 2026-12-27: "my private projects are on nobody's
+   * needs-you list". Each stays an item of this computer's own report, still with no pin, name, start or return from the archive here.
+   */
+  const unlistedThere = new Set([...saidThere].filter(pid => serverHome?.threads[pid.toLowerCase()]?.pinned === undefined))
   try {
     const listedNow = [...items, ...quiet, ...checking]
     report = pinReport({
@@ -2471,8 +2486,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // (`mcpJson` puts `ccd_sidebar.set_pinned: ` before the app's own words: OW gets the app's words alone)
       refused: new Map(refused.filter(r => r.pinned && !r.why.includes(SCHEDULED_RUN)).map(r => [r.thread, r.why.replace(/^ccd_sidebar\.set_pinned:\s*/, '')])),
       // (0.7.70) and a client whose thread a scheduled wait holds unpinned: off the person's plate until the run says otherwise
-      // ⛔ (0.7.177) and a client whose thread a server of theirs holds: that server's own report says its pin
-      checkedOff: new Set([...checkedOff, ...runHeld, ...saidThere]),
+      // ⛔ (0.7.177) and a client whose thread a server of theirs holds: that server's own report says its pin. (0.7.179) Only once it
+      // lists the client: one it says nothing due of is said here, or nobody would say it
+      checkedOff: new Set([...checkedOff, ...runHeld, ...[...saidThere].filter(pid => !unlistedThere.has(pid))]),
+      there: unlistedThere,
       // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread
       waiting: new Map([...asking, ...[...askHeld].map(sid => [sid, { pid: ownerOf(sid, links) ?? '' }] as const)].map(([sid, a]) => [a.pid, sid] as const)),
       // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
@@ -3000,7 +3017,7 @@ import {
   chipKey, CHIPS_PASS_MS, CLAIM_MS, claimedBy, claimHolds, claimMarks, CLAIMS_KEY, clientsNamed, clientThread, COMPUTERS_KEY, COMPUTERS_READ_MS,
   COMPUTERS_RETRY_MS, computersIn, copyOf, countedUpdates, CURRENT_MAX, currentIn, DAY_MS, desktopOnly, DISMISS_TRIES, EARLIER_WAIT_MS, errorText, exemptUsed,
   exemptWords, EXT, FEED_REUSE_MS, feedProjects, FeedReadError, feedThreadsOf, flat, heldUnread, isCard, isClientProject, isFresh, isOurTitle,
-  KICKOFF_NAMED_LOOKUPS, KICKOFF_PIN_MS, KNOWN_SKILLS, LEASE_MS, LEASE_RENEW_MS, LINE_KEYS_MAX, lineOf, linkable, listedIn, listSaid, liveChip, longWork,
+  KICKOFF_NAMED_LOOKUPS, KICKOFF_PIN_MS, KNOWN_SKILLS, LEASE_MS, LEASE_RENEW_MS, LINE_KEYS_MAX, lineOf, linkable, listedIn, listSaid, listText, liveChip, longWork,
   LOOKUPS_PER_SYNC, LOOKUPS_SEEN_MAX, MAKING_CHIP, MARKER, MAX_WRITES, mayAskDetach, mayRevive, MEDIA_FETCH_MS, memberText, MENU_LINK, MENU_LINK_SUB,
   MENU_LINK_TO, MENU_LINK_TYPE, MENU_UPDATE, MENU_UPDATE_SUB, MENU_VIEW, MENU_VIEW_SUB, MINT_PAUSE_MS, NAMED_LOOKUPS_PER_SYNC, NAMED_SEEN_MAX, needingThreads,
   newestOf, NO_ANSWER, NO_THREAD_LIST, noClient, noFeedClient, NOT_CONFIRMED, NOTE_SHOW_MS, NOTED_SIG_MAX, notedForm, notedSame, notInTime, noTool,
@@ -3739,7 +3756,10 @@ async function showList($: EngineInterface, press: boolean): Promise<string> {
     if (after) await showClient($, after, true)
     else await clearClient($)
   }
-  return listSaid(last)
+  // ⛔ (0.7.180) a thread that runs on another computer has no pane in the app: its answer is the list, in words
+  const app = await $.env.get('CLAUDE_CODE_ENTRYPOINT')
+  if (!app || app === 'claude-desktop') return listSaid(last)
+  return listText(last, (await $.state.get(QUEUE)).value)
 }
 
 /**
