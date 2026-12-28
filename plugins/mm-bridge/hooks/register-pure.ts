@@ -3,7 +3,7 @@
 // module file (over it, the module is not read and the bridge does not load; scripts/check-hooks-module-size.mjs fails CI at 90%).
 // Each block keeps the heading of the register.tsx section it came from. register.tsx imports what it uses from here.
 
-import type { MmCardAsked, MmPeople, MmPerson, MmProject, MmYouRow, NoticeOffer } from '../types'
+import type { MmCardAsked, MmPeople, MmPerson, MmProject, MmQueue, MmYouRow, NoticeOffer } from '../types'
 import {
   assignAsksOf, assignOnly, byDue, cleanName, clientInTitle, etaAsksOf, etaOnly, fastState, feedClients, goMine, goOf, goOnly, goWithMail, heldInternal,
   INTERNAL_OPS, INTERNAL_PROJECTS, internalQueueThread, isUuid, matesOf, needsLine, newestFirst, NO_REPLY_WHAT, noReplyNow, olderOf, olderTotal, openAsks,
@@ -1195,6 +1195,22 @@ export function partSig(it: QueueItem): string {
 export function listSaid(last: Last): string {
   const n = needsYouSet(last.items, last.rowPins, Number.isFinite(last.at) ? last.at : Date.now()).size
   return n ? `${n} client${n === 1 ? '' : 's'} need you; ${last.pinned} thread${last.pinned === 1 ? '' : 's'} pinned. The list is in the side pane.` : 'Nothing needs you right now.'
+}
+
+/** (0.7.180) The most clients a typed /mm lists in words; past it, `And n more.` */
+export const LIST_TEXT_MAX = 30
+/**
+ * (0.7.180, Rob 2026-12-27: "im still not seeing bridge on mac in any server threads in the app") The list itself, in words, for a thread the
+ * app draws no pane in: one that runs on another computer, a server's included (Claude Code issue 99217). The pane's own rows, in its order:
+ * the client, what is needed, by when; then its Coming up line. ⛔ No pins: they are the computer's own, or the server's, never this thread's.
+ */
+export function listText(last: Last, queue: Pick<MmQueue, 'you' | 'comingUp'> | null | undefined): string {
+  const rows = Array.isArray(queue?.you) ? queue.you : []
+  if (!rows.length) return listSaid(last)
+  const lines = rows.slice(0, LIST_TEXT_MAX).map((r, i) => `${i + 1}. ${r.client}: ${r.ask}${r.when ? ` (${r.when})` : ''}`)
+  if (rows.length > LIST_TEXT_MAX) lines.push(`And ${rows.length - LIST_TEXT_MAX} more.`)
+  const coming = queue?.comingUp ? `\n\n${queue.comingUp}` : ''
+  return `${rows.length} client${rows.length === 1 ? ' needs' : 's need'} you now:\n\n${lines.join('\n')}${coming}`
 }
 
 /** (0.7.28) What /mm and the mm tool answer for a hook that ran out of its time. */
