@@ -9,9 +9,10 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { profileHash } from './here'
 import type { Last, Pin } from './register-pure'
-import { ON_SERVER } from './server-home'
+import { ON_SERVER, QUEUED_THERE, heldWith, holdOf, queuedThere, readHome, readMark, serverRows, serverThreads } from './server-home'
+import type { ServerHome } from './server-home'
 import {
-  CEDAR, HOUR, LONG, NOW, PROFILE_A, PROFILE_B, SELF, ago, bandLines, buttonsOf, cedarAlone, feed, kickoffsOf, minutesOn, mm, pane, profileRec, rowsAsBefore, sessionCalls, starts, thread, tickOnce, tool,
+  CEDAR, HOUR, LONG, NOW, PROFILE_A, PROFILE_B, SELF, ago, bandLines, buttonsOf, cedarAlone, feed, kickoffsOf, lines, minutesOn, mm, pane, profileRec, rowsAsBefore, sessionCalls, starts, thread, tickOnce, tool,
   world,
 } from './register-world.test-helper'
 
@@ -442,5 +443,78 @@ describe('another workspace of the same Claude account', () => {
     const w = home(on, [mac(), server({ ...HELD, profile_key: await profileHash('acct-b/org-z') })])
     await tickOnce($, w)
     expect(lastOf(w).recs[CEDAR]).toMatchObject({ state: 'start', fresh: true, server: { how: 'other' } })
+  })
+})
+
+// ⛔ (0.7.182) Rob, 2026-12-27: "yeah when a send is scheduled its supposed to unpin". The server's report says of a client whose thread
+// waits only on runs already armed `kind: "queued"`, not pinned.
+describe('a client queued on the server', () => {
+  const QUEUED = { ...HELD, kind: 'queued', pinned: false, why_not: 'unknown' }
+  const WORDS = 'on your server, queued'
+  const T = { project_id: CEDAR, ...QUEUED }
+
+  test('the report, the record it is stored in and the mark all carry it; never from an extra row, a pinned or a private one', () => {
+    expect(serverRows([T], [])[CEDAR]).toEqual({ key: HERE, account: 'goso', link: LINK, pinned: false, queued: true })
+    expect(serverRows([], [T])[CEDAR]?.queued).toBe(undefined)
+    expect(serverRows([{ ...T, pinned: true }], [])[CEDAR]?.queued).toBe(undefined)
+    expect(serverRows([{ ...T, private: true }], [])[CEDAR]?.queued).toBe(undefined)
+    expect(serverRows([{ ...T, kind: 'task' }], [])[CEDAR]?.queued).toBe(undefined)
+    const threads = serverThreads([{ id: HEL, server: true, reportedAt: NOW, threads: [CEDAR], there: serverRows([T], []) } as never], MINE)
+    const back = readHome(JSON.parse(JSON.stringify({ key: HERE, threads }))) as ServerHome
+    expect(back.threads[CEDAR]?.queued).toBe(true)
+    expect(holdOf(back, CEDAR, NOW)).toEqual({ how: 'here', account: 'goso', link: LINK, queued: true })
+    expect(readMark(JSON.parse(JSON.stringify(holdOf(back, CEDAR, NOW))))).toEqual({ how: 'here', account: 'goso', link: LINK, queued: true })
+    // ⛔ only while it is this profile's, on, and reported in the last hour
+    const at = (over: Rec) => queuedThere({ key: HERE, threads: { [CEDAR]: { ...back.threads[CEDAR], ...over } } } as ServerHome, CEDAR, NOW)
+    expect([at({}), at({ seen: NOW - 2 * HOUR }), at({ off: true }), at({ key: OTHER })]).toEqual([true, false, false, false])
+    expect(readMark({ how: 'unchecked', queued: true })).toEqual({ how: 'unchecked' })
+  })
+
+  test('the Coming up words follow the report: put on, and taken off when it no longer says so', () => {
+    const on = { key: HERE, threads: { [CEDAR]: { queued: true, seen: NOW } } } as unknown as ServerHome
+    expect(heldWith({ x: 'queued, reports 4:15 PM' }, [CEDAR], on, NOW)).toEqual({ x: 'queued, reports 4:15 PM', [CEDAR]: QUEUED_THERE })
+    expect(heldWith({ [CEDAR]: QUEUED_THERE }, [CEDAR], undefined, NOW)).toBe(undefined)
+  })
+
+  test('⛔ it needs nobody: no pin word, no count, no report of this computer, nothing started; its row says queued; and all of it is back once it is not', LONG, async ($, on) => {
+    let row: Rec = QUEUED
+    let w: W
+    w = home(on, null, {
+      self: thread(SELF, 'Remote Control: Mac', 0), bridgePins: () => ({ status: 200, body: { ok: true } }),
+      pinsRead: () => answer(mac({ reported_at: new Date(w.clock.now()).toISOString() }), server(row, { reported_at: new Date(w.clock.now()).toISOString() })),
+    })
+    const said = () => ((w.pinPosts.at(-1)?.body as { items?: Array<{ project_id?: string }> } | undefined)?.items ?? []).filter(i => i.project_id === CEDAR)
+    await tickOnce($, w)
+    // past the 20 minutes of "Needs you, not pinned"
+    await minutesOn(w, 31)
+    expect(lastOf(w).recs[CEDAR]).toEqual({ state: 'current', reason: WORDS, server: { how: 'here', account: 'goso', link: LINK, queued: true } })
+    expect([lastOf(w).rowPins, lastOf(w).pinned, lastOf(w).notPinned?.rows, lastOf(w).held]).toEqual([{}, 0, [], { [CEDAR]: QUEUED_THERE }])
+    expect(w.pinPosts.length).toBeGreaterThan(0)
+    expect(said()).toEqual([])
+    expect(starts(w)).toEqual([])
+    expect((w.threads.get(SELF) as { title: string }).title).toBe('Remote Control: Mac')
+    expect(await tool($, 'status')).toContain('0 need you')
+    expect((await bandLines($)).lines.join(' ')).not.toMatch(/Needs you|Not pinned here|no thread/)
+    expect(await tool($, 'kickoffs Cedar')).toContain('is on your server')
+    row = { ...HELD, pinned: false, why_not: 'unknown' }
+    await minutesOn(w, 11)
+    expect(lastOf(w).recs[CEDAR]?.reason).toBe(ON_SERVER)
+    expect([lastOf(w).rowPins, lastOf(w).held]).toEqual([{ [CEDAR]: { pinned: false, why: 'server' } }, undefined])
+    expect((w.threads.get(SELF) as { title: string }).title).toContain('1 needs you')
+  })
+
+  test('the pane: not under Needs you, and its line under Coming up', LONG, async ($, on) => {
+    const w = home(on, [mac(), server(QUEUED)])
+    await tickOnce($, w)
+    const text = (await lines(await pane($))).join('\n')
+    expect(text).toContain(`Cedar Dental · ${QUEUED_THERE}`)
+    expect(text).not.toContain('Needs you (1)')
+  })
+
+  test('⛔ the same while paused', LONG, async ($, on) => {
+    const w = home(on, [mac(), server(QUEUED)], { store: { 'mm.paused': true } })
+    await tickOnce($, w)
+    expect(lastOf(w).recs[CEDAR]).toMatchObject({ state: 'current', reason: WORDS })
+    expect([lastOf(w).rowPins, lastOf(w).pinned, lastOf(w).held]).toEqual([{}, 0, { [CEDAR]: QUEUED_THERE }])
   })
 })

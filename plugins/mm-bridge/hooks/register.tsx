@@ -3041,7 +3041,7 @@ import { dropLaneRun, dropLaneWait, keepLaneRun, keepLaneWait, laneAnswer, laneA
 import { hubOf } from './hub-name'
 import { pinnedThere, serverPins } from './server-pins'
 import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
-import { LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
+import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
@@ -10353,9 +10353,10 @@ async function ticketNotes($: EngineInterface, ticket: string): Promise<string |
  * thread took over from another (`Declared.via`), or undefined. ⛔ A press on a card (SIGNED_GO) leaves such a question standing: the
  * line cannot ride on it.
  */
-async function answeredHere($: EngineInterface, text: string): Promise<string | undefined> {
-  // (0.7.181) a server thread's own question, kept by its session: none on any other computer
-  await laneAnswered($).catch(() => {})
+async function answeredHere($: EngineInterface, text: string, command = false): Promise<string | undefined> {
+  // (0.7.181) a server thread's own question, kept by its session: none on any other computer. ⛔ What the server types there itself is no
+  // answer: a slash command (/reload-plugins, /rename), or its memory guard's line
+  if (!command && !text.startsWith(LANE_GUARD_LEAD)) await laneAnswered($).catch(() => {})
   const held = await storeGet<Record<string, Declared>>($, 'mm.waiting', {})
   if (!held || typeof held !== 'object' || Array.isArray(held) || !Object.keys(held).length) return undefined
   const there = await satelliteHere($)
@@ -11043,7 +11044,7 @@ export const register: Register = on => {
       // (before the marker is read: a kickoff never claims, and the link is as it was)
       await claimInPlace($, text, origin).catch(() => {})
       // ⛔ (0.7.68) the person's own prompt here answers what this thread said it waits on (`mm waiting`): the declaration goes
-      const took = origin && PERSON_ORIGINS.has(origin) ? await answeredHere($, text).catch(() => undefined) : undefined
+      const took = origin && PERSON_ORIGINS.has(origin) ? await answeredHere($, text, (e as { command?: unknown }).command !== undefined).catch(() => undefined) : undefined
       sentence = await linkFromMarker($, text, origin)
       // (0.7.155) and the question this thread opened with, or took over and is answered now
       const asked = await waitFromMarker($, text, origin).catch(() => undefined)

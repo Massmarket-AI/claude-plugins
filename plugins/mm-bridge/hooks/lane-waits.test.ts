@@ -75,6 +75,18 @@ describe('a question in a server thread', () => {
     expect(Object.keys(w.stored[LANE_WAITS] as object)).toEqual([SELF_CLI])
   })
 
+  test('what the server types there itself is no answer: a slash command, or its memory guard', async ($, on) => {
+    const w = world(on, LANE)
+    await tool($, `waiting send -- ${ASK}`)
+    await w.clock.advance(MINUTE)
+    const answered = () => (w.stored[LANE_WAITS] as Record<string, { answered?: number }>)[SELF_CLI]?.answered
+    await $.prompt.submit({ text: '/reload-plugins', wait: false, origin: { kind: 'composer' }, command: { name: 'reload-plugins', args: '' } } as never)
+    await person($, '[guard] turned off two idle threads')
+    expect(answered()).toBe(undefined)
+    await person($, 'yes')
+    expect(answered()).toBe(NOW + MINUTE)
+  })
+
   test('words it cannot read: refused as on a computer, and nothing kept', async ($, on) => {
     const w = world(on, LANE)
     expect(await tool($, 'waiting queued 4 PM ticket f779a7a0 -- the send')).toBe(RUN_WAIT_REFUSED)
@@ -144,10 +156,12 @@ describe('waiting queued in a server thread', () => {
     expect([w.stored[LANE_WAITS], runs(w)]).toEqual([{}, {}])
   })
 
-  test('⛔ the person writing in the thread does not end it', async ($, on) => {
+  test('⛔ nothing typed in the thread ends it: not what the server types there, and not the person', async ($, on) => {
     const w = world(on, LANE)
     await tool($, QUEUED)
     await w.clock.advance(MINUTE)
+    await $.prompt.submit({ text: '/reload-plugins', wait: false, origin: { kind: 'composer' }, command: { name: 'reload-plugins', args: '' } } as never)
+    await person($, '[guard] turned off two idle threads')
     await person($, 'how is it going?')
     await turnEnds($, { durationMs: MINUTE })
     await w.clock.advance(15_000)
@@ -155,14 +169,10 @@ describe('waiting queued in a server thread', () => {
   })
 
   test('⛔ a store that does not take it: said, and the question before it stands', async ($, on) => {
-    let refuse = false
-    on('store.set', (_$, e, next) => {
-      if (refuse && e.key === LANE_RUNS) throw new Error('refused')
-      return next(e)
-    })
     const w = world(on, LANE)
     await tool($, `waiting send -- ${ASK}`)
-    refuse = true
+    // (the write goes nowhere: what is read back has nothing of it)
+    Object.defineProperty(w.stored, LANE_RUNS, { get: () => ({}), set: () => {} })
     expect(await tool($, QUEUED)).toBe(LANE_WAIT_NOT_KEPT)
     expect(Object.keys(w.stored[LANE_WAITS] as object)).toEqual([SELF_CLI])
   })
