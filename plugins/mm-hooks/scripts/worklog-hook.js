@@ -111,8 +111,8 @@
  *
  * The compaction window (0.16.9, 2026-12-17): before a setup report, the hook
  * applies the installer's compaction rule to <home>/.claude/settings.json
- * itself (CLAUDE_CODE_AUTO_COMPACT_WINDOW "500000", "200000" or not set
- * becomes "300000"; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "60" goes), because a hook
+ * itself (CLAUDE_CODE_AUTO_COMPACT_WINDOW "300000", "500000", "200000" or not
+ * set becomes "400000"; CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "60" goes), because a hook
  * that updates itself never runs the installer's settings step, and the report
  * says what it changed (`hook_changes`). See THE COMPACTION WINDOW IN
  * settings.json.
@@ -124,7 +124,7 @@
  * by a `wx` marker so PostToolUse and UserPromptSubmit print it once (see THE
  * TASK PROMPT). And the setup report says why the hook left the compaction
  * window as it was (`compact_skip`), only when the window it reports is not
- * 300000 (see THE COMPACTION WINDOW IN settings.json).
+ * the standard (see THE COMPACTION WINDOW IN settings.json).
  *
  * 0.17.2 (2026-12-21): a skill may be 3 MB (3,145,728 B) in all, up from 2 MB;
  * one file stays at most 256 KB. The control tower's sync raises its own cap
@@ -145,6 +145,11 @@
  * loaded a client's skill to prepare a call, and more than 1,300 later rows of
  * the whole thread, most of it other work, were filed under that client. See
  * AN AGENT'S OWN CLIENT AND TASK.
+ *
+ * 0.17.6 (2026-12-28): the compaction window is 400000, up from 300000. A long
+ * thread carried about 220K tokens right after a compaction, so at 300000 it
+ * compacted again within a few minutes. The hook replaces the "300000" it wrote
+ * itself. See THE COMPACTION WINDOW IN settings.json.
  *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
@@ -275,7 +280,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.17.5";
+const HOOK_VERSION = "0.17.6";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -11462,10 +11467,12 @@ function defaultModelValue() {
 }
 
 // ── THE COMPACTION WINDOW IN settings.json (0.16.9, 2026-12-17) ────────────
-// Rob decided every teammate's Claude Code compacts a long thread at 300000
-// tokens (token fix 3, OW 14849fe8, 2026-12-16). OW PR #1243 made the
-// installer's settings step write it (hook-setup-source.ts, "AND
-// env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "300000" IN THE SAME FILE"), but that
+// Rob decided every teammate's Claude Code compacts a long thread at one window:
+// 300000 tokens from 2026-12-16 (token fix 3, OW 14849fe8), 400000 since
+// 2026-12-28 (0.17.6: a thread carried about 220K tokens right after a
+// compaction, so at 300000 it had about 11 calls before the next one). The
+// installer's settings step writes it (OW PR #1243, hook-setup-source.ts, "AND
+// env.CLAUDE_CODE_AUTO_COMPACT_WINDOW = "400000" IN THE SAME FILE"), but that
 // step runs only on an install, --upgrade, --repair or --plugins, and a hook
 // that updates itself (the mm-hooks plugin's sync-hook.js) never runs it: on
 // 2026-12-17 no team machine had changed. So this hook applies the same rule
@@ -11474,9 +11481,10 @@ function defaultModelValue() {
 // file is downloaded and run alone), so the rule is ported from it, value for
 // value:
 //   · CLAUDE_CODE_AUTO_COMPACT_WINDOW: exactly the string "500000" (what the
-//     installer wrote 2026-10-15 to 2026-12-16) or "200000" (it thrashes)
-//     becomes "300000", in place; missing, null or "" becomes "300000"; any
-//     other value is the person's own and is left as it is.
+//     installer wrote 2026-10-15 to 2026-12-16), "300000" (what it and this
+//     hook wrote 2026-12-16 to 2026-12-28) or "200000" (it thrashes) becomes
+//     "400000", in place; missing, null or "" becomes "400000"; any other
+//     value is the person's own and is left as it is.
 //   · CLAUDE_AUTOCOMPACT_PCT_OVERRIDE is removed only when it is exactly "60".
 // Where, and when not:
 //   · <home>/.claude/settings.json only, the installer's USER_SETTINGS_FILE.
@@ -11502,30 +11510,30 @@ function defaultModelValue() {
 // throws: a failure changes nothing and says nothing. What it changed is
 // kept in state/compact-settings.json and goes in every setup report
 // (`hook_changes`, in these words) until one is accepted from a session
-// that reads 300000. It takes effect in the person's next new session: a
-// running session keeps the environment it started with, so its hourly
-// reports still say the old window, and the line tells OW that nothing is
-// the member's to do. The line is dropped once the file no longer says
-// 300000 (the person's own value) or a week after the change.
+// that reads the standard. It takes effect in the person's next new session at
+// the latest (Claude Code 2.1.354 also reads it into a running one), so an
+// hourly report can still say the old window, and the line tells OW that
+// nothing is the member's to do. The line is dropped once the file no longer
+// says the standard (the person's own value) or a week after the change.
 // Why it changed nothing (0.17.1, 2026-12-18): machine 2c090516 ran 0.17.0
 // and still reported 500000 with no change line, and nobody could see why. So
 // every place the step leaves the file alone records a reason
 // (COMPACT_SKIP_REASON: no_claude_dir, realpath_failed, not_a_file, too_big,
 // read_only, parse_error, not_object, no_user_hook_entry, own_value,
 // changed_during_write, or error:<CODE>), and the setup report carries it as
-// `compact_skip` only when the window it reports is not 300000. A file that
-// already says 300000 records none: it is right, and the window the session
+// `compact_skip` only when the window it reports is not the standard. A file
+// that already says the standard records none: it is right, and the window the session
 // reads then comes from somewhere else.
 // ───────────────────────────────────────────────────────────────────────────
 
 const COMPACT_WINDOW_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
-const COMPACT_WINDOW = "300000";
-const OLD_COMPACT_WINDOW_THRASHES = "200000";
-const OLD_COMPACT_WINDOW_OURS = "500000";
+const COMPACT_WINDOW = "400000";
+/** Replaced in place: "200000" thrashes; "500000" and "300000" are the standards we wrote before. */
+const OLD_COMPACT_WINDOWS = ["200000", "500000", "300000"];
 const OLD_COMPACT_PCT_ENV = "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE";
 const OLD_COMPACT_PCT_OURS = "60";
 /** What the next setup report says when this hook set the window. */
-const COMPACT_WINDOW_SET_LINE = "context compaction: set to 300000 by the hook";
+const COMPACT_WINDOW_SET_LINE = "context compaction: set to 400000 by the hook";
 /** ...and when it removed the old percentage override. */
 const COMPACT_PCT_REMOVED_LINE = "context compaction: CLAUDE_AUTOCOMPACT_PCT_OVERRIDE 60 removed by the hook";
 /** A settings.json larger than this is not read. */
@@ -11607,8 +11615,7 @@ function applyCompactSettings(settings) {
   let windowSet = false;
   if (
     compactIsObject(settings.env) &&
-    (settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_THRASHES ||
-      settings.env[COMPACT_WINDOW_ENV] === OLD_COMPACT_WINDOW_OURS)
+    OLD_COMPACT_WINDOWS.includes(settings.env[COMPACT_WINDOW_ENV])
   ) {
     settings.env[COMPACT_WINDOW_ENV] = COMPACT_WINDOW;
     windowSet = true;
@@ -12414,7 +12421,7 @@ function buildSetupReport(payload, deadlineAt) {
     inventory: safe(() => setupInventory(process.env, process.platform)),
     // What this hook changed in settings.json since the last accepted report (0.16.9). Absent when nothing.
     ...(hookChanges ? { hook_changes: hookChanges } : {}),
-    // Why it left the setting as it was (0.17.1), only when the window above is not 300000. Absent otherwise.
+    // Why it left the setting as it was (0.17.1), only when the window above is not the standard. Absent otherwise.
     ...(compactSkip ? { compact_skip: compactSkip } : {}),
     // The default model in settings.json (0.17.4). Absent when it cannot be read.
     ...(defaultModel ? { default_model: defaultModel } : {}),
