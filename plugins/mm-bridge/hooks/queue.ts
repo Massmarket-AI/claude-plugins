@@ -530,6 +530,8 @@ export type FeedRouteProject = { id: string; name: string; client_name?: string 
 export type Feed = {
   member: string
   role: string
+  /** (0.7.184) Where the person's own new client threads open, 'server' or 'computer' (OW PR 1403): read as data (work-on.ts `workOnOf`). */
+  work_on?: string | null
   mail?: FeedMail[]
   drafts?: FeedDraft[]
   /** `start_now` (0.5.2, R1): committed tickets due after the due-soon window whose start-by time has come or is within 24 business hours. */

@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.182'
+export const VERSION = '0.7.184'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -562,6 +562,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const also = {
     ...(lists.teammate.length ? { teammate: lists.teammate } : {}),
     ...(checking.length ? { checking } : {}),
+    // (0.7.184) and where the person's new client threads open, as this feed says it: nothing when it does not
+    ...workOnKept(feed, items),
   }
   const member = memberText(feed.member)
   /** (0.7.27) What his page leaves out goes by this, on a redraw from the stored sync too. */
@@ -2744,6 +2746,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   if (loose) last.notPinned = loose.said
   else if (before?.notPinned) last.notPinned = before.notPinned
   await storeLast($, feed, last)
+  // (0.7.184) a client left to the person's server that has a thread now, or left the list, is no longer waited for
+  await forgetHeld($, before?.workOn, last.workOn, new Set(items.map(it => it.projectId).filter(pid => recs[pid]?.state === 'start')))
   // (0.7.11) a sync in another profile than the last one: the person switched Claude profiles now (`awayNote` tells
   // Claude once a switch). Written after the sync record, so the switch is never seen before its away clients.
   // (0.7.13) with the profile left (`from`): only a sync that saw another profile before is a switch the routine runs for
@@ -2801,7 +2805,7 @@ async function showQueue(
   now: number,
   folds: { teammate: Row[]; checking?: Row[]; team?: MmTeam[] },
   syncedAt = now,
-  found: Pick<Last, 'people' | 'routeTo' | 'founder' | 'teammate' | 'rowPins' | 'held'> & Partial<Pick<Last, 'at' | 'error' | 'notPinned'>> = {},
+  found: Pick<Last, 'people' | 'routeTo' | 'founder' | 'teammate' | 'rowPins' | 'held'> & Partial<Pick<Last, 'at' | 'error' | 'notPinned' | 'server' | 'workOn'>> = {},
 ): Promise<void> {
   const teammateRows = found.founder === true ? [] : folds.teammate
   const teamRows = found.founder === true ? [] : (folds.team ?? [])
@@ -2831,6 +2835,7 @@ async function showQueue(
   const pinSet = needsYouSet(items, found.rowPins, now)
   const needing = listed.filter(r => pinSet.has(r.projectId))
   const comingUp = comingUpText(items, pinSet, found.held, now)
+  const openOn = await openOnShown($, found, now)
   const queue: MmQueue = {
     // (R1: no cap on pins any more; the header counts the list)
     header: listed.length ? `Needs you now (${listed.length})` : 'Nothing needs you right now.',
@@ -2845,6 +2850,7 @@ async function showQueue(
     // (0.7.73) the You section's rows: what each listed client needs from the person, by when, why and its pin (you.ts)
     you: youOfListed(needing, byPid, found.rowPins, now),
     ...(comingUp ? { comingUp } : {}),
+    ...(openOn ? { openOn } : {}),
     ...(teamRows.length ? { team: teamRows } : {}),
     ...(people.length ? { people, ...(routeTo.length ? { routeTo } : {}) } : {}),
   }
@@ -3044,6 +3050,9 @@ import { pinnedThere, serverPins } from './server-pins'
 import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
 import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
+// (0.7.184) where the person's new client threads open: their server, or this computer first
+import { HERE_BECAUSE_ASKED, forgetHeld, heldNow, holdForServer, leftToServer, onTheServer, openOnLine, openOnShown, openOnWords, saveWorkOn, workOnKept, workOnOf } from './work-on'
+import type { WorkOn } from './work-on'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
 import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
@@ -5440,6 +5449,9 @@ async function startReady($: EngineInterface, n: Need, now: number, tools: { sta
   // answer is tried again once the pause it set is over, AUTO_START_TRIES times in all: one bad minute of the app's left a teammate's
   // client a card for as long as the item stood. One the app made and that never linked stays a card, so no second thread opens.
   if (had && had.sig === sig && (had.ok || now - had.at < AUTO_START_PAUSE_MS || (had.n ?? 1) >= AUTO_START_TRIES)) return no('card', had.ok ? 'not_linked' : 'refused')
+  // ⛔ (0.7.184, Rob 2026-12-27: "for me while im traveling i need all on server") the person's new client threads open on their server
+  // (`toServer`, set only then: work-on.ts): its own job starts this one there, so none starts here and no card goes up, for 30 minutes
+  if (n.toServer === true && (await holdForServer($, pid, now))) return no('starting', 'starting')
   if (!(await startMissingOn($))) return no('card', 'off')
   if (Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now) return no('card', 'paused')
   const room = await roomNow($, now)
@@ -6978,7 +6990,10 @@ async function kickoffs($: EngineInterface, argIn: string): Promise<string> {
   }
   const full = room && limit < START_ALL_MAX && want.length - reached > 0 ? { cap: room.cap, busy: room.working.length, starting: roomBusy(room) - room.working.length, why: room.founder ? founderWhy(room.held) : capWhy(room.held) } : undefined
   if (full) await logAuto($, `kickoffs held at this computer's cap: ${full.busy} working and ${full.starting + kicks.length} starting of ${full.cap} at once (${full.why}); ${want.length - reached} wait`)
-  return [kickoffsAnswer(kicks, skipped, want.length - reached, held, full), ...alsoThere].join('\n\n')
+  // (0.7.184) the person's new client threads open on their server, and this one, which they asked for by name, opens here
+  const only = one && kicks.length === 1 && kicks[0]?.args.target === undefined ? want[0] : undefined
+  const asked = only && leftToServer(last, { projectId: only.pid, internal: only.it?.internal }, now) ? [HERE_BECAUSE_ASKED] : []
+  return [kickoffsAnswer(kicks, skipped, want.length - reached, held, full), ...alsoThere, ...asked].join('\n\n')
 }
 
 // ---------------------------------------------------------------- (0.5.12) Start all
@@ -7056,7 +7071,9 @@ async function chipsTick($: EngineInterface, atTurn = false, left?: boolean): Pr
   }
   // (0.5.7) where the app gives only start_session, a client's kickoff run in its own thread has no chip: the pane's
   // Update does it there (`storedNeeds` holds none). (0.7.34) A client with no thread gets its card.
-  const todo = tools.spawn || tools.start ? needs.filter(n => !minted(n)) : []
+  // (0.7.184) nor is a claim made each tick for a client already left to the person's server (`heldNow`)
+  const toServer = await heldNow($, needs, now)
+  const todo = tools.spawn || tools.start ? needs.filter(n => !minted(n) && !(n.kind === 'nothread' && toServer.has(n.it.projectId))) : []
   const cardIds = todo.filter(n => n.kind === 'nothread').map(n => n.it.projectId)
   // (0.7.72) from the claim until the card's record: `keepClaims` gives none of these claims up meanwhile
   for (const p of cardIds) claimingHere.set(`${me}\n${p}`, now)
@@ -8407,6 +8424,7 @@ async function linkStartedThere($: EngineInterface, sid: string, prompt: string)
 async function satelliteReads($: EngineInterface, verb: string, arg: string): Promise<string> {
   if (verb === 'card') return isUuid(arg.trim().toLowerCase()) ? cardNotReady('this thread runs on a server, where no card is drawn') : CARD_WHOLE_ID
   if (verb === 'queue') {
+    void usageThere($).catch(() => {})
     const { last } = await reconcile($, await fetchFeed($), undefined, { readOnly: true })
     return listText(last, (await $.state.get(QUEUE)).value)
   }
@@ -8480,6 +8498,14 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       ? 'Autostart is on: a client with something due now and no thread gets its thread started by the bridge, within this computer\'s thread cap, and pinned once it opens. When a start does not work, its Start card goes up instead.'
       : 'Autostart is off: a client with no thread gets a Start card, as before.'
   }
+  // (0.7.184) where the person's own new client threads open: what the line under Needs you and its button do, in words
+  if (verb === 'open-on') {
+    const to = workOnOf(arg.trim().toLowerCase())
+    const there = await onTheServer($)
+    if (!to) return `${openOnWords(await storeGet<Last | null>($, 'mm.last', null), await $.clock.now(), there)} Type /mm open-on server or /mm open-on computer.`
+    const saved = await setOpenOn($, to)
+    return saved.ok ? `${saved.said} ${to === 'server' ? openOnLine(to).says : openOnWords({ workOn: to }, 0, there)}` : saved.said
+  }
   // (0.5.19, Rob 10-20) whether Remote Control follows the pin on this computer (off unless turned on)
   if (verb === 'rc') {
     if (arg !== 'on' && arg !== 'off') {
@@ -8541,6 +8567,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       (await $.store.get('mm.paused')) ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
+      // (0.7.184) where new client threads open: the person's own setting, as the last sync read it
+      openOnWords(last, await $.clock.now(), await onTheServer($)),
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
       await (async () => {
         const now = await $.clock.now()
@@ -9223,6 +9251,7 @@ let usageBusy = false
  */
 async function usageWanted($: EngineInterface, why: 'open' | 'tick'): Promise<void> {
   try {
+    if (why === 'open' && (await onTheServer($))) return await usageThere($)
     const kept = await storeGet<UsageKept>($, 'mm.usage', {})
     const now = await $.clock.now()
     const due = !usageWantPending(kept, now) && usageSince(kept, now) >= (why === 'tick' ? USAGE_EVERY_MS - TEAM_SLACK_MS : USAGE_OPEN_GAP_MS)
@@ -9308,6 +9337,18 @@ async function usagePass($: EngineInterface): Promise<void> {
   } finally {
     usageBusy = false
   }
+}
+
+/**
+ * ⛔ (0.7.184) The plans strip of a thread on the person's server. No thread there syncs (a satellite, or the bridge paused), so no pass
+ * reads the plans and the stored copy is from the day the last one did: every plan read "no reading in the last day" while the usage
+ * record on that same server was minutes old. So the record is read now, for this thread's pane alone, and nothing is stored. A record
+ * that cannot be read: no line, never the old copy's.
+ */
+async function usageThere($: EngineInterface): Promise<void> {
+  const kept = await storeGet<UsageKept>($, 'mm.usage', {})
+  const plans = kept.portions?.planOnly === false ? null : await plansRead($)
+  await $.state.set(USAGE, { ...(kept.portions ? { portions: kept.portions } : {}), ...(plans ? { plans } : {}), at: await $.clock.now() } satisfies MmUsage)
 }
 
 /** (0.7.103) This thread's pane catches up with the store's usage portions: a redraw only when a read ended since (or never drawn). */
@@ -9462,6 +9503,34 @@ async function markBrowser($: EngineInterface, id: string, busy: boolean, error?
   delete next.busy
   delete next.errors
   await $.state.set(BROWSER, { ...next, ...(Object.keys(b).length ? { busy: b } : {}), ...(Object.keys(e).length ? { errors: e } : {}) } satisfies MmBrowser)
+}
+
+/**
+ * (0.7.184) Where the person's own new client threads open, changed: the button under Needs you, and `mm open-on`. Their own setting in
+ * OW alone (`saveWorkOn`). Once OW has it the line says the new one at once, and a sync is asked for, whose record the starts go by.
+ * ⛔ It starts, moves and closes no thread.
+ */
+async function setOpenOn($: EngineInterface, to: WorkOn): Promise<{ ok: boolean; said: string }> {
+  const saved = await saveWorkOn($, { ext: EXT, headers: () => authHeaders($) }, to)
+  if (!saved.ok) return saved
+  const { value: queue } = await $.state.get(QUEUE)
+  if (queue?.openOn && queue.openOn !== to) await $.state.set(QUEUE, { ...queue, openOn: to })
+  await askSync($).catch(() => {})
+  return saved
+}
+
+/** (0.7.184) A press on that button is in flight: another does nothing until OW has answered. */
+let savingOpenOn = false
+async function pressOpenOn($: EngineInterface, to: WorkOn): Promise<void> {
+  if (savingOpenOn) return
+  savingOpenOn = true
+  try {
+    await say($, (await setOpenOn($, to)).said)
+  } catch {
+    // the thread went away while the press was in flight
+  } finally {
+    savingOpenOn = false
+  }
 }
 
 /**
@@ -10881,7 +10950,7 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'mm',
-        description: 'Massmarket: /mm (what needs you) · /mm link <client> · /mm update <client> · /mm start <client> · /mm start all · /mm restore <client> · /mm view · /mm team · /mm unlink · /mm status · /mm pause|resume · /mm rc on|off · /mm alerts on|off · /mm line <line key> · /mm propose <title> -- <why> -- <N>h · /mm bank · /mm card <package id> · /mm help',
+        description: 'Massmarket: /mm (what needs you) · /mm link <client> · /mm update <client> · /mm start <client> · /mm start all · /mm restore <client> · /mm view · /mm team · /mm unlink · /mm status · /mm pause|resume · /mm rc on|off · /mm alerts on|off · /mm open-on server|computer · /mm line <line key> · /mm propose <title> -- <why> -- <N>h · /mm bank · /mm card <package id> · /mm help',
       })
       await $.tool.register({
         name: 'mm',
@@ -11325,6 +11394,8 @@ export const register: Register = on => {
     const queue = away ? undefined : listed
     // Nothing synced yet, or a value an older version of this plugin left in this session.
     const hasList = Boolean(queue && Array.isArray(queue.rows))
+    const openOnNow = workOnOf(queue?.openOn)
+    const openOn = openOnNow ? openOnLine(openOnNow) : undefined
     const { value: notice } = await $.state.get(NOTICE)
     // (0.7.80) the row a failed Open thread offered its one press for: only while it still reads Open thread for that thread
     const openOffer = notice?.text ? notice.offer : undefined
@@ -11749,6 +11820,13 @@ export const register: Register = on => {
         {youList ? (needsOpen ? youList.map((r, i) => drawYou(r, i + 1)) : null) : hasList && queue && needsOpen ? rowGroups(queue.rows).flatMap(group => group.rows.map(({ row, n, mark }) => drawRow(row, `${mark}${n}.`))) : null}
         {/* (0.7.81) the dated clients that do not pin yet, on one line under the list: shown with the list, or alone when nothing pins */}
         {hasList && queue?.comingUp && (needsOpen || !youList?.length) ? <Text key="mm-coming-up" dimColor>{queue.comingUp}</Text> : null}
+        {/* (0.7.184) where the person's new client threads open, and one press to change it. Never in a thread on the server (`openOnShown`) */}
+        {hasList && openOn ? (
+          <Box key="mm-open-on" flexDirection="row" flexWrap="wrap" gap={1}>
+            <Text dimColor>{openOn.says}</Text>
+            <Button key="mm-open-on-set" plain label={openOn.label} onPress={() => void pressOpenOn($, openOn.to)} />
+          </Box>
+        ) : null}
       </Box>
     )
     // ⛔ (0.7.38) a reply package drawn here comes before everything (`revealNewPackages` scrolls the pane to it); the rest of the

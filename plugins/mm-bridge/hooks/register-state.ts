@@ -26,6 +26,7 @@ import { capFor, capHeldOf, capSettle, LOAD_EVERY_MS, loadOfLinux, loadOfMac, wa
 import type { CapHeld, LoadRead } from './load'
 import { readDisk } from './room'
 import { staleProfile } from './here'
+import { withServerNeeds } from './work-on'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedOf } from './stopped'
 import type { StoppedKept } from './stopped'
 import {
@@ -1083,7 +1084,8 @@ export async function storedNeeds($: EngineInterface, now: number, left?: boolea
   // client whose switch card is up (`mm cards`, `cardedSince`) gets no card of its own here, and one already up is withdrawn
   const carded = await cardedSince($, now)
   const kept = carded.size ? needs.filter(n => !(n.kind === 'nothread' && carded.has(n.it.projectId.toLowerCase()))) : needs
-  return tools.spawn ? kept : kept.filter(n => n.kind === 'nothread')
+  // (0.7.184) those the person's server is to open marked so, from this same record
+  return withServerNeeds(last, tools.spawn ? kept : kept.filter(n => n.kind === 'nothread'), now)
 }
 
 /**
