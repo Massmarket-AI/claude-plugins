@@ -2725,9 +2725,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   if (alerts) last.alerted = alerts.next
   else if (before?.alerted !== undefined) last.alerted = before.alerted
   // ⛔ (0.7.181) the clients that need the person and are pinned nowhere, here or on their server (not-pinned.ts)
+  const seenHere = [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId))
   const loose = last.rowPins
     ? await notPinnedPass($, {
-        items, rowPins: last.rowPins, recs, home: serverHome, skip: nonClientProject, now,
+        items, rowPins: last.rowPins, recs, home: serverHome, skip: nonClientProject, now, before, hub: hubOf(seenHere) !== undefined,
         pinnedHere: pid => live.get(links[pid] ?? '')?.pinned === true && !gone.has(links[pid] ?? '') && !away.has(links[pid] ?? ''),
       }).catch(err => {
         void noteFailure($, 'not pinned', err)
@@ -2746,7 +2747,6 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   await showQueue($, member, items, rows, last.pinned, now, folds, now, last)
   // (0.7.71) a new pin for the person: one notification each and one quiet sound; a reply package of theirs that landed: the sound alone
-  const seenHere = [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId))
   await alertsAfter($, alerts, now, hubOf(seenHere)?.sessionId).catch(err => noteFailure($, 'alerts', err))
   // (0.7.181) and the person's own Remote Control thread says how the list stands, with one notification for the clients pinned nowhere
   if (loose) {

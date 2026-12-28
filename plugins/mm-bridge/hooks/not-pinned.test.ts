@@ -17,9 +17,7 @@ import type { Last } from './register-pure'
 import { rcPlan } from './rc'
 import type { ServerHome } from './server-home'
 import { pinnedThere, serverPins } from './server-pins'
-import {
-  BOLT, CEDAR, HOUR, LONG, NOW, SELF, ago, buttons, cedarAlone, feed, lines, minutesOn, pane, thread, tickOnce, world,
-} from './register-world.test-helper'
+import { BOLT, CEDAR, HOUR, LONG, NOW, SELF, ago, buttons, cedarAlone, feed, lines, minutesOn, pane, thread, tickOnce, world, ACME, PAIRS } from './register-world.test-helper'
 
 const MINE = 'aaaaaaaaaaa1'
 const HEL = 'bbbbbbbbbbb3'
@@ -225,7 +223,7 @@ describe('the bridge itself', () => {
     await tickOnce($, w)
     await minutesOn(w, 28)
     expect(w.stored['mm.notPinned']).toBeUndefined()
-    expect((w.stored['mm.last'] as Last).notPinned).toEqual({ rows: [] })
+    expect((w.stored['mm.last'] as Last).notPinned).toEqual({ rows: [], kept: true })
     expect(hub(w)).toMatchObject({ title: HUB_NAME, pinned: false })
     expect(ear.notes()).toEqual([])
     expect((await lines(await pane($))).join('\n')).not.toMatch(/not pinned|Not checked/)
@@ -332,5 +330,28 @@ describe('the Remote Control thread keeps its Remote Control', () => {
     const view = (sid: string, title: string) => ({ sid, title, pinned: false, on: true, activity: ago(9), running: false })
     const plan = rcPlan([view('hub', HUB_NAME), view('other', 'Cedar intake')], { hub: { at: 1 }, other: { at: 1 } }, 0, NOW, { refused: new Set<string>(), by: 'p' } as never)
     expect(plan.off).toEqual(['other'])
+  })
+})
+
+describe('the store reads of an idle thread', () => {
+  const idle = (on: On) => {
+    heard(on)
+    return world(on, {
+      feed: feed(),
+      threads: [thread('local_acme', 'Acme Roofing', 3), thread('local_bolt', 'Bolt Staffing', 5), thread('local_cedar', 'Cedar Dental', 6)],
+      store: { 'mm.threads': PAIRS, 'mm.links': { [ACME]: 'local_acme', [BOLT]: 'local_bolt', [CEDAR]: 'local_cedar' } },
+    })
+  }
+  const reads = (w: W) => w.storeCalls.getKeys['mm.notPinned'] ?? 0
+
+  test('nothing unpinned: the record is never read; after a sync record that does not say, it is read once', LONG, async ($, on) => {
+    const w = idle(on)
+    await tickOnce($, w)
+    await minutesOn(w, 20)
+    expect([(w.stored['mm.last'] as Last).notPinned?.rows, reads(w), w.stored['mm.notPinned']]).toEqual([[], 0, undefined])
+    // (as a pass while paused, or the version before, leaves it)
+    delete (w.stored['mm.last'] as Partial<Last>).notPinned
+    await minutesOn(w, 20)
+    expect(reads(w)).toBe(1)
   })
 })

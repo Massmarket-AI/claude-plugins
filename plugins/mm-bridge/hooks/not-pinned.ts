@@ -54,6 +54,8 @@ export type NotPinnedAsk = {
   pinnedHere: (projectId: string) => boolean
   now: number
 }
+/** And of the pass: the sync record before it (null: none ever, so no record of ours either), and whether the person's Remote Control thread is here. */
+export type NotPinnedPass = NotPinnedAsk & { before: Pick<Last, 'notPinned'> | null; hub: boolean }
 
 /** Why it is pinned nowhere, in a few plain words; '' when it is nobody's miss. */
 function whyOf(o: NotPinnedAsk, pid: string, pin: RowPin): string {
@@ -146,7 +148,7 @@ export const serverUnread = (at: number): string => `Not checked on your server 
 // ---------------------------------------------------------------- the pass
 
 /** What a pass found, for the sync record (`Last.notPinned`), and what is left to do once it is drawn. */
-export type NotPinnedFound = { said: { rows: MmNotPinnedRow[]; server?: number }; joined: boolean; tell: MmNotPinnedRow[] }
+export type NotPinnedFound = { said: { rows: MmNotPinnedRow[]; server?: number; kept?: true }; joined: boolean; tell: MmNotPinnedRow[]; hub?: NotPinnedKept['hub'] }
 
 /** Since when what a server of theirs says is not known: its last report is an hour old, or OW could not be asked. Undefined: read, or no server. */
 async function serverUnreadAt($: EngineInterface, home: ServerHome | undefined, now: number): Promise<number | undefined> {
@@ -158,19 +160,25 @@ async function serverUnreadAt($: EngineInterface, home: ServerHome | undefined, 
 }
 
 /** Run by a whole pass of the app on the person's own computer, before its record is stored. A person with everything pinned: two reads. */
-export async function notPinnedPass($: EngineInterface, o: NotPinnedAsk): Promise<NotPinnedFound> {
+export async function notPinnedPass($: EngineInterface, o: NotPinnedPass): Promise<NotPinnedFound> {
   const rows = notPinnedNow(o)
   const server = await serverUnreadAt($, o.home, o.now)
   const mayTell = rows.length > 0 && (await mayAlert($))
   let step: ReturnType<typeof notPinnedStep> | undefined
+  const said = (shown: MmNotPinnedRow[], more: boolean): NotPinnedFound['said'] => ({ rows: shown, ...(server !== undefined ? { server } : {}), ...(more ? { kept: true as const } : {}) })
+  // (an idle thread's store reads are kept few, store-traffic.test.ts: with nothing unpinned, none while the last pass left no record)
+  if (!rows.length) {
+    const none = !o.before || (o.before.notPinned !== undefined && !o.before.notPinned.kept)
+    const kept = notPinnedKept(none ? null : await $.store.get(NOT_PINNED_KEY))
+    if (!Object.keys(kept.clients).length) return { said: said([], o.hub || kept.hub !== undefined), joined: false, tell: [], hub: kept.hub }
+  }
   await patchStore<Record<string, unknown>>($, NOT_PINNED_KEY, {}, fresh => {
     const was = notPinnedKept(fresh)
     step = notPinnedStep(was, rows, o.now, mayTell)
-    if (!rows.length && !Object.keys(was.clients).length) return false
     for (const k of Object.keys(fresh)) delete fresh[k]
     Object.assign(fresh, step.next)
   })
-  return { said: { rows: step?.shown ?? [], ...(server !== undefined ? { server } : {}) }, joined: Boolean(step?.joined.length), tell: step?.tell ?? [] }
+  return { said: said(step?.shown ?? [], true), joined: Boolean(step?.joined.length), tell: step?.tell ?? [], hub: step?.next.hub }
 }
 
 /**
@@ -190,7 +198,7 @@ export async function notPinnedAfter($: EngineInterface, found: NotPinnedFound, 
 }): Promise<void> {
   const n = found.said.rows.length
   const hub = hubOf(o.threads)
-  const was = notPinnedKept(await $.store.get(NOT_PINNED_KEY)).hub
+  const was = found.hub
   let at = was?.sid === hub?.sessionId ? was?.at : undefined
   const named = async (t: AppThread, says: HubSays): Promise<void> => {
     const want = hubName(t.title ?? '', says)
@@ -246,11 +254,11 @@ export function notPinnedSection(last: Said | null | undefined): MmNotPinned | n
   return rows.length || note ? { rows, ...(note ? { note } : {}) } : null
 }
 
-/** This thread's copy of it, written only when it changed. ⛔ None on a server, nor while the bridge is paused: nothing is checked there. */
+/** This thread's copy of it, written only when it changed. ⛔ None on a server; while the bridge is paused the tick draws none, and a paused pass finds none. */
 export async function drawNotPinned($: EngineInterface, last: Said | null): Promise<void> {
   try {
     const found = notPinnedSection(last)
-    const next = (found && !(await satelliteHere($)) && !(await $.store.get('mm.paused')) ? found : null) ?? { rows: [] }
+    const next = (found && !(await satelliteHere($)) ? found : null) ?? { rows: [] }
     const { value: was } = await $.state.get({ plugin: 'mm-bridge', key: 'notPinned' })
     if (JSON.stringify(was ?? { rows: [] }) === JSON.stringify(next)) return
     await $.state.set({ plugin: 'mm-bridge', key: 'notPinned' }, next)
