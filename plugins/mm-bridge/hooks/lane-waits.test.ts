@@ -75,6 +75,18 @@ describe('a question in a server thread', () => {
     expect(Object.keys(w.stored[LANE_WAITS] as object)).toEqual([SELF_CLI])
   })
 
+  test('what the server types there itself is no answer: a slash command, or its memory guard', async ($, on) => {
+    const w = world(on, LANE)
+    await tool($, `waiting send -- ${ASK}`)
+    await w.clock.advance(MINUTE)
+    const answered = () => (w.stored[LANE_WAITS] as Record<string, { answered?: number }>)[SELF_CLI]?.answered
+    await $.prompt.submit({ text: '/reload-plugins', wait: false, origin: { kind: 'composer' }, command: { name: 'reload-plugins', args: '' } } as never)
+    await person($, '[guard] turned off two idle threads')
+    expect(answered()).toBe(undefined)
+    await person($, 'yes')
+    expect(answered()).toBe(NOW + MINUTE)
+  })
+
   test('waiting queued: refused in plain words, and nothing kept', async ($, on) => {
     const w = world(on, LANE)
     expect(await tool($, 'waiting queued 4 PM ticket f779a7a0 -- the send')).toBe(LANE_NO_QUEUED)

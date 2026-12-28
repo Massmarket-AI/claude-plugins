@@ -24,6 +24,9 @@ export const LANE_WAIT_MS = 14 * 24 * 3_600_000
 /** A clock that ran back a little: a question stamped later than this past now is damaged. */
 const AHEAD_MS = 60 * 60_000
 
+/** How the server's memory guard starts a line it types into a thread (control tower, skills/profile-switch/server-lanes.py): not the person. */
+export const LANE_GUARD_LEAD = '[guard] '
+
 const SESSION = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 /** A Claude Code session's id as these records are keyed: lower case. '' for anything else. */
 export const laneId = (raw: unknown): string => {
