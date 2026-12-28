@@ -208,6 +208,7 @@ describe('the words of a pin on the server', () => {
     expect(pinWhyWords({ pinned: false, why: 'unknown' })).toBe('')
     const note = (why: string) => notPinnedNote([{ client: 'Cedar Dental', pin: { pinned: false, why } }])
     expect(note('server')).toBe('Not pinned here: Cedar Dental (not pinned on your server yet).')
+    expect(note('server_private')).toBe('')
     expect(note('server_unknown')).toBe("Not pinned here: Cedar Dental (your server didn't say whether it's pinned).")
     expect(note('unknown')).toBe('Not pinned here: Cedar Dental (no reason on record).')
     expect(notPinnedNote([{ client: 'Cedar Dental', pin: { pinned: true } }])).toBe('')

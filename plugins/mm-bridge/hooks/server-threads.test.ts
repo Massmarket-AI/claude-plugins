@@ -162,6 +162,36 @@ describe('the old thread on this computer', () => {
     expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: true })
   })
 
+  // 0.7.178: the founder's own private project. 0.7.177 pinned its old copy here again while its thread ran on the server.
+  const OWN = { feed: { ...cedarAlone(), role: 'founder', projects: [{ project_id: CEDAR, name: 'Cedar Dental', why: ['pm_all'], owner_private: true }] } } as unknown as Opts
+  const lane = { profile_key: HERE, account: 'goso', private: true }
+
+  for (const [was, pin] of [['never pinned by the bridge', null], ['pinned by the bridge before, and off since', { byUs: true }], ['pinned by the person before, and off since', { byUs: false }]] as const) {
+    test(`⛔ a private project, ${was}: its old copy gets no pin and no name here`, LONG, async ($, on) => {
+      const w = withOld(on, [mac(), server(lane)], pin, OWN, { pinned: false })
+      await tickOnce($, w)
+      await minutesOn(w, 11)
+      expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: false })
+      expect(w.acted().filter(c => c.tool === 'set_pinned' || c.tool === 'send_message')).toEqual([])
+      expect(lastOf(w).rowPins?.[CEDAR]).toEqual({ pinned: false, why: 'server_private' })
+    })
+  }
+
+  test('⛔ and a pin that is on it stays, the bridge\'s own too: only the person takes a private project\'s pin off', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(lane)], { byUs: true }, OWN)
+    await tickOnce($, w)
+    await minutesOn(w, 11)
+    expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: true })
+    expect(pinsOf(w)[OLD]).toMatchObject({ projectId: CEDAR, byUs: true })
+  })
+
+  test('a private project no server holds is pinned here as before', LONG, async ($, on) => {
+    const w = withOld(on, [mac()], null, OWN, { pinned: false })
+    await tickOnce($, w)
+    await minutesOn(w, 11)
+    expect(old(w).pinned).toBe(true)
+  })
+
   test('with no server it is pinned and named as before', LONG, async ($, on) => {
     const w = withOld(on, [mac()], null, {}, { pinned: false })
     await tickOnce($, w)
