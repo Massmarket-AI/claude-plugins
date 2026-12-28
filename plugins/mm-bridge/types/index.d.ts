@@ -678,6 +678,11 @@ export type MmYouRow = {
   target?: string
 }
 
+/** (0.7.181) A client that needs the person now and is pinned nowhere: who, and why in a few plain words. */
+export type MmNotPinnedRow = { projectId: string; client: string; why: string }
+/** (0.7.181) The section at the top of the pane: those clients, most urgent first, and one line for what could not be read. */
+export type MmNotPinned = { rows: MmNotPinnedRow[]; note?: string }
+
 declare module 'claude-code' {
   interface PluginState {
     'mm-bridge': {
@@ -723,6 +728,8 @@ declare module 'claude-code' {
       usage: MmUsage
       /** (0.7.117) The threads whose bridge stopped in a running process: one line each in the band, and under the thread's row in the pane. */
       stopped: MmStopped
+      /** (0.7.181) The clients that need the person and are pinned nowhere, as the sync on record found them. */
+      notPinned: MmNotPinned
     }
   }
 }

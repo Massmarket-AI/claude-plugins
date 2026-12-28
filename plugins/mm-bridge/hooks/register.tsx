@@ -300,6 +300,8 @@ const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
 const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
 /** (0.7.117) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
 const STOPPED = { plugin: 'mm-bridge', key: 'stopped' } as const
+/** (0.7.181) The clients that need the person and are pinned nowhere (`drawNotPinned`): the section at the top of the pane. */
+const NOT_PINNED = { plugin: 'mm-bridge', key: 'notPinned' } as const
 /** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
 const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
 
@@ -676,7 +678,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.177) and none of them is a client whose thread a server of theirs holds
     const stillGone = Array.isArray(before?.away) ? before.away.filter(a => !a || typeof a.projectId !== 'string' || !heldThere(serverHome, a.projectId, now)) : []
     // (0.7.11) with no list, where each client's thread is cannot be told: the away clients the last sync found are kept
-    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
+    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.notPinned ? { notPinned: before.notPinned } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     // (0.7.21) a client listed by the founder's teammates' late tickets alone is Team · late's, not With a teammate's
@@ -2713,6 +2715,18 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   })
   if (alerts) last.alerted = alerts.next
   else if (before?.alerted !== undefined) last.alerted = before.alerted
+  // ⛔ (0.7.181) the clients that need the person and are pinned nowhere, here or on their server (not-pinned.ts)
+  const loose = last.rowPins
+    ? await notPinnedPass($, {
+        items, rowPins: last.rowPins, recs, home: serverHome, skip: nonClientProject, now,
+        pinnedHere: pid => live.get(links[pid] ?? '')?.pinned === true && !gone.has(links[pid] ?? '') && !away.has(links[pid] ?? ''),
+      }).catch(err => {
+        void noteFailure($, 'not pinned', err)
+        return null
+      })
+    : null
+  if (loose) last.notPinned = loose.said
+  else if (before?.notPinned) last.notPinned = before.notPinned
   await storeLast($, feed, last)
   // (0.7.11) a sync in another profile than the last one: the person switched Claude profiles now (`awayNote` tells
   // Claude once a switch). Written after the sync record, so the switch is never seen before its away clients.
@@ -2724,6 +2738,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   await showQueue($, member, items, rows, last.pinned, now, folds, now, last)
   // (0.7.71) a new pin for the person: one notification each and one quiet sound; a reply package of theirs that landed: the sound alone
   await alertsAfter($, alerts, now).catch(err => noteFailure($, 'alerts', err))
+  // (0.7.181) and the person's own Remote Control thread says how many are not pinned, with one notification for the new ones
+  if (loose) {
+    await notPinnedAfter($, loose, {
+      threads: [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId)),
+      rename: setName, pin: sid => setPin(sid, true), sounded: alerts?.sound === true, now,
+    }).catch(err => noteFailure($, 'not pinned', err))
+  }
   // (0.7.23) the pin report last, once every pin, name and record of this pass is written and the pane is drawn
   if (report) await sendPinReport($, report, now)
   return { last, live, pairs, listed: true, unseen }
@@ -2760,7 +2781,7 @@ async function showQueue(
   now: number,
   folds: { teammate: Row[]; checking?: Row[]; team?: MmTeam[] },
   syncedAt = now,
-  found: Pick<Last, 'people' | 'routeTo' | 'founder' | 'teammate' | 'rowPins' | 'held'> = {},
+  found: Pick<Last, 'people' | 'routeTo' | 'founder' | 'teammate' | 'rowPins' | 'held'> & Partial<Pick<Last, 'at' | 'error' | 'notPinned'>> = {},
 ): Promise<void> {
   const teammateRows = found.founder === true ? [] : folds.teammate
   const teamRows = found.founder === true ? [] : (folds.team ?? [])
@@ -2808,6 +2829,7 @@ async function showQueue(
     ...(people.length ? { people, ...(routeTo.length ? { routeTo } : {}) } : {}),
   }
   await $.state.set(QUEUE, queue)
+  await drawNotPinned($, found)
   await revealNewPackages($, items)
   const { value: notice } = await $.state.get(NOTICE)
   if (notice?.text && now - notice.at > SYNC_MS) await $.state.set(NOTICE, { text: '', at: now })
@@ -2900,6 +2922,8 @@ async function catchUp($: EngineInterface): Promise<number | null> {
       queue && Array.isArray(queue.rows) && Array.isArray(last.items) && (queue.warning ? last.at > (queue.warnedAt ?? Infinity) : !(Number(queue.syncedAt) >= last.at)),
     )
     if (listBehind) await drawStored($, last, await $.clock.now())
+    // (0.7.181) and what the section over the list says of a sync that failed since (no store read of its own while there is nothing)
+    else await drawNotPinned($, last)
     if (listBehind || !(Number(band?.at) >= last.at)) await refreshBand($)
     return last.at
   } catch {
@@ -2995,6 +3019,7 @@ import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAsk
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
 import { dropLaneWait, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
+import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
 import { LANE_NO_QUEUED, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
@@ -5045,6 +5070,7 @@ async function tick($: EngineInterface): Promise<void> {
       // (0.7.155) on the server: a question answered there that OW has not been told is over yet
       if (await satelliteHere($)) await flushClears($, owOf($))
       else if (!(await idleHere($))) await pausedPass($) // (0.7.177) `/mm pause` alone
+      await drawNotPinned($, null)
       await refreshBand($) // paused: the band goes with the pins
       return
     }
@@ -5154,7 +5180,11 @@ async function tick($: EngineInterface): Promise<void> {
     const f = failed as { at: number | null } | null
     if (f) {
       const last = await storeGet<Last | null>($, 'mm.last', null)
-      if (last && last.at === f.at) await $.store.set('mm.last', { ...last, error: short(String(err), 300) })
+      if (last && last.at === f.at) {
+        const said: Last = { ...last, error: short(String(err), 300) }
+        await $.store.set('mm.last', said)
+        await drawNotPinned($, said)
+      }
     }
     await putStatus($, 'base', `MM: error, /mm status`).catch(() => {})
     await refreshBand($)
@@ -11410,6 +11440,31 @@ export const register: Register = on => {
         </Box>
       )
     }
+    /**
+     * ⛔ (0.7.181, Rob 2026-12-27: "get their attention when something is not pinned since it has the side panel") At the very top: the
+     * clients that need the person and are pinned nowhere, each with its row's own open or start press, and a line for what was not read.
+     */
+    const loose = away ? undefined : (await $.state.get(NOT_PINNED)).value
+    const looseNote = loose?.note ?? (queue?.warning ? listUnread(queue.syncedAt ?? teamClock) : '')
+    const looseRows = Array.isArray(loose?.rows) ? loose.rows : []
+    const looseSection = looseRows.length || looseNote ? (
+      <Box key="mm-notpinned" flexDirection="column" marginBottom={1}>
+        <Text bold color="warning">{looseRows.length ? `${NOT_PINNED_HEADING} (${looseRows.length})` : NOT_PINNED_HEADING}</Text>
+        {looseNote ? <Text dimColor>{looseNote}</Text> : null}
+        {looseRows.map(r => {
+          const row = hasList && queue ? queue.rows.find(x => x.projectId === r.projectId) : undefined
+          const own = row ? rowButtons(row).find(v => v === 'start' || v === 'restore' || v === 'open') : undefined
+          // (a thread here is opened to be pinned, whatever else its row offers; one on the server opens by its link or not at all)
+          const verb: RowButton | undefined = own ?? (row?.target && row.server?.how !== 'here' ? 'open' : undefined)
+          return (
+            <Box key={`mm-notpinned-row:${r.projectId}`} flexDirection="column">
+              <Text>{`${r.client}: ${r.why}`}</Text>
+              {row && verb ? <Button key={`mm-notpinned:${r.projectId}:${verb}`} label={buttonLabel(verb, row, here)} variant="primary" onPress={() => void press($, verb, row)} /> : null}
+            </Box>
+          )
+        })}
+      </Box>
+    ) : null
     const drawPerson = (p: MmPerson) => {
       const busy = Boolean(ui.busy?.[p.id]) && resolving.has(p.id)
       // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only;
@@ -11650,6 +11705,7 @@ export const register: Register = on => {
     ) : null
     const drawn = (
       <Box flexDirection="column">
+        {looseSection}
         {usageBand}
         {tracking?.second ? <Text dimColor>{tracking.second}</Text> : null}
         {packageFirst ? clientBox : null}
