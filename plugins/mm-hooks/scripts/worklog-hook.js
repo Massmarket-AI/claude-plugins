@@ -140,6 +140,12 @@
  * THREAD COST. The setup report also names the default model in the user-level
  * settings.json (default_model), so OW can ask for Claude Opus 5.6.
  *
+ * 0.17.5 (2026-12-27): a client or task declared inside an agent is that
+ * agent's own when the thread has a client of its own. On 2026-12-27 one agent
+ * loaded a client's skill to prepare a call, and more than 1,300 later rows of
+ * the whole thread, most of it other work, were filed under that client. See
+ * AN AGENT'S OWN CLIENT AND TASK.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -269,7 +275,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.17.4";
+const HOOK_VERSION = "0.17.5";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -762,6 +768,12 @@ function loadSessionStateFromFile(sessionId) {
       declared_skill_at: stateString(parsed.declared_skill_at),
       declared_task: stateString(parsed.declared_task),
       declared_task_at: stateString(parsed.declared_task_at),
+      // ⛔ Whether an agent declared each of the two for a thread that had none
+      // (0.17.5). The same round-trip rule applies: a mark dropped here would
+      // make an agent's client the thread's own. See AN AGENT'S OWN CLIENT AND
+      // TASK.
+      declared_skill_from_agent: parsed.declared_skill_from_agent === true,
+      declared_task_from_agent: parsed.declared_task_from_agent === true,
       // ⛔ Session title (0.11.4) — the thread's name as last read from its
       // transcript, and when that read happened. The same round-trip rule
       // applies: a key missing here is erased by the next save, and the
@@ -820,6 +832,8 @@ function loadSessionStateFromFile(sessionId) {
       declared_skill_at: null,
       declared_task: null,
       declared_task_at: null,
+      declared_skill_from_agent: false,
+      declared_task_from_agent: false,
       session_title: null,
       session_title_read_at: null,
       turn_origin: null,
@@ -836,10 +850,14 @@ function loadSessionStateFromFile(sessionId) {
   }
 }
 
-/** Each declaration and its timestamp: on save, the newer of the two copies wins (L2). */
+/**
+ * Each declaration, its timestamp, and the mark that an agent made it (0.17.5):
+ * on save, the newer of the two copies wins (L2), and the thread's own always
+ * wins over an agent's (adoptNewerDeclarations).
+ */
 const DECLARATION_KEYS = [
-  ["declared_skill", "declared_skill_at"],
-  ["declared_task", "declared_task_at"],
+  ["declared_skill", "declared_skill_at", "declared_skill_from_agent"],
+  ["declared_task", "declared_task_at", "declared_task_from_agent"],
 ];
 
 /** An ISO timestamp as epoch ms, or NaN. */
@@ -877,17 +895,26 @@ function keepNewerDeclarations(file, state) {
 /**
  * For each declaration, take `source`'s copy into `state` when it is the newer
  * one, or when `state` has none. A copy without a readable `*_at` is never taken.
+ *
+ * ⛔ THE THREAD'S OWN BEATS AN AGENT'S, WHATEVER THE TIMES (0.17.5). An agent
+ * declares for the thread only while the thread has nothing of its own. An
+ * agent's run that loaded the state before the main thread declared, and saves
+ * after it, holds the newer time and must still not win.
  */
 function adoptNewerDeclarations(source, state) {
   if (!source || typeof source !== "object") return;
-  DECLARATION_KEYS.forEach(([key, atKey]) => {
+  DECLARATION_KEYS.forEach(([key, atKey, agentKey]) => {
     const value = stateString(source[key]);
     const sourceMs = declarationMs(source[atKey]);
     if (!value || !Number.isFinite(sourceMs)) return;
     const ownMs = declarationMs(state[atKey]);
-    if (!stateString(state[key]) || !Number.isFinite(ownMs) || sourceMs > ownMs) {
+    const sourceFromAgent = source[agentKey] === true;
+    const ownFromAgent = state[agentKey] === true;
+    const wins = sourceFromAgent === ownFromAgent ? sourceMs > ownMs : ownFromAgent;
+    if (!stateString(state[key]) || !Number.isFinite(ownMs) || wins) {
       state[key] = value;
       state[atKey] = stateString(source[atKey]);
+      state[agentKey] = sourceFromAgent;
     }
   });
 }
@@ -1037,7 +1064,15 @@ function writeDeclarationRecord(sessionId, state, previous) {
       HOOK_TRANSCRIPT_PATH || transcriptPathKept(previous && previous.transcript_path),
   };
   if (!record.declared_skill && !record.declared_task) return;
-  const body = JSON.stringify(record);
+  // The marks (0.17.5), on a record that has one to keep.
+  DECLARATION_KEYS.forEach(([key, , agentKey]) => {
+    if (record[key] && state[agentKey] === true) record[agentKey] = true;
+  });
+  writeRecordFile(file, JSON.stringify(record));
+}
+
+/** Write a record whole, through a temporary name (see writeDeclarationRecord). Never throws. */
+function writeRecordFile(file, body) {
   let temp = null;
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -1065,6 +1100,150 @@ function writeDeclarationRecord(sessionId, state, previous) {
   }
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+// AN AGENT'S OWN CLIENT AND TASK (0.17.5, 2026-12-27).
+//
+// Until 0.17.5 a client skill loaded inside an agent became the client of the
+// whole thread. On 2026-12-27 a thread sent one agent to prepare one client's
+// call; the agent loaded that client's skill, and every later row of the
+// thread, more than 1,300 and most of them other work, was filed under that
+// client.
+//
+// ⛔ WHOSE A DECLARATION IS. A call made inside an agent carries `agent_id`
+// (Claude Code: "Absent for the main thread"; Codex's agent calls carry it too).
+//
+//   the main thread's      the thread's, last writer wins, as always. It
+//                          replaces an agent's and clears its mark.
+//   an agent's, and the    that agent's only. The thread's client and task stay
+//   thread has a client    as they are, a thread with no task included.
+//   of its own
+//   an agent's, and the    the agent's, and the thread's too, marked as an
+//   thread has none of     agent's (`declared_skill_from_agent`), so a thread is
+//   its own                never left undeclared because only its helper loaded
+//                          the skill. A later agent's may replace a marked one.
+//                          A task is taken the same way, unless the thread
+//                          declared a task itself.
+//
+// ⛔ WHAT A ROW CARRIES (settleDeclarations). The main thread's rows: the
+// thread's. An agent's: its own client and its own task where it declared them,
+// else the thread's. But an agent on another client than the thread's never
+// sends the thread's task: that task is another client's work.
+//
+// ⛔ WHERE IT IS KEPT. One small file per declaration beside the session's
+// declarations record, named as its reminder markers are:
+// `declarations/<session id>.agent-<agent id>.client.json` and `….task.json`.
+// Not in the session's state, for the reason the task origins are not (TASK
+// ORIGINS): agents run side by side and each saves the whole state. A run writes
+// its own agent's file and nobody else's, and a client and a task declared side
+// by side are two files, so neither write can lose the other. Each names the
+// transcript, so the record's own prune takes it by the record's rule
+// (pruneDeclarationRecords); a read sets its time, as a task origin's does, so
+// an agent still at work keeps its client.
+//
+// ⛔ EVERY OTHER READER KEEPS READING THE THREAD'S: the undeclared reminder, the
+// task prompt, the Stop line, the required-skill check, the prompt record, the
+// open-line notice and the mm-bridge plugin.
+//
+// ⛔ FAIL-OPEN. A file that does not read is no declaration: the agent's rows
+// carry the thread's. Nothing here throws, and no agent id is ever sent.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Each declaration's part of its file name: `<session id>.agent-<agent id>.<part>.json`. */
+const AGENT_DECLARATION_FILE_PART = { declared_skill: "client", declared_task: "task" };
+
+/**
+ * The agent this call was made in, as its files are named, or null for the main
+ * thread. An id that is not the short token Claude Code writes is named by its
+ * hash, so it can still not leave the folder.
+ */
+function declaringAgentOf(payload) {
+  const id = payload && payload.agent_id;
+  if (typeof id !== "string" || id === "") return null;
+  return taskIdOf(id) || `x-${require("crypto").createHash("sha256").update(id, "utf8").digest("hex").slice(0, 16)}`;
+}
+
+/** The file that keeps one declaration of one agent, or null for a payload that names no session. */
+function agentDeclarationFile(sessionId, agent, key) {
+  const record = declarationRecordFile(sessionId);
+  return record && agent
+    ? record.replace(/\.json$/, `.agent-${agent}.${AGENT_DECLARATION_FILE_PART[key]}.json`)
+    : null;
+}
+
+/** What this agent declared itself, in the shape of the state's declarations. Never throws. */
+function readAgentDeclarations(sessionId, agent) {
+  const own = {};
+  DECLARATION_KEYS.forEach(([key]) => {
+    const file = agentDeclarationFile(sessionId, agent, key);
+    const kept = file ? readJsonObject(file) : null;
+    if (!kept) return;
+    adoptNewerDeclarations(kept, own);
+    try {
+      const now = new Date();
+      fs.utimesSync(file, now, now);
+    } catch {
+      /* still kept; only its last use is older */
+    }
+  });
+  return own;
+}
+
+/** Keep what this agent just declared (`made`). A later one already on disk stands. Never throws. */
+function writeAgentDeclarations(sessionId, agent, made) {
+  DECLARATION_KEYS.forEach(([key, atKey]) => {
+    const file = agentDeclarationFile(sessionId, agent, key);
+    if (!file || !stateString(made[key])) return;
+    const kept = readJsonObject(file);
+    if (kept && stateString(kept[key]) && declarationMs(kept[atKey]) > declarationMs(made[atKey])) return;
+    writeRecordFile(
+      file,
+      JSON.stringify({ [key]: made[key], [atKey]: made[atKey], transcript_path: HOOK_TRANSCRIPT_PATH }),
+    );
+  });
+}
+
+/**
+ * Put what THIS call declared (`made`, from captureDeclaration and
+ * captureCodexClient; empty for most calls) where it belongs, and answer the
+ * declarations this call's rows carry: `state` itself for the main thread, the
+ * agent's own view for an agent's call (see the block above). The caller saves
+ * `state`. Never throws.
+ */
+function settleDeclarations(payload, state, made) {
+  try {
+    const agent = declaringAgentOf(payload);
+    // Read before anything is taken: a client this call gives the thread is
+    // still not one of the thread's own.
+    const threadHasClient = Boolean(stateString(state.declared_skill)) && state.declared_skill_from_agent !== true;
+    DECLARATION_KEYS.forEach(([key, atKey, agentKey]) => {
+      if (!stateString(made[key])) return;
+      if (agent && (threadHasClient || (stateString(state[key]) && state[agentKey] !== true))) return;
+      state[key] = made[key];
+      state[atKey] = made[atKey];
+      state[agentKey] = Boolean(agent);
+    });
+    if (!agent) return state;
+    writeAgentDeclarations(payload.session_id, agent, made);
+    const own = readAgentDeclarations(payload.session_id, agent);
+    // What could not be kept still goes on this call's own row.
+    adoptNewerDeclarations(made, own);
+    const otherClient =
+      Boolean(stateString(own.declared_skill)) &&
+      skillBaseName(own.declared_skill) !== skillBaseName(state.declared_skill);
+    const skillFrom = stateString(own.declared_skill) ? own : state;
+    const taskFrom = stateString(own.declared_task) ? own : otherClient ? {} : state;
+    return {
+      declared_skill: skillFrom.declared_skill,
+      declared_skill_at: skillFrom.declared_skill_at,
+      declared_task: taskFrom.declared_task,
+      declared_task_at: taskFrom.declared_task_at,
+    };
+  } catch (err) {
+    debugLog(`settleDeclarations failed: ${err && err.message}`);
+    return state;
+  }
+}
+
 // Opportunistic cleanup — drop state files older than 48h so neither this
 // folder's state directory nor the per-session one grows unbounded. It only
 // ever looks inside those two; the legacy <cwd>/.claude/.worklog-state/ is
@@ -1088,7 +1267,8 @@ function pruneOldState(event) {
  * temporary file a refused rename left — never anything else in the folder.
  * A reminder marker (`<session id>.reminder-<n>.json`, 0.11.11: see
  * UNDECLARED-SESSION REMINDER) is a `.json` file naming its transcript too, so
- * it goes by the same rule as its session's record. Never throws.
+ * it goes by the same rule as its session's record, and so does an agent's own
+ * client or task (0.17.5: see AN AGENT'S OWN CLIENT AND TASK). Never throws.
  */
 function pruneDeclarationRecords() {
   const dir = DECLARATION_STATE_DIR;
@@ -1283,7 +1463,8 @@ async function postWorklog({ contentMd, title, source, declarations, skillLoad }
 
 /**
  * The SPEC v2 §2.4 fields for one worklog POST: the Claude Code session id and
- * this session's sticky declarations, read from its loaded state.
+ * this session's sticky declarations, read from its loaded state (an agent's
+ * call: from what settleDeclarations answered for it, 0.17.5).
  *
  * `declarationEvent` is "client" or "task" ONLY on the row of the tool call that
  * made the declaration, and null on every other row. Unset values are null,
@@ -6387,10 +6568,11 @@ function taskLabelFromShellCall(command, toolResponse) {
 }
 
 /**
- * Record a declaration made by THIS tool call in the session state (the caller
- * saves it) and say which kind: "client", "task", or null. Last writer wins.
+ * Record a declaration made by THIS tool call in `made` and say which kind:
+ * "client", "task", or null. Whose it is, the thread's or an agent's, is
+ * settled after it (settleDeclarations).
  */
-function captureDeclaration(toolName, toolInput, toolResponse, state) {
+function captureDeclaration(toolName, toolInput, toolResponse, made) {
   try {
     const input =
       toolInput && typeof toolInput === "object" && !Array.isArray(toolInput) ? toolInput : {};
@@ -6398,15 +6580,15 @@ function captureDeclaration(toolName, toolInput, toolResponse, state) {
     if (toolName === "Skill") {
       const name = skillNameFrom(input);
       if (!name || !isClientProjectSkill(name)) return null;
-      state.declared_skill = scrubText(name).text;
-      state.declared_skill_at = now;
+      made.declared_skill = scrubText(name).text;
+      made.declared_skill_at = now;
       return "client";
     }
     if (TASK_DECLARATION_TOOLS.indexOf(toolName) !== -1) {
       const label = taskLabelFromShellCall(input.command || input.cmd, toolResponse);
       if (!label) return null;
-      state.declared_task = label;
-      state.declared_task_at = now;
+      made.declared_task = label;
+      made.declared_task_at = now;
       return "task";
     }
     return null;
@@ -6610,18 +6792,18 @@ function codexSkillReads(toolName, toolInput, toolResponse) {
 
 /**
  * Record the client a Codex shell call declared (the last client skill it read)
- * in the session state, and say "client"; null when it read none. Last writer
- * wins, as captureDeclaration. Never throws.
+ * in `made`, and say "client"; null when it read none. Settled with
+ * captureDeclaration's (settleDeclarations). Never throws.
  */
-function captureCodexClient(reads, state) {
+function captureCodexClient(reads, made) {
   try {
     let name = "";
     (Array.isArray(reads) ? reads : []).forEach((r) => {
       if (r && isClientProjectSkill(r.name)) name = r.name;
     });
     if (!name) return null;
-    state.declared_skill = scrubText(name).text;
-    state.declared_skill_at = new Date().toISOString();
+    made.declared_skill = scrubText(name).text;
+    made.declared_skill_at = new Date().toISOString();
     return "client";
   } catch (err) {
     debugLog(`captureCodexClient failed: ${err && err.message}`);
@@ -8536,9 +8718,13 @@ async function handlePostToolUse(payload) {
   // ⛔ CODEX SESSIONS (0.14.0): in Codex a shell read of a client skill's
   // SKILL.md is the client declaration, and every skill it read is a load.
   const codexReads = codexSkillReads(toolName, toolInput, payload.tool_response);
-  const codexClient = captureCodexClient(codexReads, state);
-  const claudeDeclaration = captureDeclaration(toolName, toolInput, payload.tool_response, state);
+  // ⛔ AN AGENT'S OWN CLIENT AND TASK (0.17.5): `state` keeps the thread's, and
+  // `rowDeclarations` is what this call's rows carry.
+  const made = {};
+  const codexClient = captureCodexClient(codexReads, made);
+  const claudeDeclaration = captureDeclaration(toolName, toolInput, payload.tool_response, made);
   const declarationEvent = codexClient || claudeDeclaration;
+  const rowDeclarations = settleDeclarations(payload, state, made);
 
   // ⛔ SKILL LOADS (0.12.0). The marker the required-skill check reads, and the
   // fields this call's own row carries. The name only.
@@ -8580,7 +8766,7 @@ async function handlePostToolUse(payload) {
       {
         contentMd: `- ${describeToolCall(toolName, toolInput)}`,
         source: worklogSource(),
-        declarations: declarationFields(sessionId, state, declarationEvent),
+        declarations: declarationFields(sessionId, rowDeclarations, declarationEvent),
         skillLoad,
       },
       deadlineAt,
@@ -8602,7 +8788,7 @@ async function handlePostToolUse(payload) {
             contentMd: `✅ ${scrubText(String(t.content)).text}`,
             title: scrubAndTruncate(t.content, 120),
             source: "claude-code-todo",
-            declarations: declarationFields(sessionId, state, null),
+            declarations: declarationFields(sessionId, rowDeclarations, null),
           },
           deadlineAt,
         ),
