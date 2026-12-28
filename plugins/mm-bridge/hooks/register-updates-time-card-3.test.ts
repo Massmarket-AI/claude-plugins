@@ -2547,6 +2547,12 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
         store: { 'mm.profile': { dir: PROFILE_A, since: NOW - DAYS }, ...store },
       })
     const say = async ($: Engine, text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'composer' } })
+    /** (0.7.178) The sync has the switch on record. On a slow computer `tickOnce` could end before it did, and the prompt then had no switch to tell (CI, 2026-12-27). */
+    const recorded = async (w: ReturnType<typeof inBEnv>) => {
+      const from = () => (w.stored['mm.profile'] as { from?: unknown } | undefined)?.from
+      for (let i = 0; i < 20 && from() === undefined; i++) await w.clock.advance(500)
+      expect(from()).toBe(PROFILE_A)
+    }
 
     test('the account changed: the FIRST prompt carries the routine\'s line at once (before any sync here), with --at its own time; the sync\'s record of the same switch after it brings no second line', async ($, on) => {
       const w = inBEnv(on, envOf(ACCT_B, ORG_B), { 'mm.account': { key: KEY_A, since: NOW - DAYS } })
@@ -2572,6 +2578,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     test('the sync recorded the switch first, then the account is seen on the first prompt: one line, once', async ($, on) => {
       const w = inBEnv(on, envOf(ACCT_B, ORG_B), { 'mm.account': { key: KEY_A, since: NOW - DAYS } })
       await tickOnce($, w)
+      await recorded(w)
       await say($, 'morning')
       await say($, 'again')
       expect(routineLines(w)).toHaveLength(1)
@@ -2583,6 +2590,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
       await say($, 'morning')
       expect(routineLines(w)).toHaveLength(0)
       await tickOnce($, w)
+      await recorded(w)
       await say($, 'next')
       await say($, 'again')
       expect(routineLines(w).map(p => p.text.split('\n\n')[0])).toEqual(['next'])
@@ -2632,6 +2640,7 @@ describe('0.7.44 (Rob, 11-10: "we always want it to be parent threads"): client 
     test('first run after the upgrade: no mm.account yet and a switch on record: today\'s line, once; the account is written with no switch', async ($, on) => {
       const w = inBEnv(on, envOf(ACCT_B, ORG_B))
       await tickOnce($, w)
+      await recorded(w)
       const since = (w.stored['mm.profile'] as { since: number }).since
       await say($, 'morning')
       await say($, 'again')
