@@ -8375,6 +8375,25 @@ async function linkStartedThere($: EngineInterface, sid: string, prompt: string)
   await askSync($).catch(() => {})
 }
 
+/**
+ * (0.7.181) What a satellite answers of itself, where it had only SATELLITE_TEXT: `mm card`, in the words that have the thread print the
+ * whole page (a thread of the server's own terminal gets the same); `/mm` and `/mm team`, in words. ⛔ Read from OW for this answer: the
+ * store there is the server's, and a list on it may be another thread's from any time. A read that fails says so and shows no old one.
+ */
+async function satelliteReads($: EngineInterface, verb: string, arg: string): Promise<string> {
+  if (verb === 'card') return isUuid(arg.trim().toLowerCase()) ? cardNotReady('this thread runs on a server, where no card is drawn') : CARD_WHOLE_ID
+  if (verb === 'queue') {
+    const { last } = await reconcile($, await fetchFeed($), undefined, { readOnly: true })
+    return listText(last, (await $.state.get(QUEUE)).value)
+  }
+  if (verb !== 'team') return SATELLITE_TEXT
+  const from = await $.clock.now()
+  await teamPass($, true)
+  const { team, got } = await storeGet<TeamKept>($, 'mm.team', {})
+  return team && Number(got) >= from ? teamText(team, await $.clock.now()) : SATELLITE_NO_TEAM
+}
+const SATELLITE_NO_TEAM = "Team now could not be read from Onboarding Wizard just now. Ask again in a minute, or look at the side panel on your computer."
+
 async function runCommand($: EngineInterface, args: string, by: By, press = false, ownCall = false): Promise<string> {
   const [verb = 'queue', ...rest] = args.trim().split(/\s+/).filter(Boolean)
   const arg = rest.join(' ')
@@ -8382,7 +8401,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (verb === 'help') return helpText(arg)
   // ⛔ (0.7.142) a satellite keeps no record of the person's: every command but help and status says where it is kept
   // (0.7.155) and `waiting`: a server thread's question goes to OW, and the bridge in the person's app pins it (`answerCommand`)
-  if (verb !== 'status' && verb !== 'waiting' && (await satelliteHere($))) return SATELLITE_TEXT
+  // (0.7.181) and three that only read: the list and Team now, in words and read from OW now, and `card`, whose answer a thread acts on
+  if (verb !== 'status' && verb !== 'waiting' && (await satelliteHere($))) return satelliteReads($, verb, arg)
   // (0.5.25) starts nothing: what starts each thread, for the model on the person's own words (`kickoffs`)
   if (verb === 'kickoffs') return kickoffs($, arg)
   // (0.7.100) starts nothing: the switch routine's starts as cards, all at once (the path as typed: it may hold spaces)

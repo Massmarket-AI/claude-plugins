@@ -151,7 +151,7 @@ export type DevicesAsk = { ext: string; member: () => Promise<string | null>; he
  * the threads their servers held at the last read that worked, in this record so that no second one is read (0.7.101: a read of the
  * store parses all of it); absent when they have no server.
  */
-const DEVICES_KEY = 'mm.devices'
+export const DEVICES_KEY = 'mm.devices'
 /** As `computersSeen` caches today (COMPUTERS_READ_MS, COMPUTERS_RETRY_MS). */
 const DEVICES_READ_MS = 30 * 60_000
 const DEVICES_RETRY_MS = 5 * 60_000
