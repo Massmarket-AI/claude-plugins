@@ -3735,9 +3735,16 @@ export function pinReport(o: {
    * (0.7.23) The clients (project ids) whose thread the pass named through the checking loop (R8).
    * ⛔ (0.7.177) And the ones whose thread is on the person's server, on this profile (server-home.ts `here`): the server's own
    * report says whether that thread is pinned, so this computer's says nothing of them, never `no_thread`. An old thread of such
-   * a client still pinned here is in `extra`, as any pinned thread whose client is not in `items`.
+   * a client still pinned here is in `extra`, as any pinned thread whose client is not in `items`. (0.7.179) Only while that
+   * report lists the client as something due: the others are in `there`.
    */
   checkedOff?: ReadonlySet<string>
+  /**
+   * ⛔ (0.7.179) The clients whose thread is on the person's server and whom that server's report does not list as due (a private
+   * thread says only that it is there). They are items of this report, so somebody says they are due. The thread exists, so it is
+   * never `no_thread` and no reason for a missing start goes with it: `unknown`, unless a thread of theirs here is pinned.
+   */
+  there?: ReadonlySet<string>
   /**
    * ⛔ (0.7.68) The client threads whose own declaration (`mm waiting`) should pin them this pass, the feed not pinning them:
    * project id → thread. Each is an item of kind `waiting`, with no due time. (0.7.124) Its kind and question go on the item as
@@ -3773,6 +3780,8 @@ export function pinReport(o: {
     const pinned = s?.pinned === true
     const whyNot: PinWhyNot | null = pinned
       ? null
+      : o.there?.has(it.projectId)
+      ? 'unknown'
       : !sid || o.elsewhere?.(sid)
         ? 'no_thread'
         : !s
