@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.180'
+export const VERSION = '0.7.182'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -300,6 +300,8 @@ const STATS = { plugin: 'mm-bridge', key: 'stats' } as const
 const USAGE = { plugin: 'mm-bridge', key: 'usage' } as const
 /** (0.7.117) The threads whose bridge stopped in a running process, from the store (`drawStopped`): the band and the pane's rows say so. */
 const STOPPED = { plugin: 'mm-bridge', key: 'stopped' } as const
+/** (0.7.181) The clients that need the person and are pinned nowhere (`drawNotPinned`): the section at the top of the pane. */
+const NOT_PINNED = { plugin: 'mm-bridge', key: 'notPinned' } as const
 /** (0.7.0) The band's line for a client's thread whose work matches no line on the quote. */
 const LINE = { plugin: 'mm-bridge', key: 'lineAsk' } as const
 
@@ -611,7 +613,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const held = (it: QueueItem, ordinary: () => Recommendation, here = false): Recommendation => {
     const mark = holdOf(serverHome, it.projectId, now)
     if (!mark || (mark.how === 'here' && here && (internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId)))) return ordinary()
-    return mark.how === 'here' ? { state: 'current', reason: ON_SERVER, server: mark } : { ...ordinary(), server: mark }
+    return mark.how === 'here' ? { state: 'current', reason: markWords(mark), server: mark } : { ...ordinary(), server: mark }
   }
   /** (0.7.177) The pin of a client whose thread a server holds: what that server's report says, or that it said nothing. */
   const pinThere = (pid: string): RowPin => {
@@ -644,22 +646,26 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // who needs the person, as a whole pass counts them: a question or an open box in the client's thread counts whatever is due, and one
     // held off by a scheduled wait (`Last.held`, as the last whole pass left it) does not
     const said = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
+    // (0.7.182) and one queued on their server, as its report says now (never a non-client project with a live thread here: its pin is read here)
+    const ownHere = (pid: string): boolean => threadOf(pid) !== undefined && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))
+    const heldNow = heldWith(before?.held, items.map(it => it.projectId).filter(pid => !ownHere(pid)), serverHome, now)
     for (const it of items) {
       const pid = it.projectId
       const own = linked[pid] ?? ''
       const asks = (Object.hasOwn(said, own) && said[own]?.answered === undefined) || before?.boxes?.[own] !== undefined
-      if (!asks && (!pinsFor(it, now) || before?.held?.[pid] !== undefined)) continue
+      if (!asks && (!pinsFor(it, now) || heldNow?.[pid] !== undefined)) continue
       const s = threadOf(pid)
-      const [there, was] = [heldThere(serverHome, pid, now) && !(s && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))), before?.rowPins?.[pid]]
+      const [there, was] = [heldThere(serverHome, pid, now) && !ownHere(pid), before?.rowPins?.[pid]]
       if (there) rowPins[pid] = pinThere(pid)
       else if (s) rowPins[pid] = s.pinned ? { pinned: true } : was && !was.pinned ? was : { pinned: false }
       else if (was) rowPins[pid] = was
     }
     const away = (Array.isArray(before?.away) ? before.away : []).filter(a => a && typeof a.projectId === 'string' && !heldThere(serverHome, a.projectId, now))
-    const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size
+    // (0.7.181) with the clients pinned on their server (server-pins.ts), as in a whole pass
+    const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size + pinnedThere(rowPins, pid => heldThere(serverHome, pid, now), pid => live.get(linked[pid] ?? '')?.pinned === true)
     // (what only a whole pass finds out stays as the last one left it)
-    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'held', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
-    const last: Last = { ...kept, at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
+    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
+    const last: Last = { ...kept, ...(heldNow ? { held: heldNow } : {}), at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     await showQueue($, member, items, rowsOf(items, true), pinned, now, { teammate: rowsOf(lists.teammate.filter(it => !teamLateOnly(it))), checking: rowsOf(checking), team: teamPane([...items, ...quiet, ...checking], now) }, now, last)
@@ -676,7 +682,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.177) and none of them is a client whose thread a server of theirs holds
     const stillGone = Array.isArray(before?.away) ? before.away.filter(a => !a || typeof a.projectId !== 'string' || !heldThere(serverHome, a.projectId, now)) : []
     // (0.7.11) with no list, where each client's thread is cannot be told: the away clients the last sync found are kept
-    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
+    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.notPinned ? { notPinned: before.notPinned } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     // (0.7.21) a client listed by the founder's teammates' late tickets alone is Team · late's, not With a teammate's
@@ -2468,7 +2474,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * there), a project it never lists, or a client it has not caught up with. Rob, 2026-12-27: "my private projects are on nobody's
    * needs-you list". Each stays an item of this computer's own report, still with no pin, name, start or return from the archive here.
    */
-  const unlistedThere = new Set([...saidThere].filter(pid => serverHome?.threads[pid.toLowerCase()]?.pinned === undefined))
+  const unlistedThere = new Set([...saidThere].filter(pid => serverHome?.threads[pid.toLowerCase()]?.pinned === undefined && !queuedThere(serverHome, pid, now)))
   try {
     const listedNow = [...items, ...quiet, ...checking]
     report = pinReport({
@@ -2509,11 +2515,14 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     last.rowPins = rowPinsOf(report)
     // (0.7.177) a client whose thread a server holds: its pin is the one the server's report says, or that it said nothing of it
     for (const it of items) {
-      if (saidThere.has(it.projectId) && pinsFor(it, now)) last.rowPins[it.projectId] = pinThere(it.projectId)
+      // ⛔ (0.7.182) one queued there has none: it does not need the person until the server says so again (`queuedThere`)
+      if (saidThere.has(it.projectId) && pinsFor(it, now) && !queuedThere(serverHome, it.projectId, now)) last.rowPins[it.projectId] = pinThere(it.projectId)
     }
   } catch {
     report = undefined
   }
+  const heldAll = heldWith(last.held, [...saidThere], serverHome, now)
+  if (heldAll) last.held = heldAll
   // ⛔ What this pass changed, and nothing else: a link, a pin, a name or a record another session wrote
   // while it ran is the store's, and stays. (A map the store does not hold yet is written, empty or not, as
   // a sync always left these five.)
@@ -2706,13 +2715,34 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.6.0) each thread's current project, from what this pass read and the links it wrote (once per feed)
   // (0.7.28) a scheduled task's run is `gone` to the links and pins alone: its current project is left as it is
   if (!known) await currentPass($, { now, links, was: was.links, moved: moves, live, gone: new Set([...gone].filter(sid => !Object.hasOwn(runs, sid))), feedThreads, pairs, complete: listed.complete, lookups: asked }).catch(() => {})
+  // ⛔ (0.7.181) A client whose thread a server of theirs holds is counted and called out here too, by what that server's report says of its
+  // pin (server-pins.ts): once a client, never one also pinned here, and never on a report an hour old
+  const onTheirs = (pid: string): boolean => heldThere(serverHome, pid, now)
+  const hereToo = (pid: string): boolean => live.get(links[pid] ?? '')?.pinned === true && !gone.has(links[pid] ?? '')
+  if (last.rowPins) last.pinned += pinnedThere(last.rowPins, onTheirs, hereToo)
+  const pinsThere = last.rowPins
+    ? serverPins({ items, rowPins: last.rowPins, was: before?.rowPins, had: alertedOf(before?.alerted)?.pins, there: pid => onTheirs(pid) && !hereToo(pid), pin: it => newPin(it, '', titleFor(it, now)) })
+    : []
   // (0.7.71) what this pass alerts for, on the record it writes: a new pin's notification, a landed package's sound
-  const alerts = await alertPlan($, { now, before, pins: newPins, ready: readyPackages(items) }).catch(err => {
+  const alerts = await alertPlan($, { now, before, pins: [...newPins, ...pinsThere], ready: readyPackages(items) }).catch(err => {
     void noteFailure($, 'alerts', err)
     return null
   })
   if (alerts) last.alerted = alerts.next
   else if (before?.alerted !== undefined) last.alerted = before.alerted
+  // ⛔ (0.7.181) the clients that need the person and are pinned nowhere, here or on their server (not-pinned.ts)
+  const seenHere = [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId))
+  const loose = last.rowPins
+    ? await notPinnedPass($, {
+        items, rowPins: last.rowPins, recs, home: serverHome, skip: nonClientProject, now, before, hub: hubOf(seenHere) !== undefined,
+        pinnedHere: pid => live.get(links[pid] ?? '')?.pinned === true && !gone.has(links[pid] ?? '') && !away.has(links[pid] ?? ''),
+      }).catch(err => {
+        void noteFailure($, 'not pinned', err)
+        return null
+      })
+    : null
+  if (loose) last.notPinned = loose.said
+  else if (before?.notPinned) last.notPinned = before.notPinned
   await storeLast($, feed, last)
   // (0.7.11) a sync in another profile than the last one: the person switched Claude profiles now (`awayNote` tells
   // Claude once a switch). Written after the sync record, so the switch is never seen before its away clients.
@@ -2723,7 +2753,18 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   await showQueue($, member, items, rows, last.pinned, now, folds, now, last)
   // (0.7.71) a new pin for the person: one notification each and one quiet sound; a reply package of theirs that landed: the sound alone
-  await alertsAfter($, alerts, now).catch(err => noteFailure($, 'alerts', err))
+  await alertsAfter($, alerts, now, hubOf(seenHere)?.sessionId).catch(err => noteFailure($, 'alerts', err))
+  // (0.7.181) and the person's own Remote Control thread says how the list stands, with one notification for the clients pinned nowhere
+  if (loose) {
+    const needs = needsYouSet(items, last.rowPins, now)
+    // (a person with no server has the list on every thread here: their name says only what is pinned nowhere)
+    const served = Object.values(serverHome?.threads ?? {}).some(t => now - t.seen < SERVER_KNOWN_MS)
+    await notPinnedAfter($, loose, {
+      threads: seenHere,
+      says: served ? { late: items.filter(it => needs.has(it.projectId) && youPace(it, now).level === 'red').length, need: needs.size, unread: loose.said.server !== undefined } : {},
+      rename: setName, pin: sid => setPin(sid, true), sounded: alerts?.sound === true, now,
+    }).catch(err => noteFailure($, 'not pinned', err))
+  }
   // (0.7.23) the pin report last, once every pin, name and record of this pass is written and the pane is drawn
   if (report) await sendPinReport($, report, now)
   return { last, live, pairs, listed: true, unseen }
@@ -2760,7 +2801,7 @@ async function showQueue(
   now: number,
   folds: { teammate: Row[]; checking?: Row[]; team?: MmTeam[] },
   syncedAt = now,
-  found: Pick<Last, 'people' | 'routeTo' | 'founder' | 'teammate' | 'rowPins' | 'held'> = {},
+  found: Pick<Last, 'people' | 'routeTo' | 'founder' | 'teammate' | 'rowPins' | 'held'> & Partial<Pick<Last, 'at' | 'error' | 'notPinned'>> = {},
 ): Promise<void> {
   const teammateRows = found.founder === true ? [] : folds.teammate
   const teamRows = found.founder === true ? [] : (folds.team ?? [])
@@ -2808,6 +2849,7 @@ async function showQueue(
     ...(people.length ? { people, ...(routeTo.length ? { routeTo } : {}) } : {}),
   }
   await $.state.set(QUEUE, queue)
+  await drawNotPinned($, found)
   await revealNewPackages($, items)
   const { value: notice } = await $.state.get(NOTICE)
   if (notice?.text && now - notice.at > SYNC_MS) await $.state.set(NOTICE, { text: '', at: now })
@@ -2900,6 +2942,8 @@ async function catchUp($: EngineInterface): Promise<number | null> {
       queue && Array.isArray(queue.rows) && Array.isArray(last.items) && (queue.warning ? last.at > (queue.warnedAt ?? Infinity) : !(Number(queue.syncedAt) >= last.at)),
     )
     if (listBehind) await drawStored($, last, await $.clock.now())
+    // (0.7.181) and what the section over the list says of a sync that failed since (no store read of its own while there is nothing)
+    else await drawNotPinned($, last)
     if (listBehind || !(Number(band?.at) >= last.at)) await refreshBand($)
     return last.at
   } catch {
@@ -2979,14 +3023,14 @@ import { ALERTS_EVERY_MS, ALERTS_SWITCH, alertedOf, alertsOn, pinAlertText, pinS
 import type { NewPin } from './alerts'
 import { LEVEL_GLYPH, YOU_EVERY_MS, YOU_HEADING, compactLine, dotLabel, tierOf, youDots } from './health'
 import type { Overdue, RateWindow } from './health'
-import { clientDueOf, internalBehindAt, quietNews } from './queue'
+import { ANSWER_LABEL, clientDueOf, internalBehindAt, quietNews } from './queue'
 import type { MmStats, MmUsage, MmYou, MmYouRow, MmYouWait } from '../types'
 import { NOTHING_NEEDS_YOU, comingUpText, needsYouSet, withWaits, youPace, youPinText } from './you'
 import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE_MS, RC_TEAM_ON_SAID, rcAdopt, rcBoxWhy, rcDone, rcForNeeded, rcNowOf, rcPlan, rcStale } from './rc'
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
 import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
-import { ON_SERVER, heldThere, holdOf, markLine, readHome, readMark, serverLink } from './server-home'
+import { SERVER_KNOWN_MS, heldThere, heldWith, holdOf, markLine, markWords, queuedThere, readHome, readMark, serverLink } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
 import { serverOpenCommand } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
@@ -2994,6 +3038,11 @@ import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, pr
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
+import { dropLaneRun, dropLaneWait, keepLaneRun, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
+import { hubOf } from './hub-name'
+import { pinnedThere, serverPins } from './server-pins'
+import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass } from './not-pinned'
+import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
@@ -4053,10 +4102,12 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   // needs to be pinned that's not pinned on this profile") the clients whose thread should be pinned here and is not, with why, and the
   // questions whose threads are not in this app
   const asks = Array.isArray(last.asks) ? last.asks : []
+  /** (0.7.182) Queued on their server: nothing to pin, and nothing that needs them. */
+  const armedThere = (i: QueueItem): boolean => storedRec(last, i.projectId)?.server?.queued === true
   const unpinnedHere = notPinnedNote(
     items
       // (0.7.177) or on the person's server, on this profile: its pin there, as that server reported it
-      .filter(i => (links[i.projectId] !== undefined || storedRec(last, i.projectId)?.server?.how === 'here') && pinsFor(i, now))
+      .filter(i => (links[i.projectId] !== undefined || storedRec(last, i.projectId)?.server?.how === 'here') && pinsFor(i, now) && !armedThere(i))
       .map(i => ({ client: cleanName(i.client), pin: last.rowPins?.[i.projectId], id: i.projectId }))
       // (one linked since the last sync still reads `no_thread` there: only a thread the sync found in another profile is said)
       .filter(r => r.pin?.why !== 'no_thread' || last.away?.some(a => a.projectId === r.id)),
@@ -4086,7 +4137,7 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   const text = bandText({
     pinned: Number(last.pinned) || 0,
     // (fix round 1, L7) anything due within the window, with a thread or not, says Needs you
-    pinsNow: asks.length > 0 || items.some(i => pinsFor(i, now)),
+    pinsNow: asks.length > 0 || items.some(i => pinsFor(i, now) && !armedThere(i)),
     noThread: noThread.map(i => ({ client: cleanName(i.client), due: clockText(i.dueAt, now), chipIn: chipIn(i.projectId), chipHere: Boolean(me) && liveChip(chips, i.projectId)?.threadId === me })),
     chipsElsewhere: [...elsewhere.values()],
     stillOpen: stillOpen ? cleanName(stillOpen.client) : undefined,
@@ -5043,6 +5094,7 @@ async function tick($: EngineInterface): Promise<void> {
       // (0.7.155) on the server: a question answered there that OW has not been told is over yet
       if (await satelliteHere($)) await flushClears($, owOf($))
       else if (!(await idleHere($))) await pausedPass($) // (0.7.177) `/mm pause` alone
+      await drawNotPinned($, null)
       await refreshBand($) // paused: the band goes with the pins
       return
     }
@@ -5152,7 +5204,11 @@ async function tick($: EngineInterface): Promise<void> {
     const f = failed as { at: number | null } | null
     if (f) {
       const last = await storeGet<Last | null>($, 'mm.last', null)
-      if (last && last.at === f.at) await $.store.set('mm.last', { ...last, error: short(String(err), 300) })
+      if (last && last.at === f.at) {
+        const said: Last = { ...last, error: short(String(err), 300) }
+        await $.store.set('mm.last', said)
+        await drawNotPinned($, said)
+      }
     }
     await putStatus($, 'base', `MM: error, /mm status`).catch(() => {})
     await refreshBand($)
@@ -8343,6 +8399,25 @@ async function linkStartedThere($: EngineInterface, sid: string, prompt: string)
   await askSync($).catch(() => {})
 }
 
+/**
+ * (0.7.181) What a satellite answers of itself, where it had only SATELLITE_TEXT: `mm card`, in the words that have the thread print the
+ * whole page (a thread of the server's own terminal gets the same); `/mm` and `/mm team`, in words. ⛔ Read from OW for this answer: the
+ * store there is the server's, and a list on it may be another thread's from any time. A read that fails says so and shows no old one.
+ */
+async function satelliteReads($: EngineInterface, verb: string, arg: string): Promise<string> {
+  if (verb === 'card') return isUuid(arg.trim().toLowerCase()) ? cardNotReady('this thread runs on a server, where no card is drawn') : CARD_WHOLE_ID
+  if (verb === 'queue') {
+    const { last } = await reconcile($, await fetchFeed($), undefined, { readOnly: true })
+    return listText(last, (await $.state.get(QUEUE)).value)
+  }
+  if (verb !== 'team') return SATELLITE_TEXT
+  const from = await $.clock.now()
+  await teamPass($, true)
+  const { team, got } = await storeGet<TeamKept>($, 'mm.team', {})
+  return team && Number(got) >= from ? teamText(team, await $.clock.now()) : SATELLITE_NO_TEAM
+}
+const SATELLITE_NO_TEAM = "Team now could not be read from Onboarding Wizard just now. Ask again in a minute, or look at the side panel on your computer."
+
 async function runCommand($: EngineInterface, args: string, by: By, press = false, ownCall = false): Promise<string> {
   const [verb = 'queue', ...rest] = args.trim().split(/\s+/).filter(Boolean)
   const arg = rest.join(' ')
@@ -8350,7 +8425,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (verb === 'help') return helpText(arg)
   // ⛔ (0.7.142) a satellite keeps no record of the person's: every command but help and status says where it is kept
   // (0.7.155) and `waiting`: a server thread's question goes to OW, and the bridge in the person's app pins it (`answerCommand`)
-  if (verb !== 'status' && verb !== 'waiting' && (await satelliteHere($))) return SATELLITE_TEXT
+  // (0.7.181) and three that only read: the list and Team now, in words and read from OW now, and `card`, whose answer a thread acts on
+  if (verb !== 'status' && verb !== 'waiting' && (await satelliteHere($))) return satelliteReads($, verb, arg)
   // (0.5.25) starts nothing: what starts each thread, for the model on the person's own words (`kickoffs`)
   if (verb === 'kickoffs') return kickoffs($, arg)
   // (0.7.100) starts nothing: the switch routine's starts as cards, all at once (the path as typed: it may hold spaces)
@@ -10113,10 +10189,26 @@ async function proposeCommand($: EngineInterface, arg: string): Promise<string> 
 async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   // (0.7.70) a thread that waits on a scheduled run, not on the person. (0.7.115) The Queued state: `queued`, or the older `scheduled`
   const there = await satelliteHere($)
-  if (/^(?:queued|scheduled)\b/i.test(arg.trim())) return there ? SATELLITE_TEXT : runWaitCommand($, arg)
+  const queued = /^(?:queued|scheduled)\b/i.test(arg.trim())
+  if (queued && there) return SATELLITE_TEXT
+  const me = there ? await serverSelf($) : await selfId($)
+  // ⛔ (0.7.181) a server thread the app draws nothing for: its question is kept there under its session, and the server pins it (lane-waits.ts)
+  const lane = me ? '' : await laneHere($)
+  if (queued) return lane ? laneRunCommand($, lane, arg) : runWaitCommand($, arg)
   const asked = answerArgs(arg)
   if (typeof asked === 'string') return asked
-  const me = there ? await serverSelf($) : await selfId($)
+  if (lane) {
+    if ('clear' in asked) {
+      await dropLaneWait($, lane)
+      await dropLaneRun($, lane)
+      return LANE_WAIT_CLEARED
+    }
+    const at = await $.clock.now()
+    if (!(await keepLaneWait($, lane, { type: asked.type, ask: asked.ask, at }))) return LANE_WAIT_NOT_KEPT
+    // (0.7.182) a question replaces a wait on runs, as on a computer: the thread waits on the person now
+    await dropLaneRun($, lane)
+    return laneWaitNoted(ANSWER_LABEL[asked.type])
+  }
   if ('clear' in asked) {
     if (me) {
       // (0.7.70) both: what it said it waits on, a question or a run
@@ -10202,6 +10294,20 @@ async function runWaitCommand($: EngineInterface, arg: string): Promise<string> 
 }
 
 /**
+ * ⛔ (0.7.182, Rob 2026-12-27: "im not sure why it doesnt work same as bridge here that should have been automatic") The same words in one
+ * of the person's own server threads: kept there under its session, in place of a question it asked, and the server's job moves the pin.
+ */
+async function laneRunCommand($: EngineInterface, lane: string, arg: string): Promise<string> {
+  const now = await $.clock.now()
+  const asked = runWaitArgs(arg, now)
+  if (typeof asked === 'string') return asked
+  const wait: RunWait = { what: asked.what, ticket: asked.ticket, at: now, runs: asked.runs.map(at => ({ at })), tag: asked.tag, ...(asked.fails.length ? { fails: asked.fails } : {}) }
+  if (!(await keepLaneRun($, lane, wait))) return LANE_WAIT_NOT_KEPT
+  await dropLaneWait($, lane)
+  return laneRunNoted(wait)
+}
+
+/**
  * (0.7.70) Each wait's runs that are due and not reported yet: the first note on the wait's ticket at or after the run's time
  * (`runReport`, OW's read-only `GET /api/ext/ticket-status?ticket_id=`), one read per ticket per pass, at most RUN_READS_MAX.
  * ⛔ (0.7.84) Only a note with the wait's words is a run's report (`RunWait.tag`; a wait from before 0.7.84 has none, and its first
@@ -10248,7 +10354,10 @@ async function ticketNotes($: EngineInterface, ticket: string): Promise<string |
  * thread took over from another (`Declared.via`), or undefined. ⛔ A press on a card (SIGNED_GO) leaves such a question standing: the
  * line cannot ride on it.
  */
-async function answeredHere($: EngineInterface, text: string): Promise<string | undefined> {
+async function answeredHere($: EngineInterface, text: string, command = false): Promise<string | undefined> {
+  // (0.7.181) a server thread's own question, kept by its session: none on any other computer. ⛔ What the server types there itself is no
+  // answer: a slash command (/reload-plugins, /rename), or its memory guard's line
+  if (!command && !text.startsWith(LANE_GUARD_LEAD)) await laneAnswered($).catch(() => {})
   const held = await storeGet<Record<string, Declared>>($, 'mm.waiting', {})
   if (!held || typeof held !== 'object' || Array.isArray(held) || !Object.keys(held).length) return undefined
   const there = await satelliteHere($)
@@ -10287,6 +10396,15 @@ async function answeredHere($: EngineInterface, text: string): Promise<string | 
  */
 async function answeredTurnEnded($: EngineInterface, e: { reason?: unknown; durationMs?: unknown }): Promise<void> {
   if (e.reason === 'error' || e.reason === 'refusal') return
+  // (0.7.181) a server thread's own question goes by the same rule (lane-waits.ts)
+  const lane = await laneAnswer($)
+  if (lane) {
+    if (turnActedOn(lane.at, await $.clock.now(), Number(e.durationMs))) return dropLaneWait($, lane.id, lane.at)
+    $.clock.after(NEXT_TURN_MS, () => {
+      if (!turnOpen) void dropLaneWait($, lane.id, lane.at).catch(() => {})
+    })
+    return
+  }
   const held = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
   if (!Object.values(held).some(d => d.answered !== undefined)) return
   const there = await satelliteHere($)
@@ -10927,7 +11045,7 @@ export const register: Register = on => {
       // (before the marker is read: a kickoff never claims, and the link is as it was)
       await claimInPlace($, text, origin).catch(() => {})
       // ⛔ (0.7.68) the person's own prompt here answers what this thread said it waits on (`mm waiting`): the declaration goes
-      const took = origin && PERSON_ORIGINS.has(origin) ? await answeredHere($, text).catch(() => undefined) : undefined
+      const took = origin && PERSON_ORIGINS.has(origin) ? await answeredHere($, text, (e as { command?: unknown }).command !== undefined).catch(() => undefined) : undefined
       sentence = await linkFromMarker($, text, origin)
       // (0.7.155) and the question this thread opened with, or took over and is answered now
       const asked = await waitFromMarker($, text, origin).catch(() => undefined)
@@ -11385,6 +11503,31 @@ export const register: Register = on => {
         </Box>
       )
     }
+    /**
+     * ⛔ (0.7.181, Rob 2026-12-27: "get their attention when something is not pinned since it has the side panel") At the very top: the
+     * clients that need the person and are pinned nowhere, each with its row's own open or start press, and a line for what was not read.
+     */
+    const loose = away ? undefined : (await $.state.get(NOT_PINNED)).value
+    const looseNote = loose?.note ?? (queue?.warning ? listUnread(queue.syncedAt ?? teamClock) : '')
+    const looseRows = Array.isArray(loose?.rows) ? loose.rows : []
+    const looseSection = looseRows.length || looseNote ? (
+      <Box key="mm-notpinned" flexDirection="column" marginBottom={1}>
+        <Text bold color="warning">{looseRows.length ? `${NOT_PINNED_HEADING} (${looseRows.length})` : NOT_PINNED_HEADING}</Text>
+        {looseNote ? <Text dimColor>{looseNote}</Text> : null}
+        {looseRows.map(r => {
+          const row = hasList && queue ? queue.rows.find(x => x.projectId === r.projectId) : undefined
+          const own = row ? rowButtons(row).find(v => v === 'start' || v === 'restore' || v === 'open') : undefined
+          // (a thread here is opened to be pinned, whatever else its row offers; one on the server opens by its link or not at all)
+          const verb: RowButton | undefined = own ?? (row?.target && row.server?.how !== 'here' ? 'open' : undefined)
+          return (
+            <Box key={`mm-notpinned-row:${r.projectId}`} flexDirection="column">
+              <Text>{`${r.client}: ${r.why}`}</Text>
+              {row && verb ? <Button key={`mm-notpinned:${r.projectId}:${verb}`} label={buttonLabel(verb, row, here)} variant="primary" onPress={() => void press($, verb, row)} /> : null}
+            </Box>
+          )
+        })}
+      </Box>
+    ) : null
     const drawPerson = (p: MmPerson) => {
       const busy = Boolean(ui.busy?.[p.id]) && resolving.has(p.id)
       // a Directory lead has no email (OW refuses route and bootstrap for it): Mark handled and Not client mail only;
@@ -11625,6 +11768,7 @@ export const register: Register = on => {
     ) : null
     const drawn = (
       <Box flexDirection="column">
+        {looseSection}
         {usageBand}
         {tracking?.second ? <Text dimColor>{tracking.second}</Text> : null}
         {packageFirst ? clientBox : null}

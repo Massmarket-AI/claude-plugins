@@ -10,7 +10,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { SATELLITE_PANE } from './register-pure'
 import { SATELLITE_TEXT } from './register'
 import { SERVER_CLIENT_ONLY, namesClient } from './room'
-import { ACME, BOLT, CEDAR, LONG, PANE, SELF_CLI, buttons, feed, lines, mm, skill, skillsOk, thread, tickOnce, world } from './register-world.test-helper'
+import { ACME, BOLT, CEDAR, LONG, NOW, PANE, SELF_CLI, buttons, feed, lines, mm, skill, skillsOk, thread, tickOnce, world } from './register-world.test-helper'
 
 const START = 'mcp__ccd_session__start_session'
 const SERVER_SID = 'local_5e7e0000-0000-4000-8000-000000000001'
@@ -27,13 +27,38 @@ describe('0.7.142: on a server (a thread over SSH) the bridge is a satellite and
     expect(w.stored['mm.lease']).toBeUndefined()
     expect(w.writes()).toEqual([])
     expect(w.calls.filter(c => c.tool === 'start_session' || c.tool === 'spawn_task' || c.tool === 'send_message')).toEqual([])
-    expect(await mm($, '')).toBe(SATELLITE_TEXT)
     expect(await mm($, 'link Bolt Staffing')).toBe(SATELLITE_TEXT)
     expect(await mm($, 'kickoffs')).toBe(SATELLITE_TEXT)
     expect(await mm($, 'resume')).toBe(SATELLITE_TEXT)
     expect(w.stored['mm.links']).toEqual({ [ACME]: 'local_c1' })
     expect(await mm($, 'help')).toContain('mm commands')
     expect(await mm($, 'status')).toContain('satellite: yes')
+  })
+
+  test('(0.7.181) /mm there is the list in words, read from OW now; a list stored on that server is never the answer', LONG, async ($, on) => {
+    const old = { at: Date.now(), member: 'x', items: [], pinned: 0, recs: {} }
+    const w = world(on, { env: onServer, tools: 'start', threads: [thread('local_c1', 'Acme notes', 2)], store: { 'mm.last': old, 'mm.links': { [ACME]: 'local_c1' } } })
+    const said = await mm($, '')
+    expect(said).toMatch(/^1 client needs you now:\n\n1\. Acme Roofing: /)
+    expect(w.writes()).toEqual([])
+    expect(w.stored['mm.lease']).toBeUndefined()
+    expect(w.stored['mm.links']).toEqual({ [ACME]: 'local_c1' })
+  })
+
+  test('(0.7.181) /mm there with OW down says it did not finish, and shows no stored list', LONG, async ($, on) => {
+    const stored = { at: NOW, member: 'x', items: [{ projectId: ACME, client: 'Acme Roofing', dueAt: NOW, clientDue: NOW }], pinned: 1, recs: {}, rowPins: { [ACME]: { pinned: true } } }
+    const w = world(on, { env: onServer, tools: 'start', noToken: true, store: { 'mm.last': stored, 'mm.team': { got: NOW - 1000, team: { people: [] } } } })
+    const said = await mm($, '').catch(err => String(err))
+    expect(said).not.toContain('Acme')
+    expect(said).not.toBe(SATELLITE_TEXT)
+    expect(await mm($, 'team')).toContain('could not be read')
+    expect(w.writes()).toEqual([])
+  })
+
+  test('(0.7.181) mm card there answers "card not ready", which has the thread print the whole page', LONG, async ($, on) => {
+    world(on, { env: onServer })
+    expect(await mm($, 'card 77777777-7777-4777-8777-777777777777')).toMatch(/^card not ready: .*Print the whole page\.$/)
+    expect(await mm($, 'card 7777')).not.toBe(SATELLITE_TEXT)
   })
 
   test('CLAUDE_CODE_OFF_PERSONS_MACHINE alone makes it a satellite too; on the person\'s computer it is not', LONG, async ($, on) => {

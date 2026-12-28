@@ -64,6 +64,8 @@ export type NewPin = {
   calm?: true
   /** (0.7.123) A thread already pinned: it alerts only when the record says its pin was a quiet one (`prep:`). */
   upgrade?: true
+  /** (0.7.181) A thread on the person's server: nothing here runs it, so another thread raises it (`alertsAfter`). */
+  there?: true
 }
 
 /** The record, kept on the sync record as `alerted` (`mm.last`). */
@@ -87,6 +89,9 @@ export const HANDOFF_MS = 90_000
 /** Past this, one still not raised is dropped. */
 export const DUE_MAX_MS = 30 * 60_000
 
+/** (0.7.181) Where one handed to a thread beside its own is kept. */
+export const dueKey = (sid: string, what: string): string => `${sid}#${what}`
+
 /**
  * What a thread raises now from the notifications handed over (`due`, read fresh): its own, and anyone's older than HANDOFF_MS; the
  * rest stay for their threads, and any older than DUE_MAX_MS goes. `me` '': its id is not known yet, so only the late ones.
@@ -98,7 +103,8 @@ export function claimDue(due: Readonly<Record<string, AlertDue>>, me: string, no
     if (!a || typeof a !== 'object' || typeof a.text !== 'string' || typeof a.key !== 'string' || typeof a.at !== 'number') continue
     const age = now - a.at
     if (age > DUE_MAX_MS) continue
-    if ((me && sid === me) || age > HANDOFF_MS) mine.push(a)
+    // (0.7.181) a thread may be handed more than one: `<thread>#<what>` (`dueKey`)
+    if ((me && sid.split('#')[0] === me) || age > HANDOFF_MS) mine.push(a)
     else keep[sid] = a
   }
   return { mine, keep }

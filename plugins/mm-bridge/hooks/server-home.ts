@@ -13,7 +13,7 @@
 import type { PinDevice } from './devices'
 
 /** What a server said about one client's thread, as its last pin report has it. A private thread says nothing but that it is there. */
-export type ServerRow = { key?: string; account?: string; link?: string; pinned?: boolean; private?: true; off?: true }
+export type ServerRow = { key?: string; account?: string; link?: string; pinned?: boolean; private?: true; off?: true; queued?: true }
 /** The same, with the time of the report that said it. */
 export type ServerThread = ServerRow & { seen: number }
 /** The person's server threads by project id (lower case), and the profile they are signed in to here (`here.ts` `profileKeyOf`; '' = not known). */
@@ -21,7 +21,7 @@ export type ServerHome = { key: string; threads: Record<string, ServerThread> }
 /** `here`: it counts as this profile's thread. `other`: on another Claude account. `off`: there, turned off. `unchecked`: no report for an hour, up to a day. */
 export type ServerHow = 'here' | 'other' | 'off' | 'unchecked'
 /** What a recommendation and a row carry about it. */
-export type ServerMark = { how: ServerHow; account?: string; link?: string; private?: true }
+export type ServerMark = { how: ServerHow; account?: string; link?: string; private?: true; queued?: true }
 
 /** A server's job reports every half hour at the latest, so an hour of silence is a job that stopped (devices.ts COMPUTER_ON_MS). */
 export const SERVER_SEEN_MS = 3_600_000
@@ -47,6 +47,8 @@ const rowOf = (raw: Record<string, unknown>): ServerRow => {
     ...(typeof raw.pinned === 'boolean' && !hidden ? { pinned: raw.pinned } : {}),
     ...(hidden ? { private: true as const } : {}),
     ...(raw.off === true ? { off: true as const } : {}),
+    // (0.7.182) the report's item says `kind: "queued"`; a stored row, `queued`
+    ...((raw.kind === 'queued' || raw.queued === true) && raw.pinned !== true && !hidden ? { queued: true as const } : {}),
   }
 }
 
@@ -64,9 +66,9 @@ export function serverRows(items: unknown, extra: unknown): Record<string, Serve
   for (const raw of Array.isArray(extra) ? extra : []) {
     const it = obj(raw)
     const pid = typeof it?.project_id === 'string' ? it.project_id.toLowerCase() : ''
-    // an `extra` row's `pinned` is no word about a pin for something due: it is left out
+    // an `extra` row's `pinned` is no word about a pin for something due: it is left out, and a wait holds nothing off there
     if (it && PID.test(pid) && !out[pid]) {
-      const { pinned: _pinned, ...row } = rowOf(it)
+      const { pinned: _pinned, queued: _queued, ...row } = rowOf(it)
       out[pid] = row
     }
   }
@@ -121,18 +123,33 @@ export function holdOf(home: ServerHome | null | undefined, projectId: string, n
   const age = Math.abs(now - t.seen)
   if (age >= SERVER_KNOWN_MS) return null
   const how: ServerHow = age >= SERVER_SEEN_MS ? 'unchecked' : t.off ? 'off' : t.key && home.key !== t.key ? 'other' : 'here'
-  return { how, ...(t.account ? { account: t.account } : {}), ...(t.link ? { link: t.link } : {}), ...(t.private ? { private: true as const } : {}) }
+  return { how, ...(t.account ? { account: t.account } : {}), ...(t.link ? { link: t.link } : {}), ...(t.private ? { private: true as const } : {}), ...(t.queued && how === 'here' ? { queued: true as const } : {}) }
 }
 
 /** Whether the client's thread is the server's, for this profile: the one condition under which nothing is done about it here. Pure. */
 export const heldThere = (home: ServerHome | null | undefined, projectId: string, now: number): boolean => holdOf(home, projectId, now)?.how === 'here'
 
+/**
+ * ⛔ (0.7.182, Rob 2026-12-27: "yeah when a send is scheduled its supposed to unpin") Whether that thread waits only on runs already armed,
+ * by a report of the last hour: until the server's job ends the wait, its client does not need the person. It is on no list of who does,
+ * pinned or not, and in no count, alert or report of this computer's; and it still has its thread. Pure.
+ */
+export const queuedThere = (home: ServerHome | null | undefined, projectId: string, now: number): boolean => holdOf(home, projectId, now)?.queued === true
+/** What the pane's Coming up line says of one, in the sync record's `held` beside the waits of this computer's own threads. */
+export const QUEUED_THERE = 'queued on your server'
+/** That record with the server's word as it is now: what it said before is dropped, and each one queued there is put on. Undefined for none. Pure. */
+export function heldWith(held: Readonly<Record<string, string>> | undefined, pids: readonly string[], home: ServerHome | null | undefined, now: number): Record<string, string> | undefined {
+  const own = Object.entries(held ?? {}).filter(([, words]) => words !== QUEUED_THERE)
+  const all = [...own, ...pids.filter(pid => queuedThere(home, pid, now)).map(pid => [pid, QUEUED_THERE] as const)]
+  return all.length ? Object.fromEntries(all) : undefined
+}
+
 /** A stored mark, read back as data. Pure. */
 export function readMark(v: unknown): ServerMark | undefined {
   const o = obj(v)
   if (!o || (o.how !== 'here' && o.how !== 'other' && o.how !== 'off' && o.how !== 'unchecked')) return undefined
-  const { account, link, private: hidden } = rowOf(o)
-  return { how: o.how, ...(account ? { account } : {}), ...(link ? { link } : {}), ...(hidden ? { private: true as const } : {}) }
+  const { account, link, private: hidden, queued } = rowOf(o)
+  return { how: o.how, ...(account ? { account } : {}), ...(link ? { link } : {}), ...(hidden ? { private: true as const } : {}), ...(queued && o.how === 'here' ? { queued: true as const } : {}) }
 }
 
 // ---------------------------------------------------------------- the words
@@ -146,7 +163,9 @@ export const ON_SERVER = 'on your server'
 /** The few words a row carries about it. */
 export const markWords = (m: ServerMark): string =>
   m.how === 'here'
-    ? ON_SERVER
+    ? m.queued
+      ? `${ON_SERVER}, queued`
+      : ON_SERVER
     : m.how === 'other'
       ? `also on your server, under ${accountWords(m)}`
       : m.how === 'off'
