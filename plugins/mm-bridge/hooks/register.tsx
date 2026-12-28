@@ -646,15 +646,16 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // who needs the person, as a whole pass counts them: a question or an open box in the client's thread counts whatever is due, and one
     // held off by a scheduled wait (`Last.held`, as the last whole pass left it) does not
     const said = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
-    // (0.7.182) and one queued on their server, as its report says now
-    const heldNow = heldWith(before?.held, items.map(it => it.projectId), serverHome, now)
+    // (0.7.182) and one queued on their server, as its report says now (never a non-client project with a live thread here: its pin is read here)
+    const ownHere = (pid: string): boolean => threadOf(pid) !== undefined && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))
+    const heldNow = heldWith(before?.held, items.map(it => it.projectId).filter(pid => !ownHere(pid)), serverHome, now)
     for (const it of items) {
       const pid = it.projectId
       const own = linked[pid] ?? ''
       const asks = (Object.hasOwn(said, own) && said[own]?.answered === undefined) || before?.boxes?.[own] !== undefined
       if (!asks && (!pinsFor(it, now) || heldNow?.[pid] !== undefined)) continue
       const s = threadOf(pid)
-      const [there, was] = [heldThere(serverHome, pid, now) && !(s && (internalNow.has(pid) || INTERNAL_PROJECTS.has(pid))), before?.rowPins?.[pid]]
+      const [there, was] = [heldThere(serverHome, pid, now) && !ownHere(pid), before?.rowPins?.[pid]]
       if (there) rowPins[pid] = pinThere(pid)
       else if (s) rowPins[pid] = s.pinned ? { pinned: true } : was && !was.pinned ? was : { pinned: false }
       else if (was) rowPins[pid] = was
