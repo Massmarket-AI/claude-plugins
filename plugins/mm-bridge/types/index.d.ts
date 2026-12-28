@@ -132,6 +132,11 @@ export type MmQueue = {
    * soonest first (hooks/you.ts `comingUpText`). Absent when there are none.
    */
   comingUp?: string
+  /**
+   * (0.7.184) Where the person's new client threads open, for the line at the bottom of Needs you and its button (hooks/work-on.ts
+   * `openOnShown`). Absent: nothing to say, or a thread on a server.
+   */
+  openOn?: 'server' | 'computer'
     /**
    * (0.7.21, for the founder) Team · late: his teammates' late internal tickets, by person, then client, each ticket one
    * line. A closed group `Team · late (n)` at the end of the line of groups under the list, drawn below the others once

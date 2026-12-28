@@ -10,14 +10,14 @@ import { describe, expect, test } from 'claude-code/testing'
 import { planAlerts } from './alerts'
 import { profileHash } from './here'
 import { hubName, hubOf } from './hub-name'
-import { notPinnedAlert, notPinnedKept, notPinnedNow, notPinnedSection, notPinnedStep } from './not-pinned'
+import { listUnread, notPinnedAlert, notPinnedKept, notPinnedNow, notPinnedSection, notPinnedStep, serverUnread } from './not-pinned'
 import type { NotPinnedAsk } from './not-pinned'
 import type { QueueItem } from './queue'
 import type { Last } from './register-pure'
 import { rcPlan } from './rc'
 import type { ServerHome } from './server-home'
 import { pinnedThere, serverPins } from './server-pins'
-import { BOLT, CEDAR, HOUR, LONG, NOW, SELF, ago, buttons, cedarAlone, feed, lines, minutesOn, pane, thread, tickOnce, world, ACME, PAIRS } from './register-world.test-helper'
+import { BOLT, CEDAR, HOUR, LONG, NOW, SELF, ago, buttons, cedarAlone, feed, lines, minutesOn, mm, pane, thread, tickOnce, world, ACME, PAIRS } from './register-world.test-helper'
 
 const MINE = 'aaaaaaaaaaa1'
 const HEL = 'bbbbbbbbbbb3'
@@ -353,5 +353,57 @@ describe('the store reads of an idle thread', () => {
     delete (w.stored['mm.last'] as Partial<Last>).notPinned
     await minutesOn(w, 20)
     expect(reads(w)).toBe(1)
+  })
+})
+
+describe('0.7.184: mm status says which clients are pinned nowhere, as the side panel does', () => {
+  const ROWS = [{ projectId: CEDAR, client: 'Cedar Dental', why: 'no thread here or on your server' }, { projectId: BOLT, client: 'Bolt Staffing', why: 'on your server, not pinned there' }]
+  const BOTH = 'needs you, not pinned: Cedar Dental (no thread here or on your server); Bolt Staffing (on your server, not pinned there)'
+  /** The status of a computer whose last sync left this on record, its lines. */
+  const status = async ($: Parameters<typeof mm>[0], on: On, last: Rec | null, more: Rec = {}): Promise<{ w: W; at: number; all: string[]; line?: string }> => {
+    const w = world(on, { env: ENV, store: { ...(last ? { 'mm.last': { at: NOW - HOUR / 6, member: 'x', items: [], pinned: 0, recs: {}, ...last } } : {}), ...more } })
+    const all = (await mm($, 'status')).split('\n')
+    const at = all.findIndex(l => l.startsWith('needs you, not pinned'))
+    return { w, at, all, ...(at < 0 ? {} : { line: all[at] }) }
+  }
+
+  test('mm status: each client pinned nowhere and why, right under the last sync, with no read of its own', LONG, async ($, on) => {
+    const { w, at, all, line } = await status($, on, { notPinned: { rows: ROWS } })
+    expect(line).toBe(BOTH)
+    expect(all[at - 1]).toMatch(/^last sync: /)
+    expect(w.storeCalls.getKeys['mm.notPinned']).toBeUndefined()
+  })
+
+  test('mm status: "none" when a sync checked and found none', LONG, async ($, on) => {
+    expect((await status($, on, { notPinned: { rows: [] } })).line).toBe('needs you, not pinned: none')
+  })
+
+  test('mm status: what could not be read, after the clients on the same line', LONG, async ($, on) => {
+    expect((await status($, on, { notPinned: { rows: ROWS, server: NOW - HOUR } })).line).toBe(`${BOTH} · ${serverUnread(NOW - HOUR)}`)
+  })
+
+  test('mm status: what could not be read and no client: the note alone, never "none"', LONG, async ($, on) => {
+    const { line } = await status($, on, { error: 'HTTP 503', notPinned: { rows: [] } })
+    expect(line).toBe(`needs you, not pinned: ${listUnread(NOW - HOUR / 6)}`)
+    expect(line).not.toContain('none')
+  })
+
+  test('mm status: no such line while the bridge is paused here', LONG, async ($, on) => {
+    const { all, line } = await status($, on, { notPinned: { rows: ROWS } }, { 'mm.paused': true })
+    expect(all.some(l => l.startsWith('last sync: '))).toBe(true)
+    expect(line).toBeUndefined()
+  })
+
+  test('mm status: nor before the first sync', LONG, async ($, on) => {
+    expect((await status($, on, null)).line).toBeUndefined()
+  })
+
+  test('mm status: nor from a sync that never checked', LONG, async ($, on) => {
+    expect((await status($, on, {})).line).toBeUndefined()
+  })
+
+  test('mm status: nor in a thread over SSH, where the list is not this person\'s computer\'s', LONG, async ($, on) => {
+    world(on, { env: { ...ENV, CLAUDE_SSH_CHILD: '1' }, store: { 'mm.last': { at: NOW, member: 'x', items: [], pinned: 0, recs: {}, notPinned: { rows: ROWS } } } })
+    expect(await mm($, 'status')).not.toContain('needs you, not pinned')
   })
 })
