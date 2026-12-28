@@ -81,6 +81,39 @@ describe('the sync: the client\'s recommendation', () => {
     expect(said()).toMatchObject([{ pinned: false, why_not: 'no_thread' }])
   })
 
+  // 0.7.179: a client the server's report does not list as due stays on this computer's own report. Rob, 2026-12-27: "my private projects
+  // are on nobody's needs-you list": the server said only that a private thread was there, and this computer left it to the server.
+  const DUE = { feed: { ...cedarAlone(), role: 'founder', projects: [{ project_id: CEDAR, name: 'Cedar Dental', why: ['pm_all'], owner_private: true }] } } as unknown as Opts
+  const row = (over: Rec) => server(null, { extra: [{ project_id: CEDAR, client: 'Cedar Dental', by: 'bridge', profile_key: HERE, account: 'goso', ...over }] })
+  for (const [what, there, over] of [
+    ['a private project, of which the server says only that its thread is there', row({ client: null, private: true }), DUE],
+    ['a client the server has nothing due for', row({ link: LINK }), {}],
+  ] as Array<[string, Rec, Opts]>) {
+    test(`⛔ ${what}: an item of this computer's report, not missing, and nothing is done to a thread`, LONG, async ($, on) => {
+      const w = home(on, [mac(), there], { ...over, bridgePins: () => ({ status: 200, body: { ok: true } }) })
+      await tickOnce($, w)
+      await minutesOn(w, 6)
+      const said = ((w.pinPosts.at(-1)?.body as { items?: Rec[] } | undefined)?.items ?? []).filter(i => i.project_id === CEDAR)
+      expect(said).toMatchObject([{ client: 'Cedar Dental', pinned: false, why_not: 'unknown' }])
+      expect('start_why' in (said[0] ?? {})).toBe(false)
+      expect(typeof said[0]?.due_at).toBe('string')
+      expect(lastOf(w).items.map(i => i.projectId)).toContain(CEDAR)
+      expect(lastOf(w).recs[CEDAR]).toMatchObject({ state: 'current', reason: ON_SERVER })
+      expect(starts(w)).toEqual([])
+      expect(w.acted().filter(c => c.tool === 'set_pinned' || c.tool === 'send_message')).toEqual([])
+    })
+  }
+
+  test('⛔ a private project with an old copy here: an item, and the copy gets no pin, name or update', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), row({ client: null, private: true })], null, { ...DUE, bridgePins: () => ({ status: 200, body: { ok: true } }) }, { pinned: false })
+    await tickOnce($, w)
+    await minutesOn(w, 11)
+    const said = ((w.pinPosts.at(-1)?.body as { items?: Rec[] } | undefined)?.items ?? []).filter(i => i.project_id === CEDAR)
+    expect(said).toMatchObject([{ pinned: false, why_not: 'unknown' }])
+    expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: false })
+    expect(w.acted().filter(c => c.tool === 'set_pinned' || c.tool === 'send_message')).toEqual([])
+  })
+
   test('its pin there, as the server said it: not pinned, and no word', LONG, async ($, on) => {
     const w = home(on, [mac(), server({ ...HELD, pinned: false, why_not: 'refused' })])
     await tickOnce($, w)

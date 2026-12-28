@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.178'
+export const VERSION = '0.7.179'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -2463,6 +2463,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * person's to pin and read as always: the server's word only where there is none.)
    */
   const saidThere = new Set([...items, ...quiet, ...checking].map(it => it.projectId).filter(pid => heldThere(serverHome, pid, now) && (oldCopy(pid) || !live.has(links[pid] ?? ''))))
+  /**
+   * ⛔ (0.7.179) And of those, the ones that server's report does not list as something due: a private thread (it says only that it is
+   * there), a project it never lists, or a client it has not caught up with. Rob, 2026-12-27: "my private projects are on nobody's
+   * needs-you list". Each stays an item of this computer's own report, still with no pin, name, start or return from the archive here.
+   */
+  const unlistedThere = new Set([...saidThere].filter(pid => serverHome?.threads[pid.toLowerCase()]?.pinned === undefined))
   try {
     const listedNow = [...items, ...quiet, ...checking]
     report = pinReport({
@@ -2480,8 +2486,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       // (`mcpJson` puts `ccd_sidebar.set_pinned: ` before the app's own words: OW gets the app's words alone)
       refused: new Map(refused.filter(r => r.pinned && !r.why.includes(SCHEDULED_RUN)).map(r => [r.thread, r.why.replace(/^ccd_sidebar\.set_pinned:\s*/, '')])),
       // (0.7.70) and a client whose thread a scheduled wait holds unpinned: off the person's plate until the run says otherwise
-      // ⛔ (0.7.177) and a client whose thread a server of theirs holds: that server's own report says its pin
-      checkedOff: new Set([...checkedOff, ...runHeld, ...saidThere]),
+      // ⛔ (0.7.177) and a client whose thread a server of theirs holds: that server's own report says its pin. (0.7.179) Only once it
+      // lists the client: one it says nothing due of is said here, or nobody would say it
+      checkedOff: new Set([...checkedOff, ...runHeld, ...[...saidThere].filter(pid => !unlistedThere.has(pid))]),
+      there: unlistedThere,
       // ⛔ (0.7.68) the threads a declaration pins or would pin: their client and thread
       waiting: new Map([...asking, ...[...askHeld].map(sid => [sid, { pid: ownerOf(sid, links) ?? '' }] as const)].map(([sid, a]) => [a.pid, sid] as const)),
       // ⛔ (0.7.124, Rob approved 2026-12-11 Claude's recommendation: "I agree on all the recommendations") and the declaration
