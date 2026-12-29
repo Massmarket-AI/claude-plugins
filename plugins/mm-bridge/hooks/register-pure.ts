@@ -133,6 +133,8 @@ export const KICKOFF_NAMED_LOOKUPS = 100
 export const REVIVALS_PER_SYNC = 3
 /** A chip the bridge minted is remembered this long: a thread started from it later than that is a thread like any other. */
 export const CHIP_KEEP_MS = 30 * DAY_MS
+/** (0.7.186) The most threads one pass asks the app about only because a chip is in them (`chipsGoneNow`). */
+export const CHIP_THREADS_ASKED = 3
 /** The most chips remembered at once. */
 export const CHIPS_MAX = 250
 /** The most chips one thread mints by itself, soonest due first. */
@@ -474,6 +476,8 @@ export type Last = {
   workOn?: WorkOn
   /** (0.7.184) With `workOn` 'server' alone: the projects whose threads are the person's own (internal, private), which open as before. Absent: none. */
   openHere?: string[]
+  /** (0.7.186) The threads with a live chip on record that the app here cannot open (`chipsGoneNow`): another Claude profile's, archived or deleted. */
+  chipsGone?: string[]
   /**
    * (0.7.181) The clients that need the person now and have been pinned nowhere for a while (not-pinned.ts), and since when the person's
    * server could not be read. `kept`: the store holds a record of them (`mm.notPinned`). Read as data. Only a whole pass of the app finds them: absent on a paused pass.
@@ -2110,6 +2114,16 @@ export function validChips(stored: unknown, now: number): Chip[] {
 
 /** One chip told from another: the thread that minted it, its client, its id and when. */
 export const sameChip = (a: Chip, b: Chip): boolean => a.threadId === b.threadId && a.projectId === b.projectId && a.taskId === b.taskId && a.at === b.at
+
+/**
+ * ⛔ (0.7.186, 2026-12-28) The chips the person can reach from this profile. A chip shows only in the thread that minted it, and `mm.chips` is
+ * one record for every Claude profile on the computer. After a profile switch the band sent the person to a chip in a thread the app could not
+ * open, and only that thread could take it back. A chip of a thread in `Last.chipsGone` is named nowhere, and stands for no client's one chip.
+ */
+export const chipsHere = (chips: readonly Chip[], last: Pick<Last, 'chipsGone'> | null | undefined, me: string | undefined): Chip[] => {
+  const gone = new Set(Array.isArray(last?.chipsGone) ? last.chipsGone : [])
+  return chips.filter(c => c.threadId === me || !gone.has(c.threadId))
+}
 
 /** A client's live chip: the newest one on record for it that nothing has superseded. */
 export const liveChip = (chips: readonly Chip[], projectId: string): Chip | undefined => [...chips].reverse().find(c => c.projectId === projectId && !c.superseded)
