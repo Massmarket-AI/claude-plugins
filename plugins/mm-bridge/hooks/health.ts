@@ -56,15 +56,21 @@ export function pinsDot(needing: readonly Needing[]): Dot {
 
 // ---------------------------------------------------------------- 2. late
 
-/** An item past its due time: its client, and whether its clock is a client's (late) or the team's own (behind). */
-export type Overdue = { client: string; clientClock: boolean }
+/**
+ * An item past its due time: its client, and whether its clock is a client's (late) or the team's own (behind). (0.7.188) `own`: a
+ * project of the person's own or an internal one, past its own date: said by name, never counted as late.
+ */
+export type Overdue = { client: string; clientClock: boolean; own?: true }
 
 export function lateDot(overdue: readonly Overdue[]): Dot {
-  const late = overdue.filter(o => o.clientClock)
-  const behind = overdue.filter(o => !o.clientClock)
+  const own = overdue.filter(o => o.own)
+  const late = overdue.filter(o => o.clientClock && !o.own)
+  const behind = overdue.filter(o => !o.clientClock && !o.own)
+  const mine = own.length ? `${own.length} of your own past ${own.length === 1 ? 'its' : 'their'} date (${listOf(own.map(o => o.client))})` : ''
+  if (own.length && own.length === overdue.length) return { key: 'late', level: 'green', short: '0', says: `No client is past due. ${mine}.` }
   if (!overdue.length) return { key: 'late', level: 'green', short: '0', says: 'Nothing of yours is past due.' }
-  const parts = [late.length ? `${late.length} late (${listOf(late.map(o => o.client))})` : '', behind.length ? `${behind.length} behind on a team clock (${listOf(behind.map(o => o.client))})` : ''].filter(Boolean)
-  return { key: 'late', level: late.length ? 'red' : 'amber', short: String(overdue.length), says: `${parts.join('; ')}. Counted in business days, Monday to Friday Eastern.` }
+  const parts = [late.length ? `${late.length} late (${listOf(late.map(o => o.client))})` : '', behind.length ? `${behind.length} behind on a team clock (${listOf(behind.map(o => o.client))})` : '', mine].filter(Boolean)
+  return { key: 'late', level: late.length ? 'red' : 'amber', short: String(late.length + behind.length), says: `${parts.join('; ')}. Counted in business days, Monday to Friday Eastern.` }
 }
 
 // ---------------------------------------------------------------- 3. replies ready

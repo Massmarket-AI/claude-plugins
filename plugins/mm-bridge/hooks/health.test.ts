@@ -23,6 +23,10 @@ describe('0.7.73: Late, in business days', () => {
   test('nothing past due: green; a team clock behind: amber; a client date late: red', () => {
     expect(lateDot([]).level).toBe('green')
     expect(lateDot([{ client: 'Acme Roofing', clientClock: false }]).level).toBe('amber')
+    // (0.7.188, Rob 2026-12-29) a project of the person's own past its date is named, and never counted as late
+    const mine = { client: 'Garden Plan', clientClock: false, own: true as const }
+    expect(lateDot([mine])).toMatchObject({ level: 'green', short: '0', says: 'No client is past due. 1 of your own past its date (Garden Plan).' })
+    expect(lateDot([mine, { client: 'Bolt Staffing', clientClock: true }])).toMatchObject({ level: 'red', short: '1', says: '1 late (Bolt Staffing); 1 of your own past its date (Garden Plan). Counted in business days, Monday to Friday Eastern.' })
     const red = lateDot([{ client: 'Acme Roofing', clientClock: false }, { client: 'Bolt Staffing', clientClock: true }])
     expect(red.level).toBe('red')
     expect(red.short).toBe('2')

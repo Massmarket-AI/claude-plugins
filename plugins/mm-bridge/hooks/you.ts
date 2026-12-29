@@ -168,11 +168,14 @@ export function youClock(it: QueueItem, now: number, from: YouSource = youAsk(it
  * (0.7.73, Rob 2026-11-24: "A color that represents if you're on pace to complete it on time. Or when they're ahead of schedule") Whether
  * the client is on pace to finish on time: red late on a client date, or a pace row that reads late; amber behind (a pace row behind or
  * overbooked, a start-by passed with the work not started, a team clock passed); green ahead (today's paid hours logged) or on pace.
+ * ⛔ (0.7.188, Rob 2026-12-29, of a name that said `4 late`: "It looks like there's only one that's 1 day late from my side") Late is
+ * a CLIENT'S word. `own`: a project of the person's own or an internal one. Past its date it is behind, never late.
  */
-export function youPace(it: QueueItem, now: number): { level: 'green' | 'amber' | 'red'; words: string } {
+export function youPace(it: QueueItem, now: number, own = false): { level: 'green' | 'amber' | 'red'; words: string } {
   const client = clientDueOf(it)
-  if (client < now) return { level: 'red', words: clockLead(client, now) }
   const p = paceOf(it)
+  if (own && (client < now || p?.state === 'late')) return { level: 'amber', words: 'past its own date' }
+  if (client < now) return { level: 'red', words: clockLead(client, now) }
   if (p?.state === 'late') return { level: 'red', words: 'late on hours' }
   if (p?.state === 'behind' || p?.state === 'overbooked') return { level: 'amber', words: p.state }
   if (typeof it.startBy === 'number' && Number.isFinite(it.startBy) && it.startBy <= now) return { level: 'amber', words: 'not started' }

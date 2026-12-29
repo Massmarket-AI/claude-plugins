@@ -17,6 +17,7 @@ import type { Last } from './register-pure'
 import { rcPlan } from './rc'
 import type { ServerHome } from './server-home'
 import { pinnedThere, serverPins } from './server-pins'
+import { youPace } from './you'
 import { BOLT, CEDAR, HOUR, LONG, NOW, SELF, ago, buttons, cedarAlone, feed, lines, minutesOn, mm, pane, thread, tickOnce, world, ACME, PAIRS } from './register-world.test-helper'
 
 const MINE = 'aaaaaaaaaaa1'
@@ -311,6 +312,27 @@ describe('a client pinned on the server is counted and called out here', () => {
     const names = w.calls.filter(c => c.tool === 'set_session_title').length
     await minutesOn(w, 12)
     expect(w.calls.filter(c => c.tool === 'set_session_title')).toHaveLength(names)
+  })
+
+  test('⛔ (0.7.188) late is a client\'s: a day past its date a client is counted late in the name, the person\'s own project only as needing them', LONG, async ($, on) => {
+    heard(on)
+    const w = home(on, { now: { pinned: true } }, { feed: { ...cedarAlone(), role: 'founder' } as never })
+    await w.clock.advance(3 * 24 * HOUR)
+    await tickOnce($, w)
+    await minutesOn(w, 12)
+    expect(hub(w).title).toBe(`${HUB_NAME} · 1 late · 1 needs you`)
+    expect(last(w).own).toBeUndefined()
+  })
+  test('⛔ (0.7.188) and the same item in a project of the person\'s own: behind, never late', LONG, async ($, on) => {
+    heard(on)
+    const w = home(on, { now: { pinned: true } }, { feed: { ...cedarAlone(), role: 'founder', projects: [{ project_id: CEDAR, name: 'Cedar Dental', why: ['pm_all'], owner_private: true }] } as never })
+    await w.clock.advance(3 * 24 * HOUR)
+    await tickOnce($, w)
+    await minutesOn(w, 12)
+    expect(hub(w).title).toBe(`${HUB_NAME} · 1 needs you`)
+    expect(last(w).own).toEqual([CEDAR])
+    const it = last(w).items[0] as QueueItem
+    expect([youPace(it, w.clock.now()).level, youPace(it, w.clock.now(), true)]).toEqual(['red', { level: 'amber', words: 'past its own date' }])
   })
 
   test('the server\'s report is read at every sync while it reported in the last hour; with no server, as before', LONG, async ($, on) => {
