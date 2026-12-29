@@ -162,8 +162,9 @@ export async function sessions($: EngineInterface): Promise<Listed | null> {
       return { threads: [me], complete: false }
     }
     const threads: AppThread[] = []
-    for (const raw of [me, ...others]) {
-      const t = asThread(raw)
+    // ⛔ (0.7.189) this thread as read above, never through `asThread` again: that reads the app's `isRunning`, which a thread already read
+    // no longer has, so the thread that ran the sync was never seen mid-turn and could lose its pin before its turn was over (0.7.98)
+    for (const t of [me, ...others.map(asThread)]) {
       if (t && !threads.some(x => x.sessionId === t.sessionId)) threads.push(t)
     }
     // (0.7.136) what is mid-turn now, for the cap on threads at once (`roomNow`)
