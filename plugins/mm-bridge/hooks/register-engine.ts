@@ -36,7 +36,7 @@ import { capWhy, founderWhy } from './load'
 import type { CapHeld } from './load'
 import {
   ACTED_MS, ALERTER_STATE, APP_WAIT_MS, asThread, AUTO_START_PAUSE_KEY, awayThread, BUILD_TOLD_KEEP_MS, CAP_EXEMPT_KEEP_MS, CAP_EXEMPT_MAX, capped,
-  CARD_NOT_SHOWN, CARDS_KEEP_MS, CARDS_UP_KEY, CHIPS_MAX, CLAIMS_KEY, COST_KEEP, CURRENT_CHECKS_PER_SYNC, CURRENT_KEEP_MS, CURRENT_MAX, currentIn, DAY_MS,
+  CARD_NOT_SHOWN, CARDS_KEEP_MS, CARDS_UP_KEY, CHIP_THREADS_ASKED, CHIPS_MAX, CLAIMS_KEY, COST_KEEP, CURRENT_CHECKS_PER_SYNC, CURRENT_KEEP_MS, CURRENT_MAX, currentIn, DAY_MS,
   desktopOnly, DRAW_FAILED, errorText, feedThreadsOf, HANDED_MAX, HANDOVER_RECORDS, inFolder, isClientProject, isFolder, listedIn, listSaid, LOOKUPS_PER_SYNC,
   MARKER, memberText, MENU_LINK_DRAFT, newestOf, NO_THREAD_LIST, OWN_RECORD_TRIES, ownerName, PAGE_GO_MESSAGES, PAGE_GO_READ_MS, PANE_QUEUE, PEOPLE_DONE_MS,
   PERSON_ORIGINS, pickupOf, PLAN_CARD_WAIT_MS, PLAN_FABLE, promptOf, RC_DEFAULT_PREF, RECORD_FILE, RECORD_MAX_AGE_MS, RECORDS_PER_SYNC, replaceCouldApply,
@@ -214,6 +214,27 @@ export async function askApp($: EngineInterface, sid: string): Promise<AppThread
     // the call itself was refused: "no such thread" only when that is what the app said, about this thread
     return noSuchThread(errorText(err)) ? 'notfound' : 'unknown'
   }
+}
+
+/**
+ * (0.7.186) Which threads with a live chip on record the app here cannot open (`Last.chipsGone`): shown archived in its list, found shut by this
+ * pass already (`shut`), or, past the list's 60, asked for by id, at most CHIP_THREADS_ASKED a pass, and only until the app says "no such
+ * thread" once (`was`: what the last pass found). ⛔ No answer is no word: that thread's chip stays named.
+ */
+export async function chipsGoneNow($: EngineInterface, chips: readonly Chip[], o: { live: ReadonlyMap<string, AppThread>; me: string | undefined; was: unknown; shut: (sid: string) => boolean }): Promise<string[]> {
+  const was = new Set(Array.isArray(o.was) ? o.was : [])
+  const out: string[] = []
+  let asked = 0
+  for (const sid of new Set(chips.filter(c => !c.superseded && c.threadId !== o.me && THREAD_ID.test(c.threadId)).map(c => c.threadId))) {
+    const s = o.live.get(sid)
+    if (s ? s.isArchived === true : was.has(sid) || o.shut(sid)) out.push(sid)
+    else if (!s && asked < CHIP_THREADS_ASKED) {
+      asked++
+      const said = await askApp($, sid)
+      if (said === 'notfound' || said === 'archived' || (typeof said === 'object' && said.isArchived)) out.push(sid)
+    }
+  }
+  return out
 }
 
 /**

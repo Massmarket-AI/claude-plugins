@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.185'
+export const VERSION = '0.7.186'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -666,7 +666,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.181) with the clients pinned on their server (server-pins.ts), as in a whole pass
     const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size + pinnedThere(rowPins, pid => heldThere(serverHome, pid, now), pid => live.get(linked[pid] ?? '')?.pinned === true)
     // (what only a whole pass finds out stays as the last one left it)
-    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'asks', 'serverAsks', 'alerted'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
+    const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'asks', 'serverAsks', 'alerted', 'chipsGone'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
     const last: Last = { ...kept, ...(heldNow ? { held: heldNow } : {}), at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
@@ -684,7 +684,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.177) and none of them is a client whose thread a server of theirs holds
     const stillGone = Array.isArray(before?.away) ? before.away.filter(a => !a || typeof a.projectId !== 'string' || !heldThere(serverHome, a.projectId, now)) : []
     // (0.7.11) with no list, where each client's thread is cannot be told: the away clients the last sync found are kept
-    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.notPinned ? { notPinned: before.notPinned } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
+    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.chipsGone?.length ? { chipsGone: before.chipsGone } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.notPinned ? { notPinned: before.notPinned } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     // (0.7.21) a client listed by the founder's teammates' late tickets alone is Team · late's, not With a teammate's
@@ -2394,7 +2394,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // A client that is to get a new thread and has a live chip: its row says where the chip is. A chip shows
   // only in the thread that minted it, so "here" is this thread's word: it goes on this session's rows,
   // not into the recommendation that is stored for every session.
-  const chips = await chipsOf($, now)
+  const everyChip = await chipsOf($, now)
+  // ⛔ (0.7.186) and never one in a thread the app here cannot open (`chipsHere`)
+  const chipsGone = await chipsGoneNow($, everyChip, { live, me, was: before?.chipsGone, shut: sid => gone.has(sid) || away.has(sid) || notHere.has(sid) })
+  const chips = chipsHere(everyChip, { chipsGone }, me)
   const chipLine = (it: QueueItem, rec: Recommendation): Recommendation => {
     const chip = rec.state === 'start' ? liveChip(chips, it.projectId) : undefined
     if (!chip) return rec
@@ -2457,7 +2460,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.11, 10-30: the status said 3 pinned while the sidebar showed 8) the client threads this profile's app shows
   // pinned once the pass is done: what the sidebar shows, never a pin record, and never a thread of another profile
   const pinnedHere = new Set(Object.values(links).filter(sid => live.get(sid)?.pinned === true && !gone.has(sid))).size
-  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}), ...(serverHome ? { server: serverHome } : {}) }
+  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(chipsGone.length ? { chipsGone } : {}), ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}), ...(serverHome ? { server: serverHome } : {}) }
   // (0.7.23, Rob 2026-11-05: "it should be everything that should be pinned, and there should be another indicator, like a
   // green light beside it, to show if it is or not.") What should be pinned and whether it is, once the pass is done: sent to
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
@@ -3074,7 +3077,7 @@ import {
   AUTO_UPDATES_PER_DAY, AUTO_UPDATES_PER_HOUR, AUTO_UPDATES_PER_SYNC, autoSig, autoStartsOf, awayOffList, awayThread, BRIDGE_MARKS, BROWSER_EVERY_MS,
   BROWSER_LINE_MS, BROWSER_NO_ANSWER, BUILD_RAISE_KEY, capExemptKeys, capOf, capped, CARD_DRAW_WAIT_S, CARD_NOT_SHOWN, CARD_READY_HEAD, CARD_SAMPLE_NOT_BUILT,
   CARD_TAKEN_BACK, CARD_WHOLE_ID, cardAskOf, cardKey, cardNotReady, cardReady, cardReadyOffScreen, CARDS_KEEP_MS, CARDS_UP_KEY, CARDS_USAGE, CHECKING, CHIP_GEN, CHIP_KEEP_MS,
-  chipKey, CHIPS_PASS_MS, CLAIM_MS, claimedBy, claimHolds, claimMarks, CLAIMS_KEY, clientsNamed, clientThread, COMPUTERS_KEY, COMPUTERS_READ_MS,
+  chipKey, CHIPS_PASS_MS, chipsHere, CLAIM_MS, claimedBy, claimHolds, claimMarks, CLAIMS_KEY, clientsNamed, clientThread, COMPUTERS_KEY, COMPUTERS_READ_MS,
   COMPUTERS_RETRY_MS, computersIn, copyOf, countedUpdates, CURRENT_MAX, currentIn, DAY_MS, desktopOnly, DISMISS_TRIES, EARLIER_WAIT_MS, errorText, exemptUsed,
   exemptWords, EXT, FEED_REUSE_MS, feedProjects, FeedReadError, feedThreadsOf, flat, heldUnread, isCard, isClientProject, isFresh, isOurTitle,
   KICKOFF_NAMED_LOOKUPS, KICKOFF_PIN_MS, KNOWN_SKILLS, LEASE_MS, LEASE_RENEW_MS, LINE_KEYS_MAX, lineOf, linkable, listedIn, listSaid, listText, liveChip, longWork,
@@ -3102,7 +3105,7 @@ import type {
   TranscriptLine, Unpinned, UpdateClaim, UsageKept, Verb,
 } from './register-pure'
 import {
-  accountKey, alertPlan, allPairs, aSecond, askApp, autoStartLine, autoStartOn, autoUpdatesOf, cardedSince, chipsOf, claim, claimStart, clientNameOf,
+  accountKey, alertPlan, allPairs, aSecond, askApp, autoStartLine, autoStartOn, autoUpdatesOf, cardedSince, chipsGoneNow, chipsOf, claim, claimStart, clientNameOf,
   countPrompt, currentFor, currentLine, currentMember, currentPass, currents, didNotFinish, dropClaims, dropDeclared, dropHanded, dropRunWait, fillStart,
   forgetOpenFailed, forgetUnlink, freshNote, handedFor, handOut, home, installedVersions, instanceId, isFounder, keepPace, keepStops, lastIsHolders, logAuto,
   lookup, machineHeldNote, markerRecordsOf, markUpdated, mcpJson, mcpJsonWithin, menuLinkWords, nameOfId, nameOfStored, nobodyWatches, noteBuildPins,
@@ -4106,7 +4109,7 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   const me = await knownSelf($)
   // (0.7.11) never a quiet client: no new thread is offered for it
   const noThread = items.filter(i => isFresh(last, i.projectId) && links[i.projectId] === undefined && pinsFor(i, now) && storedRec(last, i.projectId)?.dormant !== true)
-  const chips = await chipsOf($, now)
+  const chips = chipsHere(await chipsOf($, now), last, me)
   /** (0.5.4) Where a chip is, by the band's name for its thread: the one it was minted with, else here or elsewhere. */
   const placeOf = (c: Chip): string => c.place || (c.threadId === me ? 'this thread' : 'another thread')
   // ⛔ (0.7.155, Rob 2026-12-22: "it should be showing it something in the side panel and on the bar above my command bar if something
@@ -4133,6 +4136,8 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
   for (const c of chips) {
     if (c.superseded || !c.auto || c.gen !== CHIP_GEN || c.threadId === me || links[c.projectId] === undefined) continue
     if (!items.some(i => i.projectId === c.projectId)) continue
+    // (0.7.186) nor a client whose thread the person's server holds on this profile: it has its thread, and nothing is to be started
+    if (storedRec(last, c.projectId)?.server?.how === 'here') continue
     if (!elsewhere.has(c.threadId)) elsewhere.set(c.threadId, placeOf(c))
   }
   // (0.5.4) this thread's own refresh failed after the sync on record: the band says so too, until a newer sync
@@ -5703,7 +5708,8 @@ async function cardsCommand($: EngineInterface, arg: string): Promise<string> {
   const now = await $.clock.now()
   const up = await storeGet<Record<string, CardUp>>($, CARDS_UP_KEY, {})
   // ⛔ (0.7.127) the bridge's own card for a client with no thread here (`chipsTick`), still up: a client entry puts up no second one
-  const bridgeCards = (await chipsOf($, now)).filter(c => isCard(c) && !c.superseded)
+  // (0.7.186: one in a thread the app here cannot open is no card up)
+  const bridgeCards = chipsHere(await chipsOf($, now), await storeGet<Last | null>($, 'mm.last', null), me).filter(c => isCard(c) && !c.superseded)
   const results: CardResult[] = []
   /** (0.7.177) The person's server threads, read once and only for a client's entry. */
   let theirHome: { v: ServerHome | undefined } | undefined

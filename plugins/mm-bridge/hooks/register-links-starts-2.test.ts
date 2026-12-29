@@ -141,7 +141,8 @@ describe('chips: one per client, in the thread where the person pressed, cleaned
   test('the minting session withdraws its own chips: one superseded, one whose client has since a thread, one whose client no longer needs the person', LONG, async ($, on) => {
     const GONE_CLIENT = '99999999-9999-4999-8999-999999999999'
     const w = world(on, {
-      threads: [thread('local_b', 'Staffing plan', 20)],
+      // (0.7.186) the other thread is open here: a chip in one this app cannot open stands for nobody's
+      threads: [thread('local_b', 'Staffing plan', 20), thread('local_other', 'Morning hub', 20)],
       store: {
         'mm.links': { [BOLT]: 'local_b' },
         'mm.chips': [

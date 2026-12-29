@@ -30,7 +30,7 @@ import { withServerNeeds } from './work-on'
 import { AWAKE_GAP_MS, findStopped, sameStopped, stoppedOf } from './stopped'
 import type { StoppedKept } from './stopped'
 import {
-  ALIVE_MS, awayOffList, CAP_LOG_EVERY_MS, capped, CARD_SHOWN_MAX, chipKey, CLAIM_MS, claimedBy, claimMark, claimMarks, CLAIMS_KEY, CURRENT_MAX, DAY_MS,
+  ALIVE_MS, awayOffList, CAP_LOG_EVERY_MS, capped, CARD_SHOWN_MAX, chipKey, chipsHere, CLAIM_MS, claimedBy, claimMark, claimMarks, CLAIMS_KEY, CURRENT_MAX, DAY_MS,
   desktopOnly, DRAW_FAILED, HOOK_CHECK_MS, INBOUND_KEPT, isCard, isClientProject, LINE_KEYS_MAX, listedIn, LOOK_AGAIN_MAX, LOOK_AGAIN_MS, MAC_LOAD,
   MAC_MEMSIZE, MAC_VM_STAT, MARKER, MEM_READ_MS, PROC_CAT, SYSTEM_NAME, needingThreads, needsFor, PAIR_KEEP_MS, PICKUP_REUSE_MS, promptOf, pruneClaims, RC_LOOKUP_SKIP_MS,
   RC_LOOKUPS, rcThread, readShown, replaceCouldApply, replacedIn, ROW_FAILURES_MAX, ROWS_MAX, sameChip, sameValue, SESSION_ID, sigHash, STALE_SYNC_MS,
@@ -1068,7 +1068,8 @@ export async function storedNeeds($: EngineInterface, now: number, left?: boolea
       titles: await storeGet<Record<string, string>>($, 'mm.titles', {}),
       claims: await storeGet<Record<string, ClaimedHere>>($, 'mm.claimedHere', {}),
       sent: await storeGet<Record<string, Sent>>($, 'mm.sent', {}),
-      chips,
+      // (0.7.186) never one in a thread the app here cannot open: it stands for nobody's chip
+      chips: chipsHere(chips, last, me),
       seen: await storeGet<Seen>($, 'mm.seen', {}),
       poller,
       // ⛔ (0.7.155) and never a thread of a Claude profile the person left: its card would be in an app nobody is looking at
