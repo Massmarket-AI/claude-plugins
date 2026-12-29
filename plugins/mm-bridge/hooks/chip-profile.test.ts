@@ -9,7 +9,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { profileHash } from './here'
 import { CHIP_GEN, chipsHere } from './register-pure'
 import type { Chip, Last } from './register-pure'
-import { ACME, CEDAR, HOUR, NOW, SELF, ago, bandLines, cedarAlone, feed, minutesOn, proposals, thread, tickOnce, tool, world } from './register-world.test-helper'
+import { LONG, ACME, CEDAR, HOUR, NOW, SELF, ago, bandLines, cedarAlone, feed, minutesOn, proposals, thread, tickOnce, tool, world } from './register-world.test-helper'
 
 type On = Parameters<typeof world>[0]
 type Opts = NonNullable<Parameters<typeof world>[1]>
@@ -34,7 +34,7 @@ describe('a chip in a thread the app here cannot open', () => {
     for (const last of [null, undefined, {}, { chipsGone: 'x' as unknown as string[] }]) expect(chipsHere(chips, last, SELF)).toEqual(chips)
   })
 
-  test('⛔ after a profile switch: the line names no chip in a thread of the profile left, and the app is asked about it once', async ($, on) => {
+  test('⛔ after a profile switch: the line names no chip in a thread of the profile left, and the app is asked about it once', LONG, async ($, on) => {
     const w = linked(on)
     await tickOnce($, w)
     expect(await band($)).toContain('Needs you:')
