@@ -480,9 +480,9 @@ export type Last = {
   chipsGone?: string[]
   /**
    * (0.7.181) The clients that need the person now and have been pinned nowhere for a while (not-pinned.ts), and since when the person's
-   * server could not be read. `kept`: the store holds a record of them (`mm.notPinned`). Read as data. Only a whole pass of the app finds them: absent on a paused pass.
+   * server could not be read. (0.7.187) `soon`: found, and not for that long yet; `left`: pinned nowhere on purpose, with the reason. `kept`: the store holds a record of them (`mm.notPinned`). Read as data. Only a whole pass of the app finds them: absent on a paused pass.
    */
-  notPinned?: { rows: Array<{ projectId: string; client: string; why: string }>; server?: number; kept?: true }
+  notPinned?: { rows: Array<{ projectId: string; client: string; why: string }>; soon?: Array<{ projectId: string; client: string; why: string }>; left?: Array<{ projectId: string; client: string; why: string }>; server?: number; kept?: true }
 }
 /**
  * (0.7.11) The away clients the last sync found, each checked again (a uuid project, an app thread id, a name), and only

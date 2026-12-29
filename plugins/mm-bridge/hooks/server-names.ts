@@ -76,9 +76,29 @@ export function neverNamed(feed: Feed): Set<string> {
 /** A name, the client it is for, and whether it says the client is clear. */
 export type ServerName = { title: string; projectId: string; client: string; clear?: true }
 
+/** ⛔ Longer than any name the bridge makes; a file with more is not a name. */
+export const SERVER_NAME_MAX = 200
+
+/**
+ * ⛔ (0.7.187) A name with the thread's other clients beside the one it leads with: `🔵 2h until call · Acme Roofing + Cedar Dental ·
+ * prep`, the form a shared thread's own title has. Right after the first client, so a narrow list still shows them. Those that do
+ * not fit SERVER_NAME_MAX are counted. Pure.
+ */
+export function withOthers(title: string, lead: string, others: readonly string[]): string {
+  if (!others.length) return title
+  const at = lead ? title.indexOf(lead) : -1
+  const end = at < 0 ? title.length : at + lead.length
+  const put = (n: number): string => `${title.slice(0, end)} + ${[...others.slice(0, n), ...(n < others.length ? [`${others.length - n} more`] : [])].join(' + ')}${title.slice(end)}`
+  let n = others.length
+  while (n > 0 && [...put(n)].length > SERVER_NAME_MAX) n--
+  return put(n)
+}
+
 /**
  * The name of a server thread that works on these clients: the one due first (the lists' own order), what is the person's before what
- * a teammate has. With nothing listed, `was` (the client this thread was last named for) gives the tick, as on the computer;
+ * a teammate has. ⛔ (0.7.187) One that needs the person now (`pinsFor`, less one whose reply is being checked: what pins the thread)
+ * goes before one that does not, and every other one that does is named beside it. Before, a shared thread named one client: on
+ * 2026-12-28 a booked call named it for a day, and the other client's ready reply package was in no name. With nothing listed, `was` (the client this thread was last named for) gives the tick, as on the computer;
  * a thread that was never named, or is named clear already, keeps the name it has: null.
  */
 export function serverName(feed: Feed, now: number, projectIds: readonly string[], was: Pick<ServerName, 'projectId' | 'client' | 'clear'> | null = null): ServerName | null {
@@ -86,6 +106,13 @@ export function serverName(feed: Feed, now: number, projectIds: readonly string[
   // ⛔ one private or internal project among them, and the thread is left alone: its other client's name would say what it is
   if (!projectIds.length || projectIds.some(id => never.has(id))) return null
   const lists = buildLists(feed, now)
+  const checking = new Set(lists.checking.map(it => it.projectId))
+  const needing = (['queue', 'teammate'] as const)
+    .flatMap(list => lists[list].map(it => ({ list, it })))
+    .filter(({ it }, i, all) => !it.internal && projectIds.includes(it.projectId) && !checking.has(it.projectId) && pinsFor(it, now) && all.findIndex(x => x.it.projectId === it.projectId) === i)
+  const [first, ...rest] = needing
+  const lead = first ? listedName(first.list, first.it, now) : null
+  if (first && lead) return { title: withOthers(lead, first.it.client, rest.map(x => x.it.client)), projectId: first.it.projectId, client: first.it.client }
   for (const list of ['queue', 'teammate', 'checking'] as const) {
     for (const it of lists[list]) {
       if (it.internal || !projectIds.includes(it.projectId)) continue
@@ -106,8 +133,6 @@ export const SERVER_NAMES_DIR = '.massmarket-server-lanes/names'
 export const SERVER_NAME_MS = 60_000
 /** And the first time after it opens, or takes a new version of the bridge. */
 export const SERVER_NAME_FIRST_MS = 5_000
-/** ⛔ Longer than any name the bridge makes; a file with more is not a name. */
-export const SERVER_NAME_MAX = 200
 
 const SESSION_ID = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/
 /** ⛔ How often one name is tried: each rename leaves the model a hidden line, so a name that does not take is let go. The next may. */
