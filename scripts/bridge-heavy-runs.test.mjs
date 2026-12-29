@@ -107,7 +107,10 @@ test('every program it starts is a light one: memory and load readers, file hous
 // cannot show, once for each question, the card when it does not start.
 // (0.7.170; Rob, 2026-12-25) And one more: "When I hit "Yes, do it" on the dashboard, it should pin a thread here for the person that
 // clicked": `openYes`, once for each yes, under OW's claim, the card when it does not start.
-test('the bridge starts by itself only a card the person presses, (0.7.141) a missing client thread in autoStart, (0.7.155) a question from a thread this app cannot show in bringAsks, or (0.7.170) a yes on the HQ dashboard in openYes; any other new thread is handed to Claude for the person\'s own turn', () => {
+// (0.7.189; Rob, 2026-12-29) And a step that needs a yes/no click, from a thread on a server: "it starts it on the team member's
+// machine": `bringClicks`, once for each step, under OW's claim, the card when it does not start. It and `bringAsks` share one start,
+// `openHere`, and nothing else calls that.
+test('the bridge starts by itself only a card the person presses, (0.7.141) a missing client thread in autoStart, (0.7.155) a question from a thread this app cannot show in bringAsks, (0.7.170) a yes on the HQ dashboard in openYes, or (0.7.189) a server thread\'s step that needs a click in bringClicks; any other new thread is handed to Claude for the person\'s own turn', () => {
   const all = Object.values(code).join('\n')
   const calls = [...all.matchAll(/'start_session',\s*\{\s*initiation:\s*'([a-z_]+)'/g)].map(x => x[1])
   assert.deepEqual([...calls].sort(), ['own_initiative', 'user_asked', 'user_asked', 'user_asked', 'user_asked'])
@@ -121,7 +124,13 @@ test('the bridge starts by itself only a card the person presses, (0.7.141) a mi
       inFn.push(`${m} ${fn?.[1]}`)
     }
   }
-  assert.deepEqual(inFn.sort(), ['hqyes.ts openYes', 'register.tsx autoStart', 'register.tsx startOnServer', 'waits.ts bringAsks'])
+  assert.deepEqual(inFn.sort(), ['hqyes.ts openYes', 'register.tsx autoStart', 'register.tsx startOnServer', 'waits.ts openHere'])
+  // the start two of them share is theirs alone
+  const shared = []
+  for (const [m, c] of Object.entries(code)) {
+    for (const hit of c.matchAll(/(?<!function )\bopenHere\(/g)) shared.push(`${m} ${[...c.slice(0, hit.index).matchAll(/^(?:export )?async function (\w+)\(/gm)].at(-1)?.[1]}`)
+  }
+  assert.deepEqual(shared.sort(), ['clicks.ts bringClicks', 'waits.ts bringAsks'])
   // and the start on the server is autoStart's alone
   const reg = code['register.tsx']
   const uses = [...reg.matchAll(/(?<!function )\bstartOnServer\(/g)]
