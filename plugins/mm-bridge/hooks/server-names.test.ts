@@ -9,8 +9,8 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { Feed } from './queue'
-import { INTERNAL_OPS, PACE_KEPT_MS } from './queue'
-import { SERVER_NAMES_DIR, SERVER_NAME_TRIES, nameIn, readServerFeed, serverFeedPath, serverName } from './server-names'
+import { INTERNAL_OPS, PACE_KEPT_MS, buildLists, pinsFor } from './queue'
+import { SERVER_NAMES_DIR, SERVER_NAME_MAX, SERVER_NAME_TRIES, nameIn, readServerFeed, serverFeedPath, serverName, withOthers } from './server-names'
 import type { ServerName } from './server-names'
 import type { WorldOptions } from './register-world.test-helper'
 import { ACME, ACME_TITLE, BOLT, BOLT_TITLE, CEDAR, CEDAR_TITLE, HOUR, LONG, ME, NOW, SELF_CLI, ago, feed, mm, thread, world } from './register-world.test-helper'
@@ -101,9 +101,43 @@ describe('(0.7.172) which client names a server thread', () => {
     expect([ACME, BOLT, CEDAR].map(id => nameFor(feed(), NOW, [id])?.title)).toEqual([ACME_TITLE, BOLT_TITLE, CEDAR_TITLE])
   })
 
-  test('two clients in one thread: the one due first', () => {
-    expect(nameFor(feed(), NOW, [ACME, CEDAR])).toMatchObject({ title: CEDAR_TITLE, projectId: CEDAR })
-    expect(nameFor(feed(), NOW, [BOLT, ACME])).toMatchObject({ title: ACME_TITLE, projectId: ACME })
+  test('two clients in one thread, one of them due: that one', () => {
+    const f = mine({ tickets: { due_today: [ticket(NOW + 5 * HOUR)] } } as Partial<Feed>)
+    expect(nameFor(f, NOW, [ACME, CEDAR])).toMatchObject({ title: '🔴 5h left · Acme Roofing · task', projectId: ACME })
+  })
+
+  // (2026-12-29) One server thread held two clients. A booked call named it for 24 hours, and the other's reply package, ready for the
+  // person all that time, was in no name: they learned of it only by asking.
+  test('⛔ two clients in one thread that both need the person: the one due first leads, and the other is named beside it', () => {
+    const f = mine({
+      projects: [{ project_id: ACME, name: NAME }, { project_id: CEDAR, name: 'Cedar Dental' }],
+      tickets: { due_soon: [ticket(NOW + 20 * HOUR, { title: 'Upcoming booking: first meeting with Pat' })] },
+      drafts: [draft({ project_id: CEDAR, project_name: 'Cedar Dental', covers_through: iso(NOW - 2 * HOUR) })],
+    } as Partial<Feed>)
+    const alone = [ACME, CEDAR].map(id => nameFor(f, NOW, [id])?.title ?? '')
+    expect(alone[0]).toMatch(/until call · Acme Roofing · prep$/)
+    expect(alone[1]).toMatch(/· Cedar Dental · /)
+    const both = nameFor(f, NOW, [CEDAR, ACME])
+    expect(both?.title).toContain('Acme Roofing')
+    expect(both?.title).toContain('Cedar Dental')
+    expect(both?.title).toBe((both?.projectId === ACME ? alone[0]?.replace('Acme Roofing', 'Acme Roofing + Cedar Dental') : alone[1]?.replace('Cedar Dental', 'Cedar Dental + Acme Roofing')) as string)
+  })
+
+  test('⛔ every client of the thread that needs the person is in its name, and one that does not is not', () => {
+    const three = nameFor(feed(), NOW, [ACME, BOLT, CEDAR])?.title ?? ''
+    const needs = [ACME, BOLT, CEDAR].filter(id => {
+      const l = buildLists(read(feed())?.feed as Feed, NOW)
+      return [...l.queue, ...l.teammate].some(it => it.projectId === id && pinsFor(it, NOW))
+    })
+    expect(needs.length).toBeGreaterThan(1)
+    for (const [id, client] of [[ACME, 'Acme Roofing'], [BOLT, 'Bolt Staffing'], [CEDAR, 'Cedar Dental']] as const) expect([client, three.includes(client)]).toEqual([client, needs.includes(id)])
+  })
+
+  test('a name is never longer than a thread may take: what does not fit is counted', () => {
+    const others = Array.from({ length: 12 }, (_, i) => `Client Number ${i} With A Long Name`)
+    const t = withOthers('🔴 5h left · Acme Roofing · task', 'Acme Roofing', others)
+    expect([...t].length).toBeLessThanOrEqual(SERVER_NAME_MAX)
+    expect(t).toMatch(/^🔴 5h left · Acme Roofing \+ Client Number 0 With A Long Name \+ .* \+ \d+ more · task$/u)
   })
 
   test('no item, no project, Massmarket\'s own or a private project: the name it has is kept', () => {

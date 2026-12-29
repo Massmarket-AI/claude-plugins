@@ -10,7 +10,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { planAlerts } from './alerts'
 import { profileHash } from './here'
 import { hubName, hubOf } from './hub-name'
-import { listUnread, notPinnedAlert, notPinnedKept, notPinnedNow, notPinnedSection, notPinnedStep, serverUnread } from './not-pinned'
+import { listUnread, notPinnedAlert, notPinnedKept, notPinnedLeft, notPinnedNow, notPinnedSection, notPinnedStep, serverUnread } from './not-pinned'
 import type { NotPinnedAsk } from './not-pinned'
 import type { QueueItem } from './queue'
 import type { Last } from './register-pure'
@@ -88,8 +88,21 @@ describe('which clients, and why', () => {
     expect(why({ items: [item(CEDAR, 'Cedar Dental', { internal: true })] })).toEqual([])
     expect(why({ rowPins: { [CEDAR]: { pinned: false, why: 'person_unpinned' } } })).toEqual([])
     expect(why({ rowPins: { [CEDAR]: { pinned: true } } })).toEqual([])
-    expect(why({ rowPins: {} })).toEqual([])
     expect(why({ pinnedHere: () => true })).toEqual([])
+  })
+
+  test('⛔ (0.7.187) one the pin list left out: held off with its reason, else named as anything unpinned is, never silent', () => {
+    expect(why({ rowPins: {} })).toEqual(['left off the pin list, no reason on record'])
+    expect(why({ rowPins: {}, pinnedHere: () => true })).toEqual([])
+    expect(why({ rowPins: {}, held: { [CEDAR]: ' queued, reports 4:15 PM' } })).toEqual([])
+    const left = (o: Partial<NotPinnedAsk>) => notPinnedLeft(ask(o)).map(r => `${r.client}: ${r.why}`)
+    expect(left({ rowPins: {}, held: { [CEDAR]: ' queued, reports 4:15 PM' } })).toEqual(['Cedar Dental: queued, reports 4:15 PM'])
+    expect(left({ rowPins: { [CEDAR]: { pinned: false, why: 'person_unpinned' } } })).toEqual(['Cedar Dental: you unpinned it'])
+    // named elsewhere, pinned, or the person's own: not said twice
+    expect(left({})).toEqual([])
+    expect(left({ rowPins: { [CEDAR]: { pinned: true } } })).toEqual([])
+    expect(left({ rowPins: {}, held: { [CEDAR]: 'queued' }, skip: () => true })).toEqual([])
+    expect(left({ rowPins: { [CEDAR]: { pinned: false, why: 'server_private' } } })).toEqual([])
   })
 
   test('the most urgent first', () => {
@@ -186,6 +199,14 @@ describe('the bridge itself', () => {
     expect(kept(w)).toMatchObject({ clients: {} })
     expect(hub(w).title).toBe('Remote Control: my Mac · 1 needs you')
     expect((await lines(ui))[0]).not.toContain('not pinned')
+  })
+
+  test('⛔ (0.7.187) from the first sync on, `mm status` names it: never "none" while the 20 minutes run', LONG, async ($, on) => {
+    const w = home(on, { now: { pinned: false } })
+    await tickOnce($, w)
+    expect(said(w)).toEqual([])
+    expect((w.stored['mm.last'] as Last).notPinned?.soon?.map(r => r.client)).toEqual(['Cedar Dental'])
+    expect(await mm($, 'status')).toContain('needs you, not pinned: Cedar Dental (on your server, not pinned there; found in the last 20 minutes)')
   })
 
   test('no thread anywhere: the row offers its own Start', LONG, async ($, on) => {
@@ -376,6 +397,11 @@ describe('0.7.184: mm status says which clients are pinned nowhere, as the side 
 
   test('mm status: "none" when a sync checked and found none', LONG, async ($, on) => {
     expect((await status($, on, { notPinned: { rows: [] } })).line).toBe('needs you, not pinned: none')
+  })
+
+  test('⛔ (0.7.187) mm status: one just found, and one held off, are named with why; "none" stands alone only for nobody', LONG, async ($, on) => {
+    const { line } = await status($, on, { notPinned: { rows: [], soon: [ROWS[1]], left: [{ projectId: CEDAR, client: 'Cedar Dental', why: 'you unpinned it' }] } })
+    expect(line).toBe('needs you, not pinned: Bolt Staffing (on your server, not pinned there; found in the last 20 minutes) · held off: Cedar Dental (you unpinned it)')
   })
 
   test('mm status: what could not be read, after the clients on the same line', LONG, async ($, on) => {

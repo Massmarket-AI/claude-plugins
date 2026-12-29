@@ -21,7 +21,7 @@ import type { AlertDue } from './alerts'
 import { DEVICES_KEY } from './devices'
 import { HUB_NAME_MS, hubName, hubOf } from './hub-name'
 import type { HubSays } from './hub-name'
-import { leadDueOf } from './queue'
+import { leadDueOf, pinsFor } from './queue'
 import type { QueueItem } from './queue'
 import { mayAlert, notifyOnce, patchStore, playArrival, satelliteHere } from './register-engine'
 import type { Last } from './register-pure'
@@ -52,6 +52,8 @@ export type NotPinnedAsk = {
   home: ServerHome | undefined
   skip: (projectId: string) => boolean
   pinnedHere: (projectId: string) => boolean
+  /** (0.7.187) Whose thread waits only on a run already armed, here or on their server, in the words of its name (`Last.held`). */
+  held?: Readonly<Record<string, string>>
   now: number
 }
 /** And of the pass: the sync record before it (null: none ever, so no record of ours either), and whether the person's Remote Control thread is here. */
@@ -59,6 +61,7 @@ export type NotPinnedPass = NotPinnedAsk & { before: Pick<Last, 'notPinned'> | n
 
 /** Why it is pinned nowhere, in a few plain words; '' when it is nobody's miss. */
 function whyOf(o: NotPinnedAsk, pid: string, pin: RowPin): string {
+  if (pin === LOST) return LEFT_OFF
   const there = holdOf(o.home, pid, o.now)
   if (there?.private || pin.why === 'server_private' || pin.why === 'person_unpinned') return ''
   if (there?.how === 'here') return pin.why === 'server_unknown' ? "on your server, which hasn't said it is pinned" : 'on your server, not pinned there'
@@ -68,16 +71,40 @@ function whyOf(o: NotPinnedAsk, pid: string, pin: RowPin): string {
   return pin.why === 'refused' ? 'the app refused the pin' : 'its thread here is not pinned'
 }
 
-/** The clients that need the person now and are pinned nowhere, most urgent first. Pure. */
+/** (0.7.187) `why` of a client the pin rule pins (`pinsFor`) that the pin list has no row for and no wait holds off. */
+export const LEFT_OFF = 'left off the pin list, no reason on record'
+const LOST: RowPin = { pinned: false, why: 'left_off' }
+const clientRow = (o: NotPinnedAsk, it: QueueItem): boolean => it.internal !== true && !o.skip(it.projectId) && !o.pinnedHere(it.projectId)
+
+/**
+ * The clients that need the person now and are pinned nowhere, most urgent first. ⛔ (0.7.187) Also one the pin rule pins that the pin
+ * list left out for no reason on record: before, a client dropped there was on no list at all. Pure.
+ */
 export function notPinnedNow(o: NotPinnedAsk): MmNotPinnedRow[] {
   const needs = needsYouSet(o.items, o.rowPins, o.now)
   return o.items
-    .filter(it => needs.has(it.projectId) && it.internal !== true && !o.skip(it.projectId) && !o.pinnedHere(it.projectId))
-    .map(it => ({ it, pin: o.rowPins[it.projectId] }))
-    .filter((x): x is { it: QueueItem; pin: RowPin } => x.pin !== undefined && x.pin.pinned !== true)
+    .filter(it => clientRow(o, it) && (needs.has(it.projectId) || (pinsFor(it, o.now) && !o.held?.[it.projectId])))
+    .map(it => ({ it, pin: o.rowPins[it.projectId] ?? LOST }))
+    .filter(x => x.pin.pinned !== true)
     .sort((a, b) => leadDueOf(a.it, o.now) - leadDueOf(b.it, o.now) || 0)
     .map(({ it, pin }) => ({ projectId: it.projectId, client: it.client, why: whyOf(o, it.projectId, pin) }))
     .filter(r => r.why !== '')
+}
+
+/** The bridge's own words for a wait (`runWaitSuffix`), one line, cut, with their clock's colon kept (as `comingUpText`). */
+const heldWords = (v: unknown): string => (typeof v === 'string' ? [...v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim()].slice(0, 60).join('') : '')
+
+/**
+ * ⛔ (0.7.187) The clients with something due that are pinned nowhere on purpose, each with the reason: the person unpinned it, or its
+ * thread waits only on a run already armed. No alert and no count, `mm status` alone: their pin stays off as before. ⛔ Never a
+ * private thread or a project of the person's own. Pure.
+ */
+export function notPinnedLeft(o: NotPinnedAsk): MmNotPinnedRow[] {
+  return o.items.filter(it => clientRow(o, it)).flatMap(it => {
+    const pin = o.rowPins[it.projectId]
+    const why = pin ? (pin.why === 'person_unpinned' && pin.pinned !== true ? 'you unpinned it' : '') : pinsFor(it, o.now) ? heldWords(o.held?.[it.projectId]) : ''
+    return why ? [{ projectId: it.projectId, client: it.client, why }] : []
+  })
 }
 
 // ---------------------------------------------------------------- since when
@@ -148,7 +175,7 @@ export const serverUnread = (at: number): string => `Not checked on your server 
 // ---------------------------------------------------------------- the pass
 
 /** What a pass found, for the sync record (`Last.notPinned`), and what is left to do once it is drawn. */
-export type NotPinnedFound = { said: { rows: MmNotPinnedRow[]; server?: number; kept?: true }; joined: boolean; tell: MmNotPinnedRow[]; hub?: NotPinnedKept['hub'] }
+export type NotPinnedFound = { said: NonNullable<Last['notPinned']>; joined: boolean; tell: MmNotPinnedRow[]; hub?: NotPinnedKept['hub'] }
 
 /** Since when what a server of theirs says is not known: its last report is an hour old, or OW could not be asked. Undefined: read, or no server. */
 async function serverUnreadAt($: EngineInterface, home: ServerHome | undefined, now: number): Promise<number | undefined> {
@@ -165,7 +192,12 @@ export async function notPinnedPass($: EngineInterface, o: NotPinnedPass): Promi
   const server = await serverUnreadAt($, o.home, o.now)
   const mayTell = rows.length > 0 && (await mayAlert($))
   let step: ReturnType<typeof notPinnedStep> | undefined
-  const said = (shown: MmNotPinnedRow[], more: boolean): NotPinnedFound['said'] => ({ rows: shown, ...(server !== undefined ? { server } : {}), ...(more ? { kept: true as const } : {}) })
+  const left = notPinnedLeft(o)
+  const said = (shown: MmNotPinnedRow[], more: boolean): NotPinnedFound['said'] => {
+    // (0.7.187) found, and not long enough ago for the section: `mm status` says it, never "none"
+    const soon = rows.filter(r => !shown.some(s => s.projectId === r.projectId))
+    return { rows: shown, ...(soon.length ? { soon } : {}), ...(left.length ? { left } : {}), ...(server !== undefined ? { server } : {}), ...(more ? { kept: true as const } : {}) }
+  }
   // (an idle thread's store reads are kept few, store-traffic.test.ts: with nothing unpinned, none while the last pass left no record)
   if (!rows.length) {
     const none = !o.before || (o.before.notPinned !== undefined && !o.before.notPinned.kept)
@@ -240,13 +272,15 @@ export async function notPinnedAfter($: EngineInterface, found: NotPinnedFound, 
 // ---------------------------------------------------------------- the side panel
 
 type Said = Partial<Pick<Last, 'at' | 'error' | 'notPinned'>>
-/** The section as a thread's pane draws it from the sync on record: its rows, and one line for what could not be read. Null: nothing to draw. */
-export function notPinnedSection(last: Said | null | undefined): MmNotPinned | null {
-  const said = obj(last?.notPinned)
-  const rows = (Array.isArray(said?.rows) ? said.rows : []).filter((r): r is MmNotPinnedRow => {
+const rowsIn = (v: unknown): MmNotPinnedRow[] =>
+  (Array.isArray(v) ? v : []).filter((r): r is MmNotPinnedRow => {
     const o = obj(r)
     return typeof o?.projectId === 'string' && typeof o.client === 'string' && typeof o.why === 'string'
   })
+/** The section as a thread's pane draws it from the sync on record: its rows, and one line for what could not be read. Null: nothing to draw. */
+export function notPinnedSection(last: Said | null | undefined): MmNotPinned | null {
+  const said = obj(last?.notPinned)
+  const rows = rowsIn(said?.rows)
   const note = [
     last?.error && typeof last.at === 'number' && Number.isFinite(last.at) ? listUnread(last.at) : '',
     typeof said?.server === 'number' && Number.isFinite(said.server) ? serverUnread(said.server) : '',
@@ -257,12 +291,18 @@ export function notPinnedSection(last: Said | null | undefined): MmNotPinned | n
 /**
  * (0.7.184) The same section as a line of `mm status`, which never said it: each client and why, then what could not be read. ⛔ "none"
  * only when a sync checked and everything was read: a note with no rows is said alone, since then nobody knows. No line before a sync has
- * checked at all. Pure.
+ * checked at all. (0.7.187) One found less than NOT_PINNED_MS ago is named too, and so is each one held off on purpose, with its reason. Pure.
  */
 export function notPinnedStatus(last: Said | null | undefined): string[] {
   const found = notPinnedSection(last)
-  if (!found) return obj(last?.notPinned) ? ['needs you, not pinned: none'] : []
-  return [`needs you, not pinned: ${[found.rows.map(r => `${r.client} (${r.why})`).join('; '), found.note ?? ''].filter(Boolean).join(' · ')}`]
+  const said = obj(last?.notPinned)
+  const left = rowsIn(said?.left).map(r => `${r.client} (${r.why})`).join('; ')
+  const rows = [
+    ...(found?.rows ?? []).map(r => `${r.client} (${r.why})`),
+    ...rowsIn(said?.soon).map(r => `${r.client} (${r.why}; found in the last ${NOT_PINNED_MS / 60_000} minutes)`),
+  ].join('; ')
+  if (!found && !said) return []
+  return [`needs you, not pinned: ${[rows || (found?.note ? '' : 'none'), found?.note ?? '', left ? `held off: ${left}` : ''].filter(Boolean).join(' · ')}`]
 }
 
 /** This thread's copy of it, written only when it changed. ⛔ None on a server; while the bridge is paused the tick draws none, and a paused pass finds none. */
