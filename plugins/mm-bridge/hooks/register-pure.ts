@@ -435,6 +435,8 @@ export type Last = {
   checking?: QueueItem[]
   /** (0.7.27) The feed's role was `founder`: his page shows neither With a teammate nor Team · late (`showQueue`). */
   founder?: true
+  /** (0.7.188) The listed projects that are nobody's client: the person's own and the internal ones. Past their date they are behind, never late. */
+  own?: string[]
   pinned: number
   recs: Record<string, Recommendation>
   /** Every project id the last feed carried: the only ids an [mm-link] marker may name. */

@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.187'
+export const VERSION = '0.7.188'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -568,6 +568,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const member = memberText(feed.member)
   /** (0.7.27) What his page leaves out goes by this, on a redraw from the stored sync too. */
   const founderMark = feed.role === 'founder' ? { founder: true as const } : {}
+  // (0.7.188) and which of the list are no client's: the side panel's late counts leave them out, as the Remote Control name does
+  const notClients = new Set([...internalProjects(feed), ...INTERNAL_PROJECTS, ...ownerPrivateProjects(feed).map(p => p.projectId)])
+  const ownListed = items.filter(it => it.internal === true || notClients.has(it.projectId)).map(it => it.projectId)
+  const ownMark = ownListed.length ? { own: ownListed } : {}
   const projects = feedProjects(feed)
   /** (New people) Who wrote to us and matched no project (the founder's and a PM's feed only), and where Route can send them: kept only while there is somebody. */
   const people = peopleRows(feed, now)
@@ -667,7 +671,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     const pinned = new Set(Object.values(linked).filter(sid => live.get(sid)?.pinned === true)).size + pinnedThere(rowPins, pid => heldThere(serverHome, pid, now), pid => live.get(linked[pid] ?? '')?.pinned === true)
     // (what only a whole pass finds out stays as the last one left it)
     const kept = Object.fromEntries((['boxes', 'pinRefused', 'nameRefused', 'asks', 'serverAsks', 'alerted', 'chipsGone'] as const).filter(k => before?.[k] !== undefined).map(k => [k, before?.[k]])) as Partial<Last>
-    const last: Last = { ...kept, ...(heldNow ? { held: heldNow } : {}), at: now, member, items, ...also, ...founderMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
+    const last: Last = { ...kept, ...(heldNow ? { held: heldNow } : {}), at: now, member, items, ...also, ...founderMark, ...ownMark, pinned, recs, projects, ...newPeople, rowPins, ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(away.length ? { away } : {}), ...(serverHome ? { server: serverHome } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     await showQueue($, member, items, rowsOf(items, true), pinned, now, { teammate: rowsOf(lists.teammate.filter(it => !teamLateOnly(it))), checking: rowsOf(checking), team: teamPane([...items, ...quiet, ...checking], now) }, now, last)
@@ -684,7 +688,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.177) and none of them is a client whose thread a server of theirs holds
     const stillGone = Array.isArray(before?.away) ? before.away.filter(a => !a || typeof a.projectId !== 'string' || !heldThere(serverHome, a.projectId, now)) : []
     // (0.7.11) with no list, where each client's thread is cannot be told: the away clients the last sync found are kept
-    const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.chipsGone?.length ? { chipsGone: before.chipsGone } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.notPinned ? { notPinned: before.notPinned } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
+    const last: Last = { at: now, member, items, ...also, ...founderMark, ...ownMark, pinned: before?.pinned ?? 0, recs, projects, ...newPeople, ...(stillGone.length ? { away: stillGone } : {}), ...(serverHome ? { server: serverHome } : {}), ...(before?.asks?.length ? { asks: before.asks } : {}), ...(before?.chipsGone?.length ? { chipsGone: before.chipsGone } : {}), ...(before?.serverAsks?.length ? { serverAsks: before.serverAsks } : {}), ...(before?.notPinned ? { notPinned: before.notPinned } : {}), ...(before?.alerted !== undefined ? { alerted: before.alerted } : {}) }
     await storeLast($, feed, last)
     const rowsOf = (list: readonly QueueItem[], needsYou = false): Row[] => list.map(it => rowFor(it, recs[it.projectId] as Recommendation, now, { needsYou }))
     // (0.7.21) a client listed by the founder's teammates' late tickets alone is Team · late's, not With a teammate's
@@ -2460,7 +2464,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.11, 10-30: the status said 3 pinned while the sidebar showed 8) the client threads this profile's app shows
   // pinned once the pass is done: what the sidebar shows, never a pin record, and never a thread of another profile
   const pinnedHere = new Set(Object.values(links).filter(sid => live.get(sid)?.pinned === true && !gone.has(sid))).size
-  const last: Last = { at: now, member, items, ...also, ...founderMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(chipsGone.length ? { chipsGone } : {}), ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}), ...(serverHome ? { server: serverHome } : {}) }
+  const last: Last = { at: now, member, items, ...also, ...founderMark, ...ownMark, pinned: pinnedHere, recs, projects, ...newPeople, ...(chipsGone.length ? { chipsGone } : {}), ...(depts.length ? { depts } : {}), ...(lanes.length ? { lanes } : {}), ...(Object.keys(boxes).length ? { boxes } : {}), ...(refused.length ? { pinRefused: refused.slice(0, PIN_REFUSED_MAX) } : {}), ...(nameRefused.length ? { nameRefused: nameRefused.slice(0, PIN_REFUSED_MAX) } : {}), ...(runHeldWords.size ? { held: Object.fromEntries(runHeldWords) } : {}), ...(serverHome ? { server: serverHome } : {}) }
   // (0.7.23, Rob 2026-11-05: "it should be everything that should be pinned, and there should be another indicator, like a
   // green light beside it, to show if it is or not.") What should be pinned and whether it is, once the pass is done: sent to
   // OW for the team's daily "Pins by person" image after everything else of this pass (`sendPinReport`). ⛔ Built from what
@@ -2766,11 +2770,12 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.181) and the person's own Remote Control thread says how the list stands, with one notification for the clients pinned nowhere
   if (loose) {
     const needs = needsYouSet(items, last.rowPins, now)
+    const ownIds = new Set(last.own ?? [])
     // (a person with no server has the list on every thread here: their name says only what is pinned nowhere)
     const served = Object.values(serverHome?.threads ?? {}).some(t => now - t.seen < SERVER_KNOWN_MS)
     await notPinnedAfter($, loose, {
       threads: seenHere,
-      says: served ? { late: items.filter(it => needs.has(it.projectId) && youPace(it, now).level === 'red').length, need: needs.size, unread: loose.said.server !== undefined } : {},
+      says: served ? { late: items.filter(it => needs.has(it.projectId) && youPace(it, now, ownIds.has(it.projectId)).level === 'red').length, need: needs.size, unread: loose.said.server !== undefined } : {},
       rename: setName, pin: sid => setPin(sid, true), sounded: alerts?.sound === true, now,
     }).catch(err => noteFailure($, 'not pinned', err))
   }
@@ -4905,6 +4910,7 @@ async function youPass($: EngineInterface): Promise<void> {
     const me = await knownSelf($)
     const last = await storeGet<Last | null>($, 'mm.last', null)
     const items = last && Array.isArray(last.items) ? last.items : []
+    const own = new Set(Array.isArray(last?.own) ? last.own : [])
     const nameOf = (pid: string): string => cleanName(items.find(i => i.projectId === pid)?.client ?? '') || 'a client'
     // 1. the clients whose thread should be pinned for the person (the pin report's rows), and whether each is
     const needing = Object.entries(last?.rowPins ?? {})
@@ -4915,7 +4921,8 @@ async function youPass($: EngineInterface): Promise<void> {
     const overdue: Overdue[] = []
     for (const it of items) {
       const client = cleanName(it.client) || 'a client'
-      if (clientDueOf(it) < now) overdue.push({ client, clientClock: true })
+      // (0.7.188) a project of the person's own past its date is behind, never late
+      if (clientDueOf(it) < now) overdue.push(own.has(it.projectId) ? { client, clientClock: false, own: true } : { client, clientClock: true })
       else if (Number.isFinite(internalBehindAt(it, now))) overdue.push({ client, clientClock: false })
     }
     // 3. reply packages ready for the person's go
@@ -4940,7 +4947,7 @@ async function youPass($: EngineInterface): Promise<void> {
     for (const a of onServer) waits.push({ sid: a.sid, ...(a.projectId ? { projectId: a.projectId } : {}), client: a.name, question: a.ask, type: a.type })
     for (const a of asks) waits.push({ sid: a.sid, ...(a.projectId ? { projectId: a.projectId } : {}), client: a.name, question: a.ask, type: a.type, where: whereWords(a.where) })
     // 5. (0.7.73) pace: whether each client that needs the person is on pace to finish on time (you.ts `youPace`)
-    const pace = items.filter(needsYouNow).map(it => ({ client: cleanName(it.client) || 'a client', ...youPace(it, now) }))
+    const pace = items.filter(needsYouNow).map(it => ({ client: cleanName(it.client) || 'a client', ...youPace(it, now, own.has(it.projectId)) }))
     // 6. the plan's usage, from the status line's own figures
     const usage = await $.session.usage()
     // ⛔ (0.7.119) the same read puts up the "Prepare the switch" card at the weekly threshold: no hook of its own (Rob, 12-06)
