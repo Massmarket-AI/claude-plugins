@@ -137,21 +137,22 @@ describe('in a thread on the server', () => {
     expect([r.result, r.context, r.deny]).toEqual(['three rows', undefined, undefined])
   })
 
-  test('any server: one with no list of its own, that OW knows as a server of theirs', LONG, async ($, on) => {
-    let role = 'server'
-    const w = lane(on, { files: {}, store: { 'mm.paused': false }, setupReport: () => ({ status: 200, body: { machines: [{ machine_id: String(w.stored['test.id'] ?? ''), platform: 'linux', report: { device_role: role } }] } }) })
-    const seen = boxes(on, $)
-    // OW has another machine's row only: this one is no server
-    await begins($)
-    await w.clock.advance(1_000)
-    await call($)
-    expect(seen.drawn).toBe(1)
-    role = 'x'
-    w.stored['mm.seatRole'] = { at: w.clock.now(), server: true }
-    await minutesOn(w, 6)
-    await call($, TOOL, 'toolu_2')
-    expect([seen.drawn, seen.asked.at(-1)]).toEqual([1, { block: CLICK_WORDS }])
-  })
+  const ID = '0123456789ab'
+  for (const [what, machines, server] of [
+    ['that OW knows as a server of theirs', [{ machine_id: ID, platform: 'linux', report: { device_role: 'server' } }], true],
+    ['a computer of theirs with no role said, Linux or not, is no server', [{ machine_id: ID, platform: 'linux', report: {} }], false],
+    ['another machine is the server, not this one', [{ machine_id: ID, platform: 'darwin', report: { device_role: 'workstation' } }, { machine_id: 'ffffffffffff', platform: 'linux', report: { device_role: 'server' } }], false],
+  ] as const) {
+    test(`any server, with no list of its own: ${what}`, LONG, async ($, on) => {
+      const w = lane(on, { files: {}, store: { 'mm.paused': false }, machineId: ID, setupReport: () => ({ status: 200, body: { machines } }) })
+      const seen = boxes(on, $)
+      await begins($)
+      await w.clock.advance(1_000)
+      await call($)
+      expect((w.stored['mm.seatRole'] as { server?: unknown } | undefined)?.server).toBe(server)
+      expect([seen.ran, seen.drawn, seen.asked[0]]).toEqual(server ? [1, 0, { block: CLICK_WORDS }] : [1, 1, {}])
+    })
+  }
 
   test('mm click: on the person\'s list with its brief, under this thread, and the thread waits on it', LONG, async ($, on) => {
     const w = lane(on)

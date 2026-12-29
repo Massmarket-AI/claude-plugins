@@ -35,8 +35,6 @@ import { AGAIN_MS, KEEP_MS, LISTED_MAX, WAIT_MS, askName, openHere, sendWait, wa
 import type { Ow, WaitStart } from './waits'
 import { WAIT_STARTS_KEY } from './here'
 
-type OwMe = Ow & { member: () => Promise<string | null> }
-
 // ---------------------------------------------------------------- the words
 
 /** How a click is handed over. */
@@ -211,16 +209,16 @@ export async function seatOf($: EngineInterface): Promise<string> {
 }
 
 /** Whether OW knows this machine as a server (its setup report's role, and only that word), kept for the threads here. Read once at a session's start, for a session the server's own list does not vouch for. Never throws. */
-export async function noteRole($: EngineInterface, ow: OwMe): Promise<void> {
+export async function noteRole($: EngineInterface, ow: Ow): Promise<void> {
   try {
     if ((await satelliteHere($)) || (await laneHere($))) return
     const now = await $.clock.now()
     const had = await storeGet<{ at?: unknown } | null>($, ROLE_KEY, null)
     if (had && now - Number(had.at) < ROLE_MS) return
     const id = await machineIdOf($)
-    const member = id ? await ow.member() : null
-    if (!id || !member) return
-    const r = await $.http.fetch(`${ow.ext}/setup-report?member=${encodeURIComponent(member)}&include_idle=1`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
+    if (!id) return
+    // (no member is named: the bridge on a server never syncs, so it knows none, and OW answers for the token; the row is found by this machine's own id)
+    const r = await $.http.fetch(`${ow.ext}/setup-report?include_idle=1`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
     if (!r.ok) return
     const rows = (JSON.parse(r.text) as { machines?: unknown } | null)?.machines
     const mine = Array.isArray(rows) ? (rows as Array<{ machine_id?: unknown; report?: { device_role?: unknown } | null } | null>).find(m => m?.machine_id === id) : undefined
