@@ -7,6 +7,8 @@
 // (0.7.92) is installed: quit and reopen Claude", which no restart could clear. release.mjs keeps the two equal; this
 // fails a pull request that bumps one by hand without the other. A node test, not a bridge test: a mod's tests can import
 // only code files and 'claude-code', so they cannot read plugin.json.
+// (0.7.189) read with it on every pull request: nothing in the bridge answers a box with a yes
+import './clicks-never-yes.test.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'

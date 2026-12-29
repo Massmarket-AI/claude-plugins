@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.188'
+export const VERSION = '0.7.189'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -762,7 +762,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // ⛔ (0.7.155, Rob 2026-12-22: "it doesn't really matter where the session is running from. If it needs the team member, it needs to be
   // pinned on the device they're on") and the person's open questions in OW, whichever computer, server or profile asked them (waits.ts).
   // One this computer holds that OW says is over goes; one OW has not got yet is sent.
-  const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }))) ?? []
+  // (0.7.189) and in the same answer the steps and boxes of their server threads (clicks.ts), read where `last` is made
+  let owHeard: unknown = null
+  const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }), body => void (owHeard = body))) ?? []
   /**
    * ⛔ (0.7.70, Rob 2026-11-24: "it should probably unpin and then only repin after the run goes or it fails") What each linked
    * thread said it waits on: scheduled runs (`mm waiting scheduled`), as this pass read it, with each due run's report looked
@@ -1598,11 +1600,26 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // ⛔ (0.7.155) and each question OW holds, by where its thread is: pinned here, taken over by its client's thread here, or on the list
   // of what waits on the person and is not in this app (`Last.asks`)
   const askHome = owWaits.length ? await home($) : ''
+  // (the member of this pass's own feed: at a first sync none is on record yet, and the person may well be on another computer)
+  let hereNow: Promise<boolean> | undefined
+  const personHere = (): Promise<boolean> => (hereNow ??= (async () => !(await inUseElsewhere($, { ...owOf($, now), member: async () => member.toLowerCase() }, await typedAt($))))())
+  /** A client as this computer knows it: its name, and its thread in this app ('unknown': not looked at). */
+  const clientInApp = (pid: string): { name: string; holder?: string | undefined; starts: boolean; onServer?: true } | undefined => {
+      if (nonClientProject(pid)) return undefined
+      const it = listedNow.get(pid)
+      const name = cleanName(it?.client ?? '') || cleanName(shortName(String(feed.projects?.find(p => p && p.project_id === pid)?.name ?? '')))
+      if (!name) return undefined
+      // ⛔ (0.7.177) its thread is on their server: no thread here takes the question, and none is opened for it (`bringHere`)
+      if (onServer(pid)) return { name, starts: false, onServer: true }
+      const sid = links[pid]
+      const s = sid ? live.get(sid) : undefined
+      const holder = !sid || away.has(sid) || gone.has(sid) || notHere.has(sid) ? undefined : s && !s.isArchived && !unseen.has(sid) ? sid : 'unknown'
+      return { name, holder, starts: holder === undefined && it !== undefined && canStart(it) && pinsFor(it, now) }
+    }
   const placed = owWaits.length
     ? await placeAsks($, {
         ow: owOf($), rows: owWaits.filter(w => !ended.has(w.sid)), declared, now, machine: (await machineIdOf($)) ?? '', profile: await profileKeyOf($),
-        // (the member of this pass's own feed: at a first sync none is on record yet, and the person may well be on another computer)
-        personHere: async () => !(await inUseElsewhere($, { ...owOf($, now), member: async () => member.toLowerCase() }, await typedAt($))),
+        personHere,
         place: sid => {
           const s = live.get(sid)
           if (s?.isArchived === true || archivedHere.has(sid) || records.said(sid)?.archived === true) return 'archived'
@@ -1611,18 +1628,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
           return s && !unseen.has(sid) && !gone.has(sid) ? 'here' : 'unknown'
         },
         clientOf: clientOfThread,
-        client: pid => {
-          if (nonClientProject(pid)) return undefined
-          const it = listedNow.get(pid)
-          const name = cleanName(it?.client ?? '') || cleanName(shortName(String(feed.projects?.find(p => p && p.project_id === pid)?.name ?? '')))
-          if (!name) return undefined
-          // ⛔ (0.7.177) its thread is on their server: no thread here takes the question, and none is opened for it (`bringHere`)
-          if (onServer(pid)) return { name, starts: false, onServer: true }
-          const sid = links[pid]
-          const s = sid ? live.get(sid) : undefined
-          const holder = !sid || away.has(sid) || gone.has(sid) || notHere.has(sid) ? undefined : s && !s.isArchived && !unseen.has(sid) ? sid : 'unknown'
-          return { name, holder, starts: holder === undefined && it !== undefined && canStart(it) && pinsFor(it, now) }
-        },
+        client: clientInApp,
         said: sid => {
           const r = records.said(sid)
           return { transcript: r ? transcriptPath(askHome, r.cwd, r.cli) : undefined, title: titles[sid] }
@@ -2718,6 +2724,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   // ⛔ (0.7.155) what waits on the person and is not in this app, for the band, the pane and `bringHere`; and the server threads' questions here
   if (placed.asks.length) last.asks = placed.asks
+  // ⛔ (0.7.189) and the steps of their server threads that need a click, for this computer to start, with the boxes that stand there
+  await clicksHere(last, { body: owHeard, now, personHere, client: clientInApp })
   const there = Object.entries(placed.fromOw).map(([sid, d]) => {
     const pid = clientOfThread(sid)
     return { sid, type: d.type, ask: d.ask, name: askName(pid ? askNames.get(pid) : undefined, live.get(sid)?.title ?? ''), ...(pid ? { projectId: pid } : {}) }
@@ -3051,6 +3059,7 @@ import type { ServerHome, ServerMark } from './server-home'
 import { serverOpenCommand } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
 import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleBy, staleProfile, typedAt } from './here'
+import { CLICK_OVER, CLICK_WORDS, boxOver, bringClicks, callStarts, clickCommand, clickOfPrompt, clicksHere, clicksTick, clicksToBring, noteRole, refuseBox, standingNote, takeClick, watchBox, withClickWords } from './clicks'
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
@@ -4168,7 +4177,7 @@ async function bandLine($: EngineInterface): Promise<MmBand> {
     newer: newerMod.get(await instanceId($))?.version || undefined,
     // (0.5.7) the notes of the last NOTE_SHOW_MS
     notes: [
-      ...[unpinnedHere, asksNote(asks)].filter(Boolean),
+      ...[unpinnedHere, asksNote(asks), standingNote(Array.isArray(last.standing) ? last.standing : [])].filter(Boolean),
       ...(await storeGet<BandNote[]>($, 'mm.notes', [])).filter(n => n && typeof n.text === 'string' && now - n.at < NOTE_SHOW_MS).map(n => n.text),
     ],
   })
@@ -5274,14 +5283,17 @@ async function bringHere($: EngineInterface, last: Last, now: number): Promise<v
   // ⛔ (0.7.177) never one of a client whose thread a server of theirs holds: the pane and the band list it, and no second thread opens here
   const there = readHome(last.server)
   const asks = (Array.isArray(last.asks) ? last.asks : []).filter(a => !a.projectId || !heldThere(there, a.projectId, now))
-  if (!asks.some(a => !a.feed)) return
+  const clicks = clicksToBring(last)
+  if (!asks.some(a => !a.feed) && !clicks.length) return
   const me = await knownSelf($)
   if (!me) return
   const folder = await pickFolder($)
   const paused = Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now
+  const o = { ow: owOf($), me, now, tools: await sessionTools($), mayStart: (await startMissingOn($)) && !paused && !(folder.shared && !folder.dir), room: (await roomNow($, now)).room, cwd: folder.dir }
+  // (0.7.189) the steps that need a click first: a server thread stands still for each
+  if (clicks.length) o.room -= await bringClicks($, { ...o, clicks })
   await bringAsks($, {
-    ow: owOf($), me, asks, now, tools: await sessionTools($), mayStart: (await startMissingOn($)) && !paused && !(folder.shared && !folder.dir), room: (await roomNow($, now)).room,
-    cwd: folder.dir, host: (await serverHost($))?.name ?? null, onServer: (sid, prompt) => linkStartedThere($, sid, prompt),
+    ...o, asks, host: (await serverHost($))?.name ?? null, onServer: (sid, prompt) => linkStartedThere($, sid, prompt),
   })
 }
 
@@ -8483,6 +8495,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (verb === 'stop') return stopCommand($, args.trim().replace(/^stop\s*/, ''))
   // (0.7.68) this client's thread says it waits on the person's answer, or takes that back: stored here, never sent
   if (verb === 'waiting') return answerCommand($, args.trim().replace(/^waiting\s*/, ''))
+  // ⛔ (0.7.189) a step that needs a yes/no click: handed to the person's own computer, or answered there (clicks.ts)
+  if (verb === 'click') return clickHere($, args.trim().replace(/^click\s*/, ''))
   if (by !== 'person' && (verb === 'update' || verb === 'start')) return ONLY_THE_PERSON[verb]
   if (verb === 'pause' || verb === 'resume') {
     await $.store.set('mm.paused', verb === 'pause')
@@ -10541,6 +10555,36 @@ async function waitFromMarker($: EngineInterface, text: string, origin: string |
   return undefined
 }
 
+/** (0.7.189) `mm click ...`: with its answer recorded, this thread waits on the person no more. */
+async function clickHere($: EngineInterface, arg: string): Promise<string> {
+  const said = await clickCommand($, owOf($), arg)
+  if (said.over) {
+    const me = await selfId($)
+    if (me && (await dropDeclared($, me))) await clearWait($, owOf($), me, 'cleared')
+    await askSync($).catch(() => {})
+  }
+  return said.text
+}
+
+/**
+ * ⛔ (0.7.189) The bridge's own message with a step that needs a click entered this thread (`clickKickoff`). These words are the plugin's,
+ * whatever door they came by: they answer no question, link nothing, count as no prompt of the person's and as no go. The thread is pinned
+ * until the step has its answer. Answers what the thread is told instead when the step is over, or another thread has it.
+ */
+async function clickEntered($: EngineInterface, { id, step }: { id: string; step: string }): Promise<string | undefined> {
+  const me = await selfId($)
+  if ((await takeClick($, owOf($), id, me)) === false) return CLICK_OVER
+  if (!me) return undefined
+  const at = await $.clock.now()
+  const loose = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {})) === undefined
+  await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
+    fresh[me] = { type: 'only-you', ask: step, at, ...(loose ? { loose: true as const } : {}) }
+    capped(fresh)
+  })
+  await askSync($).catch(() => {})
+  return undefined
+}
+
 /** (0.6.0) The band's line for a thread not tracked to a client yet: shown, with its offers worked out once, or hidden. */
 async function refreshNudge($: EngineInterface, show: boolean): Promise<void> {
   const { value: was } = await $.state.get(NUDGE)
@@ -10971,7 +11015,9 @@ export const register: Register = on => {
       // (0.7.172, Rob 2026-12-25: "Yes, clocks") a thread on a server with Remote Control and no app: its name, from its own file
       $.clock.after(SERVER_NAME_FIRST_MS, () => void giveServerName($))
       // (0.7.173) then what is new for its client, once its name is given
-      $.clock.every(SERVER_NAME_MS, () => void giveServerName($).then(() => giveServerNews($)))
+      // (0.7.189) and what came of the steps it handed to the person's computer
+      $.clock.every(SERVER_NAME_MS, () => void giveServerName($).then(() => giveServerNews($)).then(() => clicksTick($, owOf($))))
+      void noteRole($, owOf($))
     }
     try {
       await $.command.register({
@@ -11130,6 +11176,12 @@ export const register: Register = on => {
     // ⛔ (0.7.121) the prompt the bridge entered to start the switch sweep (`switchPrepCard`) is not the person's: it answers no
     // declaration, links nothing, carries no switch or hand-over line, and never says the person is working in this thread
     if (text.startsWith(SWITCH_PREP_LEAD)) return next(e)
+    // ⛔ (0.7.189) nor is the one that brings a step that needs a click
+    const click = clickOfPrompt(text)
+    if (click) {
+      const over = await clickEntered($, click).catch(() => undefined)
+      return next(over ? { ...e, text: over } : e)
+    }
     // ⛔ (0.7.126) the prompt of a thread started from the "Prepare the switch" card: the card was pressed, so no thread sends the
     // sweep to the department thread as well (`switchPrepPressed`)
     if (text.includes(SWITCH_PREP_CARD_LEAD)) void switchPrepPressed($).catch(err => noteFailure($, 'switch prep: the press', err))
@@ -11242,6 +11294,31 @@ export const register: Register = on => {
     await refreshBand($).catch(() => {})
     return { result }
   }).catch(($, e) => ({ result: notInTime((e as Record<string, unknown>).args) }))
+
+  // ⛔ (0.7.189, Rob 2026-12-29: "it starts it on the team member's machine") In a thread on a server the person is not sitting at, and
+  // nowhere else (clicks.ts): a connector's own yes/no box is refused before it is drawn, its tool is stopped before it runs from then on,
+  // and Claude reads what to do with that call's result. Any other box stays as it is, and one that stands two minutes pins the thread.
+  // ⛔ Nothing here answers a box with a yes. On the person's own computer each of these hands its event on untouched.
+  on('classic.Elicitation', async ($, e, next) => ((await refuseBox($, e.mcp_server_name)) ? { block: CLICK_WORDS } : next(e)))
+  on('classic.PermissionRequest', async ($, e, next) => {
+    const answer = await next(e)
+    await watchBox($, owOf($), e, !(answer as { decision?: unknown } | undefined)?.decision).catch(() => {})
+    return answer
+  })
+  on('tool.run', async ($, e, next) => {
+    void boxOver($, owOf($), (e as { tool_use_id?: unknown }).tool_use_id, true)
+    return next(e)
+  })
+  on('tool.call', async ($, e, next) => {
+    const call = await callStarts($, e).catch(() => undefined)
+    if (call === 'stop') return { deny: CLICK_WORDS }
+    if (!call) return next(e)
+    try {
+      return withClickWords(await next(e), call)
+    } finally {
+      void boxOver($, owOf($), call.id)
+    }
+  })
 
   // A route that can close something was called from this thread and worked (R6: a reply draft sent or
   // discarded, a team draft posted, any write to a reply package; (0.5.28, internal asks) an ask's reply stored,

@@ -19,6 +19,7 @@
 import { ANSWER_TOOL_TEXT, RUN_FAILS_MAX, RUN_FAIL_WORDS, RUN_WAIT_RUNS_MAX, RUN_WAIT_TOOL_TEXT } from './threads'
 import { ESTIMATE_HOURS } from './track'
 import { BUILD_RAISE_DEFAULT, buildHelpText, planHelpText } from './build-runs'
+import { CLICK_WORDS } from './clicks'
 
 /** (0.7.106) The mm tool's description: when to call each command and when not to. Formats and detail: `mm help <command>`. */
 export const MM_TOOL_TEXT = [
@@ -52,6 +53,8 @@ export const HELP_INDEX = [
   // (0.7.141, scope stops) Opus's words, 2026-12-17
   '- "stop ours [<id8>] -- <why>": answers your stop on a line past the hours the client was told, when the extra time is still the quoted work.',
   '- "waiting <send|money|only-you|risk> -- <question>", "waiting queued ...", "waiting clear": what this thread waits on.',
+  // (0.7.189) words wanted: what each form is for, in one line
+  '- "click <tool> -- <brief>", "click done <id> -- <result>", "click no <id>": [TEXT NEEDED: mm help, one line: a server thread\'s step that needs a yes/no click, and its answer from the person\'s computer].',
   '- "update <client>", "start <client>", "start all": the person\'s only.',
   '- "build-raise [<time> [<time zone>]]": when a build run still open is raised again each business day; "help build": how build runs pin; "help plan": how plan runs pin (📐) and what the scope card\'s Proceed does.',
   '- "help [<command>]": this list, or one command\'s detail.',
@@ -82,6 +85,8 @@ const HELP_TOPICS: Record<string, string> = {
   plan: planHelpText(BUILD_RAISE_DEFAULT),
   // (0.7.141, scope stops) Opus's words, 2026-12-17
   stop: '"stop ours -- <why>" answers your stop on this thread\'s client for a line past the hours the client was told, when the extra time is still the quoted work: the time is ours, and the pin comes off at the next sync. The why is one line, 10 to 300 characters. With two or more such stops on the client, name one: "stop ours <id8> -- <why>". If the work has grown into something new, do not use it: stop the new part and get the client\'s yes first ("propose <title> -- <why> -- <N>h"). A stop for work on no quote line is answered with "line <line_key>" or "propose".',
+  // (0.7.189) Opus's words, 2026-12-29: the same a refused box is answered with (clicks.ts)
+  click: CLICK_WORDS,
   autostart: '"autostart on|off": whether the bridge starts a missing client thread by itself on this computer (on unless turned off). When a client has something due now and no thread here, the bridge starts that thread, within this computer\'s thread cap, in the client folder, when OW sees you on this computer alone in the last 4 days (a server does not count); the thread opens idle, moves itself to the top level, and is pinned once it links. When this computer is short of memory or at its thread cap, the thread starts on mm-hel1 instead, if the server has room and your app has its connection; it is linked and pinned here all the same. A client left with its Start card because the cap was reached is started once there is room, and the card goes. When the app refuses a start, fails or does not answer, or the session has no start_session, the client\'s Start card goes up exactly as before, this computer shows cards only for 6 hours, and the start is tried again after that, 3 times in all for one item. Nothing is started and no card goes up in a Claude profile you have left, or on a computer of yours while you are on another. "autostart" alone says which. Off: Start cards only.',
   // (0.7.184) the button under Needs you, in words
   'open-on': '"open-on server|computer" sets where the person\'s own new client threads open, the same as the button under Needs you; "open-on" alone, and "status", say which is on. Only when the person\'s own message asks for it. "server": the server\'s own job opens them there, and this computer starts none and puts up no Start card. A client that still has no thread after 30 minutes is started here as before, and so is every one while the server has not been seen for an hour. "computer": this computer first while it has room, then the server. Either way a thread the person asks for by name still starts, private and internal projects open as before, and no thread is closed or moved.',

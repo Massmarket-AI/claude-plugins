@@ -80,6 +80,19 @@ export async function dropLaneWait($: EngineInterface, id: string, answered?: nu
   })
 }
 
+/** (0.7.189) This session's question as it stands, or undefined. */
+export async function laneAsked($: EngineInterface, id: string): Promise<LaneWait | undefined> {
+  return laneWaitsOf(await $.store.get(LANE_WAITS), await $.clock.now())[id]
+}
+
+/** (0.7.189) Takes off the one question kept at `at`, and no other: what the bridge itself asked there (a box, a click) is over. */
+export async function dropLaneAt($: EngineInterface, id: string, at: number): Promise<void> {
+  await patchStore<Record<string, LaneWait>>($, LANE_WAITS, {}, fresh => {
+    if (fresh[id]?.at !== at) return false
+    delete fresh[id]
+  })
+}
+
 /**
  * ⛔ The person's own prompt came in here (the caller's test, `PERSON_ORIGINS`): the question is answered, and stands until the turn that
  * acts on the answer ends, as a go to send does in the app since 0.7.168 (Rob, 2026-12-24: "unpin and task clering shouldnt happen until
