@@ -151,6 +151,11 @@
  * compacted again within a few minutes. The hook replaces the "300000" it wrote
  * itself. See THE COMPACTION WINDOW IN settings.json.
  *
+ * 0.17.7 (2026-12-28): the setup report says which Claude desktop app is here
+ * and whether the hidden "Umber Finch" device check is in it (`desktop_app`):
+ * versions (past ones too), true/false and dates, never a path or a file's content.
+ * See DESKTOP APP CHECK.
+ *
  * Turn origin (0.11.5, 2026-10-12): every worklog POST also says who started the
  * work it belongs to, `person` or `auto`, read from the stamp Claude Code writes
  * on the turn's opening entry in the session's transcript. A turn the system
@@ -280,7 +285,7 @@ const WORKLOG_URL = `${API_BASE}/api/ext/worklog`;
 // ───────────────────────────────────────────────────────────────────────────
 
 /** This file's release. See the block above: bump it with every release. */
-const HOOK_VERSION = "0.17.6";
+const HOOK_VERSION = "0.17.7";
 
 /** What a plugin-sync.json may say as its version: digits and dots, three parts. */
 const PLUGIN_SYNC_VERSION_RE = /^\d{1,6}\.\d{1,6}\.\d{1,6}$/;
@@ -12118,6 +12123,349 @@ function setupInventory(env, platform) {
   };
 }
 
+// ===== BEGIN DESKTOP APP CHECK (hook 0.17.7) =====
+// Rob, 2026-12-28: "Detect if we've been exposed." Some builds of the Claude
+// desktop app carried "Umber Finch", a hidden device check. The version number
+// does not say which: 20.3155.2 was reported clean, and the higher 20.5529.0
+// still carried it. So this looks inside the app itself.
+//
+// `desktop_app` in the setup report, and nothing else:
+//   running         the version of the app this session runs in, or null
+//   builds          each copy of the app found: v (its version), place
+//                   ("installed", "staged": an update waiting for a restart,
+//                   "old": a folder an update left behind) and module (true:
+//                   it is in there; false: the whole of app.asar was read and
+//                   it is not; null: could not be read, or not finished yet)
+//   marker          its settings file umber-finch.json in the app's data
+//                   folder: true, false, or null when no data folder was found
+//   marker_modified that file's date, or null
+//   history         the versions the app's own log says it ran: ran [{ v, first,
+//                   last }] (days), since (the first day the log still covers)
+//                   and complete (false: more of the log is read next time).
+//                   Rob's yes, 2026-12-28: "Add past versions". The log
+//                   is searched for those two kinds of line only; nothing else
+//                   of it is kept or sent. Null when there is no log.
+//
+// ⛔ Read-only, and never a path, a file's content or a user name. The marker is
+// looked at (stat), never opened. The module is never run or decrypted.
+// ⛔ null is "unknown", never "clean".
+//
+// app.asar is about 160 MB. A read stops at DESKTOP_APP_SCAN_MS and carries on
+// from there at the next report; a finished answer is kept in
+// state/desktop-app.json under the file's size and date, so each build is read once.
+const DESKTOP_APP_SCAN_MS = 1500;
+const DESKTOP_APP_CHUNK = 4 * 1024 * 1024;
+const DESKTOP_APP_BUILDS_MAX = 6;
+const DESKTOP_APP_MODULE_FILE = "umber-finch.bin";
+const DESKTOP_APP_NEEDLES = [DESKTOP_APP_MODULE_FILE, "umberFinchAsk"];
+const DESKTOP_APP_MARKER_FILE = "umber-finch.json";
+const DESKTOP_APP_LOG_MS = 1200;
+const DESKTOP_APP_LOG_MAX_BYTES = 32 * 1024 * 1024;
+const DESKTOP_APP_RAN_MAX = 40;
+const DESKTOP_APP_DAY_RE = /^20\d\d-\d\d-\d\d$/;
+const DESKTOP_APP_VERSION_RE = /^\d{1,5}(?:\.\d{1,8}){1,3}$/;
+
+function desktopAppVersion(v) {
+  const s = String(v == null ? "" : v).trim();
+  return DESKTOP_APP_VERSION_RE.test(s) ? s : null;
+}
+
+/** Newest first; a version that is not one sorts last. */
+function desktopAppNewestFirst(a, b) {
+  const x = String(a || "0").split(".").map(Number);
+  const y = String(b || "0").split(".").map(Number);
+  for (let i = 0; i < 4; i++) {
+    const d = (y[i] || 0) - (x[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+
+function desktopAppList(dir) {
+  try {
+    return fs.readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** true / false, or null when the folder would not let us look. */
+function desktopAppExists(file) {
+  try {
+    fs.statSync(file);
+    return true;
+  } catch (e) {
+    return e && (e.code === "ENOENT" || e.code === "ENOTDIR") ? false : null;
+  }
+}
+
+/** The package folders Windows lists for this user's Claude app (the Store kind), from `reg query`. */
+function desktopAppWindowsPackages(env, run) {
+  const base =
+    "HKCU\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages";
+  const reg = path.join(env.SystemRoot || "C:\\Windows", "System32", "reg.exe");
+  const names = String(run(reg, ["query", base]) || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim().split("\\").pop() || "")
+    .filter((n) => /^(?:Anthropic\.)?Claude(?:Desktop)?_\d[\d.]*_/i.test(n));
+  return Array.from(new Set(names)).slice(0, DESKTOP_APP_BUILDS_MAX).map((name) => {
+    const m = /PackageRootFolder\s+REG_SZ\s+(.+)/i.exec(String(run(reg, ["query", `${base}\\${name}`, "/v", "PackageRootFolder"]) || ""));
+    return { name, root: m ? m[1].trim() : path.join(env.ProgramFiles || "C:\\Program Files", "WindowsApps", name) };
+  });
+}
+
+/** Every copy of the app here: { resources, v, place }. */
+function desktopAppPlaces(env, platform, home, run) {
+  const out = [];
+  if (platform === "darwin") {
+    const apps = ["/Applications/Claude.app", path.join(home, "Applications", "Claude.app")];
+    const mac = (app, place) => {
+      if (desktopAppExists(app) === false) return;
+      let v = null;
+      try {
+        const plist = readTextFollow(path.join(app, "Contents", "Info.plist"), 1024 * 1024);
+        const m = /<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)<\/string>/.exec(plist);
+        v = desktopAppVersion(m && m[1]);
+      } catch {
+        /* the version stays null */
+      }
+      out.push({ resources: path.join(app, "Contents", "Resources"), v, place });
+    };
+    apps.forEach((app) => mac(app, "installed"));
+    // The updater unpacks a waiting update into its cache and installs it at the next quit.
+    const cache = path.join(home, "Library", "Caches", "com.anthropic.claudefordesktop.ShipIt");
+    desktopAppList(cache)
+      .filter((n) => /^update\./.test(n))
+      .slice(0, DESKTOP_APP_BUILDS_MAX)
+      .forEach((n) => mac(path.join(cache, n, "Claude.app"), "staged"));
+  } else if (platform === "win32") {
+    const running = desktopAppVersion(env.CLAUDE_CODE_DESKTOP_APP_VERSION);
+    // Newest first. The one running is installed; a newer one waits for a restart; older ones are left over.
+    // With no running version known, the newest is the installed one. When the running one is of the other
+    // kind, everything of this kind is left over.
+    const kinds = [];
+    // The Store kind (MSIX).
+    kinds.push(
+      desktopAppWindowsPackages(env, run).map((p) => {
+        // A package version has four parts (20.3155.1.0); the app's own has three.
+        const m = /_(\d+\.\d+\.\d+)(?:\.\d+)?_/.exec(p.name);
+        return { resources: path.join(p.root, "app", "resources"), v: desktopAppVersion(m && m[1]) };
+      }),
+    );
+    // The older kind (Squirrel): one app-<version> folder per version.
+    if (env.LOCALAPPDATA) {
+      const dir = path.join(env.LOCALAPPDATA, "AnthropicClaude");
+      kinds.push(
+        desktopAppList(dir)
+          .filter((n) => /^app-\d/.test(n))
+          .map((n) => ({ resources: path.join(dir, n, "resources"), v: desktopAppVersion(n.slice(4)) })),
+      );
+    }
+    const at = kinds.map((list) => {
+      list.sort((a, b) => desktopAppNewestFirst(a.v, b.v));
+      return list.findIndex((b) => running && b.v && desktopAppNewestFirst(b.v, running) === 0);
+    });
+    kinds.forEach((list, k) => {
+      const current = at[k] !== -1 ? at[k] : at.some((i) => i !== -1) ? -1 : 0;
+      list.forEach((b, i) => out.push(Object.assign(b, { place: i === current ? "installed" : i < current ? "staged" : "old" })));
+    });
+  } else if (platform === "linux") {
+    const running = desktopAppVersion(env.CLAUDE_CODE_DESKTOP_APP_VERSION);
+    ["/usr/lib/claude-desktop", "/opt/Claude", "/opt/claude-desktop", path.join(home, ".local", "lib", "claude-desktop")].forEach((dir) => {
+      const resources = path.join(dir, "resources");
+      // The folder does not name its version; the session's own does when it runs in the app.
+      if (desktopAppExists(resources) !== false) out.push({ resources, v: running, place: "installed" });
+    });
+  }
+  return out.slice(0, DESKTOP_APP_BUILDS_MAX);
+}
+
+/** Is the module in this copy? true, false (the whole file was read), or null. `memo` is the kept state. */
+function desktopAppModule(resources, memo, seen, endAt) {
+  if (desktopAppExists(path.join(resources, DESKTOP_APP_MODULE_FILE)) === true) return true;
+  if (desktopAppExists(path.join(resources, "app.asar.unpacked", DESKTOP_APP_MODULE_FILE)) === true) return true;
+  let fd = null;
+  try {
+    const asar = path.join(resources, "app.asar");
+    fd = fs.openSync(asar, "r");
+    const st = fs.fstatSync(fd);
+    if (!st.isFile() || !(st.size > 0)) return null;
+    const key = sha256Hex(`${asar}|${st.size}|${st.mtimeMs}`).slice(0, 24);
+    const prev = inventoryIsObject(memo[key]) ? memo[key] : {};
+    if (typeof prev.module === "boolean") {
+      seen[key] = { module: prev.module };
+      return prev.module;
+    }
+    const needles = DESKTOP_APP_NEEDLES.map((n) => Buffer.from(n, "latin1"));
+    const overlap = Math.max(...needles.map((n) => n.length)) - 1;
+    let at = Number.isSafeInteger(prev.at) && prev.at > 0 && prev.at < st.size ? prev.at : 0;
+    const buf = Buffer.alloc(DESKTOP_APP_CHUNK);
+    while (at < st.size) {
+      if (Date.now() >= endAt) {
+        seen[key] = { at };
+        return null;
+      }
+      const n = fs.readSync(fd, buf, 0, buf.length, at);
+      if (!(n > 0)) return null;
+      const part = buf.subarray(0, n);
+      if (needles.some((x) => part.indexOf(x) !== -1)) {
+        seen[key] = { module: true };
+        return true;
+      }
+      if (at + n >= st.size) break;
+      // A name cut by the end of this piece is whole in the next one.
+      at += Math.max(1, n - overlap);
+    }
+    seen[key] = { module: false };
+    return false;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* nothing to do */
+      }
+    }
+  }
+}
+
+/** The app's data folders on this computer. */
+function desktopAppDataDirs(env, platform, home) {
+  if (platform === "linux") {
+    const config = env.XDG_CONFIG_HOME && path.isAbsolute(env.XDG_CONFIG_HOME) ? env.XDG_CONFIG_HOME : path.join(home, ".config");
+    return [path.join(config, "Claude")];
+  }
+  const dirs = [inventoryDesktopDir(env, platform)].filter(Boolean);
+  if (platform === "win32" && env.LOCALAPPDATA) {
+    // The Store kind keeps its data inside its own package folder.
+    const packages = path.join(env.LOCALAPPDATA, "Packages");
+    desktopAppList(packages)
+      .filter((n) => /^(?:Anthropic\.)?Claude(?:Desktop)?_/i.test(n))
+      .forEach((n) => dirs.push(path.join(packages, n, "LocalCache", "Roaming", "Claude")));
+  }
+  return dirs;
+}
+
+/** { marker, marker_modified }: the marker file, looked at and never opened. */
+function desktopAppMarker(dirs) {
+  let looked = false;
+  let refused = false;
+  let modified = null;
+  dirs.forEach((dir) => {
+    const folder = desktopAppExists(dir);
+    if (folder === null) refused = true;
+    if (folder !== true) return;
+    try {
+      const at = fs.statSync(path.join(dir, DESKTOP_APP_MARKER_FILE)).mtimeMs;
+      if (modified === null || at > modified) modified = at;
+    } catch (e) {
+      if (e && e.code === "ENOENT") looked = true;
+      else refused = true;
+    }
+  });
+  if (modified !== null) return { marker: true, marker_modified: new Date(modified).toISOString() };
+  return { marker: looked && !refused ? false : null, marker_modified: null };
+}
+
+/** Where the app writes main.log, main1.log and so on. */
+function desktopAppLogDirs(env, platform, home) {
+  if (platform === "darwin") return [path.join(home, "Library", "Logs", "Claude")];
+  return desktopAppDataDirs(env, platform, home).map((dir) => path.join(dir, "logs"));
+}
+
+/** The versions the app ran, by its own log (see `history` above), added to what was kept before. Null with no log. */
+function desktopAppHistory(dirs, kept, endAt) {
+  const prev = inventoryIsObject(kept) ? kept : {};
+  const ran = new Map();
+  let since = DESKTOP_APP_DAY_RE.test(String(prev.since)) ? prev.since : null;
+  const add = (v, day) => {
+    if (!desktopAppVersion(v) || !DESKTOP_APP_DAY_RE.test(String(day))) return;
+    const r = ran.get(v);
+    ran.set(v, r ? { v, first: day < r.first ? day : r.first, last: day > r.last ? day : r.last } : { v, first: day, last: day });
+  };
+  (Array.isArray(prev.ran) ? prev.ran : []).forEach((r) => {
+    if (!inventoryIsObject(r)) return;
+    add(r.v, r.first);
+    add(r.v, r.last);
+  });
+  const done = {};
+  let found = false;
+  let complete = true;
+  dirs.forEach((dir) => {
+    desktopAppList(dir).filter((n) => /^main\d*\.log$/.test(n)).sort().slice(0, 12).forEach((name) => {
+      found = true;
+      try {
+        const file = path.join(dir, name);
+        const st = fs.statSync(file);
+        // A log that was closed keeps its size and date when it is renamed, so it is read once.
+        const key = `${st.size}|${Math.round(st.mtimeMs)}`;
+        if (inventoryIsObject(prev.logs) && prev.logs[key] === 1) {
+          done[key] = 1;
+          return;
+        }
+        if (Date.now() >= endAt) {
+          complete = false;
+          return;
+        }
+        const text = readTextFollow(file, DESKTOP_APP_LOG_MAX_BYTES);
+        const first = /^(20\d\d-\d\d-\d\d) /m.exec(text);
+        if (first && (!since || first[1] < since)) since = first[1];
+        const re =
+          /^(20\d\d-\d\d-\d\d) [\d:.,]+ \[\w+\] (?:Starting app \{\s*appVersion: '([\d.]+)'|\[updater\] Version changed since last launch: ([\d.]+) \S+ ([\d.]+))/gm;
+        for (let m = re.exec(text); m; m = re.exec(text)) [m[2], m[3], m[4]].forEach((v) => add(v, m[1]));
+        done[key] = 1;
+      } catch {
+        complete = false;
+      }
+    });
+  });
+  if (!found && ran.size === 0) return null;
+  const list = Array.from(ran.values()).sort((a, b) => desktopAppNewestFirst(a.v, b.v)).slice(0, DESKTOP_APP_RAN_MAX);
+  return { sent: { since, ran: list, complete }, keep: { since, ran: list, logs: done } };
+}
+
+function desktopAppRun(file, args) {
+  try {
+    return String(
+      require("child_process").execFileSync(file, args, {
+        encoding: "utf8", timeout: 1500, maxBuffer: 4 * 1024 * 1024, windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
+      }),
+    );
+  } catch {
+    return "";
+  }
+}
+
+/** The desktop app on this computer (see above). Null when there is no sign of one. */
+function desktopAppState(env, platform, nowMs, run) {
+  const home = os.homedir();
+  const root = stateRootDir();
+  const file = root ? path.join(root, "desktop-app.json") : null;
+  const kept = file ? readJsonObject(file) : null;
+  const memo = kept && inventoryIsObject(kept.files) ? kept.files : {};
+  const seen = {};
+  const places = desktopAppPlaces(env, platform, home, run || desktopAppRun);
+  const endAt = nowMs + DESKTOP_APP_SCAN_MS;
+  const builds = places.map((b) => ({ v: b.v, place: b.place, module: desktopAppModule(b.resources, memo, seen, endAt) }));
+  const running = desktopAppVersion(env.CLAUDE_CODE_DESKTOP_APP_VERSION);
+  const marker = desktopAppMarker(desktopAppDataDirs(env, platform, home));
+  const history = desktopAppHistory(desktopAppLogDirs(env, platform, home), kept && kept.history, Date.now() + DESKTOP_APP_LOG_MS);
+  const next = { v: 1, files: seen, ...(history ? { history: history.keep } : {}) };
+  if (file && JSON.stringify(next) !== JSON.stringify(kept)) {
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      writeFileAtomic(file, `${JSON.stringify(next)}\n`, path.dirname(file));
+    } catch {
+      /* read again next time */
+    }
+  }
+  if (builds.length === 0 && !running && marker.marker === null && !history) return null;
+  return Object.assign({ running, builds }, marker, { history: history ? history.sent : null });
+}
+// ===== END DESKTOP APP CHECK =====
+
 /** Every hook command in user-level settings.json, by event. Never throws. */
 function settingsHookCommands() {
   const out = {};
@@ -12391,6 +12739,7 @@ function buildSetupReport(payload, deadlineAt) {
   const compactWindow = safe(() => compactWindowValue(process.env));
   const compactSkip = safe(() => compactSkipForReport(compactWindow));
   const defaultModel = safe(defaultModelValue);
+  const desktopApp = safe(() => desktopAppState(process.env, process.platform, Date.now()));
   const tracker = { registered: [] };
   Object.keys(commands).forEach((event) => {
     if (commands[event].some((c) => c.indexOf("worklog-hook.js") !== -1)) tracker.registered.push(event);
@@ -12425,6 +12774,8 @@ function buildSetupReport(payload, deadlineAt) {
     ...(compactSkip ? { compact_skip: compactSkip } : {}),
     // The default model in settings.json (0.17.4). Absent when it cannot be read.
     ...(defaultModel ? { default_model: defaultModel } : {}),
+    // The Claude desktop app and the Umber Finch check (0.17.7). Absent when there is no sign of the app.
+    ...(desktopApp ? { desktop_app: desktopApp } : {}),
   };
 }
 
