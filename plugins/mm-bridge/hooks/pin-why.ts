@@ -125,11 +125,14 @@ export function holdsOf(it: QueueItem, now: number): Hold[] {
   return out
 }
 
-/** The thread's own question to the person (`mm waiting`), as a hold; `box`: a box of the app's that waits for their click. */
-export function askHold(type: AnswerType, ask: string, o: { box?: boolean; answered?: boolean } = {}): Hold {
+/**
+ * The thread's own question to the person (`mm waiting`), as a hold; `box`: a box of the app's that waits for their click; `click`: (0.7.190)
+ * a step a thread on the server handed over, which ends in such a box. ⛔ Neither is ever one of the items a shared yes covers.
+ */
+export function askHold(type: AnswerType, ask: string, o: { box?: boolean; answered?: boolean; click?: boolean } = {}): Hold {
   if (o.box) return { what: 'A box in this thread waits for your click', clears: 'your click on it', need: 'own' }
   if (o.answered) return { what: `You answered "${ask}", and this thread is still acting on it`, clears: 'this turn ends with it done', need: 'none' }
-  return { what: `This thread's own question (${ANSWER_LABEL[type]}): "${ask}"`, clears: 'your answer here', need: type === 'send' ? 'own' : 'yes' }
+  return { what: `This thread's own question (${ANSWER_LABEL[type]}): "${ask}"`, clears: 'your answer here', need: type === 'send' || o.click ? 'own' : 'yes' }
 }
 
 // ---------------------------------------------------------------- as text

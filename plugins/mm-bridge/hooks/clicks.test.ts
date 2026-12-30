@@ -951,6 +951,8 @@ describe('the person\'s computer starts the step', () => {
       for (const line of names) expect(noted).toContain(line)
       const wrapped = (await $.tool.call({ tool: WRAP, ask: 'Run it now?', recap: 'Ready.' } as never)) as { context?: readonly string[] }
       for (const line of names) expect(wrapped.context?.join('\n')).toContain(line)
+      // ⛔ none of the three is an item one yes covers: each step ends in a box only the person presses
+      for (const line of names) expect([noted.includes(`${line} [own go]`), wrapped.context?.join('\n').includes(`${line} [own go]`)]).toEqual([true, true])
       // the steps are over: the question is what is left
       for (const id of [CLICK, SECOND]) await tool($, `click done ${id} -- ok`)
       const left = await tool($, 'why')

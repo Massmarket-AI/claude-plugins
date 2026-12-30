@@ -36,7 +36,7 @@ const here = { sig: '', at: 0, held: false, settled: false, appPinned: undefined
 const once = (holds: Hold[]): Hold[] => holds.filter((h, n) => holds.findIndex(x => x.what === h.what) === n)
 
 /** What the thread itself asks the person. ⛔ (0.7.190) A step that needs a click stands before the thread's own question (threads.ts `Declared.behind`): each is named, in its own words. */
-const asksOf = (d: Declared): Hold[] => [d, ...(d.behind ?? [])].map(q => askHold(q.type, q.ask, { answered: q.answered !== undefined }))
+const asksOf = (d: Declared): Hold[] => [d, ...(d.behind ?? [])].map(q => askHold(q.type, q.ask, { answered: q.answered !== undefined, click: q.click !== undefined }))
 
 /** Asks the app whether this thread is pinned; no answer leaves what is known as it was. */
 async function askPinned($: EngineInterface, me: string): Promise<void> {
