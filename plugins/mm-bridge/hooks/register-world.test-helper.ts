@@ -233,7 +233,7 @@ export type WorldOptions = {
    */
   waits?: Array<Record<string, unknown>>
   /** (0.7.189) How OW answers `GET /placement?kind=click`. Left out, an OW from before that kind. */
-  clickPlace?: () => { status: number; body?: unknown }
+  clickPlace?: () => { status: number; body?: unknown } | Promise<{ status: number; body?: unknown }>
   threadWaits?: () => { status: number; body?: unknown } | 'network' | undefined
   waitPost?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network' | undefined
   /**
@@ -561,7 +561,7 @@ export function world(on: On, opts: WorldOptions = {}) {
     }
     // (0.7.189) where a step that needs a click goes
     if (e.url.endsWith('/api/ext/placement?kind=click')) {
-      const answer = opts.clickPlace ? opts.clickPlace() : { status: 400, body: { error: 'kind must be build, reply or research.' } }
+      const answer = opts.clickPlace ? await opts.clickPlace() : { status: 400, body: { error: 'kind must be build, reply or research.' } }
       return { value: { status: answer.status, ok: answer.status === 200, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
     if (e.url.endsWith('/api/ext/placement')) {
@@ -623,8 +623,10 @@ export function world(on: On, opts: WorldOptions = {}) {
         if (action === 'take') return kept1(click && !click.outcome && (click.taken_session_id ?? sid) === sid ? click : undefined, { taken_session_id: sid })
         if (action === 'result') return kept1(click && !click.outcome ? click : undefined, { outcome: body.outcome, result: body.result ?? null })
         if (action === 'clear' && body.id !== undefined) {
-          if (byId) waitRows.splice(waitRows.indexOf(byId), 1)
-          return { status: 200, body: { ok: true, stored: byId !== undefined } }
+          // (taken back, not answered: only with no outcome; with a thread named, only that thread's own)
+          const over = byId && (body.how === 'answered' || !byId.outcome) && (sid === undefined || byId.app_session_id === sid) ? byId : undefined
+          if (over) waitRows.splice(waitRows.indexOf(over), 1)
+          return { status: 200, body: { ok: true, stored: over !== undefined } }
         }
         if (action === 'open') {
           const had = of(sid)

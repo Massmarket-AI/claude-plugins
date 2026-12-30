@@ -26,6 +26,13 @@ test('no hook of the bridge answers accept, allow, approve or yes', () => {
   }
 });
 
+test('no place for words is left empty: every text a person or Claude reads is written', () => {
+  const root = path.join(HOOKS, '..');
+  const all = fs.readdirSync(root, { recursive: true, withFileTypes: true }).filter((d) => d.isFile() && !d.parentPath.includes('node_modules')).map((d) => path.join(d.parentPath, d.name));
+  assert.ok(all.some((f) => f.endsWith('clicks.ts')) && all.some((f) => f.endsWith('help.ts')));
+  assert.deepEqual(all.filter((f) => /\bTEXT NEEDED\b/i.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(root, f)), []);
+});
+
 test('a box is answered in one place, and only with a refusal', () => {
   const all = files.map((f) => fs.readFileSync(path.join(HOOKS, f), 'utf8')).join('\n');
   assert.equal(all.match(/on\('classic\.Elicitation'/g)?.length, 1);

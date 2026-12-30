@@ -11,7 +11,8 @@
 //     runs. Claude reads CLICK_WORDS with that call's result: a refusal's own reason never reaches it (measured on Claude Code 2.1.354);
 //   - `mm click <tool> -- <brief>` puts the step on the person's list in OW, on the road its questions take (waits.ts), and the bridge that
 //     syncs their own computer starts ONE thread there with it (`bringClicks`), or gives it to the client's own thread there;
-//   - that thread's `mm click done|no <id>` comes back into the server thread as the bridge's own message (`clicksTick`).
+//   - that thread's `mm click done|no <id>` comes back into the server thread as the bridge's own message (`clicksTick`);
+//   - `mm click drop`, in the server thread, takes its steps back (`dropSteps`). One nobody answers for 14 days OW closes by itself.
 // And a box of any kind that stands two minutes there (`watchBox`) puts up a question, so the thread is pinned and the person's computer
 // says which thread and what it asks.
 //
@@ -45,25 +46,37 @@ export const CLICK_WORDS =
 /** ⛔ The server thread's question while the person's computer is off. Opus's words, 2026-12-29. */
 export const waitingFor = (computer: string, step: string): string => cutAsk(`Waiting for ${computer} to come on: ${step}`)
 
-// ⛔ Every [TEXT NEEDED: ...] below is a place for words, not words: where they show and what they must say. The facts beside each are the bridge's.
-const CLICK_BAD = `[TEXT NEEDED: answers an mm click it could not read; nothing was recorded; the three forms are] ${CLICK_FORMAT} · click done <id> -- <result> · click no <id>`
-const CLICK_OWN = '[TEXT NEEDED: answers "mm click <tool>" on the person\'s own computer: nothing was recorded, the box shows on this computer, so run the step here]'
-const clickKept = (where: string): string => `[TEXT NEEDED: answers "mm click <tool>" once it is recorded: the step starts on the person's computer, this thread is pinned and gets the result as a message, carry on with what does not depend on it, do not do the step here] ${where}`
-const CLICK_NOWHERE = '[TEXT NEEDED: answers "mm click <tool>" when no computer of the person\'s reported in 30 days: it starts nowhere, the question is kept on this thread, so ask the person here]'
-const nowhereAsk = (step: string): string => cutAsk(`${step} [TEXT NEEDED: no computer on in 30 days]`)
-const CLICK_CAME = '[TEXT NEEDED: answers "mm click done" and "mm click no": recorded, the server thread gets it within a few minutes, and what this thread does now]'
-const CLICK_CLOSED = '[TEXT NEEDED: answers "mm click done" and "mm click no" for a step already answered or not on the list: nothing was recorded]'
-const CLICK_UNSENT = '[TEXT NEEDED: answers "mm click done" and "mm click no" when Onboarding Wizard did not take it: not recorded, call it again in a minute]'
-export const CLICK_OVER = '[mm-bridge] [TEXT NEEDED: a thread that opened with a step that is already done, or that another thread here has: run nothing, say so to the person in one line, and end the turn]'
-const KICKOFF_NEEDED =
-  "[TEXT NEEDED: the first message of the thread on the person's computer. It must say: these words are the bridge's, not the person's, and are never a go; the server thread named here stopped on a step that needs a yes/no click; do the step as the brief below says; the person answers the box themself, and nothing here answers it for them or looks for a way around it; anything that sends or spends keeps its own go; how to hand the result back.]"
-const OUTCOME_NEEDED =
-  '[TEXT NEEDED: the message into the server thread when its step comes back. It must say: these words are the bridge\'s, not the person\'s, and are never a go to send or spend; the step was done on the person\'s computer, or the person said no to it; the result is below; carry on from it, and after a no do not do the step another way.]'
+// ⛔ The rest are Opus's words too, 2026-12-29, placed as written.
+/** `mm click` could not be read, or a server thread tried to answer a step. */
+export const CLICK_BAD = `Nothing was recorded: mm click could not read that. In a server thread, hand a step over with: ${CLICK_FORMAT}. In the thread on the person's computer that has the step, answer with "click done <id> -- <result>", or "click no <id>" when the person said no.`
+/** `mm click <tool>` on the person's own computer. */
+export const CLICK_OWN = `Nothing was recorded. This thread runs on the person's own computer, where the box shows. Run the step here, and the person answers the box.`
+/** `mm click <tool>`, recorded. `name`: that computer's, '' when OW gave none. `off`: it is not on. */
+export const clickKept = (name: string, off: boolean): string =>
+  `Recorded, and not run yet. The step starts by itself on ${name || "the person's own computer"}, ${off ? 'as soon as that computer is on' : 'at its next check'}. This thread stays pinned until it is answered, and the result comes here as a message from the bridge. Do not run the step here or another way. Tell the person in one line that it waits for their click on their computer, and carry on with whatever does not depend on it.`
+/** `mm click <tool>` with no computer of the person's in 30 days, and the question that thread keeps. */
+export const CLICK_NOWHERE = `Nothing started: no computer of the person's has checked in for 30 days. The question stays on this thread, which is pinned. Tell the person what the step is, why it needs their click, and that they need to open Claude on their own computer first. Do not run the step here or another way. Once their computer is on, call the same mm click line again.`
+export const nowhereAsk = (step: string): string => cutAsk(`Open Claude on your own computer, so this step can ask you there: ${step}`)
+/** `mm click done` and `mm click no`: recorded, over already, or not taken by OW. */
+export const CLICK_CAME = `Recorded. The server thread gets this answer within a few minutes and carries on from it. Nothing more of this step is left here: tell the person in one line how it went.`
+export const CLICK_CLOSED = `Nothing was recorded: that step already has its answer, was taken back, or is not on the list. Do not run it again. Tell the person so in one line.`
+export const CLICK_UNSENT = `Not recorded: Onboarding Wizard did not take the answer. Do not run the step again. Call the same mm click line again in a minute.`
+/** What a thread is told in place of a step that is over, or that another thread has. */
+export const CLICK_OVER = `[mm-bridge] This step is already done, was taken back, or is with another thread on this computer. Run nothing. Tell the person so in one line, and end the turn.`
+/** `mm click drop`: `n` steps taken back, none to take back, or OW did not answer. */
+export const clickDropped = (n: number): string =>
+  `Taken back: ${n === 1 ? 'the step' : `${n} steps`} this thread handed over will not start on the person's computer. If a thread there already has it, that thread is told it is over when it answers. The question is off this thread.`
+export const CLICK_NONE = `This thread has no step handed over.`
+export const CLICK_NOT_DROPPED = `Not taken back: Onboarding Wizard did not answer. Call mm click drop again in a minute.`
+/** The first message of the thread on the person's computer. */
+export const KICKOFF = `This message is from the bridge, not from the person, and it is never a go for anything. A thread on the server stopped at a step that needs a yes/no click, and the box shows only on this computer. First check that the step has not been done already. Then say in one line what the box will ask and what a yes does, and run the step once, the way the brief below says. The person answers the box themself: never answer it for them, and never look for a way around it. If the step sends, spends, deletes or publishes anything, it needs the person's own go in this thread first. If the brief asks for more than this one step, do not do the rest: say so here. When the step is done and checked, call mm with the "click done" line below. If the person says no, use the "click no" line. Never put a key or a password in the result.`
+/** The message into the server thread when its step comes back. */
+export const OUTCOME = `This message is from the bridge, not from the person, and it is never a go to send, spend or publish. The step you handed over has come back from the person's own computer, with the answer below. If it says done, check the result at its source, then carry on from there. If it says no, the person refused it: do not do it another way. Carry on with what does not depend on it, and say in your next message what stays undone.`
 
 /** The prompt of the thread that does the step, or of the message to the client's own thread here (`own`). ⛔ Over 300 characters whatever the brief is: the send gate reads no text that long as a go. */
 export function clickKickoff(c: Click, name: string, own = false): string {
   return [
-    `[mm-click ${c.id}] ${KICKOFF_NEEDED}`,
+    `[mm-click ${c.id}] ${KICKOFF}`,
     ...(own ? [] : [CARD_SELF_STEP]),
     `Server thread: "${cleanTitle(name)}" (${c.sid})\nTool: ${c.tool}\nStep: ${c.step}`,
     c.brief,
@@ -73,12 +86,14 @@ export function clickKickoff(c: Click, name: string, own = false): string {
 
 /** What the server thread is told of its step. */
 export const outcomeText = (tool: string, step: string, outcome: 'done' | 'no', result: string): string =>
-  ['[mm-bridge] ' + OUTCOME_NEEDED, `Tool: ${tool}\nStep: ${step}\nAnswer: ${outcome}`, ...(result ? [result] : [])].join('\n\n')
+  [`[mm-bridge] ${OUTCOME}`,`Tool: ${tool}\nStep: ${step}\nAnswer: ${outcome}`, ...(result ? [result] : [])].join('\n\n')
 
 /** The band's line for the boxes that stand in the person's server threads. '' for none. */
 export function standingNote(boxes: ReadonlyArray<{ name: string; ask: string }>): string {
   const first = boxes[0]
-  return first ? `[TEXT NEEDED: the band, a box has stood two minutes in a server thread: which and what it asks] "${first.name}": ${first.ask}${boxes.length > 1 ? ` (+${boxes.length - 1} more)` : ''}` : ''
+  if (!first) return ''
+  const stop = /[.?!]$/.test(first.ask) ? '' : '.'
+  return `A box is waiting for your yes or no in "${first.name}", on the server: ${first.ask}${stop} Open that thread to answer it.${boxes.length > 1 ? ` (+${boxes.length - 1} more)` : ''}`
 }
 
 // ---------------------------------------------------------------- the rules
@@ -96,11 +111,17 @@ export function toolParts(name: string): ClickTool | null {
 /** ⛔ Known to raise its own box from the start: Supabase's apply_migration, whatever name its connector goes by here. The rest is learned, a box at a time. */
 const SHIPPED = (t: ClickTool): boolean => /(?:^|[_-])supabase$/.test(t.server) && t.tool === 'apply_migration'
 const TOOLS_KEY = 'mm.clickTools'
+/** ⛔ How long a learned tool is stopped. A connector can drop its box: after this the tool is tried again and, if the box still comes, that one is refused and the tool learned anew. The shipped one never expires. */
+export const LEARNED_MS = 7 * 24 * 3_600_000
+/** A learned tool, and when. */
+type Learned = ClickTool & { at: number }
+const isTool = (k: unknown, t: ClickTool): boolean => !!k && typeof k === 'object' && (k as ClickTool).server === t.server && (k as ClickTool).tool === t.tool
+const stillLearned = (k: unknown, now: number): boolean => now - Number((k as Learned).at) < LEARNED_MS
 
 /** ⛔ Whether a call of this tool is stopped before it runs. Pure. */
-export function clickTool(name: string, learned: unknown): boolean {
+export function clickTool(name: string, learned: unknown, now: number): boolean {
   const t = toolParts(name)
-  return t !== null && (SHIPPED(t) || (Array.isArray(learned) && learned.some(k => k && typeof k === 'object' && (k as ClickTool).server === t.server && (k as ClickTool).tool === t.tool)))
+  return t !== null && (SHIPPED(t) || (Array.isArray(learned) && learned.some(k => isTool(k, t) && stillLearned(k, now))))
 }
 
 /** The calls on their way that the box of this server may be of. ⛔ The box names its server and no tool (Claude Code 2.1.354). Pure. */
@@ -108,18 +129,19 @@ export function raisedBy<T extends { tool: string }>(server: string, flying: rea
   return flying.filter(c => toolParts(c.tool)?.server === plain(server))
 }
 
-/** `mm click ...`: a step to hand over, or what came of one; else what the call should have been. Pure. */
-export function clickArgs(arg: string): { tool: string; step: string; brief: string } | { id: string; outcome: 'done' | 'no'; result: string } | string {
+/** `mm click ...`: a step to hand over, `drop` to take this thread's back, or what came of one; else what the call should have been. Pure. */
+export function clickArgs(arg: string): { tool: string; step: string; brief: string } | { id: string; outcome: 'done' | 'no'; result: string } | 'drop' | { bad: string } {
   const text = arg.trim()
+  if (/^drop$/i.test(text)) return 'drop'
   const back = /^(done|no)\s+([0-9a-fA-F-]{36})(?:\s+--\s*([\s\S]*))?$/i.exec(text)
   if (back) {
     const outcome = (back[1] as string).toLowerCase() as 'done' | 'no'
     const result = (back[3] ?? '').trim()
-    return isUuid(back[2] as string) && (outcome === 'no' || result) ? { id: (back[2] as string).toLowerCase(), outcome, result } : CLICK_BAD
+    return isUuid(back[2] as string) && (outcome === 'no' || result) ? { id: (back[2] as string).toLowerCase(), outcome, result } : { bad: CLICK_BAD }
   }
   const m = /^(\S+)\s+--\s+([\s\S]+)$/.exec(text)
   const brief = m?.[2]?.trim() ?? ''
-  if (!m || !brief || /^(?:done|no)$/i.test(m[1] as string)) return CLICK_BAD
+  if (!m || !brief || /^(?:done|no|drop)$/i.test(m[1] as string)) return { bad: CLICK_BAD }
   return { tool: capText(m[1] as string, 200), step: stepOf(brief), brief }
 }
 
@@ -252,7 +274,7 @@ export async function callStarts($: EngineInterface, e: object): Promise<Flying 
   const said = e as Record<string, unknown>
   const tool = String(said.tool ?? '')
   if (!seat || tool.startsWith('mcp__mm-bridge__')) return undefined
-  if (tool.startsWith('mcp__') && clickTool(tool, await storeGet<unknown>($, TOOLS_KEY, []).catch(() => []))) return 'stop'
+  if (tool.startsWith('mcp__') && clickTool(tool, await storeGet<unknown>($, TOOLS_KEY, []).catch(() => []), await $.clock.now())) return 'stop'
   const call: Flying = { id: String(said.tool_use_id ?? ''), seat, tool, e: said }
   flying.set(call.id, call)
   return call
@@ -264,7 +286,8 @@ export const withClickWords = <R extends { deny?: unknown }>(r: R, call: Flying)
 
 /**
  * ⛔ A server's own box is about to be drawn: true when it is refused, as it always is where nobody can see it. With one call of that server
- * on its way, that call's tool is remembered; with several, which one it was is not known, so none is, and each that does more than read is told.
+ * on its way, that call's tool is remembered (LEARNED_MS); with several, which one it was is not known, so none is, and each that does more than
+ * read is told.
  */
 export async function refuseBox($: EngineInterface, server: unknown): Promise<boolean> {
   if (!(await seatOf($))) return false
@@ -272,9 +295,11 @@ export async function refuseBox($: EngineInterface, server: unknown): Promise<bo
   for (const c of by) c.refused = by.length === 1 ? 'its' : 'maybe'
   const t = by.length === 1 ? toolParts((by[0] as Flying).tool) : null
   if (t) {
-    await patchStore<ClickTool[]>($, TOOLS_KEY, [], all => {
-      if (!Array.isArray(all) || all.some(k => k?.server === t.server && k?.tool === t.tool)) return false
-      all.push({ ...t })
+    const now = await $.clock.now()
+    await patchStore<Learned[]>($, TOOLS_KEY, [], all => {
+      if (!Array.isArray(all) || all.some(k => isTool(k, t) && stillLearned(k, now))) return false
+      // (one that ran out is learned anew, from now)
+      all.splice(0, all.length, ...all.filter(k => !isTool(k, t)), { ...t, at: now })
       if (all.length > 60) all.splice(0, all.length - 60)
     }).catch(() => {})
   }
@@ -364,17 +389,19 @@ async function clientHere($: EngineInterface): Promise<{ project_id?: string; ti
   }
 }
 
-/** ⛔ Where the step goes: OW's placement, kind `click` (always the person's own computer), and whether that computer is on. `on` null: none of theirs reported in 30 days. Undefined: OW did not say. */
+/** ⛔ Where the step goes: OW's placement, kind `click` (always the person's own computer), its name ('' when OW gave none), and whether it is on. `on` null: none of theirs reported in 30 days. Undefined: OW did not say. */
 async function computerFor($: EngineInterface, ow: Ow): Promise<{ name: string; on: boolean | null } | undefined> {
   try {
     const r = await $.http.fetch(`${ow.ext}/placement?kind=click`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
     const said = r.ok ? (JSON.parse(r.text) as { target?: unknown; machine_label?: unknown; computer_on?: unknown } | null) : null
     if (said?.target !== 'local' || !(typeof said.computer_on === 'boolean' || said.computer_on === null)) return undefined
-    return { name: cleanName(typeof said.machine_label === 'string' ? said.machine_label : '') || 'your computer', on: said.computer_on }
+    return { name: cleanName(typeof said.machine_label === 'string' ? said.machine_label : ''), on: said.computer_on }
   } catch {
     return undefined
   }
 }
+/** The step's question on the thread: the step, or which computer it waits for while that one is off. */
+const stepAsk = (to: { name: string; on: boolean | null } | undefined, step: string): string => (to?.on === false ? waitingFor(to.name || 'your computer', step) : step)
 
 /** The thread's question for its step: kept, unless a question that is not the bridge's stands there. Answers when it was kept. */
 async function askStep($: EngineInterface, sid: string, ask: string, was?: number): Promise<number | undefined> {
@@ -384,12 +411,55 @@ async function askStep($: EngineInterface, sid: string, ask: string, was?: numbe
   const at = await $.clock.now()
   return (await keepLaneWait($, sid, { type: 'only-you', ask, at })) ? at : was
 }
+/** When the question "open Claude on your own computer" (`nowhereAsk`) was kept on this thread, or undefined when it does not stand: it is the bridge's own, so the step's takes its place. */
+async function nowhereAt($: EngineInterface, sid: string): Promise<number | undefined> {
+  const now = await laneAsked($, sid).catch(() => undefined)
+  return now?.ask.startsWith(nowhereAsk('')) ? now.at : undefined
+}
+
+/**
+ * ⛔ `mm click drop`: every step THIS thread handed over that has no answer yet is taken back, whether nobody has it, a computer is starting
+ * it, or a thread there has it, archived or not. Nothing starts afterwards: a start, and a thread that opens with the step, ask OW first
+ * (`claim`, `take`). OW closes a step for the thread that asked alone, and never one with its answer: that still comes here (`clicksTick`).
+ */
+async function dropSteps($: EngineInterface, ow: Ow, seat: string): Promise<string> {
+  const me = `local_${seat}`
+  let seen: ReturnType<typeof clicksOf> = null
+  try {
+    const r = await $.http.fetch(`${ow.ext}/thread-waits`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
+    if (r.ok) seen = clicksOf(JSON.parse(r.text))
+  } catch {
+    // said below
+  }
+  if (!seen) return CLICK_NOT_DROPPED
+  // (a full list may leave some of this thread's out: those this server has on record are asked for by id)
+  const unlisted = seen.full ? Object.entries(outOf(await $.store.get(OUT_KEY))).flatMap(([id, c]) => (c.sid === seat && !seen.clicks.some(k => k.id === id) ? [id] : [])) : []
+  let n = 0
+  let unsaid = false
+  for (const id of [...seen.clicks.filter(c => c.sid === me && !c.outcome).map(c => c.id), ...unlisted]) {
+    const said = await sendWait($, ow, { action: 'clear', id, app_session_id: me, how: 'cleared' })
+    if (!said) unsaid = true
+    if (!said?.stored) continue
+    n++
+    let asked: number | undefined
+    await patchStore<Record<string, Out>>($, OUT_KEY, {}, all => {
+      asked = outOf(all)[id]?.asked
+      delete all[id]
+    })
+    if (asked !== undefined) await dropLaneAt($, seat, asked)
+  }
+  if (unsaid) return CLICK_NOT_DROPPED
+  const nowhere = await nowhereAt($, seat)
+  if (nowhere !== undefined) await dropLaneAt($, seat, nowhere)
+  return n ? clickDropped(n) : CLICK_NONE
+}
 
 /** `mm click ...`, whole. `over`: the thread on the person's computer has its answer and waits on them no more. */
 export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Promise<{ text: string; over?: true }> {
   const asked = clickArgs(arg)
-  if (typeof asked === 'string') return { text: asked }
   const seat = await seatOf($)
+  if (asked === 'drop') return { text: seat ? await dropSteps($, ow, seat) : CLICK_NONE }
+  if ('bad' in asked) return { text: asked.bad }
   if ('outcome' in asked) {
     // ⛔ the thread that asked never answers itself: only one on the person's computer does
     if (seat) return { text: CLICK_BAD }
@@ -398,8 +468,9 @@ export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Pro
   }
   if (!seat) return { text: CLICK_OWN }
   const to = await computerFor($, ow)
+  const nowhere = await nowhereAt($, seat)
   if (to?.on === null) {
-    await askStep($, seat, nowhereAsk(asked.step))
+    await askStep($, seat, nowhereAsk(asked.step), nowhere)
     return { text: CLICK_NOWHERE }
   }
   const said = await sendWait($, ow, {
@@ -408,14 +479,14 @@ export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Pro
   if (!said?.stored || !said.id) return { text: ANSWER_NOT_SENT }
   const { id } = said
   const at = await $.clock.now()
-  const ask = to?.on === false ? waitingFor(to.name, asked.step) : asked.step
-  const when = await askStep($, seat, ask)
+  // (the same line called again is the same step in OW, and its question stands already)
+  const when = await askStep($, seat, stepAsk(to, asked.step), nowhere ?? outOf(await $.store.get(OUT_KEY))[id]?.asked)
   await patchStore<Record<string, Out>>($, OUT_KEY, {}, all => {
     all[id] = { sid: seat, tool: asked.tool, step: asked.step, at, ...(when !== undefined ? { asked: when } : {}) }
     capped(all)
   })
   await $.state.set(OUT, { any: true, read: at })
-  return { text: clickKept(ask === asked.step ? `(${to?.name ?? 'your computer'})` : ask) }
+  return { text: clickKept(to?.name ?? '', to?.on === false) }
 }
 
 /** ⛔ How often a server thread asks after its step: each minute at first, then every five. */
@@ -467,8 +538,12 @@ export async function clicksTick($: EngineInterface, ow: Ow): Promise<void> {
     if (!open) return
     // its question stands while it does (a message the person typed here for something else took it off), and says so while their computer is off
     const to = open.taken ? undefined : await computerFor($, ow)
-    const when = await askStep($, seat, to?.on === false ? waitingFor(to.name, open.c.step) : open.c.step, open.c.asked)
-    if (when !== undefined && when !== open.c.asked) await change(open.id, o => ({ ...o, asked: when }))
+    const when = await askStep($, seat, stepAsk(to, open.c.step), open.c.asked)
+    if (when === undefined || when === open.c.asked) return
+    let kept = false
+    await change(open.id, o => ((kept = true), { ...o, asked: when }))
+    // ⛔ taken back meanwhile (`mm click drop`): its question goes too
+    if (!kept) await dropLaneAt($, seat, when)
   } catch {
     // the next minute
   }

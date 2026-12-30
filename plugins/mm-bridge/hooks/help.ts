@@ -53,8 +53,8 @@ export const HELP_INDEX = [
   // (0.7.141, scope stops) Opus's words, 2026-12-17
   '- "stop ours [<id8>] -- <why>": answers your stop on a line past the hours the client was told, when the extra time is still the quoted work.',
   '- "waiting <send|money|only-you|risk> -- <question>", "waiting queued ...", "waiting clear": what this thread waits on.',
-  // (0.7.189) words wanted: what each form is for, in one line
-  '- "click <tool> -- <brief>", "click done <id> -- <result>", "click no <id>": [TEXT NEEDED: mm help, one line: a server thread\'s step that needs a yes/no click, and its answer from the person\'s computer].',
+  // (0.7.189) Opus's words, 2026-12-29
+  `- "click <tool> -- <brief>": in a server thread, hands a step that needs a yes/no click to the person's own computer; "click drop" takes it back. On that computer, "click done <id> -- <result>" or "click no <id>" sends the answer.`,
   '- "update <client>", "start <client>", "start all": the person\'s only.',
   '- "build-raise [<time> [<time zone>]]": when a build run still open is raised again each business day; "help build": how build runs pin; "help plan": how plan runs pin (📐) and what the scope card\'s Proceed does.',
   '- "help [<command>]": this list, or one command\'s detail.',

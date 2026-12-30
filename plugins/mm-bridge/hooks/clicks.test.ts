@@ -4,9 +4,13 @@
 // Every client, thread, tool, computer and id below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
-import { CLICK_FORMAT, CLICK_OVER, CLICK_WORDS, boxSays, clickArgs, clickKickoff, clickOfPrompt, clickTool, clicksOf, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor } from './clicks'
+import {
+  CLICK_BAD, CLICK_CAME, CLICK_CLOSED, CLICK_NONE, CLICK_NOT_DROPPED, CLICK_NOWHERE, CLICK_OVER, CLICK_OWN, CLICK_UNSENT, CLICK_WORDS, KICKOFF, LEARNED_MS, OUTCOME,
+  boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, nowhereAsk, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor,
+} from './clicks'
 import type { Click } from './clicks'
 import { BOX_ASK } from './boxes'
+import { HELP_INDEX } from './help'
 import { LANE_WAITS } from './lane-waits'
 import { ANSWER_NOT_SENT } from './threads'
 import { ACME, HOUR, LONG, ME, NOW, SELF, SELF_CLI, ago, bandLines, feed, minutesOn, proposals, starts, thread, tickOnce, tool, turnEnds, waitId, world } from './register-world.test-helper'
@@ -57,13 +61,41 @@ describe('the parts that decide', () => {
       "This step needs a yes/no click, and nobody can see that box from a server thread. Nothing ran. Call mm with: click <tool> -- <what the step does and why, the exact thing to run or where its file is, how to check it worked, what this thread does next>. It then starts on the person's own computer. Never put a key or a password in it. Do not try the step again here and do not look for a way around the click. Carry on with whatever does not depend on it.",
     )
     expect(waitingFor("Sam's Mac", 'Add the column.')).toBe("Waiting for Sam's Mac to come on: Add the column.")
+    expect(nowhereAsk('Add the column.')).toBe('Open Claude on your own computer, so this step can ask you there: Add the column.')
+  })
+
+  test('the words that change with the facts: which computer, whether it is on, how many steps, and what a box asks', () => {
+    expect(clickKept("Sam's Mac", false)).toContain("The step starts by itself on Sam's Mac, at its next check. This thread")
+    expect(clickKept("Sam's Mac", true)).toContain("The step starts by itself on Sam's Mac, as soon as that computer is on. This thread")
+    expect(clickKept('', false)).toContain("The step starts by itself on the person's own computer, at its next check. This thread")
+    expect(clickDropped(1)).toContain('Taken back: the step this thread handed over will not start')
+    expect(clickDropped(2)).toContain('Taken back: 2 steps this thread handed over will not start')
+    const of = (...asks: string[]) => standingNote(asks.map(ask => ({ name: 'Fix the intake', ask })))
+    expect(of('Bash: Send the letter')).toBe('A box is waiting for your yes or no in "Fix the intake", on the server: Bash: Send the letter. Open that thread to answer it.')
+    for (const ask of ['Which plan?', 'Send it.', 'Go!']) expect(of(ask)).toBe(`A box is waiting for your yes or no in "Fix the intake", on the server: ${ask} Open that thread to answer it.`)
+    expect(of('Which plan?', 'x', 'y')).toBe('A box is waiting for your yes or no in "Fix the intake", on the server: Which plan? Open that thread to answer it. (+2 more)')
+    expect(of()).toBe('')
+  })
+
+  test('mm help says it in one line', () => {
+    expect(HELP_INDEX.split('\n').filter(l => l.includes('"click '))).toEqual([
+      '- "click <tool> -- <brief>": in a server thread, hands a step that needs a yes/no click to the person\'s own computer; "click drop" takes it back. On that computer, "click done <id> -- <result>" or "click no <id>" sends the answer.',
+    ])
   })
 
   test('only Supabase\'s apply_migration is known from the start, whatever its connector is called here', () => {
-    for (const t of ['mcp__claude_ai_Supabase__apply_migration', 'mcp__supabase__apply_migration', 'mcp__plugin_db_supabase__apply_migration']) expect(clickTool(t, [])).toBe(true)
-    for (const t of ['mcp__claude_ai_Supabase__execute_sql', 'mcp__other__apply_migration', 'mcp__notsupabase2__apply_migration', TOOL, 'Bash']) expect(clickTool(t, [])).toBe(false)
-    expect(clickTool(TOOL, [{ server: 'vendor_data', tool: 'apply_change' }])).toBe(true)
-    for (const bad of [null, 'x', {}, [null, 3, {}]]) expect(clickTool(TOOL, bad)).toBe(false)
+    for (const t of ['mcp__claude_ai_Supabase__apply_migration', 'mcp__supabase__apply_migration', 'mcp__plugin_db_supabase__apply_migration']) expect(clickTool(t, [], NOW)).toBe(true)
+    for (const t of ['mcp__claude_ai_Supabase__execute_sql', 'mcp__other__apply_migration', 'mcp__notsupabase2__apply_migration', TOOL, 'Bash']) expect(clickTool(t, [], NOW)).toBe(false)
+    expect(clickTool(TOOL, [{ server: 'vendor_data', tool: 'apply_change', at: NOW }], NOW)).toBe(true)
+    for (const bad of [null, 'x', {}, [null, 3, {}]]) expect(clickTool(TOOL, bad, NOW)).toBe(false)
+  })
+
+  test('⛔ a learned tool is stopped for 7 days; one with no date is not, and the shipped one always is', () => {
+    const learned = (at?: number) => [{ server: 'vendor_data', tool: 'apply_change', ...(at === undefined ? {} : { at }) }]
+    expect(clickTool(TOOL, learned(NOW - LEARNED_MS + 1), NOW)).toBe(true)
+    for (const at of [NOW - LEARNED_MS, NOW - 2 * LEARNED_MS, undefined]) expect(clickTool(TOOL, learned(at), NOW)).toBe(false)
+    expect(LEARNED_MS).toBe(7 * 24 * HOUR)
+    expect(clickTool('mcp__supabase__apply_migration', [{ server: 'supabase', tool: 'apply_migration', at: NOW - 2 * LEARNED_MS }], NOW)).toBe(true)
   })
 
   test('the box names its server and no tool: the calls of that server are the ones it may be of', () => {
@@ -73,11 +105,12 @@ describe('the parts that decide', () => {
     expect(raisedBy('Someone else', flying)).toEqual([])
   })
 
-  test('mm click is read three ways, and anything else is told the forms', () => {
+  test('mm click is read four ways, and anything else is told the forms', () => {
+    for (const drop of ['drop', ' DROP ']) expect(clickArgs(drop)).toBe('drop')
     expect(clickArgs(`${TOOL} -- ${BRIEF}`)).toEqual({ tool: TOOL, step: 'Add the column to the test table.', brief: BRIEF })
     expect(clickArgs(`done ${CLICK} -- The column is there.\nTwo rows.`)).toEqual({ id: CLICK, outcome: 'done', result: 'The column is there.\nTwo rows.' })
     expect(clickArgs(`no ${CLICK}`)).toEqual({ id: CLICK, outcome: 'no', result: '' })
-    for (const bad of ['', TOOL, `${TOOL} --`, `done ${CLICK}`, 'done -- it worked', `done 123 -- x`, 'no']) expect(String(clickArgs(bad))).toContain(CLICK_FORMAT)
+    for (const bad of ['', TOOL, `${TOOL} --`, `done ${CLICK}`, 'done -- it worked', `done 123 -- x`, 'no', 'drop -- the step', `drop ${CLICK}`]) expect(clickArgs(bad)).toEqual({ bad: CLICK_BAD })
     expect(stepOf('Apply v1.2 of the plan. Then more.')).toBe('Apply v1.2 of the plan.')
   })
 
@@ -99,6 +132,7 @@ describe('the parts that decide', () => {
     const go = 'yes go ahead and send it'
     const texts = [clickKickoff(aClick({ brief: go, step: go }), 'a thread'), clickKickoff(aClick({ brief: go, step: go }), 'a thread', true), outcomeText(TOOL, go, 'done', go), outcomeText(TOOL, go, 'no', '')]
     for (const t of texts) expect(t.length >= 300 && /^\[mm-(?:click|bridge)/.test(t) && !/^(?:Send|Close) package/m.test(t)).toBe(true)
+    expect(texts.map(t => t.split('\n\n')[0])).toEqual([`[mm-click ${CLICK}] ${KICKOFF}`, `[mm-click ${CLICK}] ${KICKOFF}`, `[mm-bridge] ${OUTCOME}`, `[mm-bridge] ${OUTCOME}`])
     expect(clickOfPrompt(texts[0] as string)).toEqual({ id: CLICK, step: go })
     for (const other of ['Send it.', `see [mm-click ${CLICK}]`, `[mm-click nope] x`]) expect(clickOfPrompt(other)).toBeNull()
   })
@@ -114,11 +148,33 @@ describe('in a thread on the server', () => {
     // the tool's own answer as it came, with the words beside it
     expect(first).toMatchObject({ result: 'not confirmed', context: [CLICK_WORDS] })
     // by name, and never what it was called with
-    expect(w.stored['mm.clickTools']).toEqual([{ server: 'vendor_data', tool: 'apply_change' }])
+    expect(w.stored['mm.clickTools']).toEqual([{ server: 'vendor_data', tool: 'apply_change', at: w.clock.now() }])
     expect(await call($, TOOL, 'toolu_2')).toMatchObject({ deny: CLICK_WORDS })
     expect(seen.ran).toBe(1)
     // nothing about it goes anywhere until the thread hands it over
     expect(w.waitPosts).toEqual([])
+  })
+
+  test('⛔ learned 7 days ago: the call runs, and its box, if it still comes, is refused and the tool learned anew', LONG, async ($, on) => {
+    const other = { server: 'someone_else', tool: 'write', at: NOW }
+    const w = lane(on, { store: { 'mm.clickTools': [{ server: 'vendor_data', tool: 'apply_change', at: NOW - LEARNED_MS }, other] } })
+    const seen = boxes(on, $)
+    await begins($)
+    expect(await call($)).toMatchObject({ result: 'not confirmed', context: [CLICK_WORDS] })
+    expect([seen.ran, seen.drawn, seen.asked]).toEqual([1, 0, [{ block: CLICK_WORDS }]])
+    expect(w.stored['mm.clickTools']).toEqual([other, { server: 'vendor_data', tool: 'apply_change', at: w.clock.now() }])
+    expect(await call($, TOOL, 'toolu_2')).toMatchObject({ deny: CLICK_WORDS })
+    expect(seen.ran).toBe(1)
+  })
+
+  test('learned 7 days ago, and its box comes no more: it runs, and runs again', LONG, async ($, on) => {
+    lane(on, { store: { 'mm.clickTools': [{ server: 'vendor_data', tool: 'apply_change', at: NOW - LEARNED_MS }] } })
+    on('tool.call', { tool: TOOL } as never, (() => ({ result: 'changed' })) as never)
+    await begins($)
+    for (const id of ['toolu_1', 'toolu_2']) {
+      const r = await call($, TOOL, id)
+      expect([r.result, r.context, r.deny]).toEqual(['changed', undefined, undefined])
+    }
   })
 
   test('Supabase\'s apply_migration never runs there, not even once', LONG, async ($, on) => {
@@ -158,7 +214,7 @@ describe('in a thread on the server', () => {
     const w = lane(on)
     await begins($)
     const said = await tool($, `click ${TOOL} -- ${BRIEF}`)
-    expect(said).toContain("Sam's Mac 1a2b3c")
+    expect(said).toBe(clickKept("Sam's Mac 1a2b3c", false))
     expect(posts(w, 'open')).toEqual([{ action: 'open', kind: 'click', app_session_id: `local_${SELF_CLI}`, cli_session_id: SELF_CLI, on_server: true, tool: TOOL, question: 'Add the column to the test table.', brief: BRIEF }])
     expect(laneAsk(w)).toMatchObject({ type: 'only-you', ask: 'Add the column to the test table.' })
     // nothing starts from here
@@ -168,7 +224,7 @@ describe('in a thread on the server', () => {
   test('the computer is off: the question says which one it waits for, until a thread there has the step', LONG, async ($, on) => {
     const w = lane(on, PLACE({ computer_on: false }))
     await begins($)
-    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toBe(clickKept("Sam's Mac 1a2b3c", true))
     const waits = "Waiting for Sam's Mac 1a2b3c to come on: Add the column to the test table."
     expect(laneAsk(w)?.ask).toBe(waits)
     await minutesOn(w, 2)
@@ -181,9 +237,27 @@ describe('in a thread on the server', () => {
   test('no computer of theirs in 30 days: nothing goes on the list, and the question stays here', LONG, async ($, on) => {
     const w = lane(on, PLACE({ computer_on: null, machine_label: null }))
     await begins($)
-    expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toContain('no computer')
+    expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toBe(CLICK_NOWHERE)
     expect(w.waitPosts).toEqual([])
-    expect(laneAsk(w)?.ask).toContain('Add the column to the test table.')
+    expect(laneAsk(w)?.ask).toBe(nowhereAsk('Add the column to the test table.'))
+  })
+
+  test('their computer is on after all, and the same line is called again: the step is handed over, its question takes the other\'s place, and goes with its answer', LONG, async ($, on) => {
+    let on30: boolean | null = null
+    const w = lane(on, { clickPlace: () => ({ status: 200, body: { target: 'local', machine_label: null, computer_on: on30 } }) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    on30 = true
+    // called twice more: one step in OW, and one question
+    for (let i = 0; i < 2; i++) {
+      expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toBe(clickKept('', false))
+      expect(laneAsk(w)?.ask).toBe('Add the column to the test table.')
+      await w.clock.advance(1_000)
+    }
+    expect(w.waitRows).toHaveLength(1)
+    Object.assign(w.waitRows[0] as object, { outcome: 'done', result: 'ok' })
+    await minutesOn(w, 3)
+    expect(laneAsk(w)).toBe(undefined)
   })
 
   test('OW did not take it: said, and nothing is on record as if someone would do it', LONG, async ($, on) => {
@@ -230,8 +304,98 @@ describe('in a thread on the server', () => {
     const w = lane(on)
     await begins($)
     await tool($, `click ${TOOL} -- ${BRIEF}`)
-    expect(await tool($, `click done ${waitId(0)} -- it worked`)).toContain(CLICK_FORMAT)
+    expect(await tool($, `click done ${waitId(0)} -- it worked`)).toBe(CLICK_BAD)
     expect(posts(w, 'result')).toEqual([])
+  })
+})
+
+describe('mm click drop: a step is taken back by the thread that asked', () => {
+  const MINE = `local_${SELF_CLI}`
+
+  test('none handed over: said, and nothing is sent', LONG, async ($, on) => {
+    const w = lane(on)
+    await begins($)
+    expect(await tool($, 'click drop')).toBe(CLICK_NONE)
+    expect(w.waitPosts).toEqual([])
+  })
+
+  for (const [what, state] of [
+    ['nobody has', {}],
+    ['a computer is starting', { claimed_at: ago(0) }],
+    ['a thread there has, archived or not', { taken_session_id: 'local_taken0001' }],
+  ] as const) {
+    test(`one, that ${what}: closed in OW for this thread alone, and its question goes and stays gone`, LONG, async ($, on) => {
+      const w = lane(on)
+      await begins($)
+      await tool($, `click ${TOOL} -- ${BRIEF}`)
+      Object.assign(w.waitRows[0] as object, state)
+      const id = w.waitRows[0]?.id
+      expect(await tool($, 'click drop')).toBe(clickDropped(1))
+      expect(posts(w, 'clear')).toEqual([{ action: 'clear', id, app_session_id: MINE, how: 'cleared' }])
+      expect([w.waitRows, laneAsk(w), w.stored['mm.clicksOut']]).toEqual([[], undefined, {}])
+      await minutesOn(w, 6)
+      expect([laneAsk(w), w.prompts]).toEqual([undefined, []])
+      expect(await tool($, 'click drop')).toBe(CLICK_NONE)
+    })
+  }
+
+  test('two: both, and a question of the thread\'s own stays', LONG, async ($, on) => {
+    const w = lane(on)
+    await begins($)
+    await tool($, 'waiting send -- Send the letter to Pat?')
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    await tool($, `click ${TOOL} -- Add the index to the test table. Run: ~/work/index.sql`)
+    expect(w.waitRows.filter(r => r.kind === 'click')).toHaveLength(2)
+    expect(await tool($, 'click drop')).toBe(clickDropped(2))
+    expect(w.waitRows.filter(r => r.kind === 'click')).toEqual([])
+    expect(laneAsk(w)?.ask).toBe('Send the letter to Pat?')
+  })
+
+  test('⛔ another thread\'s step is not this one\'s to take back, and stays', LONG, async ($, on) => {
+    const w = lane(on, { waits: [row()] })
+    await begins($)
+    expect(await tool($, 'click drop')).toBe(CLICK_NONE)
+    expect([w.waitPosts, w.waitRows.map(r => r.id)]).toEqual([[], [CLICK]])
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    expect(await tool($, 'click drop')).toBe(clickDropped(1))
+    expect(w.waitRows.map(r => r.id)).toEqual([CLICK])
+  })
+
+  test('⛔ one that has its answer is not taken back: the answer still comes', LONG, async ($, on) => {
+    const w = lane(on)
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    Object.assign(w.waitRows[0] as object, { outcome: 'done', result: 'Two rows are there.' })
+    expect(await tool($, 'click drop')).toBe(CLICK_NONE)
+    await minutesOn(w, 2)
+    expect(w.prompts.map(p => p.text)).toEqual([outcomeText(TOOL, 'Add the column to the test table.', 'done', 'Two rows are there.')])
+  })
+
+  test('OW does not answer, the read or the change: said, the step and its question stay, and the next call takes it back', LONG, async ($, on) => {
+    let down: 'read' | 'change' | '' = ''
+    const w = lane(on, { threadWaits: () => (down === 'read' ? { status: 503 } : undefined) as never, waitPost: b => (down === 'change' && b.action === 'clear' ? { status: 503 } : undefined) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    for (down of ['read', 'change'] as const) {
+      expect(await tool($, 'click drop')).toBe(CLICK_NOT_DROPPED)
+      expect([w.waitRows.length, laneAsk(w)?.ask]).toEqual([1, 'Add the column to the test table.'])
+    }
+    down = ''
+    expect(await tool($, 'click drop')).toBe(clickDropped(1))
+  })
+
+  test('taken back while the bridge puts its question up again: the question does not come back', LONG, async ($, on) => {
+    // the drop comes whole while the next look asks where the step goes: that look has the step still, and nothing of it on record any more
+    let during: () => Promise<string> | string = () => ''
+    let dropped = ''
+    const w = lane(on, { clickPlace: async () => ((dropped = await during()), { status: 200, body: { target: 'local', machine_label: null, computer_on: false } }) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    during = () => ((during = () => dropped), tool($, 'click drop'))
+    await minutesOn(w, 1)
+    expect(dropped).toBe(clickDropped(1))
+    await minutesOn(w, 2)
+    expect([laneAsk(w), w.stored['mm.clicksOut']]).toEqual([undefined, {}])
   })
 })
 
@@ -315,7 +479,9 @@ describe('the person\'s own computer is unchanged', () => {
       await (where === 'in the app' ? tickOnce($, w) : begins($))
       const r = await call($, 'mcp__claude_ai_Supabase__apply_migration')
       expect([seen.ran, seen.drawn, r.deny, r.context]).toEqual([1, 1, undefined, undefined])
-      expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toContain('own computer')
+      expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toBe(CLICK_OWN)
+      // (a step is taken back only where it was asked)
+      expect(await tool($, 'click drop')).toBe(CLICK_NONE)
       expect(w.waitPosts).toEqual([])
       expect(w.stored['mm.clickTools']).toBe(undefined)
     })
@@ -416,13 +582,42 @@ describe('the person\'s computer starts the step', () => {
     test(`mm click ${outcome} goes back to OW once, and this thread waits no more`, LONG, async ($, on) => {
       const w = mac(on, { waits: [row({ taken_session_id: SELF })], store: { 'mm.waiting': { [SELF]: { type: 'only-you', ask: 'Add the column.', at: NOW, loose: true } } } })
       await tickOnce($, w)
-      await tool($, `click ${words}`)
+      expect(await tool($, `click ${words}`)).toBe(CLICK_CAME)
       expect(w.waitRows.find(r => r.id === CLICK)).toMatchObject({ outcome, result })
       expect((w.stored['mm.waiting'] as Record<string, unknown>)[SELF]).toBe(undefined)
-      expect(await tool($, `click done ${CLICK} -- again`)).toContain('already answered')
+      expect(await tool($, `click done ${CLICK} -- again`)).toBe(CLICK_CLOSED)
       expect(w.waitRows.find(r => r.id === CLICK)).toMatchObject({ outcome, result })
     })
   }
+
+  test('OW does not take the answer: said, and the thread waits on', LONG, async ($, on) => {
+    const w = mac(on, { waits: [row({ taken_session_id: SELF })], waitPost: b => (b.action === 'result' ? { status: 503 } : undefined), store: { 'mm.waiting': { [SELF]: { type: 'only-you', ask: 'Add the column.', at: NOW, loose: true } } } })
+    await tickOnce($, w)
+    expect(await tool($, `click done ${CLICK} -- The column is there.`)).toBe(CLICK_UNSENT)
+    expect((w.stored['mm.waiting'] as Record<string, unknown>)[SELF]).toBeTruthy()
+  })
+
+  test('⛔ a step that was taken back: its card goes, a thread that opens with it runs nothing, and an answer to it is not recorded', LONG, async ($, on) => {
+    const w = mac(on, { waits: [row()], startMissing: false })
+    await tickOnce($, w)
+    await minutesOn(w, 2)
+    expect(proposals(w).filter(c => String(c.args.prompt).startsWith(`[mm-click ${CLICK}]`))).toHaveLength(1)
+    // the server thread called mm click drop
+    w.waitRows.length = 0
+    await minutesOn(w, 8)
+    expect(w.calls.some(c => c.tool === 'dismiss_task')).toBe(true)
+    await $.prompt.submit({ text: clickKickoff(aClick(), 'Fix the intake'), wait: false, origin: { kind: 'sdk' } } as never)
+    expect(w.prompts.at(-1)?.text).toBe(CLICK_OVER)
+    expect(await tool($, `click done ${CLICK} -- The column is there.`)).toBe(CLICK_CLOSED)
+    expect(starts(w)).toEqual([])
+  })
+
+  test('taken back between this computer\'s look and its start: nothing starts', LONG, async ($, on) => {
+    const w = mac(on, { waits: [row()], waitPost: b => (b.action === 'claim' ? { status: 200, body: { ok: true, stored: false } } : undefined) })
+    await tickOnce($, w)
+    await minutesOn(w, 3)
+    expect([starts(w), proposals(w)]).toEqual([[], []])
+  })
 
   test('a box that stands in a server thread is said in the band, starts nothing, and goes when its thread did', LONG, async ($, on) => {
     const w = mac(on, { waits: [row({ kind: 'box', tool: null, brief: null, question: 'Bash: Send the letter', updated_at: ago(0.05) })] })
