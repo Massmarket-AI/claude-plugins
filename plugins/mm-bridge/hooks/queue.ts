@@ -632,6 +632,13 @@ export type Newest = { mail: number; pkg: number; task: number }
 /** Who sends a package that waits for the founder's OK, when the feed names no owner for the client. */
 export const NOBODY = 'nobody on record'
 
+/**
+ * (0.7.189) One of the viewer's own dated tickets on a client: when it is due (an owed ETA: when that is needed by) and, where OW gives
+ * one, when its work must start. `ask`: it wants an ETA or an owner from them, not the work itself. `call`: a booked call's
+ * (`BOOKING_PREFIX`), due as the call starts, its title without that prefix.
+ */
+export type DatedRef = { id: string; title: string; due: number; start?: number; ask?: 'eta' | 'owner'; call?: true }
+
 export type QueueItem = {
   projectId: string
   projectName: string
@@ -786,6 +793,11 @@ export type QueueItem = {
   pickedAt?: number
   /** (0.7.185) Why the client's package is back after a send that was scheduled did not go (the feed's `scheduled_send_note`). Absent otherwise. */
   sendNote?: string
+  /**
+   * (0.7.189, pin-why.ts) The viewer's own dated tickets here, each with its id, its title and its own times, soonest first: what a
+   * pinned thread is told holds its pin, one line each. Absent with none, and on an item an older version stored: read `datedOf(it)`.
+   */
+  dated?: DatedRef[]
   /** (0.7.27) The viewer's own pace on this client (the row they hold). Absent with none, and on an item an older version stored: read `paceOf(it)`. */
   pace?: PaceRef
   /** (0.7.27) The earliest start-by of the viewer's own tickets here whose work has not started (OW status `in_progress` is the one sign it has). Past it, the client is `behind · not started`. */
@@ -933,6 +945,10 @@ export const etaAsksOf = (it: Pick<QueueItem, 'etaAsks'>): EtaRef[] => (Array.is
 
 /** (0.7.15, owner asks) The viewer's tickets on a client to give an owner, as its item holds them: none on an item an older version stored. */
 export const assignAsksOf = (it: Pick<QueueItem, 'assignAsks'>): AssignRef[] => (Array.isArray(it.assignAsks) ? it.assignAsks : [])
+
+/** (0.7.189) The viewer's own dated tickets on a client, soonest first, read as data (`QueueItem.dated`). */
+export const datedOf = (it: Pick<QueueItem, 'dated'>): DatedRef[] =>
+  (Array.isArray(it.dated) ? it.dated : []).filter(d => d && isUuid(d.id) && typeof d.title === 'string' && Number.isFinite(d.due))
 
 /** (0.7.4) The founder's teammates' late internal tickets on a client, as its item holds them. */
 export const matesOf = (it: Pick<QueueItem, 'mates'>): MateRef[] => (Array.isArray(it.mates) ? it.mates : [])
@@ -3392,6 +3408,14 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
       mine(it, Number.isFinite(startBy) && startBy < due ? startBy : due, internalClock)
       // (0.7.27) past it with no sign the work started, the client is `behind · not started` (`statusOf`)
       if (Number.isFinite(startBy) && startBy < due && tk.status !== 'in_progress') it.startBy = Math.min(it.startBy ?? Infinity, startBy)
+      // (0.7.189) with its own times, for the list of what holds the pin (pin-why.ts)
+      if (Number.isFinite(due) && isUuid(tk.ticket_id)) {
+        const starts = Number.isFinite(startBy) && startBy < due ? { start: startBy } : {}
+        const call = !etaAsk && !assignAsk && typeof tk.title === 'string' && tk.title.startsWith(BOOKING_PREFIX)
+        const title = cleanText(call ? tk.title.slice(BOOKING_PREFIX.length) : tk.title, MATE_TITLE_MAX) || 'Untitled ticket'
+        const ref: DatedRef = { id: tk.ticket_id.toLowerCase(), title, due, ...starts, ...(etaAsk ? { ask: 'eta' as const } : assignAsk ? { ask: 'owner' as const } : call ? { call: true as const } : {}) }
+        it.dated = [...datedOf(it), ref].sort((a, b) => (a.start ?? a.due) - (b.start ?? b.due))
+      }
       if (undatedRow && !etaAsk) undated(it)
       if (k === 'undated') it.undatedTasks = (it.undatedTasks ?? 0) + 1
       if (etaAsk) it.etaAsks = [...etaAsksOf(it), { id: tk.ticket_id, title: cleanText(tk.title, MATE_TITLE_MAX) || 'Untitled ticket', neededBy }].sort((a, b) => a.neededBy - b.neededBy)
@@ -4656,6 +4680,19 @@ const DRY_RUN = /(?:^|\s)--dry-run\b/
 export function isClosingRoute(command: unknown): boolean {
   if (typeof command !== 'string' || command.length > 200_000) return false
   return VIA_HELPER.test(command) || (VIA_URL.test(command) && WRITE_WORD.test(command)) || (VIA_PACKAGE_SENDER.test(command) && !DRY_RUN.test(command))
+}
+
+/**
+ * (0.7.189) A write to a ticket (`POST /ticket-status`: its status, date, owner or note): the list is read again at once, as after a closed
+ * package. Until 0.7.189 it waited for the five-minute sync, so a thread stayed pinned for a ticket it had just closed. ⛔ Apart from
+ * `isClosingRoute`: a ticket's change never makes the thread's link the person's (`claimUsed`).
+ */
+const TICKET_ROUTE = String.raw`\/ticket-status(?![\w\/-])`
+const TICKET_VIA_HELPER = new RegExp(String.raw`\bmm-api\.mjs["']?\s+ext\s+${WRITE}\s+["']?${TICKET_ROUTE}`)
+const TICKET_VIA_URL = new RegExp(String.raw`\/api\/ext${TICKET_ROUTE}`)
+export function isTicketRoute(command: unknown): boolean {
+  if (typeof command !== 'string' || command.length > 200_000) return false
+  return TICKET_VIA_HELPER.test(command) || (TICKET_VIA_URL.test(command) && WRITE_WORD.test(command))
 }
 
 /** The name 0.5.1 gave it (a reply draft was sent or discarded); the same test now. */

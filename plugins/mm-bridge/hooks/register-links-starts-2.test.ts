@@ -329,7 +329,7 @@ describe('the band above the prompt: what needs the person, from any thread', ()
         'Pinned for you, due Tue 8 AM (21h left): the reply to Acme Roofing is drafted and yours to send.',
         `Needs you: 1 pinned · 2 with no thread: Cedar Dental, Bolt Staffing. ${chipIn('Cedar Dental', '4 PM', 'Acme Roofing')} ${chipIn('Bolt Staffing', 'Tue 9 AM', 'Acme Roofing')}`,
       ],
-      buttons: [['mm-start-missing', 'Start missing threads (2)']],
+      buttons: [['mm-clear-pin', 'Clear this pin'], ['mm-start-missing', 'Start missing threads (2)']],
     })
   })
 
@@ -345,14 +345,14 @@ describe('the band above the prompt: what needs the person, from any thread', ()
       expect(w.opened.at(-1)).toEqual({ id: 'mm-queue', title: 'Acme Roofing' })
       const open = await drawn($)
       expect(open.texts).not.toContain(WAITING)
-      expect(open.buttons).toEqual([['mm-start-missing', 'Start missing threads (2)']])
+      expect(open.buttons).toEqual([['mm-clear-pin', 'Clear this pin'], ['mm-start-missing', 'Start missing threads (2)']])
       // the person closes it: the band offers it again, the rest as it was (the kit raises no close of the person's: the next
       // sync draws the band, as `rememberClose` does at once)
       person.close()
       await w.clock.advance(60_000)
       const closed = await drawn($)
       expect(closed.texts).toEqual([WAITING, ...open.texts])
-      expect(closed.buttons).toEqual([['mm-open-waiting', 'Open the side pane'], ['mm-start-missing', 'Start missing threads (2)']])
+      expect(closed.buttons).toEqual([['mm-open-waiting', 'Open the side pane'], ['mm-clear-pin', 'Clear this pin'], ['mm-start-missing', 'Start missing threads (2)']])
       // pressed: the pane opens at Acme's part, and the band is drawn again at once, with neither the line nor its button
       const band = await bandOf($)
       const before = w.opened.length
@@ -372,7 +372,7 @@ describe('the band above the prompt: what needs the person, from any thread', ()
       const person = personClose(on, BOLT)
       await started($, w)
       const open = await drawn($)
-      expect(open.buttons.map(b => b[0])).toEqual(['mm-start-missing'])
+      expect(open.buttons.map(b => b[0])).toEqual(['mm-clear-pin', 'mm-start-missing'])
       person.close()
       await w.clock.advance(60_000)
       const closed = await drawn($)
@@ -396,7 +396,7 @@ describe('the band above the prompt: what needs the person, from any thread', ()
       person.close()
       await w.clock.advance(60_000)
       expect(await drawn($)).toEqual(open)
-      expect(open.buttons).toEqual([['mm-start-missing', 'Start missing threads (2)']])
+      expect(open.buttons).toEqual([['mm-clear-pin', 'Clear this pin'], ['mm-start-missing', 'Start missing threads (2)']])
       expect(open.texts).not.toContain(WAITING)
     })
   })
