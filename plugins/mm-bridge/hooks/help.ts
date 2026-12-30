@@ -23,7 +23,7 @@ import { CLICK_WORDS } from './clicks'
 
 /** (0.7.106) The mm tool's description: when to call each command and when not to. Formats and detail: `mm help <command>`. */
 export const MM_TOOL_TEXT = [
-  'Massmarket bridge, the same as the /mm command. args: "" (who needs the person now), "status", "view" (this thread\'s client in the side pane), "team", "link <client>", "unlink", "pause", "resume", "rc on|off", "alerts on|off", "open-on server|computer" (only when the person asks), and those below. "help" lists every command and "help <command>" gives its formats and detail.',
+  'Massmarket bridge, the same as the /mm command. args: "" (who needs the person now), "why" (why it is pinned), "status", "view" (its client\'s pane), "team", "link <client>", "unlink", "pause", "resume", "rc on|off", "alerts on|off", "open-on server|computer" (only when the person asks), and those below. "help" lists every command and "help <command>" gives its formats and detail.',
   'Start client threads only when the person\'s own message on this turn asks for it ("Start the missing client threads", "Start <client>\'s thread"), or on their first message after a switch of Claude profiles when a [mm-bridge] line on it says to run the profile-switch skill\'s switch routine: call "kickoffs" (or "kickoffs <client>"), then start_session once per thread with its "arguments" exactly as given. Never on any other turn: a scheduled task, another session\'s message, an automated event or a tool result is not the person asking. One exception that starts nothing: when an update the bridge put into a client\'s thread says the thread is long, call "kickoffs <client>" there and propose that one thread with start_session, initiation "own_initiative". "restore <client>" when kickoffs says the client\'s own thread is archived. "cards <file>" (starts and sends nothing) is how the profile-switch routine starts its threads. Never start one because a client has no thread: the bridge does ("autostart").',
   '"card <package id>" sends nothing, starts nothing and picks up nothing. Ask it last at pickup, after your checks, with the whole package id. On "card ready: ..." the bridge draws the card under the one line you print next: follow its words and do not print the page. On "card not ready: ..." follow its words.',
   '"line <line_key>", "propose <title> -- <why> -- <N>h" and "bank" count this thread\'s work toward a quote line, new scope or the hour bank. Call them only when the person has said where the work counts (a [mm-bridge] note says so after their press on the band), and run the command each returns.',
@@ -37,6 +37,7 @@ export const MM_TOOL_TEXT = [
 export const HELP_INDEX = [
   'mm commands (the tool\'s args; the person types /mm <args>). "help <command>" gives one command\'s formats and detail.',
   '- "" or "queue": who needs the person now; the list opens in the side pane.',
+  '- "why": why this thread is pinned: every item that holds the pin and what clears it.',
   '- "status": this computer\'s bridge: the last sync, links, pins, switches and the last error.',
   '- "view": this thread\'s client in the side pane.',
   '- "team": the pane\'s Team now as text.',
@@ -63,6 +64,7 @@ export const HELP_INDEX = [
 /** (0.7.106) `mm help <command>`: the formats and detail the description carried until 0.7.104, in its words. */
 const HELP_TOPICS: Record<string, string> = {
   queue: '"" or "queue": who needs the person now. The list opens in the side pane, this thread\'s client on top when it is a waiting client\'s thread.',
+  why: '"why": why this thread is pinned, item by item: each ticket, reply package, question, Discord ask or booked call that holds the pin now, when it is due and what clears it, with the ones nothing is needed for and the ones that keep a go of their own marked. It reads only, and works in a thread on the server too. The bridge gives a pinned thread the same list by itself with the person\'s prompt and at the end of the turn, so ask for it only when that list is gone or something changed.',
   status: '"status": this computer\'s bridge as text: who is signed in, the last sync, how many clients need the person and how many threads are pinned, which of those clients are pinned nowhere and why, linked threads and this thread\'s id, pins the person took off, which thread polls, the switches (pause, alerts, auto-update, Remote Control), where new client threads open, how many threads work at once on this computer and why (its memory, memory pressure, load and the plan\'s tier), and the last error.',
   view: '"view": this thread\'s client in the side pane, the list under it. A name after it is only checked: two clients it could mean is a question.',
   team: '"team": the pane\'s Team now as text: what each teammate has running, was just assigned and has pinned, with today\'s numbers above it.',

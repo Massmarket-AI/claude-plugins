@@ -2052,7 +2052,7 @@ describe('(0.7.41) a sent package leaves the side pane, and the chat says while 
     await w.clock.advance(60_000)
     const band = await bandTexts($)
     expect(band.texts[0]).toBe(WAITING)
-    expect(band.buttons).toEqual([['mm-open-waiting', 'Open the side pane'], ['mm-start-missing', 'Start missing threads (2)']])
+    expect(band.buttons).toEqual([['mm-open-waiting', 'Open the side pane'], ['mm-clear-pin', 'Clear this pin'], ['mm-start-missing', 'Start missing threads (2)']])
     const b = await bandOf($)
     const opened = w.opened.length
     await b.press({ key: 'mm-open-waiting' })

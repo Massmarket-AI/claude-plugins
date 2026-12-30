@@ -373,6 +373,8 @@ export function world(on: On, opts: WorldOptions = {}) {
   const threads = new Map<string, Thread>([self, ...(opts.threads ?? [thread('local_other', 'Unrelated notes', 100)])].map(t => [t.sessionId, { ...t }]))
   const calls: Call[] = []
   const prompts: Array<{ text: string; origin: unknown }> = []
+  /** (0.7.189) What each of them carried for the model alone (`context`), in the same order. */
+  const contexts: string[][] = []
   const opened: Array<{ id: string; title?: string }> = []
   const toasts: string[] = []
   const fetched: string[] = []
@@ -968,6 +970,7 @@ export function world(on: On, opts: WorldOptions = {}) {
     if (goes === 'drop') return { drop: 'a Stop hook stands' }
     if (goes === 'throws') throw new Error('the session could not take a prompt')
     prompts.push({ text: e.text, origin: e.origin })
+    contexts.push([...((e as { context?: readonly string[] }).context ?? [])])
     return { text: e.text }
   })
   // (0.5.25) the person's prompt box: what a Start press reads, and what it writes there
@@ -999,7 +1002,7 @@ export function world(on: On, opts: WorldOptions = {}) {
   const minted = () => calls.filter(c => c.tool === 'spawn_task')
   return {
     mediaAsks, mediaDisk, mediaRuns, loadReads, idRuns, reapRuns, roomPosts, waitPosts, waitRows,
-    clock, stored, storeCalls, threads, calls, prompts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, yesPosts, placementPosts, browserPosts, portionAsks, gitRuns,
+    clock, stored, storeCalls, threads, calls, prompts, contexts, opened, toasts, fetched, registered, acted, minted, reads, stats, hookReads, lists, written, appended, notices, ran, keyRuns, renders, shell, box, fills, resolves, statuses, closes, scopePosts, pinPosts, yesPosts, placementPosts, browserPosts, portionAsks, gitRuns,
     /** The app calls that change a thread: a rename, a pin, a message, a chip. (Reading this session's own usage, withdrawing a chip, and (0.7.108) searching the transcripts change none.) */
     writes: () => calls.filter(c => !['get_session', 'list_sessions', 'get_usage', 'dismiss_task', 'search_session_transcripts'].includes(c.tool)).map(c => [c.tool, c.args.session_id ?? '', c.args.title ?? c.args.pinned ?? ''].join(' | ')),
     /** The chips this session asked the app to withdraw, by their ids. */

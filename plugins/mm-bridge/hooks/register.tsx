@@ -3,7 +3,7 @@ import type { Elements, EngineInterface, Register, RenderElement } from 'claude-
 import type { MmBand, MmBrowser, MmBrowserAsk, MmBrowserChoice, MmCard, MmFolds, MmTeamNow, MmLineAsk, MmLineChoice, MmNotice, MmPeople, MmPerson, MmProject, MmQueue, MmSuggestion, MmTeam, MmTrack, MmTrackLine, MmView } from '../types'
 
 import {
-  INTERNAL_OPS, INTERNAL_PROJECTS, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
+  INTERNAL_OPS, INTERNAL_PROJECTS, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
   peopleRows, routeChoices, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, threadTitle, titleFor,
   asksMarkdown, needsYouNow, olderHeading, olderMarkdown, openAsks, queueMarkdown, queuedOf, shownText,
   hasDue, clientActivity, isRecent, mayStart,
@@ -16,6 +16,9 @@ import {
 import type { Feed, QueueItem } from './queue'
 import { SERVER_NAME_FIRST_MS, SERVER_NAME_MS, giveServerName, noteServerWork, quietRow } from './server-names'
 import { giveServerNews } from './server-news'
+// (0.7.189) why this thread is pinned, given to its Claude: with a prompt, at the turn's end, and as `mm why`
+import { CLEAR_PIN } from './pin-why'
+import { SETTLED_AFTER_MS, noteSettled, pressClearPin, promptWhy, takeSettled, whyAnswer, whyStatus, whyTurnBegan, wrapUp } from './pin-why-here'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
   newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex,
@@ -8475,6 +8478,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   const arg = rest.join(' ')
   // (0.7.106) reads nothing: every command, or one command's formats and detail (what the tool's description no longer carries)
   if (verb === 'help') return helpText(arg)
+  // (0.7.189) reads only, and answers wherever the thread runs: why it is pinned, item by item
+  if (verb === 'why') return whyAnswer($, () => fetchFeed($))
   // ⛔ (0.7.142) a satellite keeps no record of the person's: every command but help and status says where it is kept
   // (0.7.155) and `waiting`: a server thread's question goes to OW, and the bridge in the person's app pins it (`answerCommand`)
   // (0.7.181) and three that only read: the list and Team now, in words and read from OW now, and `card`, whose answer a thread acts on
@@ -8598,6 +8603,8 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       ...(paused || (await satelliteHere($)) ? [] : notPinnedStatus(last)),
       ...(late > 0 ? [`${split.behind > 0 ? teamSplitText(split) : `${LATE_WITH_TEAM}: ${late}`} (${teamLateWho(team)})`] : []),
       `linked threads: ${Object.keys(links).length} · this thread: ${await selfId($)}`,
+      // (0.7.189) and how much holds this one's pin
+      ...(await whyStatus($, () => fetchFeed($))),
       // (0.6.0) every thread with a current project, and the second threads among them
       await currentLine($),
       `pins you took off: ${off}`,
@@ -11025,7 +11032,7 @@ export const register: Register = on => {
     try {
       await $.command.register({
         name: 'mm',
-        description: 'Massmarket: /mm (what needs you) · /mm link <client> · /mm update <client> · /mm start <client> · /mm start all · /mm restore <client> · /mm view · /mm team · /mm unlink · /mm status · /mm pause|resume · /mm rc on|off · /mm alerts on|off · /mm open-on server|computer · /mm line <line key> · /mm propose <title> -- <why> -- <N>h · /mm bank · /mm card <package id> · /mm help',
+        description: 'Massmarket: /mm (what needs you) · /mm link <client> · /mm update <client> · /mm start <client> · /mm start all · /mm restore <client> · /mm view · /mm team · /mm unlink · /mm why (why this thread is pinned) · /mm status · /mm pause|resume · /mm rc on|off · /mm alerts on|off · /mm open-on server|computer · /mm line <line key> · /mm propose <title> -- <why> -- <N>h · /mm bank · /mm card <package id> · /mm help',
       })
       await $.tool.register({
         name: 'mm',
@@ -11082,6 +11089,9 @@ export const register: Register = on => {
     })().catch(() => {})
     // (0.7.73) and the turn filled the thread: the "You" strip again
     void youPass($)
+    // ⛔ (0.7.189) a turn that closed a package or a ticket: read once more now that it is over. No pin comes off in the middle of a turn
+    // (0.7.98), so the sync the close itself asked for left it on until the next five-minute one
+    if (takeSettled()) $.clock.after(SETTLED_AFTER_MS, () => void askSync($).catch(() => {}))
     return done
   })
 
@@ -11219,9 +11229,14 @@ export const register: Register = on => {
     // (0.7.120, H4) the person's go after a printed page, read from the thread as it stands before the go enters (at most
     // PAGE_GO_READ_MS, and only for words that can be a go); its press is posted once the go is in
     const pageGo = await pageGoBefore($, e).catch(() => null)
+    // ⛔ (0.7.189, Rob 2026-12-29: "at the end of the turn, it makes it as easy as possible for me to approve everything that needs to be
+    // approved to close out a thread") a pinned thread's Claude gets what holds its pin, in a note only it reads: the person's words
+    // stay as they typed them. Never with a command (no turn may follow one), nor with the words that sign a package
+    const why = (e as { command?: unknown }).command === undefined ? await promptWhy($, text, () => fetchFeed($)) : undefined
+    const told = why ? { ...e, context: [...((e as { context?: readonly string[] }).context ?? []), why] } : e
     // R5: a kickoff for a client another linked thread already has carries Rob's sentence, last; (0.7.11) and the first
     // prompt after a switch of Claude profiles, its one line
-    const entered = await next(sentence ? { ...e, text: `${text}\n\n${sentence}` } : e)
+    const entered = await next(sentence ? { ...told, text: `${text}\n\n${sentence}` } : told)
     if (pageGo && !(entered as { drop?: unknown } | undefined)?.drop) pagePressing = pagePress($, pageGo)
     // ⛔ (0.7.101, the speed pass, 2026-12-03) Bookkeeping that changes nothing the prompt carries runs once the prompt is on its way:
     // each store read is a read of the whole store file, and noting the person's prompt was four of them, two folder files and a
@@ -11245,6 +11260,8 @@ export const register: Register = on => {
         noteServerWork(true)
         await turnBegan($)
         await noteTurnBegan($)
+        // (0.7.189) its wrap_up may be sent back once, and what only the app or OW can say of its pin is asked for beside the turn
+        void whyTurnBegan($, () => fetchFeed($)).catch(() => {})
         // (0.7.78) the thread is working: its cache is warm from now (`noteCost`)
         void noteCost($).catch(() => {})
       }
@@ -11323,6 +11340,18 @@ export const register: Register = on => {
     }
   })
 
+  // ⛔ (0.7.189) The end of a pinned thread's turn. A wrap_up that leaves an approval unasked and says nothing of the pin is sent back, once
+  // a turn, with the list (nothing is shown, so the app draws one box, the right one); any other goes on as it came, and Claude reads
+  // the list as it stands then, right before its closing message. Never a subagent's, and never refused for anything going wrong here.
+  on('tool.call', { tool: 'mcp__ccd_turn__wrap_up' }, async ($, e, next) => {
+    if ((e as { agentId?: unknown }).agentId) return next(e)
+    const { before, after } = await wrapUp($, e as { ask?: unknown; recap?: unknown }, () => fetchFeed($))
+    if (before) return { deny: before }
+    const answer = await next(e)
+    if (!after || answer.deny !== undefined || answer.isError) return answer
+    return { ...answer, context: [...(answer.context ?? []), after] }
+  })
+
   // A route that can close something was called from this thread and worked (R6: a reply draft sent or
   // discarded, a team draft posted, any write to a reply package; (0.5.28, internal asks) an ask's reply stored,
   // posted after the person's go, or the ask closed): the list is brought up to date now
@@ -11343,10 +11372,15 @@ export const register: Register = on => {
       if (label) await declareTask($, label)
       if (finished && isClosingRoute(command)) {
         // R6: the feed is read again at once
+        noteSettled()
         await askSync($)
         // R11: a link this thread has by itself is the person's from here on: a closing route worked in this
         // thread. ⛔ Only a route: a send by any other path (a Gmail script, an HL call) claims nothing.
         await claimUsed($)
+      } else if (finished && isTicketRoute(command)) {
+        // (0.7.189) and after a ticket's own change, which may be what holds the pin. Never a claim: it says nothing of whose thread this is
+        noteSettled()
+        await askSync($)
       }
     } catch {
       // the next five-minute sync shows it
@@ -11418,7 +11452,17 @@ export const register: Register = on => {
       </Box>
     )
     // (0.7.25) in a client's own thread, why it is pinned or why no pin is needed, on its own line above the band
-    const why = row && typeof band?.why === 'string' && band.why ? <Text key="mm-why">{band.why}</Text> : null
+    const whyText = row && typeof band?.why === 'string' ? band.why : ''
+    // (0.7.189) and beside a pin's own sentence, the one press for what holds it (Rob, 2026-12-29: "I keep having to ask, 'Why is this
+    // pinned?'"): it sends CLEAR_PIN_ASK as their message
+    const why = !whyText ? null : Button && whyText.startsWith('Pinned') ? (
+      <Box key="mm-why-row" flexDirection="row" gap={1}>
+        <Text key="mm-why">{whyText}</Text>
+        <Button key="mm-clear-pin" label={CLEAR_PIN} onPress={() => void pressClearPin($)} />
+      </Box>
+    ) : (
+      <Text key="mm-why">{whyText}</Text>
+    )
     const line = row && (why || waiting) ? (
       <Box flexDirection="column">
         {waiting}
