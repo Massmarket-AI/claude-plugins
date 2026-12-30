@@ -109,7 +109,13 @@ export function holdsOf(it: QueueItem, now: number): Hold[] {
     if (!pinsNow({ dueAt: a.dueAt }, now)) continue
     out.push({ what: `${cleanText(a.asker, 40) || 'A teammate'} asked in Discord: ${cleanText(a.snippet, 140) || 'no text'}, ${dueSaid(a.dueAt, now)} (ask ${id8(a.id)})`, clears: 'you answer it here, or it is closed as settled', need: 'yes' })
   }
-  for (const t of datedOf(it)) if (pinsNow({ dueAt: t.due, ...(t.start !== undefined ? { actBy: t.start } : {}) }, now)) out.push(ticketHold(t, now))
+  // ⛔ a ticket that is the reply above (it opens with "Reply to", or names the package) is that same send: never one of the shared yeses
+  const pkg = it.packageId ?? it.open?.id
+  const isReply = (t: DatedRef): boolean => reply !== null && !t.call && !t.ask && (/^reply to\b/i.test(t.title) || (isUuid(pkg) && t.title.toLowerCase().includes(id8(pkg).toLowerCase())))
+  for (const t of datedOf(it)) {
+    if (!pinsNow({ dueAt: t.due, ...(t.start !== undefined ? { actBy: t.start } : {}) }, now)) continue
+    out.push(isReply(t) ? { ...ticketHold(t, now), clears: 'that reply is sent, and this thread then closes the ticket', need: 'own' } : ticketHold(t, now))
+  }
   if (pacePins(it, now)) {
     const p = statusOf(it, now)
     out.push({ what: p?.why ? bare(p.why) : `Quoted hours left on ${it.client}`, clears: "today's hours are logged, or the work is done", need: 'none' })
@@ -167,7 +173,7 @@ export function pinNote(w: PinWhy, again = false): string {
     'Before this turn ends, settle every item the standing rules already let you settle: close a ticket whose proof is on record, finish work that is yours. Never bring those back as a question.',
     'Then end your reply with a part headed "Why this is pinned": each item left, in plain words that stand on their own, what clears it, and your recommendation. After it, anything else you think they may want to do.',
     'Let one answer cover all of them: wrap_up\'s question ("Approve 1 to 3?") with "Approve all" as its first button, and in your message the same question. When their yes comes, do every one and say when the pin comes off.',
-    'An item marked [own go] is never part of that answer: show it whole first, and its own press or go is the only approval it takes. Money, access and anything that cannot be undone are named one by one.',
+    'An item marked [own go], and any other that means a message to a client or a prospect, is never part of that answer: show it whole first, and its own press or go is the only approval it takes. Money, access and anything that cannot be undone are named one by one.',
     w.keeps ? KEEPS_ASK : 'With nothing left for them, say so and say when the pin comes off by itself.',
   ].join('\n')
 }
@@ -180,7 +186,7 @@ export const wrapHeld = (w: PinWhy): string =>
   [
     'Not shown yet: this thread is pinned, and this ends the turn without saying why or asking for what clears it.',
     ...listed(w.holds, NEED),
-    'Settle what the standing rules let you settle now. Then call wrap_up again: with one question that covers what needs them ("Approve 1 to 3?") and "Approve all" as the first button; or, when none of it needs them, with a recap that says why the thread is pinned and when the pin comes off. This is asked once a turn.',
+    'Settle what the standing rules let you settle now. Then call wrap_up again: with one question that covers what needs them ("Approve 1 to 3?") and "Approve all" as the first button, never for a message to a client or a prospect, which keeps its own go; or, when none of it needs them, with a recap that says why the thread is pinned and when the pin comes off. This is asked once a turn.',
   ].join('\n')
 
 /** Whether a wrap_up already deals with the pin: it asks the person something, or its recap says the word. */

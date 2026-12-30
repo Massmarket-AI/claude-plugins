@@ -74,6 +74,15 @@ describe('0.7.189: what holds a client\'s pin, item by item', () => {
     expect(wantsYes({ client: 'Acme', holds: got })).toBe(false)
   })
 
+  test('⛔ a ticket that is that same reply is a send too: its go is the reply\'s, never the shared yes; any other ticket beside it keeps its own', () => {
+    const of = (title: string) => ({ ...ticket(T1, title, 3), project_id: ACME, project_name: 'Acme Roofing' }) as FeedTicket
+    const got = holds(feed({ tickets: { due_today: [of('Reply to Pat about the roof'), { ...of(`Send Pat the short email, package ${PKG.slice(0, 8)}`), ticket_id: T2 }, { ...of('Fix the calendar'), ticket_id: T3 }] } } as Partial<Feed>), ACME)
+    expect(got.map(h => h.need)).toEqual(['own', 'own', 'own', 'yes'])
+    expect(got[1]?.clears).toBe('that reply is sent, and this thread then closes the ticket')
+    // with no reply waiting, the same words are a ticket like any other
+    expect(holds(tickets(ticket(T1, 'Reply to Pat about the roof', 3))).map(h => h.need)).toEqual(['yes'])
+  })
+
   test('client messages with no package yet: who waits, and that the reply goes on its own go', () => {
     const got = holds(feed(), BOLT)
     expect(got[0]?.what).toContain('is waiting on a reply to 2 messages, with no package yet')
@@ -109,7 +118,7 @@ describe('0.7.189: the words', () => {
     expect(note).toContain('2. Reply package x. Clears when: its press. [own go]')
     expect(note).toContain('"Why this is pinned"')
     expect(note).toContain('"Approve all"')
-    expect(note).toContain('is never part of that answer')
+    expect(note).toContain('and any other that means a message to a client or a prospect, is never part of that answer')
     expect(note).toContain('say when the pin comes off by itself')
   })
 
