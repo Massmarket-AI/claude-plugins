@@ -14,13 +14,15 @@
 
 import { isAnswerType } from './queue'
 import type { AnswerType } from './queue'
+import { aboutPackage } from './sent-packages'
+import type { AboutPackage } from './sent-packages'
 import { dueText, failWordsText, runWaitsOf } from './threads'
 import type { RunWait } from './threads'
 
 /** The store's key for these questions, by session id. */
 export const LANE_WAITS = 'mm.lanewaits'
-/** One question: its kind, its words (cut as every question is), when it was asked and, once the person has written there, when they did. */
-export type LaneWait = { type: AnswerType; ask: string; at: number; answered?: number }
+/** One question: its kind, its words (cut as every question is), when it was asked and, once the person has written there, when they did. (0.7.192) `pkg`: the reply package a `send` is about (sent-packages.ts). */
+export type LaneWait = { type: AnswerType; ask: string; at: number; answered?: number; pkg?: AboutPackage }
 /** ⛔ How long a question counts: past this it is none, whatever is stored. */
 export const LANE_WAIT_MS = 14 * 24 * 3_600_000
 /** A clock that ran back a little: a question stamped later than this past now is damaged. */
@@ -43,10 +45,11 @@ export function laneWaitsOf(value: unknown, now: number): Record<string, LaneWai
   for (const [key, w] of Object.entries(value as Record<string, unknown>)) {
     const id = laneId(key)
     if (!id || !w || typeof w !== 'object') continue
-    const { type, ask, at, answered } = w as { type?: unknown; ask?: unknown; at?: unknown; answered?: unknown }
+    const { type, ask, at, answered, pkg } = w as { [k in keyof LaneWait]?: unknown }
     if (!isAnswerType(type) || typeof ask !== 'string' || ask.trim() === '' || typeof at !== 'number' || !Number.isFinite(at)) continue
     if (now - at > LANE_WAIT_MS || at - now > AHEAD_MS) continue
-    out[id] = { type, ask, at, ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}) }
+    const about = aboutPackage(pkg)
+    out[id] = { type, ask, at, ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}), ...(about ? { pkg: about } : {}) }
   }
   return out
 }
@@ -58,6 +61,8 @@ export const laneWaitNoted = (kind: string): string =>
 export const LANE_WAIT_NOT_KEPT = 'Not recorded: this thread runs on the server, and its record could not be written, so nothing would be pinned. Ask the person here, and call this again in a minute.'
 /** What `waiting clear` answers there. */
 export const LANE_WAIT_CLEARED = 'Cleared: this thread no longer says it waits on the person or on a run. Within about 15 minutes its pin follows what is due for the client again.'
+/** (0.7.192) What `mm status` says there of itself: until then its own id was blank and the line only read "Paused". */
+export const LANE_STATUS = "This thread runs on your server by itself. The server's own job names it, pins it and times it; the bridge is paused here on purpose."
 // ---------------------------------------------------------------- (0.7.182) a thread that waits only on runs already armed
 
 /**

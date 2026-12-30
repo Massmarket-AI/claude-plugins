@@ -32,6 +32,8 @@ import {
 import type { AnswerType, AskRef, FeedThread, QueueItem, StatusDot } from './queue'
 import { wallTime } from './business-time'
 import { buildKickoff } from './build-runs'
+import { aboutPackage, packagesNamed } from './sent-packages'
+import type { AboutPackage } from './sent-packages'
 import { markWords, serverLink } from './server-home'
 import type { ServerMark } from './server-home'
 
@@ -2063,6 +2065,8 @@ export type Declared = {
    * A turn cannot end while a box in it is open.
    */
   answered?: number
+  /** (0.7.192) The reply package a `send` is about: once it has gone the question is over (sent-packages.ts). */
+  pkg?: AboutPackage
   /** ⛔ (0.7.190) The step that needs a click this question is of (clicks.ts), by its id in OW: only that step's own end takes it off. */
   click?: string
   /** (0.7.190) What waits its turn behind this step: the steps given to the thread after it, then the question the thread asked itself, as it was. */
@@ -2101,13 +2105,14 @@ export const declaredIn = (raw: Readonly<Record<string, unknown>>, sid: string):
 
 function oneDeclared(d: unknown, first = true): Declared | undefined {
   if (!d || typeof d !== 'object') return undefined
-  const { type, ask, at, ow, loose, via, answered, click, behind } = d as { [k in keyof Declared]?: unknown }
+  const { type, ask, at, ow, loose, via, answered, pkg, click, behind } = d as { [k in keyof Declared]?: unknown }
   if (!isAnswerType(type) || typeof ask !== 'string' || ask === '' || typeof at !== 'number' || !Number.isFinite(at)) return undefined
   const step = typeof click === 'string' && isUuid(click)
+  const about = aboutPackage(pkg)
   const rest = step && first && Array.isArray(behind) ? behind.flatMap(b => oneDeclared(b, false) ?? []) : []
   return {
     type, ask, at, ...(typeof ow === 'string' && isUuid(ow) ? { ow } : {}), ...(loose === true ? { loose: true as const } : {}), ...(typeof via === 'string' && via ? { via } : {}),
-    ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}), ...(step ? { click } : {}), ...(rest.length ? { behind: rest } : {}),
+    ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}), ...(about ? { pkg: about } : {}), ...(step ? { click } : {}), ...(rest.length ? { behind: rest } : {}),
   }
 }
 
@@ -2163,15 +2168,16 @@ export const answerNotedThere = (type: AnswerType): string =>
 /** (0.7.68) What `waiting clear` answers, whether there was a declaration or not. */
 export const ANSWER_CLEARED = 'Cleared: this thread no longer says it waits on the person. Its pin follows the usual rules from the next sync.'
 
-/** (0.7.68) `mm waiting <type> -- <question>`, or `mm waiting clear`: what it asks for, or ANSWER_REFUSED. */
-export function answerArgs(arg: string): { clear: true } | { type: AnswerType; ask: string } | string {
+/** (0.7.68) `mm waiting <type> -- <question>`, or `mm waiting clear`: what it asks for, or ANSWER_REFUSED. (0.7.192) `pkg`: the reply package a `send` is about, read before the words are cut. */
+export function answerArgs(arg: string): { clear: true } | { type: AnswerType; ask: string; pkg?: AboutPackage } | string {
   const text = arg.trim()
   if (/^clear$/i.test(text)) return { clear: true }
   const m = /^(\S+)\s+--\s*([\s\S]*)$/.exec(text) ?? /^(\S+)--\s*([\s\S]*)$/.exec(text)
   const type = m?.[1]?.toLowerCase()
   const ask = cutAsk(m?.[2])
   if (!isAnswerType(type) || !ask) return ANSWER_REFUSED
-  return { type, ask }
+  const pkg = type === 'send' ? packagesNamed(m?.[2]) : undefined
+  return { type, ask, ...(pkg ? { pkg } : {}) }
 }
 
 // ---------------------------------------------------------------- (0.7.70) a thread waits on a scheduled run

@@ -69,12 +69,20 @@ export type FeedMail = {
   reply_holder_email?: string | null
 }
 
+/**
+ * (0.7.192) A row of the feed's `package_closures`: a reply package that was sent, or closed with no reply sent, in the last 7 days. `at`: when;
+ * `by`: the email of who did, or null; `created_at`: when the package was stored. Read by sent-packages.ts alone.
+ */
+export type FeedClosure = { package_id: string; project_id: string; status: 'sent' | 'closed'; at: string; by?: string | null; created_at: string }
+
 export type FeedDraft = {
   package_id: string
   project_id: string
   project_name: string
   status: string
   covers_through?: string
+  /** (0.7.192) When the package was stored. Absent on a server that does not send it yet. */
+  created_at?: string | null
   /** When the package was last changed, when the feed gives it: part of what tells a thread it has the latest. */
   updated_at?: string
   drafts_ready?: number
@@ -539,6 +547,10 @@ export type Feed = {
   work_on?: string | null
   mail?: FeedMail[]
   drafts?: FeedDraft[]
+  /** OW cut the list of packages at its cap. */
+  drafts_truncated?: boolean
+  /** (0.7.192) The packages sent or closed in the last 7 days, newest first. Absent when OW could not read them, or does not send them yet: not known. */
+  package_closures?: FeedClosure[]
   /** `start_now` (0.5.2, R1): committed tickets due after the due-soon window whose start-by time has come or is within 24 business hours. */
   /**
    * (0.7.4) `undated`: the viewer's own tickets on client projects that nobody dated (Rob, 2026-10-27: "All of those belong
