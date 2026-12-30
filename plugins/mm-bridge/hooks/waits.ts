@@ -175,6 +175,12 @@ async function forgetClear($: EngineInterface, sid: string): Promise<void> {
   }).catch(() => {})
 }
 
+/**
+ * ⛔ (0.7.190) How a thread's last step that needs a click is over in OW. One OW never had as the thread's question (no `ow`) goes as `archived`:
+ * the other words also end a question first asked in this thread, in the newer thread that took it over, and that one is still open.
+ */
+export const endedHow = (d: Declared | undefined): 'cleared' | 'archived' => (d?.ow ? 'cleared' : 'archived')
+
 /** The clears OW has not answered yet, sent again; the threads whose question is over, whatever OW's list still says. Never throws. */
 export async function flushClears($: EngineInterface, ow: Ow): Promise<Set<string>> {
   const all = await storeGet<Record<string, Cleared>>($, CLEARS, {}).catch(() => ({}) as Record<string, Cleared>)
@@ -206,18 +212,19 @@ export async function serverSelf($: EngineInterface): Promise<string> {
  * sent. Answers OW's list, or null when it could not be read: then nothing here changes. Never throws.
  * (0.7.190) `heard` is given OW's whole answer first and says which threads have no question left by it (clicks.ts, `endSteps`): OW is told.
  * ⛔ Of a thread with steps, OW is given its own question, and a step only where it has none. A step stays whatever these rows say: it goes
- * with its own answer alone.
+ * with its own answer alone. And while another thread has its own question (`from`), OW is given nothing in its place.
  */
 export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<string, Declared>, now: number, of: (sid: string) => { projectId?: string | undefined; title?: string | undefined }, heard?: (body: unknown) => string[]): Promise<OwWait[] | null> {
   const over = await flushClears($, ow)
-  const done: string[] = []
+  const done: Array<[string, Cleared['how']]> = []
   const read = await readWaits($, ow, now, body => {
+    const was = { ...declared }
     for (const sid of heard?.(body) ?? []) {
       over.add(sid)
-      done.push(sid)
+      done.push([sid, endedHow(was[sid])])
     }
   })
-  for (const sid of done) await clearWait($, ow, sid, 'cleared')
+  for (const [sid, how] of done) await clearWait($, ow, sid, how)
   if (!read) return null
   const rows = read.filter(r => !over.has(r.sid))
   let sent = 0
@@ -231,6 +238,8 @@ export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<st
       if (own && (row ? row.sid !== sid : read.length < LISTED_MAX && now - d.at < LISTED_MS)) ownOver(declared, sid)
       continue
     }
+    // ⛔ (0.7.190) its own question waits in the thread that took it over, and a step sent from here would close it there as replaced
+    if (!own && read.some(r => r.from === sid)) continue
     if (sent >= SEND_MAX) continue
     sent++
     const said = await sendWait($, ow, { action: 'open', app_session_id: sid, kind: d.type, question: d.ask, ...(await sentAs($, of(sid))) })

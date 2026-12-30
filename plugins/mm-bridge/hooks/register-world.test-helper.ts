@@ -607,7 +607,9 @@ export function world(on: On, opts: WorldOptions = {}) {
         const at = new Date(clock.now()).toISOString()
         const aside = (r: Record<string, unknown>): boolean => r.kind === 'click' || r.kind === 'box'
         const of = (sid: unknown) => waitRows.find(r => r.app_session_id === sid && !aside(r))
-        const { action, id: _id, app_session_id: sid, how: _how, ...rest } = body
+        // (0.7.190) the ones first asked in this thread that a newer one took over: as OW's route finds them
+        const moved = (sid: unknown) => waitRows.filter(r => r.moved_from === sid && !aside(r))
+        const { action, id: _id, app_session_id: sid, how, ...rest } = body
         const machine = e.init?.headers?.['X-MM-Machine'] ?? null
         const kept1 = (row: Record<string, unknown> | undefined, patch: Record<string, unknown>) => (row ? (Object.assign(row, patch, { updated_at: at }), { status: 200, body: { ok: true, stored: true, id: row.id } }) : { status: 200, body: { ok: true, stored: false } })
         // (0.7.190) a step that needs a click, and a box that stands: as OW's route keeps them (migration 505)
@@ -632,12 +634,17 @@ export function world(on: On, opts: WorldOptions = {}) {
         }
         if (action === 'open') {
           const had = of(sid)
+          const older = had ? [] : moved(sid)
+          // (the same question again waits already, in the thread that took it over; another one takes its place, wherever it waits)
+          const waits = older.find(r => r.kind === body.kind && r.question === body.question)
+          if (waits) return kept1(waits, {})
+          for (const r of older) waitRows.splice(waitRows.indexOf(r), 1)
           const row = had ?? { id: waitId(waitRowsMade++), app_session_id: sid, on_server: false, machine_id: e.init?.headers?.['X-MM-Machine'] ?? null, title: null, project_id: null, cli_session_id: null, profile_key: null, opened_at: at }
           Object.assign(row, rest, { updated_at: at })
           if (!had) waitRows.push(row)
           return { status: 200, body: { ok: true, stored: true, id: row.id } }
         }
-        const row = action === 'move' ? waitRows.find(r => r.id === body.id && !aside(r)) : of(sid)
+        const row = action === 'move' ? waitRows.find(r => r.id === body.id && !aside(r)) : (of(sid) ?? (how === 'archived' ? undefined : moved(sid)[0]))
         if (!row) return { status: 200, body: { ok: true, stored: false } }
         if (action === 'move') Object.assign(row, { on_server: false, cli_session_id: null }, rest, { app_session_id: sid, moved_from: row.app_session_id, machine_id: e.init?.headers?.['X-MM-Machine'] ?? null, updated_at: at })
         else waitRows.splice(waitRows.indexOf(row), 1)

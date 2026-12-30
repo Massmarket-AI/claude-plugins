@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import {
   CLICK_BAD, CLICK_CAME, CLICK_CLOSED, CLICK_NONE, CLICK_NOT_DROPPED, CLICK_NOWHERE, CLICK_OVER, CLICK_OWN, CLICK_UNSENT, CLICK_WORDS, KICKOFF, LEARNED_MS, OUTCOME,
-  boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, endSteps, nowhereAsk, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor, withClickWords,
+  boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, endSteps, nowhereAsk, openAgain, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor, withClickWords,
 } from './clicks'
 import type { Click } from './clicks'
 import { BOX_ASK } from './boxes'
@@ -89,6 +89,12 @@ describe('the parts that decide', () => {
     for (const ask of ['Which plan?', 'Send it.', 'Go!']) expect(of(ask)).toBe(`A box is waiting for your yes or no in "Fix the intake", on the server: ${ask} Open that thread to answer it.`)
     expect(of('Which plan?', 'x', 'y')).toBe('A box is waiting for your yes or no in "Fix the intake", on the server: Which plan? Open that thread to answer it. (+2 more)')
     expect(of()).toBe('')
+  })
+
+  test('a question that is open again ends as it was asked, with a full stop only where it had no end of its own', () => {
+    const said = (end: string) => `The question this thread asked before the step is open again: Which table${end} If the person has already answered it, call mm with: waiting clear.`
+    for (const end of ['?', '.', '!']) expect(openAgain(`Which table${end}`)).toBe(said(end))
+    expect(openAgain('Which table')).toBe(said('.'))
   })
 
   test('mm help says it in one line', () => {
@@ -859,13 +865,15 @@ describe('the person\'s computer starts the step', () => {
       return w
     }
     const unpins = (w: ReturnType<typeof world>) => w.calls.filter(c => c.tool === 'set_pinned' && c.args.session_id === SELF && c.args.pinned === false)
+    /** What the step's answer says when the question from before stands again. */
+    const AGAIN = '\n\nThe question this thread asked before the step is open again: Send the letter to Pat? If the person has already answered it, call mm with: waiting clear.'
 
     for (const [how, ends] of [
-      ['done', async ($: Engine) => void (await tool($, `click done ${CLICK} -- The column is there.`))],
-      ['refused by the person', async ($: Engine) => void (await tool($, `click no ${CLICK}`))],
+      ['done', async ($: Engine) => expect(await tool($, `click done ${CLICK} -- The column is there.`)).toBe(CLICK_CAME + AGAIN)],
+      ['refused by the person', async ($: Engine) => expect(await tool($, `click no ${CLICK}`)).toBe(CLICK_CAME + AGAIN)],
       ['answered here after it was over', async ($: Engine, w: ReturnType<typeof world>) => {
         w.waitRows.splice(w.waitRows.findIndex(r => r.id === CLICK), 1)
-        expect(await tool($, `click done ${CLICK} -- late`)).toBe(CLICK_CLOSED)
+        expect(await tool($, `click done ${CLICK} -- late`)).toBe(CLICK_CLOSED + AGAIN)
       }],
       ['taken back on the server', async (_$: Engine, w: ReturnType<typeof world>) => void w.waitRows.splice(w.waitRows.findIndex(r => r.id === CLICK), 1)],
       ['answered from another thread', async (_$: Engine, w: ReturnType<typeof world>) => void Object.assign(w.waitRows.find(r => r.id === CLICK) as object, { outcome: 'done', result: 'ok' })],
@@ -885,11 +893,12 @@ describe('the person\'s computer starts the step', () => {
       test(`two steps, the ${first === CLICK ? 'first' : 'second'} answered first: the other's stays, and then the question from before`, LONG, async ($, on) => {
         const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.'], [SECOND, 'Add the index.']] })
         expect(asked(w)?.ask).toBe('Add the column.')
-        await tool($, `click done ${first} -- ok`)
+        // (the other step still stands before the question: nothing is open again yet)
+        expect(await tool($, `click done ${first} -- ok`)).toBe(CLICK_CAME)
         expect(asked(w)?.ask).toBe(first === CLICK ? 'Add the index.' : 'Add the column.')
         await minutesOn(w, 6)
         expect(unpins(w)).toEqual([])
-        await tool($, `click no ${first === CLICK ? SECOND : CLICK}`)
+        expect(await tool($, `click no ${first === CLICK ? SECOND : CLICK}`)).toBe(CLICK_CAME + AGAIN)
         expect(asked(w)).toEqual(OWN)
       })
     }
@@ -901,10 +910,59 @@ describe('the person\'s computer starts the step', () => {
       await minutesOn(w, 6)
       expect([asked(w)?.ask, inOw(w).map(r => r[2]), unpins(w)]).toEqual(['Add the index.', ['Add the index.'], []])
       expect(w.calls.some(c => c.tool === 'set_pinned' && c.args.session_id === SELF && c.args.pinned === true)).toBe(true)
-      await tool($, `click done ${SECOND} -- ok`)
+      expect(await tool($, `click done ${SECOND} -- ok`)).toBe(CLICK_CAME)
       expect([asked(w), inOw(w)]).toEqual([undefined, []])
       await minutesOn(w, 15)
       expect([asked(w), inOw(w)]).toEqual([undefined, []])
+      // (OW had the step as this thread's question: over, like any other)
+      expect(posts(w, 'clear').map(p => [p.app_session_id, p.how])).toEqual([[SELF, 'cleared']])
+    })
+
+    for (const [how, ends] of [
+      ['answered here', async ($: Engine) => void (await tool($, `click done ${CLICK} -- ok`))],
+      ['taken back on the server', async (_$: Engine, w: ReturnType<typeof world>) => void w.waitRows.splice(w.waitRows.findIndex(r => r.id === CLICK), 1)],
+    ] as const) {
+      test(`⛔ another thread took its question over while the step stands: the step never goes to OW in its place, and once it is ${how} the question is still open in the thread that has it`, LONG, async ($, on) => {
+        const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.']] })
+        Object.assign(w.waitRows.find(r => r.id === OWN_ROW) as object, { app_session_id: 'local_other', moved_from: SELF })
+        const there = [[OWN_ROW, 'send', OWN.ask, ago(1)]]
+        await minutesOn(w, 16)
+        expect([asked(w)?.ask, asked(w)?.behind, inOw(w), posts(w, 'open')]).toEqual(['Add the column.', undefined, there, []])
+        await ends($, w)
+        await minutesOn(w, 11)
+        expect([asked(w), inOw(w)]).toEqual([undefined, there])
+        expect(posts(w, 'clear').map(p => [p.app_session_id, p.how])).toEqual([[SELF, 'archived']])
+      })
+    }
+
+    test('⛔ why it is pinned names the step, then the question behind it: in mm why, with a prompt and at the turn\'s end', LONG, async ($, on) => {
+      const WRAP = 'mcp__ccd_turn__wrap_up'
+      on('tool.call', { tool: WRAP } as never, (() => ({ result: 'Shown.', text: 'Shown.' })) as never)
+      const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.'], [SECOND, 'Add the index.']] })
+      const names = [
+        '1. This thread\'s own question (only you can do this): "Add the column.". Clears when: your answer here.',
+        '2. This thread\'s own question (only you can do this): "Add the index.". Clears when: your answer here.',
+        '3. This thread\'s own question (a go to send): "Send the letter to Pat?". Clears when: your answer here.',
+      ]
+      const said = await tool($, 'why')
+      for (const line of names) expect(said).toContain(line)
+      await person($, 'where are we?')
+      const noted = (w.contexts.at(-1) ?? []).join('\n')
+      for (const line of names) expect(noted).toContain(line)
+      const wrapped = (await $.tool.call({ tool: WRAP, ask: 'Run it now?', recap: 'Ready.' } as never)) as { context?: readonly string[] }
+      for (const line of names) expect(wrapped.context?.join('\n')).toContain(line)
+      // the steps are over: the question is what is left
+      for (const id of [CLICK, SECOND]) await tool($, `click done ${id} -- ok`)
+      const left = await tool($, 'why')
+      expect([left.includes('Add the '), left.includes('1. This thread\'s own question (a go to send): "Send the letter to Pat?".')]).toEqual([false, true])
+    })
+
+    test('⛔ in a server thread a step is never stored, here or as its question in OW', LONG, async ($, on) => {
+      const w = world(on, { feed: quiet(), waits: [row({ claimed_at: ago(0.01) })], env: { CLAUDE_CODE_ENTRYPOINT: 'claude-desktop', HOME, CLAUDE_SSH_CHILD: '1', CLAUDE_CODE_HOST_SESSION_ID: SELF, CLAUDE_CODE_SESSION_ID: SELF_CLI } })
+      await $.session.start({ cwd: '/work', surface: 'desktop', isInteractive: true } as never)
+      await enters($, CLICK, 'Add the column.')
+      await minutesOn(w, 2)
+      expect([(w.stored['mm.waiting'] as Record<string, unknown> | undefined)?.[SELF], inOw(w)]).toEqual([undefined, []])
     })
 
     test('the person types there while the step stands: neither the step nor the question goes', LONG, async ($, on) => {

@@ -33,7 +33,7 @@ import { declaredTask } from './register-state'
 import { serverThreadIdle } from './server-names'
 import { ANSWER_NOT_SENT, CARD_SELF_STEP, THREAD_ID, capText, chipTitle, cutAsk, declaredOf, stepsIn, withoutStep } from './threads'
 import type { Declared } from './threads'
-import { AGAIN_MS, KEEP_MS, LISTED_MAX, WAIT_MS, askName, openHere, sendWait, waitStartsOf } from './waits'
+import { AGAIN_MS, KEEP_MS, LISTED_MAX, WAIT_MS, askName, endedHow, openHere, sendWait, waitStartsOf } from './waits'
 import type { Ow, WaitStart } from './waits'
 import { WAIT_STARTS_KEY } from './here'
 
@@ -65,6 +65,8 @@ export const nowhereAsk = (step: string): string => cutAsk(`Open Claude on your 
 export const CLICK_CAME = `Recorded. The server thread gets this answer within a few minutes and carries on from it. Nothing more of this step is left here: tell the person in one line how it went.`
 export const CLICK_CLOSED = `Nothing was recorded: that step already has its answer, was taken back, or is not on the list. Do not run it again. Tell the person so in one line.`
 export const CLICK_UNSENT = `Not recorded: Onboarding Wizard did not take the answer. Do not run the step again. Call the same mm click line again in a minute.`
+/** ⛔ After that answer, when the thread's own earlier question stands again as its step ends (`clickHere`). Opus's words, 2026-12-30, placed as written. */
+export const openAgain = (ask: string): string => `The question this thread asked before the step is open again: ${ask}${/[.?!]$/.test(ask) ? '' : '.'} If the person has already answered it, call mm with: waiting clear.`
 /** What a thread is told in place of a step that is over, or that another thread has. */
 export const CLICK_OVER = `[mm-bridge] This step is already done, was taken back, or is with another thread on this computer. Run nothing. Tell the person so in one line, and end the turn.`
 /** `mm click drop`: `n` steps taken back, none to take back, or OW did not answer. */
@@ -740,22 +742,23 @@ export function endSteps(declared: Record<string, Declared>, seen: ReturnType<ty
   return none
 }
 
-/** The step `id` has its answer, or was over: off the thread here that has it, and no other step or question with it. Answers the threads left with no question. */
-export async function stepOff($: EngineInterface, id: string): Promise<string[]> {
-  const none: string[] = []
+/**
+ * The step `id` has its answer, or was over: off the thread here that has it, and no other step or question with it. Answers each thread it
+ * was off: `over`, no question is left there, and how OW is told so (⛔ `endedHow`); `again`, the question it asked itself is back as it stands.
+ */
+export async function stepOff($: EngineInterface, id: string): Promise<Array<{ sid: string; over?: 'cleared' | 'archived'; again?: string }>> {
+  const off: Awaited<ReturnType<typeof stepOff>> = []
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-    const has = Object.entries(declaredOf(fresh)).filter(([, d]) => stepsIn(d).includes(id))
-    for (const [sid, d] of has) {
+    for (const [sid, d] of Object.entries(declaredOf(fresh))) {
+      if (!stepsIn(d).includes(id)) continue
       const left = withoutStep(d, id)
       if (left) fresh[sid] = left
-      else {
-        delete fresh[sid]
-        none.push(sid)
-      }
+      else delete fresh[sid]
+      off.push({ sid, ...(!left ? { over: endedHow(d) } : left.click === undefined ? { again: left.ask } : {}) })
     }
-    return has.length > 0
+    return off.length > 0
   })
-  return none
+  return off
 }
 
 /** ⛔ A prompt with a step's marker entered this thread: the step is this thread's, unless another has it. False: it is over, and the thread is told so. Null: OW did not say. */

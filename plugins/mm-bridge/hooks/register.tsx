@@ -3069,7 +3069,7 @@ import type { ServerHome, ServerMark } from './server-home'
 import { declaredIn, ownAsk, serverOpenCommand, withOwn, withStep, withoutOwn } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
 import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleBy, staleProfile, typedAt } from './here'
-import { CLICK_OVER, CLICK_WORDS, boxOver, bringClicks, callStarts, clickCommand, clickOfPrompt, clicksHere, clicksOf, clicksTick, clicksToBring, endSteps, noteRole, refuseBox, standingNote, stepOff, takeClick, watchBox, withClickWords } from './clicks'
+import { CLICK_OVER, CLICK_WORDS, boxOver, bringClicks, callStarts, clickCommand, clickOfPrompt, clicksHere, clicksOf, clicksTick, clicksToBring, endSteps, noteRole, openAgain, refuseBox, standingNote, stepOff, takeClick, watchBox, withClickWords } from './clicks'
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
@@ -10565,14 +10565,16 @@ async function waitFromMarker($: EngineInterface, text: string, origin: string |
   return undefined
 }
 
-/** (0.7.190) `mm click ...`: with its answer recorded, or over already, the step is off this thread, and what waited behind it is its question again. */
+/** (0.7.190) `mm click ...`: with its answer recorded, or over already, the step is off this thread, and what waited behind it is its question again: the thread is told so when that is the one it asked itself. */
 async function clickHere($: EngineInterface, arg: string): Promise<string> {
   const said = await clickCommand($, owOf($), arg)
-  if (said.over) {
-    for (const sid of await stepOff($, said.over)) await clearWait($, owOf($), sid, 'cleared')
-    await askSync($).catch(() => {})
-  }
-  return said.text
+  if (!said.over) return said.text
+  const off = await stepOff($, said.over)
+  for (const t of off) if (t.over) await clearWait($, owOf($), t.sid, t.over)
+  const me = await selfId($)
+  const again = off.find(t => t.sid === me)?.again
+  await askSync($).catch(() => {})
+  return again ? `${said.text}\n\n${openAgain(again)}` : said.text
 }
 
 /**
@@ -10584,7 +10586,8 @@ async function clickHere($: EngineInterface, arg: string): Promise<string> {
 async function clickEntered($: EngineInterface, { id, step }: { id: string; step: string }): Promise<string | undefined> {
   const me = await selfId($)
   if ((await takeClick($, owOf($), id, me)) === false) return CLICK_OVER
-  if (!me) return undefined
+  // ⛔ in a server thread a step is never stored: its record is not the one the person's computer syncs
+  if (!me || (await satelliteHere($))) return undefined
   const at = await $.clock.now()
   const loose = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {})) === undefined
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {

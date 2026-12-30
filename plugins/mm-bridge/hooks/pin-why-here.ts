@@ -35,6 +35,9 @@ const here = { sig: '', at: 0, held: false, settled: false, appPinned: undefined
 /** One item each, in order: a ticket in two parts of the feed is one. */
 const once = (holds: Hold[]): Hold[] => holds.filter((h, n) => holds.findIndex(x => x.what === h.what) === n)
 
+/** What the thread itself asks the person. ⛔ (0.7.190) A step that needs a click stands before the thread's own question (threads.ts `Declared.behind`): each is named, in its own words. */
+const asksOf = (d: Declared): Hold[] => [d, ...(d.behind ?? [])].map(q => askHold(q.type, q.ask, { answered: q.answered !== undefined }))
+
 /** Asks the app whether this thread is pinned; no answer leaves what is known as it was. */
 async function askPinned($: EngineInterface, me: string): Promise<void> {
   const found = await askApp($, me)
@@ -64,7 +67,7 @@ async function onComputer($: EngineInterface, ask: boolean): Promise<PinWhy | nu
   // Queued: a client's thread that waits on automation already armed is not pinned for what its client has (threads.ts `RunWait`)
   if (run && !alarm && !plain && boxAt === undefined && !declared) return null
   const asked: Hold[] = declared
-    ? [askHold(declared.type, declared.ask, { answered: declared.answered !== undefined })]
+    ? asksOf(declared)
     : boxAt !== undefined && record?.waiting ? [askHold('only-you', '', { box: true })] : []
   const missed: Hold[] = run && state && alarm ? [{ what: runWaitWhy(run, state).replace(/^Pinned for you:\s*/, '').replace(/\.\s*$/, ''), clears: 'the run is checked and this thread says "waiting clear"', need: 'yes' }] : []
   const holds = once([...asked, ...missed, ...[...(own ? [own] : []), ...parts].flatMap(i => holdsOf(i, now))])
@@ -94,7 +97,7 @@ async function onSatellite($: EngineInterface, read: Read): Promise<PinWhy | nul
   const declared: Declared | undefined = me ? declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))[me] : undefined
   let own: QueueItem | undefined
   if (pid) own = buildLists(await read(), now).queue.find(i => i.projectId === pid)
-  const holds = once([...(declared ? [askHold(declared.type, declared.ask, { answered: declared.answered !== undefined })] : []), ...(own ? holdsOf(own, now) : [])])
+  const holds = once([...(declared ? asksOf(declared) : []), ...(own ? holdsOf(own, now) : [])])
   const why: PinWhy | null = holds.length ? { client: own?.client ?? '', holds, ...(own && own.internal !== true ? {} : { keeps: 'plain' as const }) } : null
   here.satellite = { at: now, why }
   return why
