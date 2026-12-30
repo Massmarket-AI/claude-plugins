@@ -78,8 +78,8 @@ export type WorldOptions = {
   feed?: Feed
   /** (0.5.25) What the person's prompt box holds when a press reads it; `null`: the session has no box (a fill is refused). */
   box?: string | null
-  /** (0.7.40) How a plugin's `$.prompt.submit` goes: entered (left out), refused with a drop, or failing. */
-  submit?: 'drop' | 'throws'
+  /** (0.7.40) How a plugin's `$.prompt.submit` goes: entered (left out), refused with a drop, or failing; (0.7.190) or as this says, each time. */
+  submit?: 'drop' | 'throws' | (() => 'drop' | 'throws' | undefined | Promise<undefined>)
   /** The app's other threads. Left out, there is one that is nobody's. (The app's list leaves the calling thread out: `threads: []` is a person with one open thread.) */
   threads?: Thread[]
   store?: Record<string, unknown>
@@ -232,6 +232,8 @@ export type WorldOptions = {
    * `waitPost` answer in its place when they answer at all (a status alone: an OW without the route, or down). Every change is in `waitPosts`.
    */
   waits?: Array<Record<string, unknown>>
+  /** (0.7.190) How OW answers `GET /placement?kind=click`. Left out, an OW from before that kind. */
+  clickPlace?: () => { status: number; body?: unknown } | Promise<{ status: number; body?: unknown }>
   threadWaits?: () => { status: number; body?: unknown } | 'network' | undefined
   waitPost?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network' | undefined
   /**
@@ -559,6 +561,11 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
+    // (0.7.190) where a step that needs a click goes
+    if (e.url.endsWith('/api/ext/placement?kind=click')) {
+      const answer = opts.clickPlace ? await opts.clickPlace() : { status: 400, body: { error: 'kind must be build, reply or research.' } }
+      return { value: { status: answer.status, ok: answer.status === 200, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
+    }
     if (e.url.endsWith('/api/ext/placement')) {
       const body = JSON.parse(String(e.init?.body ?? '{}')) as Record<string, unknown>
       placementPosts.push({ method: String(e.init?.method ?? 'GET'), headers: { ...(e.init?.headers ?? {}) }, body })
@@ -598,22 +605,52 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (posting) waitPosts.push(body)
       const kept = (): { status: number; body?: unknown } => {
         const at = new Date(clock.now()).toISOString()
-        const of = (sid: unknown) => waitRows.find(r => r.app_session_id === sid)
-        const { action, id: _id, app_session_id: sid, how: _how, ...rest } = body
+        const aside = (r: Record<string, unknown>): boolean => r.kind === 'click' || r.kind === 'box'
+        const of = (sid: unknown) => waitRows.find(r => r.app_session_id === sid && !aside(r))
+        // (0.7.190) the ones first asked in this thread that a newer one took over: as OW's route finds them
+        const moved = (sid: unknown) => waitRows.filter(r => r.moved_from === sid && !aside(r))
+        const { action, id: _id, app_session_id: sid, how, ...rest } = body
+        const machine = e.init?.headers?.['X-MM-Machine'] ?? null
+        const kept1 = (row: Record<string, unknown> | undefined, patch: Record<string, unknown>) => (row ? (Object.assign(row, patch, { updated_at: at }), { status: 200, body: { ok: true, stored: true, id: row.id } }) : { status: 200, body: { ok: true, stored: false } })
+        // (0.7.190) a step that needs a click, and a box that stands: as OW's route keeps them (migration 505)
+        if (action === 'open' && (body.kind === 'click' || body.kind === 'box')) {
+          const had = waitRows.find(r => r.kind === body.kind && r.app_session_id === sid && (body.kind === 'box' || (r.brief === body.brief && r.tool === body.tool && !r.outcome)))
+          if (had) return kept1(had, rest)
+          const row = { id: waitId(waitRowsMade++), app_session_id: sid, machine_id: machine, title: null, project_id: null, opened_at: at }
+          waitRows.push(row)
+          return kept1(row, rest)
+        }
+        const byId = waitRows.find(r => r.id === body.id && aside(r))
+        const click = byId?.kind === 'click' ? byId : undefined
+        if (action === 'claim') return kept1(click && !click.outcome && !click.taken_session_id && !(Date.parse(String(click.claimed_at)) > clock.now() - 15 * 60_000) ? click : undefined, { claimed_at: at, claimed_machine_id: machine })
+        if (action === 'release') return kept1(click && !click.taken_session_id ? click : undefined, { claimed_at: null })
+        if (action === 'take') return kept1(click && !click.outcome && (click.taken_session_id ?? sid) === sid ? click : undefined, { taken_session_id: sid })
+        if (action === 'result') return kept1(click && !click.outcome ? click : undefined, { outcome: body.outcome, result: body.result ?? null })
+        if (action === 'clear' && body.id !== undefined) {
+          // (taken back, not answered: only with no outcome; with a thread named, only that thread's own)
+          const over = byId && (body.how === 'answered' || !byId.outcome) && (sid === undefined || byId.app_session_id === sid) ? byId : undefined
+          if (over) waitRows.splice(waitRows.indexOf(over), 1)
+          return { status: 200, body: { ok: true, stored: over !== undefined } }
+        }
         if (action === 'open') {
           const had = of(sid)
+          const older = had ? [] : moved(sid)
+          // (the same question again waits already, in the thread that took it over; another one takes its place, wherever it waits)
+          const waits = older.find(r => r.kind === body.kind && r.question === body.question)
+          if (waits) return kept1(waits, {})
+          for (const r of older) waitRows.splice(waitRows.indexOf(r), 1)
           const row = had ?? { id: waitId(waitRowsMade++), app_session_id: sid, on_server: false, machine_id: e.init?.headers?.['X-MM-Machine'] ?? null, title: null, project_id: null, cli_session_id: null, profile_key: null, opened_at: at }
           Object.assign(row, rest, { updated_at: at })
           if (!had) waitRows.push(row)
           return { status: 200, body: { ok: true, stored: true, id: row.id } }
         }
-        const row = action === 'move' ? waitRows.find(r => r.id === body.id) : of(sid)
+        const row = action === 'move' ? waitRows.find(r => r.id === body.id && !aside(r)) : (of(sid) ?? (how === 'archived' ? undefined : moved(sid)[0]))
         if (!row) return { status: 200, body: { ok: true, stored: false } }
         if (action === 'move') Object.assign(row, { on_server: false, cli_session_id: null }, rest, { app_session_id: sid, moved_from: row.app_session_id, machine_id: e.init?.headers?.['X-MM-Machine'] ?? null, updated_at: at })
         else waitRows.splice(waitRows.indexOf(row), 1)
         return { status: 200, body: { ok: true, stored: true, id: row.id } }
       }
-      const answer = posting ? (opts.waitPost?.(body) ?? kept()) : (opts.threadWaits?.() ?? { status: 200, body: { ok: true, waits: waitRows } })
+      const answer = posting ? (opts.waitPost?.(body) ?? kept()) : (opts.threadWaits?.() ?? { status: 200, body: { ok: true, waits: waitRows.filter(r => r.kind !== 'click' && r.kind !== 'box'), clicks: waitRows.filter(r => r.kind === 'click' || r.kind === 'box') } })
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
@@ -934,10 +971,11 @@ export function world(on: On, opts: WorldOptions = {}) {
     toasts.push(e.text)
     return { value: undefined }
   })
-  on('prompt.submit', (_$, e) => {
+  on('prompt.submit', async (_$, e) => {
     // (0.7.40) a submit the engine refuses (a Stop stands, a host's limit reached), or one that fails outright
-    if (opts.submit === 'drop') return { drop: 'a Stop hook stands' }
-    if (opts.submit === 'throws') throw new Error('the session could not take a prompt')
+    const goes = typeof opts.submit === 'function' ? await opts.submit() : opts.submit
+    if (goes === 'drop') return { drop: 'a Stop hook stands' }
+    if (goes === 'throws') throw new Error('the session could not take a prompt')
     prompts.push({ text: e.text, origin: e.origin })
     contexts.push([...((e as { context?: readonly string[] }).context ?? [])])
     return { text: e.text }

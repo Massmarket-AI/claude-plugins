@@ -709,6 +709,10 @@ declare module 'claude-code' {
       people: MmPeople
       track: MmTrack
       sess: MmSession
+      /** (0.7.190) This session's id while it runs on a server the person is not sitting at, '' anywhere else, and when that was looked at (clicks.ts). */
+      seat: { id: string; at: number }
+      /** (0.7.190) Whether this server thread has a click it waits on, and when OW was last asked about it (clicks.ts). */
+      clicksOut: { any: boolean; read: number }
       nudge: MmNudge
       lineAsk: MmLineAsk
       card: MmCard

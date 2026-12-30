@@ -461,6 +461,10 @@ export type Last = {
    * profile, or on the server under one. The band and the pane list them, and `bringAsks` opens a thread here for each. Absent: none.
    */
   asks?: AwayAsk[]
+  /** (0.7.190) The steps of the person's server threads that need a click and have no thread here yet, by id (clicks.ts): whose cards stay up. Absent: none. */
+  clicks?: string[]
+  /** (0.7.190) The boxes that have stood two minutes in the person's server threads (clicks.ts), for the band. Absent: none. */
+  standing?: Array<{ name: string; ask: string }>
   /** (0.7.155) The questions of server threads in this app (pinned from OW's word: their own record is on the server), for the You section. */
   serverAsks?: Array<Pick<AwayAsk, 'sid' | 'type' | 'ask' | 'name' | 'projectId'>>
   /**

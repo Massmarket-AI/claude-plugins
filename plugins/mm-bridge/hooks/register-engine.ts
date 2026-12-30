@@ -11,9 +11,10 @@ import {
 } from './queue'
 import type { Feed, FeedThread, QueueItem } from './queue'
 import {
-  autoLinkFate, cardedClients, declaredOf, declaredOther, FRESH_SAVING, freshParagraph, freshReading, HANDLER_QUERY, HANDLER_WAIT_MS, handlerOf,
+  autoLinkFate, cardedClients, declaredIn, declaredOf, declaredOther, FRESH_SAVING, freshParagraph, freshReading, HANDLER_QUERY, HANDLER_WAIT_MS, handlerOf,
   KICKOFF_PENDING_MS, keptPackages, onlyClients, ownerOf, packageArrived, readyPackages, recordLooksFinished, recordPrs, runState, runWaitsOf, runWaitSuffix, runWaitWhy,
   seenNow, signatureOf, startFillSaid, THREAD_ID,
+  ownAsk, withoutOwn,
 } from './threads'
 import type { AppThread, CacheLife, CostSeen, FirstSeen, Pairs, Replaced, Row, Sent } from './threads'
 import { clientName, displayName, mergeCurrent, SKILL_KEY } from './track'
@@ -2344,12 +2345,15 @@ export async function dropRunWait($: EngineInterface, sid: string): Promise<bool
   return had
 }
 
-/** (0.7.68) What a thread declared it waits on, taken away (`waiting clear`, an unlink): whether there was one. Its own entry only. */
-export async function dropDeclared($: EngineInterface, sid: string): Promise<boolean> {
+/** (0.7.68) What a thread declared it waits on, taken away (`waiting clear`, an unlink): whether there was one. Its own entry only. ⛔ (0.7.190) Never a step that needs a click: that one stays until its answer. `answered`: only the question answered then. */
+export async function dropDeclared($: EngineInterface, sid: string, answered?: number): Promise<boolean> {
   let had = false
   await patchStore<Record<string, unknown>>($, 'mm.waiting', {}, fresh => {
-    if (!Object.hasOwn(fresh, sid)) return false
-    delete fresh[sid]
+    const d = declaredIn(fresh, sid)
+    if (!Object.hasOwn(fresh, sid) || (d && !ownAsk(d)) || (answered !== undefined && ownAsk(d)?.answered !== answered)) return false
+    const left = withoutOwn(d)
+    if (left) fresh[sid] = left
+    else delete fresh[sid]
     had = true
   })
   return had

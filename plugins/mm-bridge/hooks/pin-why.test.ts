@@ -160,6 +160,9 @@ describe('0.7.189: the words', () => {
   test('its own question: a send keeps its own go, the rest one answer can cover', () => {
     expect(askHold('send', 'Send the recap?').need).toBe('own')
     expect(askHold('money', 'Credit the $40?').need).toBe('yes')
+    // ⛔ a step that ends in a box of the app's: the person's own press, never one of the items "Approve all" covers
+    expect([askHold('only-you', 'Add the column.', { click: true }).need, askHold('only-you', 'Add the column.').need]).toEqual(['own', 'yes'])
+    expect(wantsYes({ client: null, holds: [askHold('only-you', 'Add the column.', { click: true })] } as never)).toBe(false)
     expect(askHold('only-you', '', { box: true })).toEqual({ what: 'A box in this thread waits for your click', clears: 'your click on it', need: 'own' })
   })
 

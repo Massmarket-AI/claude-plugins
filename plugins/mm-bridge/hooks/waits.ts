@@ -14,7 +14,7 @@
 import type { EngineInterface } from 'claude-code'
 import { cleanName, cleanTitle, isAnswerType, isUuid } from './queue'
 import type { AnswerType } from './queue'
-import { CARD_SELF_STEP, THREAD_ID, TOP_LEVEL_STEP, capText, chipTitle, cutAsk, declaredOf } from './threads'
+import { CARD_SELF_STEP, THREAD_ID, TOP_LEVEL_STEP, capText, chipTitle, cutAsk, declaredIn, declaredOf, ownAsk, withOwn, withoutOwn } from './threads'
 import type { Declared } from './threads'
 import { AUTO_STARTS_PER_TICK, CARD_TAKEN_BACK, START_BACKGROUND, errorText, taskIdIn, textOf } from './register-pure'
 import type { Last, Mcp } from './register-pure'
@@ -58,14 +58,14 @@ export type AwayAsk = {
 
 const CLI = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 /** The most OW lists at once: a list this long may leave one out, so a question missing from it proves nothing. */
-const LISTED_MAX = 50
+export const LISTED_MAX = 50
 /** OW lists no question older than 30 days: one near that age missing from the list proves nothing either. */
 const LISTED_MS = 29 * 24 * 3_600_000
 /** An OW without the route is asked again after this. */
 const MISSING_MS = 3_600_000
 /** The most questions one sync sends: the ones declared before 0.7.155, or while OW did not answer. */
 const SEND_MAX = 5
-const WAIT_MS = 15_000
+export const WAIT_MS = 15_000
 
 /** OW's answer to `GET /thread-waits`, or null when it is not one. A damaged row is left out. Pure. */
 export function owWaitsOf(body: unknown): OwWait[] | null {
@@ -89,13 +89,15 @@ export function owWaitsOf(body: unknown): OwWait[] | null {
   return out
 }
 
-/** The person's open questions, or null when OW did not give them (an OW from before, no answer, an error). Never throws. */
-async function readWaits($: EngineInterface, ow: Ow, now: number): Promise<OwWait[] | null> {
+/** The person's open questions, or null when OW did not give them (an OW from before, no answer, an error). `heard`: the whole answer, for the rest of what it lists (clicks.ts). Never throws. */
+async function readWaits($: EngineInterface, ow: Ow, now: number, heard?: (body: unknown) => void): Promise<OwWait[] | null> {
   try {
     if (Number((await storeGet<{ until?: unknown } | null>($, 'mm.owWaitsMissing', null))?.until) > now) return null
     const r = await $.http.fetch(`${ow.ext}/thread-waits`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
     if (r.status === 404 || r.status === 405) await $.store.set('mm.owWaitsMissing', { until: now + MISSING_MS })
-    return r.ok ? owWaitsOf(JSON.parse(r.text)) : null
+    const body: unknown = r.ok ? JSON.parse(r.text) : null
+    if (r.ok) heard?.(body)
+    return owWaitsOf(body)
   } catch {
     return null
   }
@@ -173,6 +175,12 @@ async function forgetClear($: EngineInterface, sid: string): Promise<void> {
   }).catch(() => {})
 }
 
+/**
+ * ⛔ (0.7.190) How a thread's last step that needs a click is over in OW. One OW never had as the thread's question (no `ow`) goes as `archived`:
+ * the other words also end a question first asked in this thread, in the newer thread that took it over, and that one is still open.
+ */
+export const endedHow = (d: Declared | undefined): 'cleared' | 'archived' => (d?.ow ? 'cleared' : 'archived')
+
 /** The clears OW has not answered yet, sent again; the threads whose question is over, whatever OW's list still says. Never throws. */
 export async function flushClears($: EngineInterface, ow: Ow): Promise<Set<string>> {
   const all = await storeGet<Record<string, Cleared>>($, CLEARS, {}).catch(() => ({}) as Record<string, Cleared>)
@@ -202,27 +210,49 @@ export async function serverSelf($: EngineInterface): Promise<string> {
  * ⛔ At the start of a sync: this computer's declarations (`declared`, changed in place) against the person's questions in OW. One OW
  * holds no more (answered or cleared somewhere else), or holds for another thread now (`move`), goes from here; one OW never got is
  * sent. Answers OW's list, or null when it could not be read: then nothing here changes. Never throws.
+ * (0.7.190) `heard` is given OW's whole answer first and says which threads have no question left by it (clicks.ts, `endSteps`): OW is told.
+ * ⛔ Of a thread with steps, OW is given its own question, and a step only where it has none. A step stays whatever these rows say: it goes
+ * with its own answer alone. And while another thread has its own question (`from`), OW is given nothing in its place.
  */
-export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<string, Declared>, now: number, of: (sid: string) => { projectId?: string | undefined; title?: string | undefined }): Promise<OwWait[] | null> {
+export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<string, Declared>, now: number, of: (sid: string) => { projectId?: string | undefined; title?: string | undefined }, heard?: (body: unknown) => string[]): Promise<OwWait[] | null> {
   const over = await flushClears($, ow)
-  const read = await readWaits($, ow, now)
+  const done: Array<[string, Cleared['how']]> = []
+  const read = await readWaits($, ow, now, body => {
+    const was = { ...declared }
+    for (const sid of heard?.(body) ?? []) {
+      over.add(sid)
+      done.push([sid, endedHow(was[sid])])
+    }
+  })
+  for (const [sid, how] of done) await clearWait($, ow, sid, how)
   if (!read) return null
   const rows = read.filter(r => !over.has(r.sid))
   let sent = 0
-  for (const [sid, d] of Object.entries(declared)) {
+  for (const [sid, all] of Object.entries(declared)) {
+    const own = ownAsk(all)
+    const d = own ?? all
     // (0.7.168) answered, its send still going out: never a new question to OW
     if (d.answered !== undefined && !d.ow) continue
     if (d.ow) {
       const row = rows.find(r => r.id === d.ow)
-      if (row ? row.sid !== sid : read.length < LISTED_MAX && now - d.at < LISTED_MS) delete declared[sid]
+      if (own && (row ? row.sid !== sid : read.length < LISTED_MAX && now - d.at < LISTED_MS)) ownOver(declared, sid)
       continue
     }
+    // ⛔ (0.7.190) its own question waits in the thread that took it over, and a step sent from here would close it there as replaced
+    if (!own && read.some(r => r.from === sid)) continue
     if (sent >= SEND_MAX) continue
     sent++
     const said = await sendWait($, ow, { action: 'open', app_session_id: sid, kind: d.type, question: d.ask, ...(await sentAs($, of(sid))) })
-    if (said?.stored && said.id) declared[sid] = { ...d, ow: said.id }
+    if (said?.stored && said.id) declared[sid] = own ? withOwn(all, { ...own, ow: said.id }) : { ...all, ow: said.id }
   }
   return rows
+}
+
+/** The thread's own question is over, or another's: its record goes, less the steps it has. */
+function ownOver(all: Record<string, Declared>, sid: string): void {
+  const left = withoutOwn(all[sid])
+  if (left) all[sid] = left
+  else delete all[sid]
 }
 
 async function sentAs($: EngineInterface, o: { projectId?: string | undefined; title?: string | undefined }): Promise<Record<string, unknown>> {
@@ -280,8 +310,8 @@ export function waitKickoff(w: AwayAsk): string {
 /** What the bridge did about each question whose thread is not in this app, by its id. */
 export type WaitStart = { at: number; by: string; sid?: string; card?: string; why?: string }
 /** A start and a card that both failed are tried again after this. */
-const AGAIN_MS = 3_600_000
-const KEEP_MS = 30 * 24 * 3_600_000
+export const AGAIN_MS = 3_600_000
+export const KEEP_MS = 30 * 24 * 3_600_000
 
 export function waitStartsOf(v: unknown): Record<string, WaitStart> {
   const out: Record<string, WaitStart> = {}
@@ -330,7 +360,7 @@ export async function takeWait($: EngineInterface, ow: Ow, id: string, sid: stri
   if (said || o.anyway) {
     const d: Declared = { type: o.type, ask: o.ask, at: now, ...(said?.stored ? { ow: id } : {}), ...(o.loose ? { loose: true as const } : {}), ...(o.via ? { via: o.via } : {}) }
     await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-      fresh[sid] = declaredOf({ [sid]: d })[sid] ?? d
+      fresh[sid] = withOwn(declaredIn(fresh, sid), declaredIn({ [sid]: d }, sid) ?? d)
     })
   }
   return said ? true : null
@@ -407,7 +437,7 @@ export async function placeAsks(
     if (back) {
       const loose = o.clientOf(back) === undefined
       const took = await takeWait($, o.ow, w.id, back, o.now, { type: w.type, ask: w.ask, loose })
-      if (took !== null) delete o.declared[w.sid]
+      if (took !== null) ownOver(o.declared, w.sid)
       if (took) {
         fromOw[back] = { type: w.type, ask: w.ask, at: o.now, ow: w.id, ...(loose ? { loose: true as const } : {}) }
         await logAuto($, `the question of ${w.sid} (${whereWords(ask.where)}) is back in the thread here that had it, ${back}`)
@@ -417,7 +447,7 @@ export async function placeAsks(
     if (holder && free(holder)) {
       const via = tookOverText(ask)
       const took = await takeWait($, o.ow, w.id, holder, o.now, { type: w.type, ask: w.ask, via })
-      if (took !== null) delete o.declared[w.sid]
+      if (took !== null) ownOver(o.declared, w.sid)
       if (took) {
         fromOw[holder] = { type: w.type, ask: w.ask, at: o.now, ow: w.id, via }
         await logAuto($, `the question of ${w.sid} (${whereWords(ask.where)}) went to its client's thread here, ${holder}`)
@@ -479,42 +509,60 @@ export async function bringAsks(
         if (w.projectId) await handOut($, { projectId: w.projectId, signature: `wait:${w.id}`, prompt, threadId: o.me, at: o.now })
       }
       const title = chipTitle(`${w.name}: waits on you`)
-      let why = o.mayStart ? '' : 'starts are off or paused here'
-      if (o.mayStart && o.tools.start && room > 0) {
-        room--
-        // on record first: a start the app answers late is never made twice
-        await put(w.id, { at: o.now, by: o.me, why: 'starting' })
-        await hand()
-        const there = w.where === 'server' && o.host ? { target: 'ssh', host: o.host } : o.cwd ? { cwd: o.cwd } : {}
-        try {
-          const r = await within($, $.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked', title, prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...there }) as Promise<Mcp>)
-          const sid = r.ok && !r.value.isError ? /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(r.value))?.[1] : undefined
-          if (sid) {
-            await put(w.id, { at: o.now, by: o.me, sid })
-            if ('target' in there) await o.onServer(sid, prompt)
-            await takeWait($, o.ow, w.id, sid, o.now, { type: w.type, ask: w.ask, loose, anyway: true })
-            await logAuto($, `the question of ${w.sid} (${whereWords(w.where)}) is here now: started ${sid}`)
-            continue
-          }
-          // ⛔ no answer yet: the thread may still open and takes the question by its marker, so no card this hour
-          if (!r.ok) continue
-          why = r.value.isError ? `the app refused the start (${textOf(r.value).slice(0, 200)})` : 'the app gave no thread id'
-          if (!r.value.isError) continue
-        } catch (err) {
-          why = `the app refused the start (${errorText(err).slice(0, 200)})`
-        }
-      } else if (!why) why = 'no room on this computer now'
-      if (!o.tools.start && !o.tools.spawn) continue
-      await hand()
-      const card = await within($, proposeCall($, o.tools, { title, tldr: `It asked: "${w.ask}"`, prompt, background: START_BACKGROUND })).catch(() => ({ ok: false }) as const)
-      const task = card.ok && !card.value.isError ? taskIdIn(textOf(card.value)) : ''
-      if (task) noAskCard.delete(o.me)
-      await put(w.id, { at: o.now, by: o.me, ...(task ? { card: task } : {}), why: why.slice(0, 300) })
-      await logAuto($, `the question of ${w.sid} (${whereWords(w.where)}): ${why}; ${task ? 'its card is up here' : 'no card either, tried again in an hour'}`)
+      const start = o.mayStart && o.tools.start && room > 0
+      if (start) room--
+      const there = w.where === 'server' && o.host ? { target: 'ssh', host: o.host } : o.cwd ? { cwd: o.cwd } : {}
+      const made = await openHere($, {
+        me: o.me, now: o.now, tools: o.tools, start, title, prompt, tldr: `It asked: "${w.ask}"`, there, hand, put: r => put(w.id, r),
+        why: !o.mayStart ? 'starts are off or paused here' : start ? '' : 'no room on this computer now',
+      })
+      if (made.sid) {
+        if ('target' in there) await o.onServer(made.sid, prompt)
+        await takeWait($, o.ow, w.id, made.sid, o.now, { type: w.type, ask: w.ask, loose, anyway: true })
+        await logAuto($, `the question of ${w.sid} (${whereWords(w.where)}) is here now: started ${made.sid}`)
+      } else if (made.why) await logAuto($, `the question of ${w.sid} (${whereWords(w.where)}): ${made.why}; ${made.card ? 'its card is up here' : 'no card either, tried again in an hour'}`)
     }
   } catch {
     // the next sync
   }
+}
+
+/**
+ * ⛔ One thread opened here by the bridge for something that waits elsewhere (a question, or a click: clicks.ts), or its card when none
+ * could be started. `sid`: started. `why` with no `sid`: the app refused, or `start` was false, and `card` is its card when one is up.
+ * Nothing at all: the app has not answered yet (the thread may still open, and what opens takes the work by its marker), or this session
+ * can do neither. ⛔ On record (`put`) before it is started: a start the app answers late is never made twice.
+ */
+export async function openHere(
+  $: EngineInterface,
+  o: { me: string; now: number; tools: { start: boolean; spawn: boolean }; start: boolean; why: string; title: string; prompt: string; tldr: string; there: Record<string, unknown>; hand: () => Promise<void>; put: (r: WaitStart) => Promise<void> },
+): Promise<{ sid?: string; card?: string; why?: string }> {
+  let why = o.why
+  if (o.start) {
+    await o.put({ at: o.now, by: o.me, why: 'starting' })
+    await o.hand()
+    try {
+      const r = await within($, $.mcp.call('ccd_session', 'start_session', { initiation: 'user_asked', title: o.title, prompt: o.prompt, context: 'fresh', background: START_BACKGROUND, use_worktree: false, wake_when_done: false, ...o.there }) as Promise<Mcp>)
+      const sid = r.ok && !r.value.isError ? /\bsession_id:\s*(local_[A-Za-z0-9_-]{4,60})/.exec(textOf(r.value))?.[1] : undefined
+      if (sid) {
+        await o.put({ at: o.now, by: o.me, sid })
+        return { sid }
+      }
+      // ⛔ no answer yet: the thread may still open and takes the question by its marker, so no card this hour
+      if (!r.ok) return {}
+      why = r.value.isError ? `the app refused the start (${textOf(r.value).slice(0, 200)})` : 'the app gave no thread id'
+      if (!r.value.isError) return {}
+    } catch (err) {
+      why = `the app refused the start (${errorText(err).slice(0, 200)})`
+    }
+  }
+  if (!o.tools.start && !o.tools.spawn) return {}
+  await o.hand()
+  const card = await within($, proposeCall($, o.tools, { title: o.title, tldr: o.tldr, prompt: o.prompt, background: START_BACKGROUND })).catch(() => ({ ok: false }) as const)
+  const task = card.ok && !card.value.isError ? taskIdIn(textOf(card.value)) : ''
+  if (task) noAskCard.delete(o.me)
+  await o.put({ at: o.now, by: o.me, ...(task ? { card: task } : {}), why: why.slice(0, 300) })
+  return { ...(task ? { card: task } : {}), why }
 }
 
 /** The threads this session knows to hold no card for a question: they read nothing more until they put one up (store-traffic.test.ts). */
@@ -526,8 +574,9 @@ export async function dropAskCards($: EngineInterface, me: string): Promise<void
     if (noAskCard.has(me)) return
     const held = Object.entries(waitStartsOf(await $.store.get(WAIT_STARTS))).filter(([, r]) => r.card && r.by === me)
     if (!held.length) return void noAskCard.add(me)
-    const asks = (await storeGet<Last | null>($, 'mm.last', null))?.asks ?? []
-    const mine = held.filter(([id]) => !asks.some(w => w.id === id))
+    const last = await storeGet<Last | null>($, 'mm.last', null)
+    const open = [...(last?.asks ?? []).map(w => w.id), ...(last?.clicks ?? [])]
+    const mine = held.filter(([id]) => !open.includes(id))
     for (const [id, r] of mine) {
       const said = await within($, $.mcp.call('ccd_session', 'dismiss_task', { task_id: r.card }) as Promise<Mcp>)
       if (!said.ok) continue
