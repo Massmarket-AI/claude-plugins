@@ -204,7 +204,7 @@ export async function serverSelf($: EngineInterface): Promise<string> {
  * ⛔ At the start of a sync: this computer's declarations (`declared`, changed in place) against the person's questions in OW. One OW
  * holds no more (answered or cleared somewhere else), or holds for another thread now (`move`), goes from here; one OW never got is
  * sent. Answers OW's list, or null when it could not be read: then nothing here changes. Never throws.
- * (0.7.189) `heard` is given OW's whole answer first and says which threads have no question left by it (clicks.ts, `endSteps`): OW is told.
+ * (0.7.190) `heard` is given OW's whole answer first and says which threads have no question left by it (clicks.ts, `endSteps`): OW is told.
  * ⛔ Of a thread with steps, OW is given its own question, and a step only where it has none. A step stays whatever these rows say: it goes
  * with its own answer alone.
  */

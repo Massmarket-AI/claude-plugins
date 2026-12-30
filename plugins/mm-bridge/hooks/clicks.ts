@@ -1,10 +1,10 @@
-// ⛔ (0.7.189) A step that needs a yes/no click starts on the person's own computer. Rob, 2026-12-29: "This is obviously something that
+// ⛔ (0.7.190) A step that needs a yes/no click starts on the person's own computer. Rob, 2026-12-29: "This is obviously something that
 // needs to be worked around for anybody working in the server, and we need to have the easiest way possible for this to not cause
 // friction." · "Maybe that means when the thread has to do something that's going to require a yes/no click, it starts it on the team
 // member's machine." · "We need to make sure it always works this way in this scenario for the whole team." · "It needs to be probably
 // governed by the bridge so that it works anywhere the plugin is installed ... and any server we set up in the future."
 //
-// Until 0.7.188 a connector that asks for its own confirmation (an MCP elicitation) drew its box only in the terminal of a server thread,
+// Until 0.7.189 a connector that asks for its own confirmation (an MCP elicitation) drew its box only in the terminal of a server thread,
 // which nobody looks at: on 2026-12-29 a thread stood on one for over 90 minutes and looked as if it did not answer. Now, in a thread on
 // a server the person is not sitting at (`seatOf`), and nowhere else:
 //   - the box is refused before it is drawn (`refuseBox`), the tool that raised it is remembered, and its next call is stopped before it

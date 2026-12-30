@@ -1,4 +1,4 @@
-// (0.7.189) A step that needs a yes/no click starts on the person's own computer (clicks.ts). Rob, 2026-12-29: "it starts it on the team
+// (0.7.190) A step that needs a yes/no click starts on the person's own computer (clicks.ts). Rob, 2026-12-29: "it starts it on the team
 // member's machine" · "We need to make sure it always works this way in this scenario for the whole team."
 //
 // Every client, thread, tool, computer and id below is made up.

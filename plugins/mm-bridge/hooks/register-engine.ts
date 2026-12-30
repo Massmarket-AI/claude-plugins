@@ -2344,7 +2344,7 @@ export async function dropRunWait($: EngineInterface, sid: string): Promise<bool
   return had
 }
 
-/** (0.7.68) What a thread declared it waits on, taken away (`waiting clear`, an unlink): whether there was one. Its own entry only. ⛔ (0.7.189) Never a step that needs a click: that one stays until its answer. `answered`: only the question answered then. */
+/** (0.7.68) What a thread declared it waits on, taken away (`waiting clear`, an unlink): whether there was one. Its own entry only. ⛔ (0.7.190) Never a step that needs a click: that one stays until its answer. `answered`: only the question answered then. */
 export async function dropDeclared($: EngineInterface, sid: string, answered?: number): Promise<boolean> {
   let had = false
   await patchStore<Record<string, unknown>>($, 'mm.waiting', {}, fresh => {

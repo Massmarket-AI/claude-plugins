@@ -269,7 +269,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.189'
+export const VERSION = '0.7.190'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -762,7 +762,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // ⛔ (0.7.155, Rob 2026-12-22: "it doesn't really matter where the session is running from. If it needs the team member, it needs to be
   // pinned on the device they're on") and the person's open questions in OW, whichever computer, server or profile asked them (waits.ts).
   // One this computer holds that OW says is over goes; one OW has not got yet is sent.
-  // (0.7.189) and in the same answer the steps and boxes of their server threads (clicks.ts), read where `last` is made; a step a thread
+  // (0.7.190) and in the same answer the steps and boxes of their server threads (clicks.ts), read where `last` is made; a step a thread
   // here has and that is over goes first, and the question that waited behind it is that thread's again
   let owHeard: unknown = null
   const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }), body => endSteps(declared, clicksOf((owHeard = body))))) ?? []
@@ -1595,7 +1595,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (one whose thread the app here does not have, while OW still holds it, is placed below: it may be on another computer)
     if (notHere.has(sid) && owWaits.some(w => w.sid === sid)) continue
     if (declared[sid]?.ow || ownAsk(declared[sid])?.ow) await clearWait($, owOf($), sid, over ? 'archived' : 'cleared')
-    // ⛔ (0.7.189) unlinked, a thread still has its steps that need a click: they stand as a non-client thread's do
+    // ⛔ (0.7.190) unlinked, a thread still has its steps that need a click: they stand as a non-client thread's do
     const steps = over ? undefined : withoutOwn(declared[sid])
     if (steps) {
       declared[sid] = { ...steps, loose: true }
@@ -2731,7 +2731,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   }
   // ⛔ (0.7.155) what waits on the person and is not in this app, for the band, the pane and `bringHere`; and the server threads' questions here
   if (placed.asks.length) last.asks = placed.asks
-  // ⛔ (0.7.189) and the steps of their server threads that need a click, for this computer to start, with the boxes that stand there
+  // ⛔ (0.7.190) and the steps of their server threads that need a click, for this computer to start, with the boxes that stand there
   await clicksHere(last, { body: owHeard, now, personHere, client: clientInApp })
   const there = Object.entries(placed.fromOw).map(([sid, d]) => {
     const pid = clientOfThread(sid)
@@ -5297,7 +5297,7 @@ async function bringHere($: EngineInterface, last: Last, now: number): Promise<v
   const folder = await pickFolder($)
   const paused = Number((await storeGet<{ until?: unknown } | null>($, AUTO_START_PAUSE_KEY, null))?.until) > now
   const o = { ow: owOf($), me, now, tools: await sessionTools($), mayStart: (await startMissingOn($)) && !paused && !(folder.shared && !folder.dir), room: (await roomNow($, now)).room, cwd: folder.dir }
-  // (0.7.189) the steps that need a click first: a server thread stands still for each
+  // (0.7.190) the steps that need a click first: a server thread stands still for each
   if (clicks.length) o.room -= await bringClicks($, { ...o, clicks })
   await bringAsks($, {
     ...o, asks, host: (await serverHost($))?.name ?? null, onServer: (sid, prompt) => linkStartedThere($, sid, prompt),
@@ -8502,7 +8502,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (verb === 'stop') return stopCommand($, args.trim().replace(/^stop\s*/, ''))
   // (0.7.68) this client's thread says it waits on the person's answer, or takes that back: stored here, never sent
   if (verb === 'waiting') return answerCommand($, args.trim().replace(/^waiting\s*/, ''))
-  // ⛔ (0.7.189) a step that needs a yes/no click: handed to the person's own computer, or answered there (clicks.ts)
+  // ⛔ (0.7.190) a step that needs a yes/no click: handed to the person's own computer, or answered there (clicks.ts)
   if (verb === 'click') return clickHere($, args.trim().replace(/^click\s*/, ''))
   if (by !== 'person' && (verb === 'update' || verb === 'start')) return ONLY_THE_PERSON[verb]
   if (verb === 'pause' || verb === 'resume') {
@@ -10345,7 +10345,7 @@ async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   const at = await $.clock.now()
   const said: Declared = { type: asked.type, ask: asked.ask, at, ...(pid ? {} : { loose: true as const }) }
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-    // (0.7.189) a step that needs a click stands before it until its answer
+    // (0.7.190) a step that needs a click stands before it until its answer
     fresh[me] = withOwn(declaredIn(fresh, me), said)
     capped(fresh)
   })
@@ -10487,7 +10487,7 @@ async function answeredHere($: EngineInterface, text: string, command = false): 
   let noted = false
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
     const d = fresh[me]
-    // ⛔ (0.7.189) a step that needs a click is answered by its box, not by a prompt; and what waits behind it is kept for its turn
+    // ⛔ (0.7.190) a step that needs a click is answered by its box, not by a prompt; and what waits behind it is kept for its turn
     if (!d || Number(d.at) > now || d.click !== undefined) return false
     // ⛔ (0.7.168) a go to send is over once the turn it starts ends, every box in it clicked: noted, and kept (`answeredTurnEnded`)
     if (d.type === 'send') {
@@ -10558,7 +10558,7 @@ async function waitFromMarker($: EngineInterface, text: string, origin: string |
   return undefined
 }
 
-/** (0.7.189) `mm click ...`: with its answer recorded, or over already, the step is off this thread, and what waited behind it is its question again. */
+/** (0.7.190) `mm click ...`: with its answer recorded, or over already, the step is off this thread, and what waited behind it is its question again. */
 async function clickHere($: EngineInterface, arg: string): Promise<string> {
   const said = await clickCommand($, owOf($), arg)
   if (said.over) {
@@ -10569,7 +10569,7 @@ async function clickHere($: EngineInterface, arg: string): Promise<string> {
 }
 
 /**
- * ⛔ (0.7.189) The bridge's own message with a step that needs a click entered this thread (`clickKickoff`). These words are the plugin's,
+ * ⛔ (0.7.190) The bridge's own message with a step that needs a click entered this thread (`clickKickoff`). These words are the plugin's,
  * whatever door they came by: they answer no question, link nothing, count as no prompt of the person's and as no go. The thread is pinned
  * until the step has its answer, and a question it has already waits behind the step (`withStep`). Answers what the thread is told instead when
  * the step is over, or another thread has it.
@@ -11018,7 +11018,7 @@ export const register: Register = on => {
       // (0.7.172, Rob 2026-12-25: "Yes, clocks") a thread on a server with Remote Control and no app: its name, from its own file
       $.clock.after(SERVER_NAME_FIRST_MS, () => void giveServerName($))
       // (0.7.173) then what is new for its client, once its name is given
-      // (0.7.189) and what came of the steps it handed to the person's computer
+      // (0.7.190) and what came of the steps it handed to the person's computer
       $.clock.every(SERVER_NAME_MS, () => void giveServerName($).then(() => giveServerNews($)).then(() => clicksTick($, owOf($))))
       void noteRole($, owOf($))
     }
@@ -11179,7 +11179,7 @@ export const register: Register = on => {
     // ⛔ (0.7.121) the prompt the bridge entered to start the switch sweep (`switchPrepCard`) is not the person's: it answers no
     // declaration, links nothing, carries no switch or hand-over line, and never says the person is working in this thread
     if (text.startsWith(SWITCH_PREP_LEAD)) return next(e)
-    // ⛔ (0.7.189) nor is the one that brings a step that needs a click
+    // ⛔ (0.7.190) nor is the one that brings a step that needs a click
     const click = clickOfPrompt(text)
     if (click) {
       const over = await clickEntered($, click).catch(() => undefined)
@@ -11298,7 +11298,7 @@ export const register: Register = on => {
     return { result }
   }).catch(($, e) => ({ result: notInTime((e as Record<string, unknown>).args) }))
 
-  // ⛔ (0.7.189, Rob 2026-12-29: "it starts it on the team member's machine") In a thread on a server the person is not sitting at, and
+  // ⛔ (0.7.190, Rob 2026-12-29: "it starts it on the team member's machine") In a thread on a server the person is not sitting at, and
   // nowhere else (clicks.ts): a connector's own yes/no box is refused before it is drawn, its tool is stopped before it runs from then on,
   // and Claude reads what to do with that call's result. Any other box stays as it is, and one that stands two minutes pins the thread.
   // ⛔ Nothing here answers a box with a yes. On the person's own computer each of these hands its event on untouched.

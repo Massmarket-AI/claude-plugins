@@ -2063,9 +2063,9 @@ export type Declared = {
    * A turn cannot end while a box in it is open.
    */
   answered?: number
-  /** ⛔ (0.7.189) The step that needs a click this question is of (clicks.ts), by its id in OW: only that step's own end takes it off. */
+  /** ⛔ (0.7.190) The step that needs a click this question is of (clicks.ts), by its id in OW: only that step's own end takes it off. */
   click?: string
-  /** (0.7.189) What waits its turn behind this step: the steps given to the thread after it, then the question the thread asked itself, as it was. */
+  /** (0.7.190) What waits its turn behind this step: the steps given to the thread after it, then the question the thread asked itself, as it was. */
   behind?: Declared[]
 }
 
@@ -2111,7 +2111,7 @@ function oneDeclared(d: unknown, first = true): Declared | undefined {
   }
 }
 
-// ⛔ (0.7.189) A thread's steps that need a click, and the question it asked itself. The oldest step is the thread's question, the others
+// ⛔ (0.7.190) A thread's steps that need a click, and the question it asked itself. The oldest step is the thread's question, the others
 // wait their turn behind it, and its own question comes last, kept whole: a step takes its place for a while, and never takes it away.
 // One step's end never takes another's, or the thread's own, with it. In OW a thread has one question: its own while it has one, else its
 // step (`matchWaits`), so its own stays there as it was the whole time. All pure.

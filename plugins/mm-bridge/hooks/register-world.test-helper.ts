@@ -78,7 +78,7 @@ export type WorldOptions = {
   feed?: Feed
   /** (0.5.25) What the person's prompt box holds when a press reads it; `null`: the session has no box (a fill is refused). */
   box?: string | null
-  /** (0.7.40) How a plugin's `$.prompt.submit` goes: entered (left out), refused with a drop, or failing; (0.7.189) or as this says, each time. */
+  /** (0.7.40) How a plugin's `$.prompt.submit` goes: entered (left out), refused with a drop, or failing; (0.7.190) or as this says, each time. */
   submit?: 'drop' | 'throws' | (() => 'drop' | 'throws' | undefined | Promise<undefined>)
   /** The app's other threads. Left out, there is one that is nobody's. (The app's list leaves the calling thread out: `threads: []` is a person with one open thread.) */
   threads?: Thread[]
@@ -232,7 +232,7 @@ export type WorldOptions = {
    * `waitPost` answer in its place when they answer at all (a status alone: an OW without the route, or down). Every change is in `waitPosts`.
    */
   waits?: Array<Record<string, unknown>>
-  /** (0.7.189) How OW answers `GET /placement?kind=click`. Left out, an OW from before that kind. */
+  /** (0.7.190) How OW answers `GET /placement?kind=click`. Left out, an OW from before that kind. */
   clickPlace?: () => { status: number; body?: unknown } | Promise<{ status: number; body?: unknown }>
   threadWaits?: () => { status: number; body?: unknown } | 'network' | undefined
   waitPost?: (body: Record<string, unknown>) => { status: number; body?: unknown } | 'network' | undefined
@@ -559,7 +559,7 @@ export function world(on: On, opts: WorldOptions = {}) {
       if (answer === 'network') return { deny: 'fetch failed: socket hang up' }
       return { value: { status: answer.status, ok: answer.status >= 200 && answer.status < 300, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
     }
-    // (0.7.189) where a step that needs a click goes
+    // (0.7.190) where a step that needs a click goes
     if (e.url.endsWith('/api/ext/placement?kind=click')) {
       const answer = opts.clickPlace ? await opts.clickPlace() : { status: 400, body: { error: 'kind must be build, reply or research.' } }
       return { value: { status: answer.status, ok: answer.status === 200, headers: {}, text: JSON.stringify(answer.body ?? {}) } }
@@ -608,7 +608,7 @@ export function world(on: On, opts: WorldOptions = {}) {
         const { action, id: _id, app_session_id: sid, how: _how, ...rest } = body
         const machine = e.init?.headers?.['X-MM-Machine'] ?? null
         const kept1 = (row: Record<string, unknown> | undefined, patch: Record<string, unknown>) => (row ? (Object.assign(row, patch, { updated_at: at }), { status: 200, body: { ok: true, stored: true, id: row.id } }) : { status: 200, body: { ok: true, stored: false } })
-        // (0.7.189) a step that needs a click, and a box that stands: as OW's route keeps them (migration 505)
+        // (0.7.190) a step that needs a click, and a box that stands: as OW's route keeps them (migration 505)
         if (action === 'open' && (body.kind === 'click' || body.kind === 'box')) {
           const had = waitRows.find(r => r.kind === body.kind && r.app_session_id === sid && (body.kind === 'box' || (r.brief === body.brief && r.tool === body.tool && !r.outcome)))
           if (had) return kept1(had, rest)

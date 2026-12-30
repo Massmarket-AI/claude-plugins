@@ -1,4 +1,4 @@
-// ⛔ (mm-bridge 0.7.189) Nothing in the bridge ever answers a box for the person with a yes. A server thread's box is refused or left as it
+// ⛔ (mm-bridge 0.7.190) Nothing in the bridge ever answers a box for the person with a yes. A server thread's box is refused or left as it
 // stands (plugins/mm-bridge/hooks/clicks.ts); the click stays the person's. This reads the source, so no later change can add one quietly.
 // node --test scripts/clicks-never-yes.test.mjs
 import test from 'node:test';
