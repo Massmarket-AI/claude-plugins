@@ -202,7 +202,8 @@ describe('the old thread on this computer', () => {
 
   for (const [was, pin] of [['never pinned by the bridge', null], ['pinned by the bridge before, and off since', { byUs: true }], ['pinned by the person before, and off since', { byUs: false }]] as const) {
     test(`⛔ a private project, ${was}: its old copy gets no pin and no name here`, LONG, async ($, on) => {
-      const w = withOld(on, [mac(), server(lane)], pin, OWN, { pinned: false })
+      // (a server's job from before 0.7.191: not a word of its pin)
+      const w = withOld(on, [mac(), server({ ...lane, pinned: undefined })], pin, OWN, { pinned: false })
       await tickOnce($, w)
       await minutesOn(w, 11)
       expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: false })
@@ -210,6 +211,33 @@ describe('the old thread on this computer', () => {
       expect(lastOf(w).rowPins?.[CEDAR]).toEqual({ pinned: false, why: 'server_private' })
     })
   }
+
+  // 0.7.191, Rob 2026-12-30: "If they need me, they should always be pinned, even if they're private." and "we just only need one of each pinned"
+  const privately = (pinned: boolean) => server(null, { extra: [{ project_id: CEDAR, client: null, by: 'bridge', ...lane, pinned, needs: true }] })
+  test('⛔ a private project whose thread there is pinned: counted once, and no miss', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), privately(true)], null, OWN, { pinned: false })
+    await tickOnce($, w)
+    await minutesOn(w, 31)
+    expect([lastOf(w).rowPins?.[CEDAR], lastOf(w).pinned, lastOf(w).notPinned?.rows ?? []]).toEqual([{ pinned: true }, 1, []])
+    expect(old(w).pinned).toBe(false)
+  })
+
+  test('⛔ a private project whose thread there needs them and is not pinned: called out by name after 20 minutes, never by a word of the thread', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), privately(false)], null, OWN, { pinned: false })
+    await tickOnce($, w)
+    expect(lastOf(w).rowPins?.[CEDAR]).toEqual({ pinned: false, why: 'server' })
+    await minutesOn(w, 31)
+    expect((lastOf(w).notPinned?.rows ?? []).map(r => [r.client, r.why])).toEqual([['Cedar Dental', 'on your server, not pinned there']])
+    expect(w.acted().filter(c => c.tool === 'set_pinned' && c.args.session_id === OLD)).toEqual([])
+  })
+
+  test('⛔ the copy on this computer is pinned, so the server gave its own pin up: pinned, once, and no miss', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server({ ...HELD, pinned: false, why_not: 'unknown' })], { byUs: false })
+    await tickOnce($, w)
+    await minutesOn(w, 31)
+    expect([lastOf(w).rowPins?.[CEDAR], lastOf(w).pinned, lastOf(w).notPinned?.rows ?? []]).toEqual([{ pinned: true }, 1, []])
+    expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: true })
+  })
 
   test('⛔ and a pin that is on it stays, the bridge\'s own too: only the person takes a private project\'s pin off', LONG, async ($, on) => {
     const w = withOld(on, [mac(), server(lane)], { byUs: true }, OWN)

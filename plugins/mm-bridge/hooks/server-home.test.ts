@@ -73,9 +73,14 @@ describe('holdOf: the one rule', () => {
     expect(holdOf(home(), BIRCH, NOW)).toBe(null)
   })
 
-  test('a private thread is held like any other and says nothing but that it is there', () => {
+  test('a private thread is held like any other and says nothing but that it is there, and whether it is pinned', () => {
     const rows = serverRows([], [{ project_id: CEDAR, client: null, by: 'bridge', private: true, profile_key: KEY_A, account: 'main', link: LINK, pinned: true, title: 'x' }])
-    expect(rows).toEqual({ [CEDAR]: { key: KEY_A, account: 'main', private: true } })
+    expect(rows).toEqual({ [CEDAR]: { key: KEY_A, account: 'main', private: true, pinned: true } })
+    const said = (pinned: unknown) => serverRows([], [{ project_id: CEDAR, client: null, by: 'bridge', private: true, pinned, needs: true }])[CEDAR]
+    expect([said(false), said(undefined), said('yes')]).toEqual([{ private: true, pinned: false }, { private: true }, { private: true }])
+    // any other extra row still says nothing of a pin
+    expect(serverRows([], [{ project_id: CEDAR, client: 'Cedar Dental', by: 'bridge', pinned: true }])[CEDAR]).toEqual({})
+    expect(readHome({ key: KEY_A, threads: { [CEDAR]: { ...rows[CEDAR], seen: NOW } } })?.threads[CEDAR]).toEqual({ ...rows[CEDAR], seen: NOW } as never)
     expect(holdOf({ key: KEY_A, threads: { [CEDAR]: { ...rows[CEDAR], seen: NOW } } }, CEDAR, NOW)).toEqual({ how: 'here', account: 'main', private: true })
   })
 })
