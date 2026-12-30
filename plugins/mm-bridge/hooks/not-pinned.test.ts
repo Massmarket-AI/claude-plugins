@@ -83,7 +83,11 @@ describe('which clients, and why', () => {
     expect(why({ rowPins: pin('write_cap') })).toEqual(['its thread here is not pinned'])
   })
 
-  test('⛔ never a private thread there, a project of the person\'s own, one they unpinned, or one that is pinned', () => {
+  test('⛔ (0.7.191) a private thread there that needs them and has no pin is called out like any other', () => {
+    expect(why({ home: held({ private: true, pinned: false }), rowPins: { [CEDAR]: { pinned: false, why: 'server' } } })).toEqual(['on your server, not pinned there'])
+  })
+
+  test('⛔ never a thread whose server said nothing of its pin, one of Massmarket\'s own, one they unpinned, or one that is pinned', () => {
     expect(why({ home: held({ private: true }), rowPins: { [CEDAR]: { pinned: false, why: 'server_private' } } })).toEqual([])
     expect(why({ skip: () => true })).toEqual([])
     expect(why({ items: [item(CEDAR, 'Cedar Dental', { internal: true })] })).toEqual([])

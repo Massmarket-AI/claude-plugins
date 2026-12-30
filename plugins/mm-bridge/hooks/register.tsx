@@ -272,7 +272,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.190'
+export const VERSION = '0.7.191'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -624,10 +624,17 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (!mark || (mark.how === 'here' && here && (internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId)))) return ordinary()
     return mark.how === 'here' ? { state: 'current', reason: markWords(mark), server: mark } : { ...ordinary(), server: mark }
   }
-  /** (0.7.177) The pin of a client whose thread a server holds: what that server's report says, or that it said nothing. */
-  const pinThere = (pid: string): RowPin => {
+  /**
+   * (0.7.177) The pin of a client whose thread a server holds: what that server's report says, or that it said nothing. (0.7.191) `hereToo`:
+   * its thread on this computer is pinned, and then the server's has none on purpose (Rob, 2026-12-30: "we just only need one of each pinned at
+   * any given time"): pinned, never a miss.
+   */
+  const pinThere = (pid: string, hereToo: boolean): RowPin => {
+    if (hereToo) return { pinned: true }
     const row = serverHome?.threads[pid.toLowerCase()]
-    if (row?.private) return { pinned: false, why: 'server_private' } // (0.7.178) it never says its pin
+    // (0.7.191, Rob 2026-12-30: "If they need me, they should always be pinned, even if they're private.") a private one is read like any other,
+    // and only a server's job from before that, which said nothing of its pin, leaves it at that
+    if (row?.private && row.pinned === undefined) return { pinned: false, why: 'server_private' }
     return row?.pinned === true ? { pinned: true } : { pinned: false, why: row?.pinned === false ? 'server' : 'server_unknown' }
   }
   /** (0.7.11) A `start` for a client that may have no new thread: no Start on its row. */
@@ -665,7 +672,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       if (!asks && (!pinsFor(it, now) || heldNow?.[pid] !== undefined)) continue
       const s = threadOf(pid)
       const [there, was] = [heldThere(serverHome, pid, now) && !ownHere(pid), before?.rowPins?.[pid]]
-      if (there) rowPins[pid] = pinThere(pid)
+      if (there) rowPins[pid] = pinThere(pid, s?.pinned === true)
       else if (s) rowPins[pid] = s.pinned ? { pinned: true } : was && !was.pinned ? was : { pinned: false }
       else if (was) rowPins[pid] = was
     }
@@ -2543,7 +2550,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.177) a client whose thread a server holds: its pin is the one the server's report says, or that it said nothing of it
     for (const it of items) {
       // ⛔ (0.7.182) one queued there has none: it does not need the person until the server says so again (`queuedThere`)
-      if (saidThere.has(it.projectId) && pinsFor(it, now) && !queuedThere(serverHome, it.projectId, now)) last.rowPins[it.projectId] = pinThere(it.projectId)
+      if (saidThere.has(it.projectId) && pinsFor(it, now) && !queuedThere(serverHome, it.projectId, now)) last.rowPins[it.projectId] = pinThere(it.projectId, live.get(links[it.projectId] ?? '')?.pinned === true && !gone.has(links[it.projectId] ?? ''))
     }
   } catch {
     report = undefined
@@ -2763,7 +2770,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const seenHere = [...live.values()].filter(t => !gone.has(t.sessionId) && !away.has(t.sessionId) && !unseen.has(t.sessionId))
   const loose = last.rowPins
     ? await notPinnedPass($, {
-        items, rowPins: last.rowPins, recs, home: serverHome, skip: nonClientProject, held: last.held, now, before, hub: hubOf(seenHere) !== undefined,
+        items, rowPins: last.rowPins, recs, home: serverHome, skip: pid => internal.has(pid) || INTERNAL_PROJECTS.has(pid), held: last.held, now, before, hub: hubOf(seenHere) !== undefined,
         pinnedHere: pid => live.get(links[pid] ?? '')?.pinned === true && !gone.has(links[pid] ?? '') && !away.has(links[pid] ?? ''),
       }).catch(err => {
         void noteFailure($, 'not pinned', err)

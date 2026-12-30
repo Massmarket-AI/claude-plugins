@@ -12,7 +12,7 @@
 
 import type { PinDevice } from './devices'
 
-/** What a server said about one client's thread, as its last pin report has it. A private thread says nothing but that it is there. */
+/** What a server said about one client's thread, as its last pin report has it. A private thread says that it is there and (0.7.191) whether it is pinned, no more. */
 export type ServerRow = { key?: string; account?: string; link?: string; pinned?: boolean; private?: true; off?: true; queued?: true }
 /** The same, with the time of the report that said it. */
 export type ServerThread = ServerRow & { seen: number }
@@ -44,7 +44,7 @@ const rowOf = (raw: Record<string, unknown>): ServerRow => {
     ...(typeof raw.profile_key === 'string' && KEY.test(raw.profile_key) ? { key: raw.profile_key } : {}),
     ...(typeof raw.account === 'string' && ACCOUNT.test(raw.account) ? { account: raw.account } : {}),
     ...(link && !hidden ? { link } : {}),
-    ...(typeof raw.pinned === 'boolean' && !hidden ? { pinned: raw.pinned } : {}),
+    ...(typeof raw.pinned === 'boolean' ? { pinned: raw.pinned } : {}),
     ...(hidden ? { private: true as const } : {}),
     ...(raw.off === true ? { off: true as const } : {}),
     // (0.7.182) the report's item says `kind: "queued"`; a stored row, `queued`
@@ -68,8 +68,9 @@ export function serverRows(items: unknown, extra: unknown): Record<string, Serve
     const pid = typeof it?.project_id === 'string' ? it.project_id.toLowerCase() : ''
     // an `extra` row's `pinned` is no word about a pin for something due: it is left out, and a wait holds nothing off there
     if (it && PID.test(pid) && !out[pid]) {
-      const { pinned: _pinned, queued: _queued, ...row } = rowOf(it)
-      out[pid] = row
+      const { pinned, queued: _queued, ...row } = rowOf(it)
+      // (0.7.191) a private row has no other place than here, so its pin is read here too
+      out[pid] = row.private && pinned !== undefined ? { ...row, pinned } : row
     }
   }
   return out

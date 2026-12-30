@@ -6,8 +6,9 @@
 // started, the server's thread is off, or its job has not pinned it. The side panel draws on this computer alone, so this is where it is said:
 //
 //   which      the clients the pin rule says need the person now (`needsYouSet`, the sync's own marks `rowPins`), pinned neither here nor on
-//              their server. ⛔ Never one of Massmarket's own or the founder's private projects, nor a private thread there: those pins
-//              are the person's. ⛔ Never one the person unpinned here: that was their choice, not a miss.
+//              their server. ⛔ Never one of Massmarket's own: those pins are the person's. (0.7.191, Rob 2026-12-30: "If they need
+//              me, they should always be pinned, even if they're private.") Private projects and private threads there are called out like
+//              any other. ⛔ Never one the person unpinned here: that was their choice, not a miss.
 //   when       after NOT_PINNED_MS in a row: the server pins every 10 minutes and starts a missing thread every 5.
 //   what       a section at the top of the side panel; one notification with the bridge's sound, once a client an episode; and the
 //              person's own Remote Control thread here (hub-name.ts) says how many in its name and is pinned.
@@ -44,7 +45,7 @@ export const NOT_PINNED_HEADING = 'Needs you, not pinned'
 
 // ---------------------------------------------------------------- which clients
 
-/** What one pass knows of them. `skip`: a project whose pins are the person's own. `pinnedHere`: the client's thread on this computer is pinned. */
+/** What one pass knows of them. `skip`: one of Massmarket's own projects, whose pins are the person's. `pinnedHere`: the client's thread on this computer is pinned. */
 export type NotPinnedAsk = {
   items: readonly QueueItem[]
   rowPins: Readonly<Record<string, RowPin>>
@@ -63,7 +64,7 @@ export type NotPinnedPass = NotPinnedAsk & { before: Pick<Last, 'notPinned'> | n
 function whyOf(o: NotPinnedAsk, pid: string, pin: RowPin): string {
   if (pin === LOST) return LEFT_OFF
   const there = holdOf(o.home, pid, o.now)
-  if (there?.private || pin.why === 'server_private' || pin.why === 'person_unpinned') return ''
+  if (pin.why === 'server_private' || pin.why === 'person_unpinned') return ''
   if (there?.how === 'here') return pin.why === 'server_unknown' ? "on your server, which hasn't said it is pinned" : 'on your server, not pinned there'
   if (there) return there.how === 'off' ? 'its thread on your server is turned off' : there.how === 'other' ? markWords(there).replace(/^also /, '') : "couldn't check its thread on your server"
   if (pin.why === 'no_thread') return o.recs[pid]?.away === true ? 'its thread is in another Claude profile' : o.home ? 'no thread here or on your server' : 'no thread yet'
@@ -97,7 +98,7 @@ const heldWords = (v: unknown): string => (typeof v === 'string' ? [...v.replace
 /**
  * ⛔ (0.7.187) The clients with something due that are pinned nowhere on purpose, each with the reason: the person unpinned it, or its
  * thread waits only on a run already armed. No alert and no count, `mm status` alone: their pin stays off as before. ⛔ Never a
- * private thread or a project of the person's own. Pure.
+ * project of Massmarket's own. Pure.
  */
 export function notPinnedLeft(o: NotPinnedAsk): MmNotPinnedRow[] {
   return o.items.filter(it => clientRow(o, it)).flatMap(it => {

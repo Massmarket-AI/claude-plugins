@@ -1778,7 +1778,7 @@ const OWN_WHY: Readonly<Record<string, string>> = {
   // (0.7.177) a client whose thread is on the person's server: what that server's own report says of the pin there
   server: 'not pinned on your server yet',
   server_unknown: "your server didn't say whether it's pinned",
-  // (0.7.178) a private thread there: it says only that it is there, so its row says that much and the band never asks for its pin
+  // (0.7.178) a private thread there, by a job that said only that it is there: its row says that much and the band never asks for its pin
   server_private: "your server didn't say whether it's pinned",
 }
 export const rowPinWords = (pin: RowPin): string => (pin.pinned ? 'pinned' : (pin.why && Object.hasOwn(OWN_WHY, pin.why) ? (OWN_WHY[pin.why] as string) : 'not pinned'))
@@ -1797,7 +1797,7 @@ export const rowPinsOf = (report: Pick<PinReport, 'items'>): Record<string, RowP
  * ⛔ (0.7.155, Rob 2026-12-22: "it should be showing it something in the side panel and on the bar above my command bar if something needs to
  * be pinned that's not pinned on this profile") The band's sentence for the clients that need the person and have a thread that is not
  * pinned here, each with why. '' for none. A pin the next sync still has to make (`write_cap`) is not said,
- * nor (0.7.178) a private thread's on the person's server, which never says its pin.
+ * nor (0.7.178) a private thread's on the person's server whose job said nothing of its pin (one from before 0.7.191).
  */
 export function notPinnedNote(rows: readonly { client: string; pin: RowPin | undefined }[]): string {
   const said = rows
