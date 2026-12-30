@@ -14,7 +14,7 @@
 import type { EngineInterface } from 'claude-code'
 import { cleanName, cleanTitle, isAnswerType, isUuid } from './queue'
 import type { AnswerType } from './queue'
-import { CARD_SELF_STEP, THREAD_ID, TOP_LEVEL_STEP, capText, chipTitle, cutAsk, declaredOf } from './threads'
+import { CARD_SELF_STEP, THREAD_ID, TOP_LEVEL_STEP, capText, chipTitle, cutAsk, declaredIn, declaredOf, ownAsk, withOwn, withoutOwn } from './threads'
 import type { Declared } from './threads'
 import { AUTO_STARTS_PER_TICK, CARD_TAKEN_BACK, START_BACKGROUND, errorText, taskIdIn, textOf } from './register-pure'
 import type { Last, Mcp } from './register-pure'
@@ -204,27 +204,46 @@ export async function serverSelf($: EngineInterface): Promise<string> {
  * ⛔ At the start of a sync: this computer's declarations (`declared`, changed in place) against the person's questions in OW. One OW
  * holds no more (answered or cleared somewhere else), or holds for another thread now (`move`), goes from here; one OW never got is
  * sent. Answers OW's list, or null when it could not be read: then nothing here changes. Never throws.
+ * (0.7.189) `heard` is given OW's whole answer first and says which threads have no question left by it (clicks.ts, `endSteps`): OW is told.
+ * ⛔ Of a thread with steps, OW is given its own question, and a step only where it has none. A step stays whatever these rows say: it goes
+ * with its own answer alone.
  */
-export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<string, Declared>, now: number, of: (sid: string) => { projectId?: string | undefined; title?: string | undefined }, heard?: (body: unknown) => void): Promise<OwWait[] | null> {
+export async function matchWaits($: EngineInterface, ow: Ow, declared: Record<string, Declared>, now: number, of: (sid: string) => { projectId?: string | undefined; title?: string | undefined }, heard?: (body: unknown) => string[]): Promise<OwWait[] | null> {
   const over = await flushClears($, ow)
-  const read = await readWaits($, ow, now, heard)
+  const done: string[] = []
+  const read = await readWaits($, ow, now, body => {
+    for (const sid of heard?.(body) ?? []) {
+      over.add(sid)
+      done.push(sid)
+    }
+  })
+  for (const sid of done) await clearWait($, ow, sid, 'cleared')
   if (!read) return null
   const rows = read.filter(r => !over.has(r.sid))
   let sent = 0
-  for (const [sid, d] of Object.entries(declared)) {
+  for (const [sid, all] of Object.entries(declared)) {
+    const own = ownAsk(all)
+    const d = own ?? all
     // (0.7.168) answered, its send still going out: never a new question to OW
     if (d.answered !== undefined && !d.ow) continue
     if (d.ow) {
       const row = rows.find(r => r.id === d.ow)
-      if (row ? row.sid !== sid : read.length < LISTED_MAX && now - d.at < LISTED_MS) delete declared[sid]
+      if (own && (row ? row.sid !== sid : read.length < LISTED_MAX && now - d.at < LISTED_MS)) ownOver(declared, sid)
       continue
     }
     if (sent >= SEND_MAX) continue
     sent++
     const said = await sendWait($, ow, { action: 'open', app_session_id: sid, kind: d.type, question: d.ask, ...(await sentAs($, of(sid))) })
-    if (said?.stored && said.id) declared[sid] = { ...d, ow: said.id }
+    if (said?.stored && said.id) declared[sid] = own ? withOwn(all, { ...own, ow: said.id }) : { ...all, ow: said.id }
   }
   return rows
+}
+
+/** The thread's own question is over, or another's: its record goes, less the steps it has. */
+function ownOver(all: Record<string, Declared>, sid: string): void {
+  const left = withoutOwn(all[sid])
+  if (left) all[sid] = left
+  else delete all[sid]
 }
 
 async function sentAs($: EngineInterface, o: { projectId?: string | undefined; title?: string | undefined }): Promise<Record<string, unknown>> {
@@ -332,7 +351,7 @@ export async function takeWait($: EngineInterface, ow: Ow, id: string, sid: stri
   if (said || o.anyway) {
     const d: Declared = { type: o.type, ask: o.ask, at: now, ...(said?.stored ? { ow: id } : {}), ...(o.loose ? { loose: true as const } : {}), ...(o.via ? { via: o.via } : {}) }
     await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-      fresh[sid] = declaredOf({ [sid]: d })[sid] ?? d
+      fresh[sid] = withOwn(declaredIn(fresh, sid), declaredIn({ [sid]: d }, sid) ?? d)
     })
   }
   return said ? true : null
@@ -409,7 +428,7 @@ export async function placeAsks(
     if (back) {
       const loose = o.clientOf(back) === undefined
       const took = await takeWait($, o.ow, w.id, back, o.now, { type: w.type, ask: w.ask, loose })
-      if (took !== null) delete o.declared[w.sid]
+      if (took !== null) ownOver(o.declared, w.sid)
       if (took) {
         fromOw[back] = { type: w.type, ask: w.ask, at: o.now, ow: w.id, ...(loose ? { loose: true as const } : {}) }
         await logAuto($, `the question of ${w.sid} (${whereWords(ask.where)}) is back in the thread here that had it, ${back}`)
@@ -419,7 +438,7 @@ export async function placeAsks(
     if (holder && free(holder)) {
       const via = tookOverText(ask)
       const took = await takeWait($, o.ow, w.id, holder, o.now, { type: w.type, ask: w.ask, via })
-      if (took !== null) delete o.declared[w.sid]
+      if (took !== null) ownOver(o.declared, w.sid)
       if (took) {
         fromOw[holder] = { type: w.type, ask: w.ask, at: o.now, ow: w.id, via }
         await logAuto($, `the question of ${w.sid} (${whereWords(ask.where)}) went to its client's thread here, ${holder}`)

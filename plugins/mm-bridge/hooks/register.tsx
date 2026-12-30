@@ -762,9 +762,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // ⛔ (0.7.155, Rob 2026-12-22: "it doesn't really matter where the session is running from. If it needs the team member, it needs to be
   // pinned on the device they're on") and the person's open questions in OW, whichever computer, server or profile asked them (waits.ts).
   // One this computer holds that OW says is over goes; one OW has not got yet is sent.
-  // (0.7.189) and in the same answer the steps and boxes of their server threads (clicks.ts), read where `last` is made
+  // (0.7.189) and in the same answer the steps and boxes of their server threads (clicks.ts), read where `last` is made; a step a thread
+  // here has and that is over goes first, and the question that waited behind it is that thread's again
   let owHeard: unknown = null
-  const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }), body => void (owHeard = body))) ?? []
+  const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }), body => endSteps(declared, clicksOf((owHeard = body))))) ?? []
   /**
    * ⛔ (0.7.70, Rob 2026-11-24: "it should probably unpin and then only repin after the run goes or it fails") What each linked
    * thread said it waits on: scheduled runs (`mm waiting scheduled`), as this pass read it, with each due run's report looked
@@ -1593,7 +1594,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (!over && (ownerOf(sid, links) !== undefined || declared[sid]?.loose)) continue
     // (one whose thread the app here does not have, while OW still holds it, is placed below: it may be on another computer)
     if (notHere.has(sid) && owWaits.some(w => w.sid === sid)) continue
-    if (declared[sid]?.ow) await clearWait($, owOf($), sid, over ? 'archived' : 'cleared')
+    if (declared[sid]?.ow || ownAsk(declared[sid])?.ow) await clearWait($, owOf($), sid, over ? 'archived' : 'cleared')
+    // ⛔ (0.7.189) unlinked, a thread still has its steps that need a click: they stand as a non-client thread's do
+    const steps = over ? undefined : withoutOwn(declared[sid])
+    if (steps) {
+      declared[sid] = { ...steps, loose: true }
+      continue
+    }
     delete declared[sid]
     ended.add(sid)
   }
@@ -3056,10 +3063,10 @@ import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, not
 import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
 import { SERVER_KNOWN_MS, heldThere, heldWith, holdOf, markLine, markWords, queuedThere, readHome, readMark, serverLink } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
-import { serverOpenCommand } from './threads'
+import { declaredIn, ownAsk, serverOpenCommand, withOwn, withStep, withoutOwn } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
 import { HERE_KEY, hereOfStore, keepHere, noteHere, noteTyped, profileFields, profileKeyOf, staleBy, staleProfile, typedAt } from './here'
-import { CLICK_OVER, CLICK_WORDS, boxOver, bringClicks, callStarts, clickCommand, clickOfPrompt, clicksHere, clicksTick, clicksToBring, noteRole, refuseBox, standingNote, takeClick, watchBox, withClickWords } from './clicks'
+import { CLICK_OVER, CLICK_WORDS, boxOver, bringClicks, callStarts, clickCommand, clickOfPrompt, clicksHere, clicksOf, clicksTick, clicksToBring, endSteps, noteRole, refuseBox, standingNote, stepOff, takeClick, watchBox, withClickWords } from './clicks'
 import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAskCards, flushClears, matchWaits, openWait, placeAsks, serverSelf, takeWait, waitOfKickoff, whereWords } from './waits'
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
@@ -10338,7 +10345,8 @@ async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   const at = await $.clock.now()
   const said: Declared = { type: asked.type, ask: asked.ask, at, ...(pid ? {} : { loose: true as const }) }
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-    fresh[me] = said
+    // (0.7.189) a step that needs a click stands before it until its answer
+    fresh[me] = withOwn(declaredIn(fresh, me), said)
     capped(fresh)
   })
   // ⛔ (0.7.155) and to OW, under this thread: the person may be on another computer or in another profile, or this thread on the server
@@ -10351,9 +10359,9 @@ async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   }
   if (ow) {
     await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-      const d = fresh[me]
-      if (!d || d.at !== at) return false
-      fresh[me] = { ...d, ow }
+      const own = ownAsk(declaredIn(fresh, me))
+      if (!own || own.at !== at) return false
+      fresh[me] = withOwn(declaredIn(fresh, me), { ...own, ow })
     })
   }
   if (there) return answerNotedThere(asked.type)
@@ -10479,7 +10487,8 @@ async function answeredHere($: EngineInterface, text: string, command = false): 
   let noted = false
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
     const d = fresh[me]
-    if (!d || Number(d.at) > now) return false
+    // ⛔ (0.7.189) a step that needs a click is answered by its box, not by a prompt; and what waits behind it is kept for its turn
+    if (!d || Number(d.at) > now || d.click !== undefined) return false
     // ⛔ (0.7.168) a go to send is over once the turn it starts ends, every box in it clicked: noted, and kept (`answeredTurnEnded`)
     if (d.type === 'send') {
       if (d.answered !== undefined) return false
@@ -10515,19 +10524,13 @@ async function answeredTurnEnded($: EngineInterface, e: { reason?: unknown; dura
     return
   }
   const held = declaredOf(await storeGet<unknown>($, 'mm.waiting', {}))
-  if (!Object.values(held).some(d => d.answered !== undefined)) return
+  if (!Object.values(held).some(d => ownAsk(d)?.answered !== undefined)) return
   const there = await satelliteHere($)
   const me = there ? await serverSelf($) : (await knownSelf($)) || (await selfId($))
-  const at = me ? held[me]?.answered : undefined
+  const at = me ? ownAsk(held[me])?.answered : undefined
   if (!me || at === undefined) return
   const drop = async (): Promise<void> => {
-    let dropped = false
-    await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-      if (fresh[me]?.answered !== at) return false
-      delete fresh[me]
-      dropped = true
-    })
-    if (!dropped) return
+    if (!(await dropDeclared($, me, at))) return
     await clearWait($, owOf($), me, 'answered')
     if (!there) await askSync($).catch(() => {})
   }
@@ -10555,12 +10558,11 @@ async function waitFromMarker($: EngineInterface, text: string, origin: string |
   return undefined
 }
 
-/** (0.7.189) `mm click ...`: with its answer recorded, this thread waits on the person no more. */
+/** (0.7.189) `mm click ...`: with its answer recorded, or over already, the step is off this thread, and what waited behind it is its question again. */
 async function clickHere($: EngineInterface, arg: string): Promise<string> {
   const said = await clickCommand($, owOf($), arg)
   if (said.over) {
-    const me = await selfId($)
-    if (me && (await dropDeclared($, me))) await clearWait($, owOf($), me, 'cleared')
+    for (const sid of await stepOff($, said.over)) await clearWait($, owOf($), sid, 'cleared')
     await askSync($).catch(() => {})
   }
   return said.text
@@ -10569,7 +10571,8 @@ async function clickHere($: EngineInterface, arg: string): Promise<string> {
 /**
  * ⛔ (0.7.189) The bridge's own message with a step that needs a click entered this thread (`clickKickoff`). These words are the plugin's,
  * whatever door they came by: they answer no question, link nothing, count as no prompt of the person's and as no go. The thread is pinned
- * until the step has its answer. Answers what the thread is told instead when the step is over, or another thread has it.
+ * until the step has its answer, and a question it has already waits behind the step (`withStep`). Answers what the thread is told instead when
+ * the step is over, or another thread has it.
  */
 async function clickEntered($: EngineInterface, { id, step }: { id: string; step: string }): Promise<string | undefined> {
   const me = await selfId($)
@@ -10578,7 +10581,7 @@ async function clickEntered($: EngineInterface, { id, step }: { id: string; step
   const at = await $.clock.now()
   const loose = ownerOf(me, await storeGet<Record<string, string>>($, 'mm.links', {})) === undefined
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
-    fresh[me] = { type: 'only-you', ask: step, at, ...(loose ? { loose: true as const } : {}) }
+    fresh[me] = withStep(declaredIn(fresh, me), { type: 'only-you', ask: step, at, ...(loose ? { loose: true as const } : {}), click: id })
     capped(fresh)
   })
   await askSync($).catch(() => {})

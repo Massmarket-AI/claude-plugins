@@ -2063,6 +2063,10 @@ export type Declared = {
    * A turn cannot end while a box in it is open.
    */
   answered?: number
+  /** ⛔ (0.7.189) The step that needs a click this question is of (clicks.ts), by its id in OW: only that step's own end takes it off. */
+  click?: string
+  /** (0.7.189) What waits its turn behind this step: the steps given to the thread after it, then the question the thread asked itself, as it was. */
+  behind?: Declared[]
 }
 
 /** (0.7.68) The most characters of a thread's question the bridge keeps, cut on a word boundary. */
@@ -2087,13 +2091,56 @@ export function declaredOf(raw: unknown): Record<string, Declared> {
   const out: Record<string, Declared> = {}
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [sid, d] of Object.entries(raw as Record<string, unknown>)) {
-    if (!THREAD_ID.test(sid) || !d || typeof d !== 'object') continue
-    const { type, ask, at, ow, loose, via, answered } = d as { type?: unknown; ask?: unknown; at?: unknown; ow?: unknown; loose?: unknown; via?: unknown; answered?: unknown }
-    if (!isAnswerType(type) || typeof ask !== 'string' || ask === '' || typeof at !== 'number' || !Number.isFinite(at)) continue
-    out[sid] = { type, ask, at, ...(typeof ow === 'string' && isUuid(ow) ? { ow } : {}), ...(loose === true ? { loose: true as const } : {}), ...(typeof via === 'string' && via ? { via } : {}), ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}) }
+    const one = THREAD_ID.test(sid) ? oneDeclared(d) : undefined
+    if (one) out[sid] = one
   }
   return out
 }
+/** One thread's, or undefined for a damaged one. */
+export const declaredIn = (raw: Readonly<Record<string, unknown>>, sid: string): Declared | undefined => declaredOf({ [sid]: raw[sid] })[sid]
+
+function oneDeclared(d: unknown, first = true): Declared | undefined {
+  if (!d || typeof d !== 'object') return undefined
+  const { type, ask, at, ow, loose, via, answered, click, behind } = d as { [k in keyof Declared]?: unknown }
+  if (!isAnswerType(type) || typeof ask !== 'string' || ask === '' || typeof at !== 'number' || !Number.isFinite(at)) return undefined
+  const step = typeof click === 'string' && isUuid(click)
+  const rest = step && first && Array.isArray(behind) ? behind.flatMap(b => oneDeclared(b, false) ?? []) : []
+  return {
+    type, ask, at, ...(typeof ow === 'string' && isUuid(ow) ? { ow } : {}), ...(loose === true ? { loose: true as const } : {}), ...(typeof via === 'string' && via ? { via } : {}),
+    ...(typeof answered === 'number' && Number.isFinite(answered) ? { answered } : {}), ...(step ? { click } : {}), ...(rest.length ? { behind: rest } : {}),
+  }
+}
+
+// ⛔ (0.7.189) A thread's steps that need a click, and the question it asked itself. The oldest step is the thread's question, the others
+// wait their turn behind it, and its own question comes last, kept whole: a step takes its place for a while, and never takes it away.
+// One step's end never takes another's, or the thread's own, with it. In OW a thread has one question: its own while it has one, else its
+// step (`matchWaits`), so its own stays there as it was the whole time. All pure.
+
+/** The question the thread asked itself, wherever it stands, or undefined. */
+export const ownAsk = (d: Declared | undefined): Declared | undefined => (d?.click === undefined ? d : d.behind?.find(b => b.click === undefined))
+/** The ids of the steps the thread has, in their order. */
+export const stepsIn = (d: Declared): string[] => [d, ...(d.behind ?? [])].flatMap(b => b.click ?? [])
+const inLine = (all: readonly Declared[], loose?: true): Declared | undefined => {
+  const [first, ...behind] = all
+  return first && { ...first, ...(loose ? { loose } : {}), ...(behind.length ? { behind } : {}) }
+}
+const lineOf = (d: Declared | undefined): Declared[] => {
+  if (!d) return []
+  const { behind = [], ...first } = d
+  return [first, ...behind]
+}
+/** The thread asked `own`: in place of its question before, behind the steps. (Their row in OW, `ow`, is that question's from now.) */
+export const withOwn = (d: Declared | undefined, own: Declared): Declared => inLine([...lineOf(d).flatMap(({ ow: _ow, ...b }) => (b.click === undefined ? [] : [b])), own]) ?? own
+/** Its own question is over: the steps that are left, or undefined. */
+export const withoutOwn = (d: Declared | undefined): Declared | undefined => inLine(lineOf(d).filter(b => b.click !== undefined))
+/** A step came: behind the ones it has, before its own question. The same step again changes nothing. */
+export function withStep(d: Declared | undefined, step: Declared): Declared {
+  if (d && step.click && stepsIn(d).includes(step.click)) return d
+  const all = lineOf(d)
+  return inLine([...all.filter(b => b.click !== undefined), step, ...all.filter(b => b.click === undefined)]) ?? step
+}
+/** The step `id` is over: what is left, or undefined; `d` itself when it has no such step. */
+export const withoutStep = (d: Declared, id: string): Declared | undefined => (stepsIn(d).includes(id) ? inLine(lineOf(d).filter(b => b.click !== id), d.loose) : d)
 
 /**
  * ⛔ (0.7.68) The mm tool's own words for `waiting`, verbatim as the coordinator gave them for Rob's approved recommendation:

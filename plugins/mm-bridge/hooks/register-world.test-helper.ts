@@ -78,8 +78,8 @@ export type WorldOptions = {
   feed?: Feed
   /** (0.5.25) What the person's prompt box holds when a press reads it; `null`: the session has no box (a fill is refused). */
   box?: string | null
-  /** (0.7.40) How a plugin's `$.prompt.submit` goes: entered (left out), refused with a drop, or failing. */
-  submit?: 'drop' | 'throws'
+  /** (0.7.40) How a plugin's `$.prompt.submit` goes: entered (left out), refused with a drop, or failing; (0.7.189) or as this says, each time. */
+  submit?: 'drop' | 'throws' | (() => 'drop' | 'throws' | undefined | Promise<undefined>)
   /** The app's other threads. Left out, there is one that is nobody's. (The app's list leaves the calling thread out: `threads: []` is a person with one open thread.) */
   threads?: Thread[]
   store?: Record<string, unknown>
@@ -962,10 +962,11 @@ export function world(on: On, opts: WorldOptions = {}) {
     toasts.push(e.text)
     return { value: undefined }
   })
-  on('prompt.submit', (_$, e) => {
+  on('prompt.submit', async (_$, e) => {
     // (0.7.40) a submit the engine refuses (a Stop stands, a host's limit reached), or one that fails outright
-    if (opts.submit === 'drop') return { drop: 'a Stop hook stands' }
-    if (opts.submit === 'throws') throw new Error('the session could not take a prompt')
+    const goes = typeof opts.submit === 'function' ? await opts.submit() : opts.submit
+    if (goes === 'drop') return { drop: 'a Stop hook stands' }
+    if (goes === 'throws') throw new Error('the session could not take a prompt')
     prompts.push({ text: e.text, origin: e.origin })
     return { text: e.text }
   })

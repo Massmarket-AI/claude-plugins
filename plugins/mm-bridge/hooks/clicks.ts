@@ -31,7 +31,8 @@ import type { Last, Mcp } from './register-pure'
 import { currents, instanceId, logAuto, patchStore, satelliteHere, storeGet, tracks, within } from './register-engine'
 import { declaredTask } from './register-state'
 import { serverThreadIdle } from './server-names'
-import { ANSWER_NOT_SENT, CARD_SELF_STEP, THREAD_ID, capText, chipTitle, cutAsk } from './threads'
+import { ANSWER_NOT_SENT, CARD_SELF_STEP, THREAD_ID, capText, chipTitle, cutAsk, declaredOf, stepsIn, withoutStep } from './threads'
+import type { Declared } from './threads'
 import { AGAIN_MS, KEEP_MS, LISTED_MAX, WAIT_MS, askName, openHere, sendWait, waitStartsOf } from './waits'
 import type { Ow, WaitStart } from './waits'
 import { WAIT_STARTS_KEY } from './here'
@@ -43,6 +44,9 @@ export const CLICK_FORMAT = 'click <tool> -- <what the step does and why, the ex
 /** ⛔ What Claude is told when a box was refused or its tool stopped. Opus's words, 2026-12-29, placed as written. */
 export const CLICK_WORDS =
   `This step needs a yes/no click, and nobody can see that box from a server thread. Nothing ran. Call mm with: ${CLICK_FORMAT}. It then starts on the person's own computer. Never put a key or a password in it. Do not try the step again here and do not look for a way around the click. Carry on with whatever does not depend on it.`
+/** ⛔ The same when several calls of one connector were on their way: which of them the box was of is not known (`refuseBox`). Opus's words, 2026-12-29. */
+export const CLICK_MAYBE =
+  `One of the calls you just made to this connector needs a yes/no click, and nobody can see that box from a server thread, so that one was refused. It may not be this one. Check at its source whether each call did its work before you do anything again, and never repeat one that went through. For the one that did not run, call mm with: ${CLICK_FORMAT}. Never put a key or a password in it, and do not look for a way around the click.`
 /** ⛔ The server thread's question while the person's computer is off. Opus's words, 2026-12-29. */
 export const waitingFor = (computer: string, step: string): string => cutAsk(`Waiting for ${computer} to come on: ${step}`)
 
@@ -72,6 +76,10 @@ export const CLICK_NOT_DROPPED = `Not taken back: Onboarding Wizard did not answ
 export const KICKOFF = `This message is from the bridge, not from the person, and it is never a go for anything. A thread on the server stopped at a step that needs a yes/no click, and the box shows only on this computer. First check that the step has not been done already. Then say in one line what the box will ask and what a yes does, and run the step once, the way the brief below says. The person answers the box themself: never answer it for them, and never look for a way around it. If the step sends, spends, deletes or publishes anything, it needs the person's own go in this thread first. If the brief asks for more than this one step, do not do the rest: say so here. When the step is done and checked, call mm with the "click done" line below. If the person says no, use the "click no" line. Never put a key or a password in the result.`
 /** The message into the server thread when its step comes back. */
 export const OUTCOME = `This message is from the bridge, not from the person, and it is never a go to send, spend or publish. The step you handed over has come back from the person's own computer, with the answer below. If it says done, check the result at its source, then carry on from there. If it says no, the person refused it: do not do it another way. Carry on with what does not depend on it, and say in your next message what stays undone.`
+/** The first words of that message when it goes in a second time. */
+export const CLICK_REPEAT = `This may be a repeat: the thread stopped while this answer was being handed over. If you already acted on it, do nothing more.`
+/** What the server thread is told of a step that is gone from the person's list with no answer. */
+export const CLICK_GONE = `[mm-bridge] The step you handed over is no longer on the person's list, and no answer came back. The bridge does not know whether it was done: check at its source. If it still matters, tell the person here what it is and why it needs their click.`
 
 /** The prompt of the thread that does the step, or of the message to the client's own thread here (`own`). ⛔ Over 300 characters whatever the brief is: the send gate reads no text that long as a go. */
 export function clickKickoff(c: Click, name: string, own = false): string {
@@ -84,9 +92,9 @@ export function clickKickoff(c: Click, name: string, own = false): string {
   ].join('\n\n')
 }
 
-/** What the server thread is told of its step. */
-export const outcomeText = (tool: string, step: string, outcome: 'done' | 'no', result: string): string =>
-  [`[mm-bridge] ${OUTCOME}`,`Tool: ${tool}\nStep: ${step}\nAnswer: ${outcome}`, ...(result ? [result] : [])].join('\n\n')
+/** What the server thread is told of its step. `again`: once more, after the thread stopped while it was told. */
+export const outcomeText = (tool: string, step: string, outcome: 'done' | 'no', result: string, again = false): string =>
+  [...(again ? [`[mm-bridge] ${CLICK_REPEAT}`, OUTCOME] : [`[mm-bridge] ${OUTCOME}`]), `Tool: ${tool}\nStep: ${step}\nAnswer: ${outcome}`, ...(result ? [result] : [])].join('\n\n')
 
 /** The band's line for the boxes that stand in the person's server threads. '' for none. */
 export function standingNote(boxes: ReadonlyArray<{ name: string; ask: string }>): string {
@@ -158,7 +166,7 @@ export function boxSays(tool: string, input: unknown): string {
 }
 
 /** A step on the person's list, as OW keeps it. */
-export type Click = { id: string; sid: string; tool: string; step: string; brief: string; title: string; projectId?: string; taken?: string; outcome?: 'done' | 'no'; result?: string }
+export type Click = { id: string; sid: string; tool: string; step: string; brief: string; title: string; /** When it was asked, by OW's clock. */ opened?: number; projectId?: string; taken?: string; outcome?: 'done' | 'no'; result?: string }
 export type StandingBox = { id: string; sid: string; ask: string; title: string; at: number; projectId?: string }
 /** ⛔ A box's row is refreshed every BOX_AGAIN_MS while it stands: one older than this is of a thread that ended with its box up. */
 export const BOX_FRESH_MS = 75 * 60_000
@@ -178,8 +186,9 @@ export function clicksOf(body: unknown): { clicks: Click[]; boxes: StandingBox[]
       const at = Date.parse(String(r.updated_at ?? ''))
       if (Number.isFinite(at)) out.boxes.push({ ...same, ask: say, at })
     } else if (r.kind === 'click' && typeof r.brief === 'string' && r.brief.trim() && typeof r.tool === 'string') {
+      const opened = Date.parse(String(r.opened_at ?? ''))
       out.clicks.push({
-        ...same, tool: r.tool, step: say, brief: r.brief,
+        ...same, tool: r.tool, step: say, brief: r.brief, ...(Number.isFinite(opened) ? { opened } : {}),
         ...(typeof r.taken_session_id === 'string' && THREAD_ID.test(r.taken_session_id) ? { taken: r.taken_session_id } : {}),
         ...(r.outcome === 'done' || r.outcome === 'no' ? { outcome: r.outcome } : {}),
         ...(typeof r.result === 'string' && r.result.trim() ? { result: r.result.trim() } : {}),
@@ -280,9 +289,9 @@ export async function callStarts($: EngineInterface, e: object): Promise<Flying 
   return call
 }
 
-/** What the call answered, with CLICK_WORDS beside it when its box was refused (`maybe`: of several calls, one that only reads had none). ⛔ The answer itself is handed on as it came. */
+/** What the call answered, with CLICK_WORDS beside it when its box was refused, or CLICK_MAYBE when it was one of several calls (`maybe`: one that only reads had none). ⛔ The answer itself is handed on as it came. */
 export const withClickWords = <R extends { deny?: unknown }>(r: R, call: Flying): R =>
-  call.refused && r.deny === undefined && !(call.refused === 'maybe' && (r as { isReadOnly?: unknown }).isReadOnly === true) ? { ...r, context: [...((r as { context?: readonly string[] }).context ?? []), CLICK_WORDS] } : r
+  call.refused && r.deny === undefined && !(call.refused === 'maybe' && (r as { isReadOnly?: unknown }).isReadOnly === true) ? { ...r, context: [...((r as { context?: readonly string[] }).context ?? []), call.refused === 'its' ? CLICK_WORDS : CLICK_MAYBE] } : r
 
 /**
  * ⛔ A server's own box is about to be drawn: true when it is refused, as it always is where nobody can see it. With one call of that server
@@ -292,7 +301,7 @@ export const withClickWords = <R extends { deny?: unknown }>(r: R, call: Flying)
 export async function refuseBox($: EngineInterface, server: unknown): Promise<boolean> {
   if (!(await seatOf($))) return false
   const by = raisedBy(String(server ?? ''), [...flying.values()])
-  for (const c of by) c.refused = by.length === 1 ? 'its' : 'maybe'
+  for (const c of by) c.refused = by.length === 1 ? 'its' : (c.refused ?? 'maybe')
   const t = by.length === 1 ? toolParts((by[0] as Flying).tool) : null
   if (t) {
     const now = await $.clock.now()
@@ -365,17 +374,42 @@ export async function boxOver($: EngineInterface, ow: Ow, id: unknown, ran = fal
 
 const OUT = { plugin: 'mm-bridge', key: 'clicksOut' } as const
 const OUT_KEY = 'mm.clicksOut'
-/** A step this server's threads handed over. `asked`: when its question on the thread was kept. `given`: its result is in the thread. */
-type Out = { sid: string; tool: string; step: string; at: number; asked?: number; given?: true }
+/**
+ * A step this server's threads handed over. `asked`: when its question on the thread was kept. ⛔ Each written down before what it says is
+ * done, so a thread that stops right then knows: `given`, the thread is being told what came of it; `twice`, once more after such a stop,
+ * and never again; `dropped`, `mm click drop` took it back, so its thread is not told that it is gone.
+ */
+type Out = { sid: string; tool: string; step: string; at: number; asked?: number; given?: true; twice?: true; dropped?: true }
 
 function outOf(v: unknown): Record<string, Out> {
   const out: Record<string, Out> = {}
   if (!v || typeof v !== 'object' || Array.isArray(v)) return out
   for (const [id, c] of Object.entries(v as Record<string, Partial<Out> | null>)) {
     if (!isUuid(id) || !c || typeof c !== 'object' || !laneId(c.sid) || typeof c.step !== 'string' || typeof c.at !== 'number') continue
-    out[id] = { sid: laneId(c.sid), tool: String(c.tool ?? ''), step: c.step, at: c.at, ...(typeof c.asked === 'number' ? { asked: c.asked } : {}), ...(c.given === true ? { given: true as const } : {}) }
+    out[id] = { sid: laneId(c.sid), tool: String(c.tool ?? ''), step: c.step, at: c.at, ...(typeof c.asked === 'number' ? { asked: c.asked } : {}), ...(c.given === true ? { given: true as const } : {}), ...(c.twice === true ? { twice: true as const } : {}), ...(c.dropped === true ? { dropped: true as const } : {}) }
   }
   return out
+}
+
+/** One step's record, changed by `f` on a fresh copy of the store: undefined takes it off. A step that has none is left so, and `f` is not asked. */
+async function changeOut($: EngineInterface, id: string, f: (c: Out) => Out | undefined): Promise<void> {
+  await patchStore<Record<string, Out>>($, OUT_KEY, {}, all => {
+    const c = outOf(all)[id]
+    if (!c) return false
+    const left = f(c)
+    if (left) all[id] = left
+    else delete all[id]
+  })
+}
+
+/** The person's steps in OW, or null when it did not say which are open. */
+async function listed($: EngineInterface, ow: Ow): Promise<ReturnType<typeof clicksOf>> {
+  try {
+    const r = await $.http.fetch(`${ow.ext}/thread-waits`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
+    return r.ok ? clicksOf(JSON.parse(r.text)) : null
+  } catch {
+    return null
+  }
 }
 
 /** The client this server thread works for and its task: what the person's computer calls it by. */
@@ -424,29 +458,29 @@ async function nowhereAt($: EngineInterface, sid: string): Promise<number | unde
  */
 async function dropSteps($: EngineInterface, ow: Ow, seat: string): Promise<string> {
   const me = `local_${seat}`
-  let seen: ReturnType<typeof clicksOf> = null
-  try {
-    const r = await $.http.fetch(`${ow.ext}/thread-waits`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
-    if (r.ok) seen = clicksOf(JSON.parse(r.text))
-  } catch {
-    // said below
-  }
+  const seen = await listed($, ow)
   if (!seen) return CLICK_NOT_DROPPED
-  // (a full list may leave some of this thread's out: those this server has on record are asked for by id)
-  const unlisted = seen.full ? Object.entries(outOf(await $.store.get(OUT_KEY))).flatMap(([id, c]) => (c.sid === seat && !seen.clicks.some(k => k.id === id) ? [id] : [])) : []
+  const off = async (id: string): Promise<void> => {
+    let asked: number | undefined
+    await changeOut($, id, c => void (asked = c.asked))
+    if (asked !== undefined) await dropLaneAt($, seat, asked)
+  }
   let n = 0
   let unsaid = false
-  for (const id of [...seen.clicks.filter(c => c.sid === me && !c.outcome).map(c => c.id), ...unlisted]) {
+  // (a full list may leave some of this thread's out: those this server has on record are asked for by id. From any other list they are
+  // gone, and one taken back by an earlier call, whose answer got lost, is said to be now)
+  const unlisted = Object.entries(outOf(await $.store.get(OUT_KEY))).filter(([id, c]) => c.sid === seat && !seen.clicks.some(k => k.id === id))
+  for (const [id, c] of seen.full ? [] : unlisted) {
+    await off(id)
+    if (c.dropped) n++
+  }
+  for (const id of [...seen.clicks.filter(c => c.sid === me && !c.outcome).map(c => c.id), ...(seen.full ? unlisted.map(([id]) => id) : [])]) {
+    await changeOut($, id, c => ({ ...c, dropped: true }))
     const said = await sendWait($, ow, { action: 'clear', id, app_session_id: me, how: 'cleared' })
     if (!said) unsaid = true
     if (!said?.stored) continue
     n++
-    let asked: number | undefined
-    await patchStore<Record<string, Out>>($, OUT_KEY, {}, all => {
-      asked = outOf(all)[id]?.asked
-      delete all[id]
-    })
-    if (asked !== undefined) await dropLaneAt($, seat, asked)
+    await off(id)
   }
   if (unsaid) return CLICK_NOT_DROPPED
   const nowhere = await nowhereAt($, seat)
@@ -454,8 +488,22 @@ async function dropSteps($: EngineInterface, ow: Ow, seat: string): Promise<stri
   return n ? clickDropped(n) : CLICK_NONE
 }
 
-/** `mm click ...`, whole. `over`: the thread on the person's computer has its answer and waits on them no more. */
-export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Promise<{ text: string; over?: true }> {
+/** ⛔ How long ago a step may have been opened to be the one whose answer just got lost. */
+const JUST_MS = 10 * 60_000
+/**
+ * ⛔ OW did not say whether it took the step: it may have, and lost its answer on the way. The list is read once: an open step of THIS
+ * thread with the same tool, opened in the last ten minutes, is this one. (Not one on record here as another step of the thread's.)
+ */
+async function openedJustNow($: EngineInterface, ow: Ow, seat: string, asked: { tool: string; step: string }): Promise<string | undefined> {
+  const seen = await listed($, ow)
+  if (!seen) return undefined
+  const now = await $.clock.now()
+  const had = outOf(await $.store.get(OUT_KEY))
+  return seen.clicks.find(c => c.sid === `local_${seat}` && c.tool === asked.tool && !c.outcome && c.opened !== undefined && now - c.opened <= JUST_MS && (had[c.id]?.step ?? asked.step) === asked.step)?.id
+}
+
+/** `mm click ...`, whole. `over`: the step whose answer is recorded, or that was over already: its thread on the person's computer waits for it no more. */
+export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Promise<{ text: string; over?: string }> {
   const asked = clickArgs(arg)
   const seat = await seatOf($)
   if (asked === 'drop') return { text: seat ? await dropSteps($, ow, seat) : CLICK_NONE }
@@ -464,7 +512,7 @@ export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Pro
     // ⛔ the thread that asked never answers itself: only one on the person's computer does
     if (seat) return { text: CLICK_BAD }
     const said = await sendWait($, ow, { action: 'result', id: asked.id, outcome: asked.outcome, ...(asked.result ? { result: asked.result } : {}) })
-    return !said ? { text: CLICK_UNSENT } : said.stored ? { text: CLICK_CAME, over: true } : { text: CLICK_CLOSED }
+    return !said ? { text: CLICK_UNSENT } : { text: said.stored ? CLICK_CAME : CLICK_CLOSED, over: asked.id }
   }
   if (!seat) return { text: CLICK_OWN }
   const to = await computerFor($, ow)
@@ -476,8 +524,8 @@ export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Pro
   const said = await sendWait($, ow, {
     action: 'open', kind: 'click', app_session_id: `local_${seat}`, cli_session_id: seat, on_server: true, tool: asked.tool, question: asked.step, brief: asked.brief, ...(await clientHere($)),
   })
-  if (!said?.stored || !said.id) return { text: ANSWER_NOT_SENT }
-  const { id } = said
+  const id = said ? (said.stored ? said.id : undefined) : await openedJustNow($, ow, seat, asked)
+  if (!id) return { text: ANSWER_NOT_SENT }
   const at = await $.clock.now()
   // (the same line called again is the same step in OW, and its question stands already)
   const when = await askStep($, seat, stepAsk(to, asked.step), nowhere ?? outOf(await $.store.get(OUT_KEY))[id]?.asked)
@@ -493,7 +541,39 @@ export async function clickCommand($: EngineInterface, ow: Ow, arg: string): Pro
 const SOON_MS = 15 * 60_000
 const LATER_MS = 5 * 60_000
 
-/** (each minute, in a server thread) What came of the steps this thread handed over, given to it once, as the bridge's own message between two turns. ⛔ Reads nothing while it has none. Never throws. */
+/** ⛔ What this process of the thread told it of its steps: on its way in (a message waits for the turn that runs), or in. A thread that starts again has none of it. */
+const told = new Map<string, 'going' | 'in'>()
+
+/**
+ * ⛔ A message about a step into its thread, never lost and never twice by itself: written down first (`given`, or `twice` when it goes in once
+ * more), and that taken off again when it did not go in. False: it is not in, and the next minute tries again.
+ */
+async function tell($: EngineInterface, id: string, text: string, o: { again: boolean; gone: boolean }): Promise<boolean> {
+  told.set(id, 'going')
+  let into = false
+  try {
+    let mine = false
+    await changeOut($, id, c => {
+      // (taken back meanwhile by `mm click drop`: its thread knows)
+      mine = !(o.gone && c.dropped)
+      return mine ? { ...c, given: true, ...(o.again ? { twice: true as const } : {}) } : c
+    })
+    into = mine && !((await $.prompt.submit({ text })) as { drop?: unknown } | undefined)?.drop
+  } catch {
+    // not in: as for a drop
+  }
+  if (into) told.set(id, 'in')
+  else {
+    told.delete(id)
+    await changeOut($, id, ({ given: _given, twice: _twice, ...c }) => ({ ...c, ...(o.again ? { given: true as const } : {}) }))
+  }
+  return into
+}
+
+/**
+ * (each minute, in a server thread) What came of the steps this thread handed over, given to it once, as the bridge's own message between two
+ * turns; and of one that is gone from the list with no answer, that it is. ⛔ Reads nothing while it has none. Never throws.
+ */
 export async function clicksTick($: EngineInterface, ow: Ow): Promise<void> {
   try {
     const { value: had } = await $.state.get(OUT)
@@ -505,15 +585,9 @@ export async function clicksTick($: EngineInterface, ow: Ow): Promise<void> {
     if (!mine.length) return void (await $.state.set(OUT, { any: false, read: now }))
     if (had && now - Math.max(...mine.map(([, c]) => c.at)) >= SOON_MS && now - had.read < LATER_MS) return
     await $.state.set(OUT, { any: true, read: now })
-    const r = await $.http.fetch(`${ow.ext}/thread-waits`, { headers: await ow.headers(), timeoutMs: WAIT_MS })
-    const seen = r.ok ? clicksOf(JSON.parse(r.text)) : null
+    const seen = await listed($, ow)
+    // ⛔ null: OW did not say which steps are open, so none is over by it
     if (!seen) return
-    const change = (id: string, f: (c: Out) => Out | undefined): Promise<unknown> =>
-      patchStore<Record<string, Out>>($, OUT_KEY, {}, all => {
-        const c = all[id] ? f(all[id]) : undefined
-        if (c) all[id] = c
-        else delete all[id]
-      })
     let open: { id: string; c: Out; taken: boolean } | undefined
     for (const [id, c] of mine) {
       const row = seen.clicks.find(k => k.id === id)
@@ -521,19 +595,19 @@ export async function clicksTick($: EngineInterface, ow: Ow): Promise<void> {
         open ??= { id, c, taken: row.taken !== undefined }
         continue
       }
-      if (!row && seen.full) continue
-      if (row?.outcome && !c.given) {
-        // ⛔ between two turns only, and written down first: a thread that ends right after it is given never gets it twice
-        if (!serverThreadIdle(now, 0)) continue
-        await change(id, o => ({ ...o, given: true }))
-        const said = (await $.prompt.submit({ text: outcomeText(c.tool, c.step, row.outcome, row.result ?? '') })) as { drop?: unknown } | undefined
-        if (said?.drop) {
-          await change(id, ({ given: _given, ...o }) => o)
-          continue
-        }
+      if ((!row && seen.full) || told.get(id) === 'going') continue
+      if (!told.has(id)) {
+        // ⛔ `given` with the answer still in OW: the thread stopped while it was handed over, so it goes in once more, and says so. Never a
+        // third time. With no row left it was told, or took the step back itself.
+        const again = c.given === true
+        const text = row?.outcome ? (c.twice ? '' : outcomeText(c.tool, c.step, row.outcome, row.result ?? '', again)) : again || c.dropped ? '' : CLICK_GONE
+        // ⛔ between two turns only
+        if (text && !(serverThreadIdle(now, 0) && (await tell($, id, text, { again, gone: !row })))) continue
       }
       if (c.asked !== undefined) await dropLaneAt($, seat, c.asked)
-      if (!row || (await sendWait($, ow, { action: 'clear', id, how: 'answered' }))) await change(id, () => undefined)
+      if (row && !(await sendWait($, ow, { action: 'clear', id, how: 'answered' }))) continue
+      await changeOut($, id, () => undefined)
+      told.delete(id)
     }
     if (!open) return
     // its question stands while it does (a message the person typed here for something else took it off), and says so while their computer is off
@@ -541,7 +615,7 @@ export async function clicksTick($: EngineInterface, ow: Ow): Promise<void> {
     const when = await askStep($, seat, stepAsk(to, open.c.step), open.c.asked)
     if (when === undefined || when === open.c.asked) return
     let kept = false
-    await change(open.id, o => ((kept = true), { ...o, asked: when }))
+    await changeOut($, open.id, o => ((kept = true), { ...o, asked: when }))
     // ⛔ taken back meanwhile (`mm click drop`): its question goes too
     if (!kept) await dropLaneAt($, seat, when)
   } catch {
@@ -642,6 +716,46 @@ export async function bringClicks(
     // the next sync
   }
   return started
+}
+
+/**
+ * ⛔ (at a sync) The steps the threads here have that are over by OW's list: answered, taken back, closed, or with another thread. Each goes,
+ * and what waited behind it is its thread's question again (threads.ts, `withoutStep`). `declared` is changed in place; answers the threads
+ * left with no question. Nothing is over by an OW that does not say, or by a full list a step may only be left out of. Pure.
+ */
+export function endSteps(declared: Record<string, Declared>, seen: ReturnType<typeof clicksOf>): string[] {
+  const none: string[] = []
+  for (const [sid, d] of seen ? Object.entries(declared) : []) {
+    const over = stepsIn(d).filter(id => {
+      const row = seen?.clicks.find(c => c.id === id)
+      return row ? row.outcome !== undefined || (row.taken !== undefined && row.taken !== sid) : !seen?.full
+    })
+    const left = over.reduce<Declared | undefined>((had, id) => had && withoutStep(had, id), d)
+    if (left) declared[sid] = left
+    else {
+      delete declared[sid]
+      none.push(sid)
+    }
+  }
+  return none
+}
+
+/** The step `id` has its answer, or was over: off the thread here that has it, and no other step or question with it. Answers the threads left with no question. */
+export async function stepOff($: EngineInterface, id: string): Promise<string[]> {
+  const none: string[] = []
+  await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
+    const has = Object.entries(declaredOf(fresh)).filter(([, d]) => stepsIn(d).includes(id))
+    for (const [sid, d] of has) {
+      const left = withoutStep(d, id)
+      if (left) fresh[sid] = left
+      else {
+        delete fresh[sid]
+        none.push(sid)
+      }
+    }
+    return has.length > 0
+  })
+  return none
 }
 
 /** ⛔ A prompt with a step's marker entered this thread: the step is this thread's, unless another has it. False: it is over, and the thread is told so. Null: OW did not say. */

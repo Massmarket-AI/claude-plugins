@@ -6,14 +6,15 @@
 import { describe, expect, test } from 'claude-code/testing'
 import {
   CLICK_BAD, CLICK_CAME, CLICK_CLOSED, CLICK_NONE, CLICK_NOT_DROPPED, CLICK_NOWHERE, CLICK_OVER, CLICK_OWN, CLICK_UNSENT, CLICK_WORDS, KICKOFF, LEARNED_MS, OUTCOME,
-  boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, nowhereAsk, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor,
+  boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, endSteps, nowhereAsk, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor, withClickWords,
 } from './clicks'
 import type { Click } from './clicks'
 import { BOX_ASK } from './boxes'
 import { HELP_INDEX } from './help'
 import { LANE_WAITS } from './lane-waits'
-import { ANSWER_NOT_SENT } from './threads'
-import { ACME, HOUR, LONG, ME, NOW, SELF, SELF_CLI, ago, bandLines, feed, minutesOn, proposals, starts, thread, tickOnce, tool, turnEnds, waitId, world } from './register-world.test-helper'
+import { ANSWER_NOT_SENT, declaredOf, ownAsk, stepsIn, withOwn, withStep, withoutOwn, withoutStep } from './threads'
+import type { Declared } from './threads'
+import { ACME, HOUR, LONG, ME, NOW, SELF, SELF_CLI, ago, bandLines, feed, minutesOn, person, proposals, starts, thread, tickOnce, tool, turnEnds, waitId, world } from './register-world.test-helper'
 import type { WorldOptions } from './register-world.test-helper'
 
 type On = Parameters<typeof world>[0]
@@ -54,6 +55,19 @@ const row = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
 const aClick = (over: Partial<Click> = {}): Click => ({ id: CLICK, sid: THERE, tool: TOOL, step: 'Add the column.', brief: 'x', title: 'Fix the intake', ...over })
 const laneAsk = (w: ReturnType<typeof world>) => (w.stored[LANE_WAITS] as Record<string, { type: string; ask: string }> | undefined)?.[SELF_CLI]
 const posts = (w: ReturnType<typeof world>, action: string) => w.waitPosts.filter(p => p.action === action)
+const STEP = 'Add the column to the test table.'
+/** The step this server thread handed over, as its server has it on record. */
+const out = (over: Record<string, unknown> = {}) => ({ 'mm.clicksOut': { [CLICK]: { sid: SELF_CLI, tool: TOOL, step: STEP, at: NOW, ...over } } })
+const MINE = `local_${SELF_CLI}`
+
+// Opus's words of the third round, 2026-12-29, as they were given
+const MAYBE =
+  "One of the calls you just made to this connector needs a yes/no click, and nobody can see that box from a server thread, so that one was refused. It may not be this one. Check at its source whether each call did its work before you do anything again, and never repeat one that went through. For the one that did not run, call mm with: click <tool> -- <what the step does and why, the exact thing to run or where its file is, how to check it worked, what this thread does next>. Never put a key or a password in it, and do not look for a way around the click."
+const REPEAT = 'This may be a repeat: the thread stopped while this answer was being handed over. If you already acted on it, do nothing more.'
+const GONE =
+  "[mm-bridge] The step you handed over is no longer on the person's list, and no answer came back. The bridge does not know whether it was done: check at its source. If it still matters, tell the person here what it is and why it needs their click."
+/** The result's message, handed over once more. */
+const again = (result: string) => outcomeText(TOOL, STEP, 'done', result).replace('[mm-bridge] ', `[mm-bridge] ${REPEAT}\n\n`)
 
 describe('the parts that decide', () => {
   test('the words are Opus\'s, whole', () => {
@@ -112,6 +126,45 @@ describe('the parts that decide', () => {
     expect(clickArgs(`no ${CLICK}`)).toEqual({ id: CLICK, outcome: 'no', result: '' })
     for (const bad of ['', TOOL, `${TOOL} --`, `done ${CLICK}`, 'done -- it worked', `done 123 -- x`, 'no', 'drop -- the step', `drop ${CLICK}`]) expect(clickArgs(bad)).toEqual({ bad: CLICK_BAD })
     expect(stepOf('Apply v1.2 of the plan. Then more.')).toBe('Apply v1.2 of the plan.')
+  })
+
+  test('⛔ what a call is told: its own box was refused, or it was one of several; one that only reads had none, and a refused call has its own words', () => {
+    const told = (refused: 'its' | 'maybe' | undefined, r: Record<string, unknown> = { result: 1 }) => (withClickWords(r, { refused } as never) as { context?: unknown }).context
+    expect([told('its'), told('maybe'), told(undefined)]).toEqual([[CLICK_WORDS], [MAYBE], undefined])
+    expect([told('maybe', { result: 1, isReadOnly: true }), told('its', { result: 1, isReadOnly: true }), told('maybe', { deny: 'no' })]).toEqual([undefined, [CLICK_WORDS], undefined])
+    expect(told('maybe', { result: 1, context: ['x'] })).toEqual(['x', MAYBE])
+  })
+
+  test('steps and a thread\'s own question in one line: the oldest step first, its own last, each ended alone, and read back as written', () => {
+    const own = { type: 'send', ask: 'Send it?', at: 1, ow: waitId(1) } as const
+    const [a, b] = [waitId(2), waitId(3)].map((click, i) => ({ type: 'only-you' as const, ask: `Step ${i}.`, at: 2 + i, click })) as [Declared, Declared]
+    const all = withStep(withStep(own, a), b)
+    expect(all).toEqual({ ...a, behind: [b, own] })
+    expect(withStep(all, b)).toBe(all)
+    expect([ownAsk(all), ownAsk(a), ownAsk(own), stepsIn(all)]).toEqual([own, undefined, own, [a.click, b.click]])
+    expect([withoutStep(all, a.click as string), withoutStep(all, b.click as string), withoutStep(all, waitId(9))]).toEqual([{ ...b, behind: [own] }, { ...a, behind: [own] }, all])
+    expect([withoutStep(withStep(own, a), a.click as string), withoutStep(a, a.click as string)]).toEqual([own, undefined])
+    expect([withoutOwn(all), withoutOwn(own)]).toEqual([{ ...a, behind: [b] }, undefined])
+    const next = { type: 'money', ask: 'Refund it?', at: 9 } as const
+    // (their row in OW was the step's while the thread had no question of its own: it is the question's from now)
+    expect([withOwn({ ...a, ow: waitId(1) }, next), withOwn(own, next), withOwn(undefined, next)]).toEqual([{ ...a, behind: [next] }, next, next])
+    expect(declaredOf({ [SELF]: all })).toEqual({ [SELF]: all })
+    expect(declaredOf({ [SELF]: { ...all, behind: [null, { ask: 1 }, own] } })).toEqual({ [SELF]: { ...a, behind: [own] } })
+  })
+
+  test('⛔ a step is over by OW\'s list alone: answered, gone from it, or with another thread. Never by a full list it may be left out of, or by none', () => {
+    const step = (click: string) => ({ type: 'only-you' as const, ask: 'x', at: NOW, click })
+    const after = (list: unknown[] | undefined): [unknown, string[]] => {
+      const declared: Record<string, Declared> = { [SELF]: { ...step(CLICK), behind: [step(waitId(2))] }, [THERE]: { type: 'send', ask: 'Send it?', at: NOW } }
+      const none = endSteps(declared, clicksOf(list ? { clicks: list } : {}))
+      return [declared[SELF] && stepsIn(declared[SELF]), none]
+    }
+    const other = row({ id: waitId(2), taken_session_id: SELF })
+    expect(after([row({ taken_session_id: SELF }), other])).toEqual([[CLICK, waitId(2)], []])
+    for (const list of [[other], [row({ outcome: 'no' }), other], [row({ taken_session_id: 'local_taken0001' }), other]]) expect(after(list)).toEqual([[waitId(2)], []])
+    expect(after([])).toEqual([undefined, [SELF]])
+    expect(after(undefined)).toEqual([[CLICK, waitId(2)], []])
+    expect(after(Array.from({ length: 50 }, (_, i) => row({ id: waitId(100 + i) })))).toEqual([[CLICK, waitId(2)], []])
   })
 
   test('OW\'s list is read strictly, and only a step nobody took and nothing came of is to be started', () => {
@@ -175,6 +228,21 @@ describe('in a thread on the server', () => {
       const r = await call($, TOOL, id)
       expect([r.result, r.context, r.deny]).toEqual(['changed', undefined, undefined])
     }
+  })
+
+  test('⛔ several calls of one connector on their way and one box: which one it was is not known, so each is told so, and no tool is remembered', LONG, async ($, on) => {
+    const w = lane(on)
+    boxes(on, $)
+    let ends = (): void => {}
+    const gate = new Promise<void>(r => (ends = r))
+    on('tool.call', { tool: 'mcp__Vendor_Data__add_row' } as never, (async () => (await gate, { result: 'added' })) as never)
+    await begins($)
+    const beside = call($, 'mcp__Vendor_Data__add_row', 'toolu_2')
+    await w.clock.advance(1_000)
+    const first = await call($)
+    ends()
+    expect([first.context, await beside]).toMatchObject([[MAYBE], { result: 'added', context: [MAYBE] }])
+    expect(w.stored['mm.clickTools']).toBe(undefined)
   })
 
   test('Supabase\'s apply_migration never runs there, not even once', LONG, async ($, on) => {
@@ -300,6 +368,148 @@ describe('in a thread on the server', () => {
     expect(w.prompts).toHaveLength(1)
   })
 
+  for (const how of ['throws', 'drop'] as const) {
+    test(`⛔ a result that did not go in (${how}) is not lost: it comes the next minute, once`, LONG, async ($, on) => {
+      let goes: 'throws' | 'drop' | undefined = how
+      const w = lane(on, { submit: () => goes })
+      await begins($)
+      await tool($, `click ${TOOL} -- ${BRIEF}`)
+      Object.assign(w.waitRows[0] as object, { outcome: 'done', result: 'ok' })
+      await minutesOn(w, 3)
+      expect([w.prompts, w.waitRows.length, laneAsk(w)?.ask]).toEqual([[], 1, STEP])
+      goes = undefined
+      await minutesOn(w, 3)
+      expect(w.prompts.map(p => p.text)).toEqual([outcomeText(TOOL, STEP, 'done', 'ok')])
+      expect([w.waitRows, laneAsk(w), w.stored['mm.clicksOut']]).toEqual([[], undefined, {}])
+    })
+  }
+
+  test('⛔ one still on its way in is not handed over a second time, and its row stays until it is in', LONG, async ($, on) => {
+    let enters = (): void => {}
+    let asked = 0
+    const w = lane(on, { submit: () => (asked++, new Promise<undefined>(r => (enters = () => r(undefined)))) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    Object.assign(w.waitRows[0] as object, { outcome: 'done', result: 'ok' })
+    await minutesOn(w, 4)
+    expect([asked, w.waitRows.length]).toEqual([1, 1])
+    enters()
+    await minutesOn(w, 2)
+    expect([asked, w.prompts.length, w.waitRows]).toEqual([1, 1, []])
+  })
+
+  test('⛔ the thread stopped while the result was handed over: started again it comes once more, says so first, and then its row goes', LONG, async ($, on) => {
+    const w = lane(on, { waits: [row({ app_session_id: MINE, outcome: 'done', result: 'ok' })], store: out({ given: true }) })
+    await begins($)
+    await minutesOn(w, 5)
+    expect(w.prompts.map(p => p.text)).toEqual([again('ok')])
+    expect([w.waitRows, w.stored['mm.clicksOut']]).toEqual([[], {}])
+  })
+
+  test('⛔ the second hand-over is on record before it goes in', LONG, async ($, on) => {
+    let seen: unknown
+    const w = lane(on, { waits: [row({ app_session_id: MINE, outcome: 'done', result: 'ok' })], store: out({ given: true }), submit: () => ((seen = structuredClone(w.stored['mm.clicksOut'])), undefined) })
+    await begins($)
+    await minutesOn(w, 2)
+    expect((seen as Record<string, unknown>)[CLICK]).toMatchObject({ given: true, twice: true })
+  })
+  test('⛔ and a thread that stopped there and starts again hands over nothing: never a third time, the row only goes', LONG, async ($, on) => {
+    const w = lane(on, { waits: [row({ app_session_id: MINE, outcome: 'done', result: 'ok' })], store: out({ given: true, twice: true }) })
+    await begins($)
+    await minutesOn(w, 3)
+    expect([w.prompts, w.waitRows, w.stored['mm.clicksOut']]).toEqual([[], [], {}])
+  })
+
+  test('the row did not go (OW down) after the result went in: it is asked again, and the thread is told nothing twice', LONG, async ($, on) => {
+    let down = true
+    const w = lane(on, { waitPost: b => (down && b.action === 'clear' ? { status: 503 } : undefined) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    Object.assign(w.waitRows[0] as object, { outcome: 'done', result: 'ok' })
+    await minutesOn(w, 3)
+    down = false
+    await minutesOn(w, 3)
+    expect([w.prompts.length, w.waitRows]).toEqual([1, []])
+  })
+
+  test('⛔ OW kept the step and its answer got lost: the list is read once, and the step is recorded', LONG, async ($, on) => {
+    let reads = 0
+    const w: ReturnType<typeof world> = lane(on, {
+      threadWaits: () => (reads++, undefined),
+      waitPost: b => (b.action === 'open' ? (w.waitRows.push(row({ app_session_id: MINE, opened_at: new Date(w.clock.now()).toISOString() })), 'network') : undefined),
+    })
+    await begins($)
+    reads = 0
+    expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toBe(clickKept("Sam's Mac 1a2b3c", false))
+    expect(reads).toBe(1)
+    expect(Object.keys(w.stored['mm.clicksOut'] as object)).toEqual([CLICK])
+    expect(laneAsk(w)?.ask).toBe(STEP)
+    Object.assign(w.waitRows[0] as object, { outcome: 'done', result: 'ok' })
+    await minutesOn(w, 2)
+    expect(w.prompts.map(p => p.text)).toEqual([outcomeText(TOOL, STEP, 'done', 'ok')])
+  })
+
+  for (const [what, over] of [
+    ['none', undefined],
+    ['another thread\'s', { app_session_id: THERE }],
+    ['one of another tool', { tool: 'mcp__Vendor_Data__other' }],
+    ['one opened over ten minutes ago', { opened_at: ago(0.2) }],
+    ['one that has its answer', { outcome: 'done', result: 'ok' }],
+    ['this thread\'s step from before, on record here as another one', { id: waitId(8), question: 'Add the index.' }],
+  ] as const) {
+    test(`OW's answer got lost, and the list has ${what}: not recorded, and said so`, LONG, async ($, on) => {
+      const before = { [waitId(8)]: { sid: SELF_CLI, tool: TOOL, step: 'Add the index.', at: NOW } }
+      const w = lane(on, { waits: over ? [row({ app_session_id: MINE, opened_at: ago(0.01), ...(over as Record<string, unknown>) })] : [], store: { 'mm.clicksOut': before }, waitPost: b => (b.action === 'open' ? 'network' : undefined) })
+      await begins($)
+      expect(await tool($, `click ${TOOL} -- ${BRIEF}`)).toBe(ANSWER_NOT_SENT)
+      expect(Object.keys(w.stored['mm.clicksOut'] as object)).toEqual([waitId(8)])
+    })
+  }
+
+  test('⛔ an OW that does not say which steps are open (no `clicks` in its answer): the step and its question stay, and the thread is told nothing', LONG, async ($, on) => {
+    const w = lane(on, { threadWaits: () => ({ status: 200, body: { ok: true, waits: [] } }) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    await minutesOn(w, 5)
+    expect([w.prompts, laneAsk(w)?.ask, Object.keys(w.stored['mm.clicksOut'] as object)]).toEqual([[], STEP, [waitId(0)]])
+  })
+
+  test('⛔ a step gone from the list with no answer: the thread is told once, and its question comes off', LONG, async ($, on) => {
+    const w = lane(on)
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    w.waitRows.length = 0
+    await minutesOn(w, 5)
+    expect(w.prompts.map(p => p.text)).toEqual([GONE])
+    expect([laneAsk(w), w.stored['mm.clicksOut']]).toEqual([undefined, {}])
+    // short as it is, no word in it reads as a go
+    expect(/\b(?:go|send|yes|approved?|ship\s+it|looks\s+good)\b/i.test(GONE)).toBe(false)
+  })
+
+  test('gone from a list that is full: it may only be left out, so nothing is said and nothing changes', LONG, async ($, on) => {
+    const many = Array.from({ length: 50 }, (_, i) => row({ id: waitId(100 + i) }))
+    let full = false
+    const w = lane(on, { threadWaits: () => (full ? { status: 200, body: { ok: true, waits: [], clicks: many } } : undefined) })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    full = true
+    await minutesOn(w, 5)
+    expect([w.prompts, laneAsk(w)?.ask]).toEqual([[], STEP])
+  })
+
+  test('gone, and the message did not go in: it comes the next minute, and the question stays until then', LONG, async ($, on) => {
+    let goes: 'throws' | undefined = 'throws'
+    const w = lane(on, { submit: () => goes })
+    await begins($)
+    await tool($, `click ${TOOL} -- ${BRIEF}`)
+    w.waitRows.length = 0
+    await minutesOn(w, 2)
+    expect([w.prompts, laneAsk(w)?.ask]).toEqual([[], STEP])
+    goes = undefined
+    await minutesOn(w, 3)
+    expect([w.prompts.map(p => p.text), laneAsk(w)]).toEqual([[GONE], undefined])
+  })
+
   test('the thread that asked cannot answer itself', LONG, async ($, on) => {
     const w = lane(on)
     await begins($)
@@ -310,8 +520,6 @@ describe('in a thread on the server', () => {
 })
 
 describe('mm click drop: a step is taken back by the thread that asked', () => {
-  const MINE = `local_${SELF_CLI}`
-
   test('none handed over: said, and nothing is sent', LONG, async ($, on) => {
     const w = lane(on)
     await begins($)
@@ -383,6 +591,18 @@ describe('mm click drop: a step is taken back by the thread that asked', () => {
     down = ''
     expect(await tool($, 'click drop')).toBe(clickDropped(1))
   })
+
+  for (const callAgain of [false, true]) {
+    test(`⛔ OW took it back and its answer got lost${callAgain ? ', and the thread calls again: it is taken back' : ''}: the thread is not told its step is gone, and its question goes`, LONG, async ($, on) => {
+      const w: ReturnType<typeof world> = lane(on, { waitPost: b => (b.action === 'clear' ? ((w.waitRows.length = 0), 'network') : undefined) })
+      await begins($)
+      await tool($, `click ${TOOL} -- ${BRIEF}`)
+      expect(await tool($, 'click drop')).toBe(CLICK_NOT_DROPPED)
+      if (callAgain) expect(await tool($, 'click drop')).toBe(clickDropped(1))
+      await minutesOn(w, 3)
+      expect([w.prompts, laneAsk(w), w.stored['mm.clicksOut']]).toEqual([[], undefined, {}])
+    })
+  }
 
   test('taken back while the bridge puts its question up again: the question does not come back', LONG, async ($, on) => {
     // the drop comes whole while the next look asks where the step goes: that look has the step still, and nothing of it on record any more
@@ -565,8 +785,8 @@ describe('the person\'s computer starts the step', () => {
     await tickOnce($, w)
     await $.prompt.submit({ text: clickKickoff(aClick({ step: 'Add the column.', brief: BRIEF }), 'Fix the intake'), wait: false, origin: { kind: 'sdk' } } as never)
     expect(w.waitRows.find(r => r.id === CLICK)?.taken_session_id).toBe(SELF)
-    // the question it had was not answered by them: the step's stands in its place
-    expect((w.stored['mm.waiting'] as Record<string, { ask: string; answered?: number }>)[SELF]).toMatchObject({ type: 'only-you', ask: 'Add the column.' })
+    // the question it had was not answered by them: the step's stands in its place, and that one waits behind it
+    expect((w.stored['mm.waiting'] as Record<string, { ask: string; answered?: number }>)[SELF]).toMatchObject({ type: 'only-you', ask: 'Add the column.', behind: [{ type: 'send', ask: 'Send it?' }] })
     expect((w.stored['mm.waiting'] as Record<string, { answered?: number }>)[SELF]?.answered).toBe(undefined)
     expect(w.prompts.at(-1)?.text).toContain(BRIEF)
   })
@@ -580,7 +800,7 @@ describe('the person\'s computer starts the step', () => {
 
   for (const [words, outcome, result] of [[`done ${CLICK} -- The column is there.`, 'done', 'The column is there.'], [`no ${CLICK}`, 'no', null]] as const) {
     test(`mm click ${outcome} goes back to OW once, and this thread waits no more`, LONG, async ($, on) => {
-      const w = mac(on, { waits: [row({ taken_session_id: SELF })], store: { 'mm.waiting': { [SELF]: { type: 'only-you', ask: 'Add the column.', at: NOW, loose: true } } } })
+      const w = mac(on, { waits: [row({ taken_session_id: SELF })], store: { 'mm.waiting': { [SELF]: { type: 'only-you', ask: 'Add the column.', at: NOW, loose: true, click: CLICK } } } })
       await tickOnce($, w)
       expect(await tool($, `click ${words}`)).toBe(CLICK_CAME)
       expect(w.waitRows.find(r => r.id === CLICK)).toMatchObject({ outcome, result })
@@ -591,7 +811,7 @@ describe('the person\'s computer starts the step', () => {
   }
 
   test('OW does not take the answer: said, and the thread waits on', LONG, async ($, on) => {
-    const w = mac(on, { waits: [row({ taken_session_id: SELF })], waitPost: b => (b.action === 'result' ? { status: 503 } : undefined), store: { 'mm.waiting': { [SELF]: { type: 'only-you', ask: 'Add the column.', at: NOW, loose: true } } } })
+    const w = mac(on, { waits: [row({ taken_session_id: SELF })], waitPost: b => (b.action === 'result' ? { status: 503 } : undefined), store: { 'mm.waiting': { [SELF]: { type: 'only-you', ask: 'Add the column.', at: NOW, loose: true, click: CLICK } } } })
     await tickOnce($, w)
     expect(await tool($, `click done ${CLICK} -- The column is there.`)).toBe(CLICK_UNSENT)
     expect((w.stored['mm.waiting'] as Record<string, unknown>)[SELF]).toBeTruthy()
@@ -617,6 +837,116 @@ describe('the person\'s computer starts the step', () => {
     await tickOnce($, w)
     await minutesOn(w, 3)
     expect([starts(w), proposals(w)]).toEqual([[], []])
+  })
+
+  describe('⛔ a step in a thread that has a question already loses neither', () => {
+    const OWN_ROW = waitId(40)
+    const OWN = { type: 'send', ask: 'Send the letter to Pat?', at: NOW - HOUR, ow: OWN_ROW, loose: true }
+    const ownRow = () => ({ id: OWN_ROW, app_session_id: SELF, kind: 'send', question: OWN.ask, on_server: false, title: null, project_id: null, machine_id: null, cli_session_id: null, profile_key: null, moved_from: null, opened_at: ago(1), updated_at: ago(1) })
+    const SECOND = waitId(41)
+    const asked = (w: ReturnType<typeof world>) => (w.stored['mm.waiting'] as Record<string, Record<string, unknown>>)[SELF]
+    const inOw = (w: ReturnType<typeof world>) => w.waitRows.filter(r => r.kind !== 'click').map(r => [r.id, r.kind, r.question, r.opened_at])
+    const enters = ($: Engine, id: string, step: string) => $.prompt.submit({ text: clickKickoff(aClick({ id, step }), 'Fix the intake'), wait: false, origin: { kind: 'sdk' } } as never)
+    /** This thread, with its own question (`own`), and the steps given to it, in order. */
+    const holds = async ($: Engine, on: On, o: { own?: boolean; steps: Array<[string, string]> }) => {
+      const w = mac(on, {
+        waits: [...(o.own ? [ownRow()] : []), ...o.steps.map(([id, step]) => row({ id, question: step, claimed_at: ago(0.01) }))],
+        ...(o.own ? { store: { 'mm.waiting': { [SELF]: OWN } } } : {}),
+      })
+      await tickOnce($, w)
+      for (const [id, step] of o.steps) await enters($, id, step)
+      await minutesOn(w, 6)
+      return w
+    }
+    const unpins = (w: ReturnType<typeof world>) => w.calls.filter(c => c.tool === 'set_pinned' && c.args.session_id === SELF && c.args.pinned === false)
+
+    for (const [how, ends] of [
+      ['done', async ($: Engine) => void (await tool($, `click done ${CLICK} -- The column is there.`))],
+      ['refused by the person', async ($: Engine) => void (await tool($, `click no ${CLICK}`))],
+      ['answered here after it was over', async ($: Engine, w: ReturnType<typeof world>) => {
+        w.waitRows.splice(w.waitRows.findIndex(r => r.id === CLICK), 1)
+        expect(await tool($, `click done ${CLICK} -- late`)).toBe(CLICK_CLOSED)
+      }],
+      ['taken back on the server', async (_$: Engine, w: ReturnType<typeof world>) => void w.waitRows.splice(w.waitRows.findIndex(r => r.id === CLICK), 1)],
+      ['answered from another thread', async (_$: Engine, w: ReturnType<typeof world>) => void Object.assign(w.waitRows.find(r => r.id === CLICK) as object, { outcome: 'done', result: 'ok' })],
+    ] as const) {
+      test(`the step's question stands, and the step ${how}: the question from before is back as it was, here and in OW`, LONG, async ($, on) => {
+        const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.']] })
+        expect(asked(w)).toMatchObject({ type: 'only-you', ask: 'Add the column.' })
+        await ends($, w)
+        await minutesOn(w, 6)
+        expect(asked(w)).toEqual(OWN)
+        expect(inOw(w)).toEqual([[OWN_ROW, 'send', OWN.ask, ago(1)]])
+        expect(unpins(w)).toEqual([])
+      })
+    }
+
+    for (const first of [CLICK, SECOND]) {
+      test(`two steps, the ${first === CLICK ? 'first' : 'second'} answered first: the other's stays, and then the question from before`, LONG, async ($, on) => {
+        const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.'], [SECOND, 'Add the index.']] })
+        expect(asked(w)?.ask).toBe('Add the column.')
+        await tool($, `click done ${first} -- ok`)
+        expect(asked(w)?.ask).toBe(first === CLICK ? 'Add the index.' : 'Add the column.')
+        await minutesOn(w, 6)
+        expect(unpins(w)).toEqual([])
+        await tool($, `click no ${first === CLICK ? SECOND : CLICK}`)
+        expect(asked(w)).toEqual(OWN)
+      })
+    }
+
+    test('no question from before: OW has the step that stands, then the next, then none, and the pin is on until the last', LONG, async ($, on) => {
+      const w = await holds($, on, { steps: [[CLICK, 'Add the column.'], [SECOND, 'Add the index.']] })
+      expect(inOw(w).map(r => r[2])).toEqual(['Add the column.'])
+      await tool($, `click done ${CLICK} -- ok`)
+      await minutesOn(w, 6)
+      expect([asked(w)?.ask, inOw(w).map(r => r[2]), unpins(w)]).toEqual(['Add the index.', ['Add the index.'], []])
+      expect(w.calls.some(c => c.tool === 'set_pinned' && c.args.session_id === SELF && c.args.pinned === true)).toBe(true)
+      await tool($, `click done ${SECOND} -- ok`)
+      expect([asked(w), inOw(w)]).toEqual([undefined, []])
+      await minutesOn(w, 15)
+      expect([asked(w), inOw(w)]).toEqual([undefined, []])
+    })
+
+    test('the person types there while the step stands: neither the step nor the question goes', LONG, async ($, on) => {
+      const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.']] })
+      await person($, 'Which table is it?')
+      await turnEnds($)
+      await minutesOn(w, 2)
+      expect(asked(w)?.ask).toBe('Add the column.')
+      await tool($, `click done ${CLICK} -- ok`)
+      expect(asked(w)).toEqual(OWN)
+    })
+
+    test('the thread takes its question back, or asks another, while the step stands: the step stays, and the new one waits behind it', LONG, async ($, on) => {
+      const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.']] })
+      await tool($, 'waiting clear')
+      expect([asked(w)?.ask, asked(w)?.behind, inOw(w)]).toEqual(['Add the column.', undefined, []])
+      await tool($, 'waiting money -- Refund the deposit?')
+      await minutesOn(w, 6)
+      expect(asked(w)?.ask).toBe('Add the column.')
+      expect(inOw(w).map(r => r[2])).toEqual(['Refund the deposit?'])
+      await tool($, `click done ${CLICK} -- ok`)
+      expect(asked(w)).toMatchObject({ type: 'money', ask: 'Refund the deposit?' })
+    })
+
+    test('the question from before is answered somewhere else meanwhile: the step stands, and it does not come back', LONG, async ($, on) => {
+      const w = await holds($, on, { own: true, steps: [[CLICK, 'Add the column.']] })
+      w.waitRows.splice(w.waitRows.findIndex(r => r.id === OWN_ROW), 1)
+      await minutesOn(w, 6)
+      expect([asked(w)?.ask, asked(w)?.behind]).toEqual(['Add the column.', undefined])
+      await tool($, `click done ${CLICK} -- ok`)
+      expect(asked(w)).toBe(undefined)
+    })
+
+    test('an OW that does not say which steps are open: the step stays', LONG, async ($, on) => {
+      let silent = false
+      const w = mac(on, { waits: [row({ claimed_at: ago(0.01) })], threadWaits: () => (silent ? { status: 200, body: { ok: true, waits: [] } } : undefined) })
+      await tickOnce($, w)
+      await enters($, CLICK, 'Add the column.')
+      silent = true
+      await minutesOn(w, 11)
+      expect(asked(w)?.ask).toBe('Add the column.')
+    })
   })
 
   test('a box that stands in a server thread is said in the band, starts nothing, and goes when its thread did', LONG, async ($, on) => {
