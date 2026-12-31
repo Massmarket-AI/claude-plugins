@@ -57,6 +57,10 @@ const dueSaid = (due: number, now: number): string => (due < now ? clockAndDue(d
 function ticketHold(t: DatedRef, now: number): Hold {
   const named = `Ticket ${id8(t.id)} (${t.title})`
   if (t.call) {
+    // (0.7.194) where its prep stands. ⛔ What waits may be a message to the client, so it is never one of the shared yeses
+    const about = `The prep for your ${t.title}, ${clockText(t.due, now)} (ticket ${id8(t.id)})`
+    if (t.due > now && t.prep === 'needs_you') return { what: `${about}, needs your answer${t.question ? `: "${t.question}"` : ''}`, clears: `your answer here; the pin itself stays until the call is over and this thread closes ticket ${id8(t.id)}`, need: 'own' }
+    if (t.due > now && t.prep) return { what: `${about}, ${t.prep === 'prep_ready' ? 'is ready' : 'is not finished, and this thread does what is left'}`, clears: `after the call, when this thread closes ticket ${id8(t.id)} with what was agreed`, need: 'none' }
     return t.due > now
       ? { what: `The prep for your ${t.title}, ${clockText(t.due, now)} (ticket ${id8(t.id)})`, clears: `after the call, when this thread closes ticket ${id8(t.id)} with what was agreed`, need: 'none' }
       : { what: `Your ${t.title} was ${dueWhen(t.due, now)}, and its ticket ${id8(t.id)} is still open`, clears: 'this thread closes the ticket with what was agreed on the call', need: 'yes' }

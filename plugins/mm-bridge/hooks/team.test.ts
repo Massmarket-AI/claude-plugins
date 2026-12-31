@@ -38,9 +38,9 @@ describe('0.7.34: what OW answers, checked', () => {
     expect(team.people[0]?.items.map(i => i.client)).toEqual(['Acme Legal', 'Bolt Staffing'])
   })
   test("a client's long name reads as its first part", () => {
-    const team = read([person({ report: report([item({ client: 'Sonya Vicars — AI Receptionist for Movers' })]), running: [thread({ client: "Creg McDonald - Stay a Little Longer / Life's Operating System" })] })])
-    expect(team.people[0]?.items[0]?.client).toBe('Sonya Vicars')
-    expect(team.people[0]?.running[0]?.client).toBe('Creg McDonald')
+    const team = read([person({ report: report([item({ client: 'Paula Newton — AI Receptionist for Movers' })]), running: [thread({ client: "Drew Donnelly - Rest a Little Longer / Tide's Operating System" })] })])
+    expect(team.people[0]?.items[0]?.client).toBe('Paula Newton')
+    expect(team.people[0]?.running[0]?.client).toBe('Drew Donnelly')
   })
 })
 

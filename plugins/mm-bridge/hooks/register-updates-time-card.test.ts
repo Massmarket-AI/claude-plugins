@@ -282,7 +282,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
 
   for (const [name, cost, hoursAgo] of [
     ['a thread that has sat 30 hours at 240K tokens (a fresh one would save under 40%)', { at: NOW - 30 * HOUR, life: '1h', tokens: 240_000 }, 30],
-    // (0.7.109) WSi Healthcare Personnel, 2026-12-05: started at 134K, loaded its project skill and client-reply-prep,
+    // (0.7.109) NPQ Healthcare Personnel, 2026-12-05: started at 134K, loaded its project skill and client-reply-prep,
     // closed one package and sat 22 hours at 258K. A fresh thread doing its job carries about 215K: it saves 17%, not 42%.
     ['(0.7.109) a quiet client thread that has sat 22 hours at 258K tokens (a fresh one for its job carries 215K: 17%)', { at: NOW - 22 * HOUR, life: '1h', tokens: 258_000 }, 22],
     ['(0.7.109) a thread that has sat 30 hours at 350K tokens (just under the 359K a cold thread needs)', { at: NOW - 30 * HOUR, life: '1h', tokens: 350_000 }, 30],
@@ -372,7 +372,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     expect(notices(w)).not.toContain('its package is the thread\'s own work')
   })
 
-  // ---- (0.7.9) Kin Properties, 2026-10-29: Rob pressed Update on mail with no drafts at 7:00 PM ET; the thread built and
+  // ---- (0.7.9) Elm Properties, 2026-10-29: Rob pressed Update on mail with no drafts at 7:00 PM ET; the thread built and
   // picked up the package at 7:09, and the row said Update again, the bridge about to send the thread its own package
   for (const [name, over] of [
     ['picked up by the person, as the Kin thread did', heldBy(ME, { picked_up_at: ago(0.1) })],
@@ -806,7 +806,7 @@ describe('0.5.11: a client\'s thread updated by itself (Rob, 10-15: "I think we 
     expect(w.stored['mm.updating'] ?? {}).toEqual({})
   })
 
-  // ---- ⛔ (0.7.99, John David Kabel 2026-12-01) an arrival goes past the hour's and the day's caps, once, and the pass never stops at
+  // ---- ⛔ (0.7.99, Alan Colin Moran 2026-12-01) an arrival goes past the hour's and the day's caps, once, and the pass never stops at
   // a capped client. His reply package 805e8c3f landed at 18:58Z after this computer's 40th update by itself that day: the day's cap
   // held it, and the pass returned at the first capped client, so nothing after it was tried or named in the log.
   /** Forty updates by itself in the last day, none of them in the last hour: the day's cap holds for hours. */

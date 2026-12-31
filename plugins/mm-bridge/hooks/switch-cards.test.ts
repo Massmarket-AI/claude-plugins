@@ -156,7 +156,7 @@ describe('0.7.100: mm cards puts up every start of the switch routine at once', 
     expect(proposals(w)).toHaveLength(27)
   })
 
-  test('⛔ (0.7.127) a client whose bridge card is already up (the 12-12 Roman Stone pair): no second card, named with that card\'s id; the lanes still go up; " again" puts it up', async ($, on) => {
+  test('⛔ (0.7.127) a client whose bridge card is already up (the 12-12 Devon Stone pair): no second card, named with that card\'s id; the lanes still go up; " again" puts it up', async ($, on) => {
     const bridgeCard = { projectId: ACME, signature: 'sig of acme', taskId: 'task_0000cafe', threadId: 'local_other', at: NOW - 30 * 60_000, prompt: `[mm-link ${ACME}] a kickoff`, auto: true, gen: 4, need: 'start' }
     const w = world(on, withCards(ROUTINE, { store: { 'mm.chips': [bridgeCard] } }))
     const said = await tool($, `cards ${CARDS_FILE}`)
@@ -247,7 +247,7 @@ describe('0.7.100: mm cards puts up every start of the switch routine at once', 
 })
 
 describe('0.7.127: one card per client across a switch: the bridge\'s own no-thread card and the routine\'s switch card never both', () => {
-  // ⛔ (0.7.127, the 12-12 switch: Roman Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both)
+  // ⛔ (0.7.127, the 12-12 switch: Devon Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both)
   const switchCard = (at: number) => ({ 'mm.cardsUp': { k1: { taskId: 'task_0000beef', title: 'Cedar Dental: reply to the client', at, by: 'local_routine', pin: false, client: CEDAR } } })
   test('(0.7.127) a client whose switch card is up (mm cards): no card of its own, tick after tick', async ($, on) => {
     const w = world(on, { tools: 'start', feed: cedarAlone(), store: switchCard(NOW - 60_000) })
@@ -271,7 +271,7 @@ describe('0.7.127: one card per client across a switch: the bridge\'s own no-thr
 
 })
 
-describe('0.7.127: a thread of this profile is never called away when the sync cannot tell which profile it runs in (12-12: Roman Seges)', () => {
+describe('0.7.127: a thread of this profile is never called away when the sync cannot tell which profile it runs in (12-12: Devon Marsh)', () => {
   test('this thread\'s own record unreadable: Cedar\'s thread here, which the app does not list, is not "in another profile", and kickoffs hands out no away client', async ($, on) => {
     const w = world(on, {
       tools: 'start',

@@ -1297,7 +1297,7 @@ describe('0.5.3 claim in place, as 0.5.4 has it: the long thread\'s own fresh-th
    * Client Seven One, a client message an hour old, linked to a long thread (70% of its context): a new thread is
    * due (R3), in sixteen running threads. (Thread ids of each test's own: the bridge's module is one for the file.)
    */
-  const crucialShape = (tag: string) => {
+  const pivotalShape = (tag: string) => {
     const feed: Feed = { member: ME, role: 'builder', tickets: {}, threads: [], drafts: [], mail: [mail(71, 'Client Seven One', 1)] }
     const LINKED = `local_ch_${tag}_linked`
     const others = Array.from({ length: 15 }, (_, i) => `local_ch_${tag}_${i + 1}`)
@@ -1314,7 +1314,7 @@ describe('0.5.3 claim in place, as 0.5.4 has it: the long thread\'s own fresh-th
   // (0.5.11, Rob 10-15: "Can you just automatically compress context at 60% instead of 100% to save tokens?") A long
   // thread no longer needs a fresh one, so there is no chip to claim in place; the update goes into it by itself.
   test('(0.5.11) sixteen running threads and a long linked thread that polls: no chip for a fresh thread, nothing started, no claim; another thread updates it by itself, once', LONG, async () => {
-    const { w, threads, LINKED, linked } = crucialShape('a')
+    const { w, threads, LINKED, linked } = pivotalShape('a')
     // the long thread is the one that polls: it never sends into itself, and another running thread sends it
     w.put('mm.lease', { owner: `cli:${LINKED}`, until: NOW + 24 * 3_600_000, version: VERSION })
     await mm(linked, '')
@@ -1350,7 +1350,7 @@ describe('0.5.3 claim in place, as 0.5.4 has it: the long thread\'s own fresh-th
   })
 
   test('a kickoff or a message from anywhere but the person claims nothing; nor a message in a thread the client is not linked to', async () => {
-    const { w, threads, linked, hub } = crucialShape('b')
+    const { w, threads, linked, hub } = pivotalShape('b')
     // (0.5.11) auto off: with it on, another thread updates the linked one by itself and its chip goes then
     w.put('mm.autostart', { on: false })
     await mm(hub, '')
@@ -3081,7 +3081,7 @@ describe('(0.7.6, Rob 10-27) a client\'s own archived thread comes back, once pe
 describe('0.7.12: a pin needs a clock, late says when it was due, undated says so, and nothing before the cut counts', () => {
   /** An ET wall-clock time (the zone's offset given) as the feed's ISO text. */
   const iso = (local: string) => new Date(Date.parse(local)).toISOString()
-  const KIN = 'Kin Properties'
+  const KIN = 'Elm Properties'
   const ACME = 'Acme Legal'
   /** A client message received at `received`, its reply due at `due` (null: no due date). */
   const msg = (n: number, name: string, received: string, due: string | null) => ({ ...mail(n, name), message_id_key: `m${n}-${received}`, received_at: iso(received), reply_due_at: due === null ? null : iso(due) })

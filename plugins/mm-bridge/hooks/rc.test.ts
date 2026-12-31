@@ -279,7 +279,7 @@ describe('0.7.119 a 17-pin tray keeps the Claude build kit lane on Remote Contro
   const pin = (sid: string, minutesAgo: number, more: Partial<RcView> = {}): RcView => ({ sid, pinned: true, on: false, activity: at(minutesAgo), running: false, ...more })
   const P: RcPass = { refused: new Set<string>(), by: 'this process' }
   const CAP = rcCeiling(48 * GIB)
-  const LOW = ['mainsail', 'gaq', 'exemplar', 'retirement-cfo', 'pfa', 'remver', 'prl']
+  const LOW = ['mainsail', 'gaq', 'exemplar', 'retirement-cfo', 'pfa', 'norvex', 'prl']
   /** A 17-pin tray: 6 lanes, the kit lane used least recently of them, 3 client threads with a clock, and 7 client threads the bridge pinned with no clock (as the 12-03 tray's "task · no due date" pins), used minutes ago. */
   const tray = (kitMinutesAgo: number): RcView[] => [
     ...['handover', 'security', 'hl-native', 'auto-booking', 'ow-1039', 'routine'].map((s, i) => pin(s, 5 + i * 3)),

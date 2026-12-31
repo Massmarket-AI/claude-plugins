@@ -396,7 +396,7 @@ export function onlyClients(projectId: string, sid: string, feedThreads: readonl
  * Rob's 14 days crossed 1,000 rows at about 22:15Z on 12-15, as the profile switch opened its threads, and from then on every
  * link the bridge had made by itself to a thread the feed lists was undone at the next sync (B3 reads `sole: false` as "this
  * thread worked for another project too"), and every marked thread the feed lists went on record as shared for good
- * (`mm.shared`). Roman Stone's, General Energy's and Cyris's threads, linked at 22:19:18, were let go that way within minutes,
+ * (`mm.shared`). Devon Stone's, Central Energy's and Norah's threads, linked at 22:19:18, were let go that way within minutes,
  * each having declared its own client alone. So a feed whose `sole` cannot be proven is read as an OW before `sole` was:
  * every row's `sole` is taken out, and B3 and the shared record go by the rows' projects and the markers, as they did then.
  * Unproven: OW says so (`threads_full`), or (an OW that does not say) at least SOLE_UNPROVEN_MIN rows and not one says true
@@ -612,8 +612,8 @@ function markedOf(projectId: string, links: Readonly<Record<string, string>>, fe
  *   the marker    `markedThreads`: the thread opened with the client's [mm-link] marker, or (0.7.6) an Update carried
  *                 that marker into it, or (0.7.6) it was the client's linked thread when the app showed it archived
  *   the last send `given` (`mm.sent`): the thread the bridge last gave this client's kickoff to, dated when it went.
- *                 Every Update carries the client's marker, and before 0.7.6 that was recorded nowhere else (Leader
- *                 Transcend, 10-27: a thread holding an Update with its marker, unlinked, and a new thread offered)
+ *                 Every Update carries the client's marker, and before 0.7.6 that was recorded nowhere else (Beacon
+ *                 Northfork, 10-27: a thread holding an Update with its marker, unlinked, and a new thread offered)
  * A thread in both is dated by the later of the two. ⛔ Every rule of `markedThreads` holds for each: never a thread
  * linked to any client, one the person unlinked, one a client was moved off (`released`), one reached by sessions of
  * more than one client (`shared`, B3), or one the feed or a marker gives to another client (`declaredOther`).
@@ -737,12 +737,21 @@ export function signatureOf(it: QueueItem, opts: { queue?: boolean } = {}): stri
   const plain: QueueItem = nodate ? { ...queuedPlain, tasks: it.tasks - nodate, undatedTitles: [], undatedTasks: 0 } : queuedPlain
   // (0.7.155) nor what a build run needs (`buildKickoff`): the thread's band and pin follow the run, so no update goes in for it
   const { buildRun: _run, ...said }: QueueItem = owesNoReply(plain) && afterPackage(it) === 0 ? withoutNoReply(plain) : plain
-  return [kickoffText(said).split(PAGE_WORDS).join(PAGE_WORDS_BEFORE), it.coversThrough ?? '', mine ? `held:${o.newer}` : (it.packageUpdatedAt ?? '')].join('\n')
+  return [kickoffText(said).split(PAGE_WORDS).join(PAGE_WORDS_BEFORE).split(PREP_STEPS).join(PREP_STEPS_BEFORE), it.coversThrough ?? '', mine ? `held:${o.newer}` : (it.packageUpdatedAt ?? '')].join('\n')
 }
 
 /** (0.7.39) What the kickoffs call the page client-reply-prep §9.3 prints, and what they called it before 0.7.39 (`signatureOf`). */
 const PAGE_WORDS = 'the one-package page'
 const PAGE_WORDS_BEFORE = 'the five-part pickup view'
+
+/**
+ * (0.7.194) What the thread of a booked call is asked to do (`prepKickoff`), and what it was asked until 0.7.194 (`signatureOf`): the new words
+ * alone update nobody's thread. Opus-authored, placed verbatim.
+ */
+const PREP_STEPS =
+  " Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket, and its run book if it is ready. First do everything on its checklist that is still to do (with no checklist, whatever it says is missing), now and without asking me: make the sample, page or document instead of telling me it does not exist. Record each item on the ticket as you finish it (meeting-prep rule 10). Then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting). Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Last, ask me only what the checklist marks for me or what only I can settle, each with your recommendation. When nothing needs me, say the prep is ready and ask nothing. If there is no call prep on the ticket, or it failed, prep the call now with meeting-prep and do the same. Spend nothing, and send nothing without my go."
+const PREP_STEPS_BEFORE =
+  " Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), and what needs me before the call. Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Then ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go."
 
 /** (0.7.39) An item as it reads with no word of its package owing no reply (`signatureOf`). */
 function withoutNoReply(it: QueueItem): QueueItem {
@@ -867,13 +876,13 @@ export function autoUpdateDue(seen: FirstSeen | undefined, now: number, pace: Pa
 }
 
 /**
- * (0.7.76, Rob 2026-11-24, of Peter MD's call: "Update should have hit as soon as the transcript finished processing") How
+ * (0.7.76, Rob 2026-11-24, of Oscar MD's call: "Update should have hit as soon as the transcript finished processing") How
  * long an update sent by itself waits after this bridge first saw what the client has now (`FirstSeen.at`):
  *   now       a reply package this thread has not been given, its drafts stored and finished: at once
  *   building  the same package while Lane-2's build helper may still rewrite its drafts (the feed's `building`): until it
  *             is done, and at most BUILD_HOLD_MS
  *   quiet     anything else (mail, tasks, asks, a package OW cannot say is finished): AUTO_QUIET_MS, as before 0.7.76
- * Until 0.7.76 every update waited AUTO_QUIET_MS: on 2026-11-23 Peter MD's drafts were stored at 22:25:51 UTC, first seen
+ * Until 0.7.76 every update waited AUTO_QUIET_MS: on 2026-11-23 Oscar MD's drafts were stored at 22:25:51 UTC, first seen
  * by the sync at 22:28:56, due at 22:38:56, and sent from the next sync, at 22:41:05.
  */
 export type Pace = 'now' | 'building' | 'quiet'
@@ -896,7 +905,7 @@ export function readyPackage(it: QueueItem): boolean {
 /**
  * (0.7.76) Whether a thread given `had` (the signature stored when Update went, `Sent.sig`) was given this package as it is
  * now: its id in the words, and the same `covers_through` and `updated_at` (the last two lines of `signatureOf`). A package
- * revised in place (Peter MD's 45138705 on 11-23: same id, new drafts, a newer `covers_through`) is a package not given.
+ * revised in place (Oscar MD's 45138705 on 11-23: same id, new drafts, a newer `covers_through`) is a package not given.
  */
 export function packageGiven(had: string, it: QueueItem): boolean {
   if (!it.packageId || !had.includes(`package ${it.packageId}`)) return false
@@ -905,7 +914,7 @@ export function packageGiven(had: string, it: QueueItem): boolean {
 }
 
 /**
- * ⛔ (0.7.99, John David Kabel 2026-12-01: package 805e8c3f landed at 18:58Z, with 40 updates by itself in the last day on this
+ * ⛔ (0.7.99, Alan Colin Moran 2026-12-01: package 805e8c3f landed at 18:58Z, with 40 updates by itself in the last day on this
  * computer, and his thread was never given it) The reply package `it` carries, ready for the viewer (`readyPackage`), when thread
  * `sid` has never been given that package id (`given`: what the bridge last gave the client's thread, `mm.sent`): the package's
  * id, else null. Its id alone, whatever its `covers_through` or `updated_at`: a package revised in place is one the thread was
@@ -989,7 +998,7 @@ export function selfUpdateText(at: number, now: number): string {
  * for has to load the client's project skill and then `client-reply-prep` (the `reply.ow_route` hook forces it before any
  * reply-package route). (0.7.109) Until 0.7.109 this was 150K, any thread's size once going (11-25: the median thread
  * answered its first message over 111K, its 10th call over 146K); that left out both skills, so a quiet client thread
- * got the card at 258K cold ("about 42%") when a fresh one would have saved about 12% (WSi Healthcare Personnel,
+ * got the card at 258K cold ("about 42%") when a fresh one would have saved about 12% (NPQ Healthcare Personnel,
  * 2026-12-05: 134K before any work, +13K project skill, +79K client-reply-prep, so 226K before the work began).
  * Measured on Rob's Mac, the 3 days to 2026-12-05, threads that loaded a client's project skill and client-reply-prep
  * (main loop only, no sub-agents):
@@ -1398,7 +1407,7 @@ export function goKickoff(it: QueueItem, who: string): string {
  * (0.7.39, Rob 2026-11-04: "it's just us approving that we don't need to do anything") The first line of a kickoff for an
  * open package that owes no reply and has nothing to send (client-reply-prep §2b, §9.3): it is a package, so it points at the
  * page for that package id. Never "reply drafts", never a count of them, and never prep: there is nothing to draft, and the
- * package exists (BST Executive Search, 2026-11-06: package bf68fd64, and the kickoff said "no package exists yet"). The
+ * package exists (QRT Executive Search, 2026-11-06: package bf68fd64, and the kickoff said "no package exists yet"). The
  * words for taking it follow the other kickoffs: sent by itself it is shown and not taken, and a teammate's stays theirs.
  */
 function noReplyKickoff(it: QueueItem, who: string, auto: boolean): string {
@@ -1574,6 +1583,7 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
  * the thread is updated when it's pinned and everything, so that the call prep is done ahead of time." The call-prep job (control
  * tower, com.massmarket.call-prep) writes the run book before the pin and puts it on the ticket; this asks the thread to show it,
  * or to prep the call now when there is none (meeting-prep). The meetings come from the tickets' titles, cleaned (`cleanText`).
+ * ⛔ (0.7.194) It does what is left first (`PREP_STEPS`): on 2026-12-30 a thread said a sample did not exist, and waited for Rob.
  */
 function prepKickoff(it: QueueItem, who: string, due: string): string {
   const calls = (Array.isArray(it.taskTitles) ? it.taskTitles : [])
@@ -1584,7 +1594,7 @@ function prepKickoff(it: QueueItem, who: string, due: string): string {
   const list = calls.length ? ` (${calls.slice(0, 3).join('; ')}${calls.length > 3 ? `; +${calls.length - 3} more` : ''})` : ''
   const nodate = undatedCount(it)
   const open = nodate ? ` I also have ${nodate} open ticket(s) here with no due date.` : ''
-  return `[mm-link ${it.projectId}] ${who} has ${n === 1 ? 'a booked call' : `${n} booked calls`} to prep${list}${due ? `, the first at ${due}` : ''}.${open} Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), and what needs me before the call. Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Then ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go.`
+  return `[mm-link ${it.projectId}] ${who} has ${n === 1 ? 'a booked call' : `${n} booked calls`} to prep${list}${due ? `, the first at ${due}` : ''}.${open}${PREP_STEPS}`
 }
 
 function tasksLead(it: QueueItem, who: string, tasksDue: string): string {
@@ -1949,7 +1959,7 @@ export const DETACH_SELF_NOTE = `[mm-bridge] Housekeeping only: call mcp__ccd_se
 
 /**
  * ⛔ (0.7.108) The words the app refuses `detach_session` in for a thread the person placed under its parent themselves (a fork,
- * or a task they started there), measured 2026-12-05 in Law Office of Gilda McDowell's thread, which the bridge had asked to
+ * or a task they started there), measured 2026-12-05 in Law Office of Marta Kingsley's thread, which the bridge had asked to
  * detach itself four times (11-11, 11-18, 11-27, 12-04): "Refusing to detach this session: the user placed it under its parent
  * (a fork or a task they started there), so moving it is theirs to do from the sidebar." Nothing in `get_session` or the list
  * tells such a thread apart from one a session started (both name a parent, `detached` false): this refusal is the only word
@@ -2569,7 +2579,7 @@ export function kickoffsAnswer(
       `Own thread archived: ${restore.join(', ')}. Never start a new thread for ${restore.length === 1 ? 'it' : 'them'}: bring ${restore.length === 1 ? 'it' : 'each'} back with mm ${restore.map(c => `"restore ${c}"`).join(', ')} (the app may ask the person first).`,
     )
   }
-  // (0.7.20, 11-04: Agile Process Solutions and Legacy Law were handed out with an open thread of their own here) a client
+  // (0.7.20, 11-04: Swift Process Solutions and Walden Law were handed out with an open thread of their own here) a client
   // whose thread here the sync before the hand-out found and linked: named with its thread, never started again
   const here = held.here ?? []
   if (here.length) {
@@ -2646,7 +2656,7 @@ export function awaySorted(list: readonly AwayClient[]): AwayClient[] {
 }
 
 /**
- * (0.7.11) One away client as the band names it: `PlacementCorp (reply due 5:27 PM ET)`, `(reply 2h late, due 3 PM ET)`
+ * (0.7.11) One away client as the band names it: `StaffwellCorp (reply due 5:27 PM ET)`, `(reply 2h late, due 3 PM ET)`
  * ((0.7.12) once late, when it was due as well), or the name alone. A due time is never shown on a weekend (`shownDue`).
  */
 export function awayLabel(a: AwayClient, now: number): string {
@@ -2667,7 +2677,7 @@ function awayNames(list: readonly AwayClient[], now: number): string {
  * (0.7.11) The pane's band, at the very top, while any client is away with no thread here. ⛔ (0.7.13, Rob 2026-10-30: "its
  * saying i have 15 missing client threads which cant be right, all those should exist") Only a client that needs the
  * person by the pin rule is away now (`pinsNow`), and the band says its thread is there, not missing: `You switched
- * Claude profiles. 1 client that needs you has its thread in the other one: Roman Seges (reply due Mon 3:06 PM ET).`
+ * Claude profiles. 1 client that needs you has its thread in the other one: Devon Marsh (reply due Mon 3:06 PM ET).`
  */
 export function awayBandText(list: readonly AwayClient[], now: number, since = 0): string {
   const n = list.length
@@ -2678,7 +2688,7 @@ export function awayBandText(list: readonly AwayClient[], now: number, since = 0
 }
 
 /**
- * ⛔ (0.7.129, Roman Stone 2026-12-14: the client's old thread proposed a fresh one as `freshParagraph` asked, Rob started it at
+ * ⛔ (0.7.129, Devon Stone 2026-12-14: the client's old thread proposed a fresh one as `freshParagraph` asked, Rob started it at
  * 10:52 AM ET, and the old thread kept working the same client: its watcher's news led it on while the new thread asked Rob for
  * a go on the same booking) The one line the next message of any kind into a thread the client's newer thread replaced carries
  * for Claude (`replacedNote`): the newer thread has the client, so this one does nothing more for them.
@@ -3873,7 +3883,7 @@ export function pinReport(o: {
     // ⛔ (0.7.82, Rob 2026-11-25: "Yes, fix it here") a reply row that something else dates sooner (`soonerPartOf`): two items for
     // the one thread, each with its own words and date. The reply's, at its own due time, and the sooner part's (`task`, `ask`,
     // `go`; `behind` for one of our own clocks past its time), so a late ticket stays on Team now and the 9 AM image. Until
-    // 0.7.82 one item said `ready` at the ticket's date (Remver: `reply ready · 15d late`). Both carry the thread's one pin.
+    // 0.7.82 one item said `ready` at the ticket's date (Norvex: `reply ready · 15d late`). Both carry the thread's one pin.
     const part = c === null && !status ? soonerPartOf(it) : null
     const reply = part ? replyDueOf(it) : NaN
     // ⛔ (0.7.124) why it is pinned: its package, tickets and asks, and the declaration standing on its linked thread

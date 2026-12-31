@@ -3,7 +3,7 @@
 // document the delivery check lists, its title as a link that opens it with the provider and length in grey under it, and a
 // Google Doc's text behind a button. No video plays and no picture shows in the card: the desktop has no video or frame element,
 // claude.ai refuses outside media and frames, and on the desktop a Markdown picture of a poster draws only its alt text
-// (measured 2026-11-27 on Foreign Nurses' check; client-reply-prep's delivery_media.py has the evidence).
+// (measured 2026-11-27 on Visiting Nurses' check; client-reply-prep's delivery_media.py has the evidence).
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { MmCard, MmCardMarks, MmCardTree } from '../types'

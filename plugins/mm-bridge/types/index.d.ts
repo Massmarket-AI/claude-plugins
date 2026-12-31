@@ -168,11 +168,11 @@ export type MmPerson = {
   id: string
   /** Who it is, as the notice after a press names them. */
   name: string
-  /** `Isaac Gonzalez · True North Interiors`, and ` · via HighLevel Directory` for a Directory lead. */
+  /** `Aaron Gonzalez · Blue North Interiors`, and ` · via HighLevel Directory` for a Directory lead. */
   title: string
   /**
    * `Subject: RFP for the Plano office`, or `(no subject)`. (0.7.116) On a HighLevel sub-account row (`inbound`) what they said,
-   * by channel: `Text from +1 617-763-9692: “...”`, `Call from +1 617-763-9692, 42 s: “...”`, or the subject then `: “...”`.
+   * by channel: `Text from +1 617-555-0142: “...”`, `Call from +1 617-555-0142, 42 s: “...”`, or the subject then `: “...”`.
    */
   subject: string
   /** `Received Fri Oct 16, 9:12 AM ET · 4 business days waiting`. */

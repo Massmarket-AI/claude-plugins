@@ -2,9 +2,9 @@
 // link (0.7.140).
 //
 // Why: at Rob's profile switch on 2026-12-15 the coordinator pinned each lane and carried client thread, then each card's first step
-// had the thread detach itself, and every one came out unpinned: the app's detach takes no pin. Roman Stone's thread was pinned at
+// had the thread detach itself, and every one came out unpinned: the app's detach takes no pin. Devon Stone's thread was pinned at
 // 22:19:24 and unpinned after its detach at 22:19:32. Its link, made by the bridge at 22:19:18, was gone by 22:28, and with it the
-// name the bridge had given it; General Energy's and Cyris's links went the same way. The link did not go because of the detach:
+// name the bridge had given it; Central Energy's and Norah's links went the same way. The link did not go because of the detach:
 // OW's read of Rob's sessions had come back full that evening (1,000 rows, its limit), so every row of the feed said `sole: false`,
 // and B3 read that as "this thread worked for another project too" for every link the bridge had made by itself.
 //

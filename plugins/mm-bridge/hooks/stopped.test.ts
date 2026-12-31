@@ -21,7 +21,7 @@ describe('0.7.117: which threads lost the bridge in a running process', () => {
     const found = findStopped({
       ...base,
       threads: [
-        { sessionId: DEAD, title: 'Mainsail notes', live: true, pid: 41 },
+        { sessionId: DEAD, title: 'Headsail notes', live: true, pid: 41 },
         { sessionId: OK, title: 'Other', live: true, pid: 42 },
       ],
       seen: { [DEAD]: { tick: NOW - 11 * MIN }, [OK]: { tick: NOW - MIN } },
@@ -29,7 +29,7 @@ describe('0.7.117: which threads lost the bridge in a running process', () => {
       now: NOW,
       awakeSince: NOW - 60 * MIN,
     })
-    expect(found.threads).toEqual([{ sid: DEAD, title: 'Mainsail notes', since: NOW - 11 * MIN }])
+    expect(found.threads).toEqual([{ sid: DEAD, title: 'Headsail notes', since: NOW - 11 * MIN }])
     expect(found.watch).toEqual({ [DEAD]: { pid: 41, from: NOW - 60 * MIN }, [OK]: { pid: 42, from: NOW - 60 * MIN } })
   })
 
@@ -95,7 +95,7 @@ describe('0.7.117: which threads lost the bridge in a running process', () => {
   })
 
   test('the words: one line a thread, then one that counts the rest', async () => {
-    expect(stoppedLine('Mainsail')).toBe('The bridge stopped in Mainsail. Type /reload-plugins there, or start a fresh thread.')
+    expect(stoppedLine('Headsail')).toBe('The bridge stopped in Headsail. Type /reload-plugins there, or start a fresh thread.')
     const four = ['A', 'B', 'C', 'D'].map(title => ({ title }))
     expect(stoppedBandLines(four)).toEqual([stoppedLine('A'), stoppedLine('B'), stoppedLine('C'), 'The bridge also stopped in 1 more thread. Type /reload-plugins in each.'])
     expect(stoppedBandLines([])).toEqual([])

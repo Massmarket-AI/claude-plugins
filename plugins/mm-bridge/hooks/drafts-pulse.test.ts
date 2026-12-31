@@ -1,7 +1,7 @@
 // The bridge against a pretend desktop app, feed and store: an update by itself goes as soon as a package's drafts are
 // stored (0.7.76).
 //
-// Rob, 2026-11-24, of Peter MD's call on 11-23: "Update should have hit as soon as the transcript finished processing." The
+// Rob, 2026-11-24, of Oscar MD's call on 11-23: "Update should have hit as soon as the transcript finished processing." The
 // times that day, in UTC: the package's two drafts were stored at 22:25:51; this bridge's five-minute sync first saw them at
 // 22:28:56; it held them 10 minutes (AUTO_QUIET_MS) and the thread's note said "updates itself at about 5:38 PM"; they went
 // from the next sync after that, at 22:41:05 (bridge-notices.log). 15 minutes 14 seconds in all.
@@ -97,7 +97,7 @@ describe('0.7.76: an update by itself goes as soon as a package\'s drafts are st
     const late = (sentAt(w) as number) - stored
     console.log(`replay 0.7.68 rules (no pulse): update sent ${late / 1000}s after the drafts`)
     expect(late).toBeGreaterThanOrEqual(AUTO_QUIET_MS)
-    // 11 to 16 minutes, as Peter MD's 15 minutes 14 seconds
+    // 11 to 16 minutes, as Oscar MD's 15 minutes 14 seconds
     expect(late).toBeLessThanOrEqual(16 * 60_000)
     // an OW without the route is asked once, then not for half an hour
     expect(pulseReads(w)).toBe(1)
@@ -172,7 +172,7 @@ describe('0.7.76: updatePace, the rule', () => {
     expect(updatePace(it, { sid: ACME_THREAD, sig: had, at: NOW }, ACME_THREAD, true)).toBe('quiet')
     // given to another thread: news for this one
     expect(updatePace(it, { sid: 'local_other', sig: had, at: NOW }, ACME_THREAD, true)).toBe('now')
-    // revised in place (Peter MD's 45138705: the same id, a newer covers_through): news
+    // revised in place (Oscar MD's 45138705: the same id, a newer covers_through): news
     const revised = { ...it, coversThrough: new Date(NOW).toISOString() }
     expect(packageGiven(had, revised)).toBe(false)
     expect(updatePace(revised, { sid: ACME_THREAD, sig: had, at: NOW }, ACME_THREAD, true)).toBe('now')

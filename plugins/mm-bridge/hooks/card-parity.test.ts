@@ -166,7 +166,7 @@ describe('our emails sent after the package was built (OW 2026-11-11): the card 
 describe('0.7.58 the timeline (Rob, 2026-11-16): what was already said, then what is proposed, then the rest', () => {
   const edit = (tree: MmCardTree, from: string, to: string) => JSON.parse(JSON.stringify(tree).replaceAll(from, to)) as MmCardTree
 
-  test('a LinkedIn reply with a LinkedIn follow-up step (Clarity FI): the page and the card agree, its Message: label included', () => {
+  test('a LinkedIn reply with a LinkedIn follow-up step (Horizon FI): the page and the card agree, its Message: label included', () => {
     const { page, tree } = pair('linkedin reply')
     expect(page).toContain('\nMessage:\n')
     expect(STRUCTURAL.some(p => p.test('Message:'))).toBe(true)
@@ -409,7 +409,7 @@ describe('0.7.43 what the quote says: each block, line and row of the page again
   })
 })
 
-// (0.7.57) Get Your Funds, 2026-11-11: OW #731 prints a table it read from the PDF under its own header, one cell a column, and the
+// (0.7.57) Try Your Vault, 2026-11-11: OW #731 prints a table it read from the PDF under its own header, one cell a column, and the
 // card draws that header (`rp-quote-cols`) and one `rp-quote-cell` a column. Before, the header line was read as a row and every row
 // of N cells as a mismatch, so such a package answered card not ready.
 describe('0.7.57 a quote table read from the PDF: its own header and its own cells against the card', () => {

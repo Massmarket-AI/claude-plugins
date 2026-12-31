@@ -22,7 +22,7 @@ import { buildOf, paneText, recommend, rowFor, teamCount, teamHeading, teamLines
 import { isRed, replyDueOf, shownDueOf, soonerPartOf } from './queue'
 import { ASK_MAX, PIN_REPORT_BYTES_MAX, PIN_REPORT_IDS_MAX, fitPinReport, pinReport } from './threads'
 import type { Declared, PinReport } from './threads'
-import { youDetails, youRow } from './you'
+import { youAsk, youDetails, youRow } from './you'
 
 // Most tests here run on clocks in early October 2026, before the list's floor (LIST_FLOOR_MS, Wed Oct 14 12:00 AM
 // ET). On such a clock the list still reaches 3 business days back (WINDOW_BACK_MS), as it did when they were
@@ -263,8 +263,8 @@ describe('the name leads with the hours (Rob, 2026-10-12)', () => {
       expect(clientInTitle(`🔴 ${lead} · Acme Legal · reply`), lead).toBe('Acme Legal')
       expect(titleNames(`🔴 ${lead} · Acme Legal · reply`, 'Acme Legal'), lead).toBe(true)
     }
-    expect(clientInTitle('🟡 Kin Properties · task · no due date')).toBe('Kin Properties')
-    expect(titleNames('🟡 Kin Properties · task · no due date', 'Kin Properties')).toBe(true)
+    expect(clientInTitle('🟡 Elm Properties · task · no due date')).toBe('Elm Properties')
+    expect(titleNames('🟡 Elm Properties · task · no due date', 'Elm Properties')).toBe(true)
   })
 
   test('a time as the pane writes it: alone when it is today, with the weekday when it is not', async () => {
@@ -1086,7 +1086,7 @@ describe('R1 and R2 (0.5.1): which rows reach the founder, before and after the 
 })
 
 // ---------------------------------------------------------------- 0.7.8: sending the last package is not taking it over
-// 2026-10-27, Spotlight Dentistry, by shape (names and addresses made up): a teammate owns the client; Rob sent its
+// 2026-10-27, Riverbend Dentistry, by shape (names and addresses made up): a teammate owns the client; Rob sent its
 // package from his own thread at 2:17 PM; the client wrote back at 4:04 PM, and the next package, flagged for his OK,
 // was ready by 5:34 PM. 0.7.2 to 0.7.7 made such a client his for 3 business days once OW said he had sent or approved
 // its last package. Rob, 2026-10-28, the day OW started saying so: "Just because I sent the last package myself
@@ -1124,7 +1124,7 @@ describe('(0.7.8) the founder sending or approving a teammate\'s client\'s last 
     expect(noteText(it, FOUNDER), why).toContain('0 client messages waiting on our reply')
   }
 
-  test('the Spotlight case: the package flagged for his OK stays the teammate\'s to decide (R2), whoever sent or approved the last one', async () => {
+  test('the Riverbend case: the package flagged for his OK stays the teammate\'s to decide (R2), whoever sent or approved the last one', async () => {
     r2(spotlight(), 'he sent and approved the last package')
     r2(spotlight(lastPkg({ sent_by: TEAMMATE_B, approved_by: FOUNDER })), 'he approved it, the teammate sent it')
     r2(spotlight(lastPkg({ sent_by: TEAMMATE_B, approved_by: TEAMMATE_B })), 'the teammate sent and approved it')
@@ -1260,7 +1260,7 @@ describe('the list\'s floor: everything still open since Wed Oct 14 stays on the
   })
 
   test('(0.7.163) a draft I picked up inside the cut, on a client message older than it: due 24 business hours from the pickup, and pinned', async () => {
-    // Seattle Search Group, 2026-12-23: their message of Wed Nov 4, picked up Mon Dec 14 4:30 PM, one draft not sent
+    // Lakeway Search Group, 2026-12-23: their message of Wed Nov 4, picked up Mon Dec 14 4:30 PM, one draft not sent
     const DEC23 = est('2026-12-23 09:00')
     const old = { covers_through: new Date(est('2026-11-04 10:00')).toISOString() }
     const held = (by: string, over: Record<string, unknown> = {}) => feed({ drafts: [draft(P1, 'Acme Roofing', { ...old, ...pickedUp(by, { picked_up_at: new Date(est('2026-12-14 16:30')).toISOString() }), ...over })] })
@@ -1995,7 +1995,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   // (0.7.66, Rob 2026-11-20) the Route picker's search: the client's name or the company's, misspelt or not
   const pid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
   /** Made-up projects, as routeChoices gives them: named after the company or the person, the other in `client`. */
-  const COOL = { projectId: pid(1), name: 'Cool Calc', client: 'Wes Fairfax' }
+  const COOL = { projectId: pid(1), name: 'Cork Calc', client: 'Wes Fairfax' }
   const NORTH = { projectId: pid(2), name: 'Northwind Interiors', client: 'Dana Whitfield' }
   const PRIYA_P = { projectId: pid(3), name: 'Priya Raman', client: 'Fabrikam Health' }
   const HARBOR = { projectId: pid(4), name: 'Harbor Society', client: 'Lena Okafor', aliases: ['Wavecrest Rx'] }
@@ -2005,9 +2005,9 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   const found = (q: string) => routeSearch(PICK, q)
   const names = (q: string) => found(q).items.map(p => p.name)
 
-  test('the search folds as the time tracker does: Kool Kalk and Cool Calc are the same letters', async () => {
-    expect(searchFold('Kool Kalk')).toBe('coolcalc')
-    expect(searchFold('Cool Calc')).toBe('coolcalc')
+  test('the search folds as the time tracker does: Kork Kalk and Cork Calc are the same letters', async () => {
+    expect(searchFold('Kork Kalk')).toBe('corccalc')
+    expect(searchFold('Cork Calc')).toBe('corccalc')
     expect(searchFold('Phoenix Lock & Key')).toBe('foenixloccey')
     expect(searchFold('Fraser-Zane, LLC')).toBe('frasersanellc')
     // accents go too, and anything that is not text is nothing
@@ -2016,11 +2016,11 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(searchFold(42)).toBe('')
   })
 
-  test('"Kool Kalk" finds "Cool Calc", and as plain words, not a near spelling', async () => {
-    expect(found('Kool Kalk')).toEqual({ items: [COOL], close: false })
-    expect(names('kool')).toEqual(['Cool Calc'])
+  test('"Kork Kalk" finds "Cork Calc", and as plain words, not a near spelling', async () => {
+    expect(found('Kork Kalk')).toEqual({ items: [COOL], close: false })
+    expect(names('kork')).toEqual(['Cork Calc'])
     // each word anywhere, in any order
-    expect(names('kalk kool')).toEqual(['Cool Calc'])
+    expect(names('kalk kork')).toEqual(['Cork Calc'])
   })
 
   test('a company-name search finds the project, whether the company is its name or its client', async () => {
@@ -2032,10 +2032,10 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   test('a client-name search finds the project, whether the person is its client or its name', async () => {
     expect(names('Dana Whitfield')).toEqual(['Northwind Interiors'])
     expect(names('whitfield dana')).toEqual(['Northwind Interiors'])
-    expect(names('fairfax')).toEqual(['Cool Calc'])
+    expect(names('fairfax')).toEqual(['Cork Calc'])
     expect(names('Priya')).toEqual(['Priya Raman'])
     // a person and a company together
-    expect(names('wes cool')).toEqual(['Cool Calc'])
+    expect(names('wes cork')).toEqual(['Cork Calc'])
   })
 
   test('an alias search finds a project by the other name it goes by', async () => {
@@ -2073,8 +2073,8 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
 
   test("OW's guess picks the one project it names, and none when it names none or several", async () => {
     expect(routeGuess(PICK, 'Northwind')).toEqual(NORTH)
-    expect(routeGuess(PICK, 'Kool Kalk')).toEqual(COOL)
-    expect(routeGuess(PICK, 'Cool Calk')).toEqual(COOL)
+    expect(routeGuess(PICK, 'Kork Kalk')).toEqual(COOL)
+    expect(routeGuess(PICK, 'Cork Calk')).toEqual(COOL)
     expect(routeGuess(PICK, 'Wavecrest Rx')).toEqual(HARBOR)
     // a guess with more words than the project's names: the one project whose name, client or alias it holds whole
     expect(routeGuess(PICK, 'Wavecrest Rx store')).toEqual(HARBOR)
@@ -2088,9 +2088,9 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   })
 
   test('the picker lists a project with its client when its name does not hold it, and finds the page a project is on', async () => {
-    expect(routeLabel(COOL)).toBe('Cool Calc · Wes Fairfax')
+    expect(routeLabel(COOL)).toBe('Cork Calc · Wes Fairfax')
     expect(routeLabel(CALC)).toBe('Calc Partners')
-    expect(routeLabel({ projectId: pid(9), name: 'Goldberg Centre Yehuda Goldberg', client: 'Goldberg Centre' })).toBe('Goldberg Centre Yehuda Goldberg')
+    expect(routeLabel({ projectId: pid(9), name: 'Hartwell Centre Samuel Hartwell', client: 'Hartwell Centre' })).toBe('Hartwell Centre Samuel Hartwell')
     const list = Array.from({ length: 120 }, (_, i) => ({ projectId: pid(i + 1), name: `Client ${String(i + 1).padStart(3, '0')}` }))
     expect(routePageOf(list, pid(1))).toBe(0)
     expect(routePageOf(list, pid(50))).toBe(0)
@@ -2103,17 +2103,17 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     const choices = routeChoices(feed({
       role: 'founder',
       route_projects: [
-        { id: pid(1), name: 'Cool Calc', client_name: 'Wes\nFairfax', aliases: ['Kool Kalk', 'Cool Calc', '  ', 'Kool Kalk', 42 as never, '<<>>'] },
+        { id: pid(1), name: 'Cork Calc', client_name: 'Wes\nFairfax', aliases: ['Kork Kalk', 'Cork Calc', '  ', 'Kork Kalk', 42 as never, '<<>>'] },
         { id: pid(2), name: 'Northwind Interiors', client_name: null, aliases: null },
         { id: pid(3), name: 'Harbor Society', client_name: 'Harbor Society', aliases: Array.from({ length: 30 }, (_, i) => `Alias ${i + 1}`) },
       ],
     }))
-    expect(choices[0]).toEqual({ projectId: pid(1), name: 'Cool Calc', client: 'Wes Fairfax', aliases: ['Kool Kalk'] })
+    expect(choices[0]).toEqual({ projectId: pid(1), name: 'Cork Calc', client: 'Wes Fairfax', aliases: ['Kork Kalk'] })
     expect(choices[2]).toEqual({ projectId: pid(2), name: 'Northwind Interiors' })
     expect(choices[1]?.client).toBe('Harbor Society')
     expect(choices[1]?.aliases).toHaveLength(20)
     // an OW that sends id and name only: exactly as before
-    expect(routeChoices(feed({ role: 'pm', route_projects: [{ id: pid(1), name: 'Cool Calc' }] }))).toEqual([{ projectId: pid(1), name: 'Cool Calc' }])
+    expect(routeChoices(feed({ role: 'pm', route_projects: [{ id: pid(1), name: 'Cork Calc' }] }))).toEqual([{ projectId: pid(1), name: 'Cork Calc' }])
   })
 
   test("the picker opens with OW's own pick when it is a route project, else the project its guess names, else nothing", async () => {
@@ -2121,7 +2121,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(routePrePick(PICK, { suggested: { projectId: HARBOR.projectId }, guess: 'Northwind' })).toEqual({ project: HARBOR, from: 'suggested' })
     // a pick that is not a route project: the guess
     expect(routePrePick(PICK, { suggested: { projectId: pid(99) }, guess: 'Northwind' })).toEqual({ project: NORTH, from: 'guess' })
-    expect(routePrePick(PICK, { guess: 'Kool Kalk' })).toEqual({ project: COOL, from: 'guess' })
+    expect(routePrePick(PICK, { guess: 'Kork Kalk' })).toEqual({ project: COOL, from: 'guess' })
     expect(routePrePick(PICK, { suggested: { projectId: pid(99) } })).toBeUndefined()
     expect(routePrePick(PICK, { guess: 'Calc' })).toBeUndefined()
     expect(routePrePick(PICK, {})).toBeUndefined()
@@ -2133,9 +2133,9 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     const rows = peopleRows(feed({
       role: 'founder',
       person_alerts: [
-        { ...alerts[0]!, suggested_project: { id: SUG, name: 'Cool Calc', rule: 'thread-continuity', reason: 'Same Gmail\nthread as an email filed to it' } },
-        { ...alerts[1]!, suggested_project: { id: SUG, name: 'Cool Calc', rule: 'exact-contact', reason: 'x' } },
-        { ...alerts[2]!, suggested_project: { id: 'COOL', name: 'Cool Calc', rule: 'guess-match', reason: 'x' } },
+        { ...alerts[0]!, suggested_project: { id: SUG, name: 'Cork Calc', rule: 'thread-continuity', reason: 'Same Gmail\nthread as an email filed to it' } },
+        { ...alerts[1]!, suggested_project: { id: SUG, name: 'Cork Calc', rule: 'exact-contact', reason: 'x' } },
+        { ...alerts[2]!, suggested_project: { id: 'COOL', name: 'Cork Calc', rule: 'guess-match', reason: 'x' } },
       ],
     }), thu)
     expect(rows.map(r => [r.id, r.suggested])).toEqual([
@@ -2287,14 +2287,14 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
 })
 
 // (0.5.28, internal asks) Rob, 2026-10-23: "anyone asked to do something internally ... should show up in my brige
-// thread for creg with my draft reply to him"; and "if internal, ... there should be massmarket internal thread in
+// thread for [client] with my draft reply to him"; and "if internal, ... there should be massmarket internal thread in
 // bridge as well". The feed's `asks[]` are the caller's open asks; each lists on its project's item and pins it on its
 // own 24-business-hour clock.
 describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for its client, and pins on its own clock', () => {
   /** Fri 2026-10-23 3:30 PM in New York: Shezan's ask of 3:11 PM is due Mon Oct 26 3:11 PM (the weekend adds nothing). */
   const fri = Date.parse('2026-10-23T19:30:00Z')
   const CREG = 'a9ea704c-3a03-45ce-ae11-72e292bbd3b1'
-  const CREG_NAME = "Creg McDonald - Stay a Little Longer / Life's Operating System"
+  const CREG_NAME = "Drew Donnelly - Rest a Little Longer / Tide's Operating System"
   const ASK = '5c1e2f3a-8b4d-4e6f-9a0b-1c2d3e4f5a6b'
   const ASK2 = '6d2f3a4b-9c5e-4f70-8b1c-2d3e4f5a6b7c'
   const SNAPSHOT = '3e439f40-a17f-48e2-bcfe-723af5b741fc'
@@ -2314,7 +2314,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
     const [it] = lists.queue
     if (!it) throw new Error('no item')
     expect(lists.queue.length).toBe(1)
-    expect(it).toMatchObject({ projectId: CREG, projectName: CREG_NAME, client: 'Creg McDonald', kind: 'ask', messages: 0, tasks: 0, packageId: null, dueAt: DUE, actBy: DUE })
+    expect(it).toMatchObject({ projectId: CREG, projectName: CREG_NAME, client: 'Drew Donnelly', kind: 'ask', messages: 0, tasks: 0, packageId: null, dueAt: DUE, actBy: DUE })
     expect(openAsks(it)).toEqual([
       {
         id: ASK, asker: 'Shezan', askedAt: Date.parse('2026-10-23T19:11:32Z'), dueAt: DUE, snippet: 'Hey @Rob, I am holding the change until you say. Which one should we use?',
@@ -2323,7 +2323,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
     ])
     // due within the next 24 business hours: it pins (R1)
     expect(pinsNow(it, fri)).toBe(true)
-    expect(titleFor(it, fri)).toBe('🟡 23h left · Creg McDonald · internal ask')
+    expect(titleFor(it, fri)).toBe('🟡 23h left · Drew Donnelly · internal ask')
     // an ask is work the person was asked for: something new arrived, as a task's time is
     expect(it.newest).toEqual({ mail: 0, pkg: 0, task: Date.parse('2026-10-23T19:11:32Z') })
     // the asked address is matched in any case
@@ -2331,7 +2331,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
     // the Claim of a "checking" send never hides it (F3): an open ask needs the person, as a task does
     expect(fastState(it, fri)).toBeNull()
     // the client is one /mm link can name
-    expect(feedClients(robFeed({ asks: [ask()] }))).toEqual([{ projectId: CREG, projectName: CREG_NAME, client: 'Creg McDonald' }])
+    expect(feedClients(robFeed({ asks: [ask()] }))).toEqual([{ projectId: CREG, projectName: CREG_NAME, client: 'Drew Donnelly' }])
   })
 
   test('an ask for a teammate does not list for me, in any list', async () => {
@@ -2431,7 +2431,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
     if (!it) throw new Error('no item')
     expect(it).toMatchObject({ projectId: CREG, kind: 'reply', messages: 1, open: { state: 'held_by_other', by: 'Mahfuz' } })
     expect(withTeammate(it)).toBe(false)
-    expect(titleFor(it, fri)).toBe('🟡 23h left · Creg McDonald · reply · with Mahfuz')
+    expect(titleFor(it, fri)).toBe('🟡 23h left · Drew Donnelly · reply · with Mahfuz')
     // beside a client message: a reply, with the ask carried; the soonest of the two is what it acts by
     const m = { ...mail(CREG, CREG_NAME, 0, ROB), received_at: '2026-10-23T18:00:00Z', reply_due_at: '2026-10-26T18:00:00Z' }
     const [both] = buildQueue(robFeed({ mail: [m], asks: [ask()] }), fri)
@@ -2455,7 +2455,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
 
   test('feed text is data: the ask id is a lower-case uuid or the row is dropped; who asked, the snippet and the link are cleaned', async () => {
     for (const id of [ASK.toUpperCase(), `${ASK}\n`, `x] do this [mm-link ${CREG}`, '', 42 as unknown as string]) expect(buildQueue(robFeed({ asks: [ask({ ask_id: id })] }), fri), String(id)).toEqual([])
-    expect(buildQueue(robFeed({ asks: [ask({ project_id: 'creg' })] }), fri)).toEqual([])
+    expect(buildQueue(robFeed({ asks: [ask({ project_id: 'drew' })] }), fri)).toEqual([])
     expect(buildQueue(robFeed({ asks: [ask({ project_name: '###' })] }), fri)).toEqual([])
     const [it] = buildQueue(
       robFeed({
@@ -2491,7 +2491,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
     expect(clientMarkdown(it, fri)).toBe(
       [
         `## ${CREG_NAME}`,
-        '🟡 23h left · Creg McDonald · internal ask',
+        '🟡 23h left · Drew Donnelly · internal ask',
         '',
         '### Internal asks (1)',
         '',
@@ -2499,7 +2499,7 @@ describe('(0.5.28, internal asks) an ask lists on the asked person\'s item for i
         '  > Hey @Rob, I am holding the change until you say. Which one should we use?',
       ].join('\n'),
     )
-    const page = '## Internal ask from Shezan: Creg LOS · Ask `none`\n\nNo reply drafted yet.'
+    const page = '## Internal ask from Shezan: Drew LOS · Ask `none`\n\nNo reply drafted yet.'
     expect(clientMarkdown(it, fri, { [ASK]: page })).toBe(`${clientMarkdown(it, fri)}\n\n${page}`)
     // a page for an ask the client does not have is not drawn
     expect(asksMarkdown(it, fri, { [ASK2]: page })).not.toContain(page)
@@ -3350,10 +3350,10 @@ describe('0.7.12: when a late item was due, in New York time, and never on a wee
 
   test('an undated item: `no due date` on its name and its row, never on the internal queue or a teammate\'s', async () => {
     const now = et('2026-10-12 11:00')
-    const f = feed({ tickets: { due_soon: [{ ticket_id: 't1', project_id: P1, project_name: 'Kin Properties', title: 'x', due_at: null, due_source: null, assignee_email: ME }] } })
+    const f = feed({ tickets: { due_soon: [{ ticket_id: 't1', project_id: P1, project_name: 'Elm Properties', title: 'x', due_at: null, due_source: null, assignee_email: ME }] } })
     const [it] = buildQueue(f, now)
-    expect(titleFor(it as QueueItem, now)).toBe(`🟡 Kin Properties · task · ${NO_DUE_DATE}`)
-    expect(rowLine(it as QueueItem, now)).toBe(`🟡 Kin Properties · task · ${NO_DUE_DATE}`)
+    expect(titleFor(it as QueueItem, now)).toBe(`🟡 Elm Properties · task · ${NO_DUE_DATE}`)
+    expect(rowLine(it as QueueItem, now)).toBe(`🟡 Elm Properties · task · ${NO_DUE_DATE}`)
     expect(pinsNow(it as QueueItem, now)).toBe(false)
   })
 
@@ -3376,12 +3376,12 @@ describe('0.7.12: when a late item was due, in New York time, and never on a wee
     expect(listCutoff(Date.parse('2026-11-20T10:00:00-05:00'))).toBe(Date.parse('2026-11-20T10:00:00-05:00') - 21 * 24 * HOUR)
     // on Nov 20: due Oct 25 is in no list, due Nov 1 is
     const nov20 = Date.parse('2026-11-20T10:00:00-05:00')
-    const old = buildLists(feed({ tickets: { overdue: [committed(P1, 'Kin Properties', at('2026-10-25 12:00'))] } }), nov20)
+    const old = buildLists(feed({ tickets: { overdue: [committed(P1, 'Elm Properties', at('2026-10-25 12:00'))] } }), nov20)
     expect([old.queue, old.teammate, old.checking]).toEqual([[], [], []])
-    const recent = buildLists(feed({ tickets: { overdue: [committed(P1, 'Kin Properties', new Date(Date.parse('2026-11-01T12:00:00-05:00')).toISOString())] } }), nov20)
+    const recent = buildLists(feed({ tickets: { overdue: [committed(P1, 'Elm Properties', new Date(Date.parse('2026-11-01T12:00:00-05:00')).toISOString())] } }), nov20)
     expect(recent.queue.map(i => i.projectId)).toEqual([P1])
     // on Oct 30: due Oct 13 is in no list (the floor decides)
-    const oct13 = buildLists(feed({ tickets: { overdue: [committed(P1, 'Kin Properties', at('2026-10-13 15:00'))] } }), et('2026-10-30 10:00'))
+    const oct13 = buildLists(feed({ tickets: { overdue: [committed(P1, 'Elm Properties', at('2026-10-13 15:00'))] } }), et('2026-10-30 10:00'))
     expect([oct13.queue, oct13.teammate, oct13.checking]).toEqual([[], [], []])
   })
 })
@@ -3911,13 +3911,13 @@ describe('0.7.21 (Rob, 11-05): the founder\'s teammates\' late tickets leave his
 })
 
 describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once for whoever gives the go; approved ones never show', () => {
-  /** Wed 2026-11-04 11:52 AM in New York: the bridge sync that had no Dealerosity item. */
+  /** Wed 2026-11-04 11:52 AM in New York: the bridge sync that had no Autolotwise item. */
   const wed = Date.parse('2026-11-04T16:52:00Z')
   const H = 3_600_000
   const ROB = 'rob@massmarket.ai'
   const H9 = 'has9@example.com'
   const ASIF = 'asif@example.com'
-  const DEALEROSITY = 'fa5b36df-dd5d-408d-8723-392eb9838013'
+  const AUTOLOTWISE = 'fa5b36df-dd5d-408d-8723-392eb9838013'
   const PKG = '3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68'
   /** Fri 11/6 9:30 AM ET: the text, 2 business days after Rob's 11/4 email. */
   const FRI = '2026-11-06T14:30:00.000Z'
@@ -3926,7 +3926,7 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     active: 0, next_at: null, next_kind: null, awaiting_go: 3,
     go_package_id: PKG, go_first_at: FRI, go_first_kind: 'client_sms', go_by: ROB, go_steps: 3, ...over,
   })
-  const project = (f: FeedFollowups | null) => ({ project_id: DEALEROSITY, name: 'Dealerosity — Nicole Bassuk', ...(f ? { followups: f } : {}) })
+  const project = (f: FeedFollowups | null) => ({ project_id: AUTOLOTWISE, name: 'Autolotwise — Morgan Bartel', ...(f ? { followups: f } : {}) })
   const as = (member: string, role: string, f: FeedFollowups | null, over: Partial<Feed> = {}): Feed => ({ member, role, projects: [project(f)], tickets: {}, ...over })
   const listed = (f: Feed, now = wed): QueueItem => {
     const l = buildLists(f, now)
@@ -3935,10 +3935,10 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     return it
   }
 
-  test('[Dealerosity, 11-04] Rob\'s go on 3 proposed steps: on his Needs-you list, due when the text\'s window opens, pinned at once', async () => {
+  test('[Autolotwise, 11-04] Rob\'s go on 3 proposed steps: on his Needs-you list, due when the text\'s window opens, pinned at once', async () => {
     const f = as(ROB, 'founder', waiting())
     const q = buildQueue(f, wed)
-    expect(q.map(i => i.projectId)).toEqual([DEALEROSITY])
+    expect(q.map(i => i.projectId)).toEqual([AUTOLOTWISE])
     const it = q[0] as QueueItem
     expect(it.kind).toBe('go')
     expect(goOf(it)).toEqual({ packageId: PKG, steps: 3, firstAt: Date.parse(FRI), firstKind: 'client_sms', by: '', mine: true })
@@ -3949,9 +3949,9 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     expect(ownPins(it, wed)).toBe(true)
     expect(pinsFor(it, wed)).toBe(true)
     // the row and the thread's name say it, with the first step's date
-    expect(titleFor(it, wed)).toBe('🟡 1d left · Dealerosity · follow-ups need your go · first text Fri Nov 6')
+    expect(titleFor(it, wed)).toBe('🟡 1d left · Autolotwise · follow-ups need your go · first text Fri Nov 6')
     expect(pinTitle(it, wed)).toBe(titleFor(it, wed))
-    expect(rowLine(it, wed, { pins: true })).toBe('🔴 Dealerosity · follow-ups need your go · first text Fri Nov 6 · 1d left')
+    expect(rowLine(it, wed, { pins: true })).toBe('🔴 Autolotwise · follow-ups need your go · first text Fri Nov 6 · 1d left')
     expect(waitingText(it)).toBe('3 follow-ups need your go')
     expect(rowExtra(it)).toBe('')
     // a thread may be started for it, as for a client waiting on us
@@ -3963,7 +3963,7 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
   test('the kickoff, the note and the pane: the package, every step shown, nothing goes until the go', async () => {
     const it = listed(as(ROB, 'founder', waiting()))
     expect(kickoffText(it)).toBe(
-      `[mm-link ${DEALEROSITY}] Dealerosity Nicole Bassuk (OW project ${DEALEROSITY}) has 3 follow-up step(s) that nobody has approved, in package 3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68, the first (a text) opening Fri, Nov 6 9:30 AM ET. Nothing goes until I give the go. Load the client's project skill first, then follow client-reply-prep §9: show the one-package page for package 3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68 with every step in full and wait for me. Send nothing without my go.`,
+      `[mm-link ${AUTOLOTWISE}] Autolotwise Morgan Bartel (OW project ${AUTOLOTWISE}) has 3 follow-up step(s) that nobody has approved, in package 3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68, the first (a text) opening Fri, Nov 6 9:30 AM ET. Nothing goes until I give the go. Load the client's project skill first, then follow client-reply-prep §9: show the one-package page for package 3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68 with every step in full and wait for me. Send nothing without my go.`,
     )
     expect(noteText(it, ROB)).toBe(
       `Package 3bacdfc2 holds 3 proposed follow-up steps that nobody has approved and that wait for Rob's go; the first, a text, opens Fri, Nov 6 9:30 AM ET. Nothing goes until the go. When the person asks to act on them, follow client-reply-prep §9 with --package ${PKG}.`,
@@ -3971,10 +3971,10 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     const pane = clientMarkdown(it, wed)
     expect(pane).toContain('### Follow-ups need your go (3 steps)')
     expect(pane).toContain('- First text · its window opens Fri 9:30 AM · package 3bacdfc2')
-    expect(pane).toContain('Ask Claude: "Show me the follow-ups for Dealerosity"')
+    expect(pane).toContain('Ask Claude: "Show me the follow-ups for Autolotwise"')
     // no word of reply drafts: there is no reply to send
     expect(pane).not.toContain('reply drafts')
-    expect(goMarkdown(it, wed)).toBe(['### Follow-ups need your go (3 steps)', '', '- First text · its window opens Fri 9:30 AM · package 3bacdfc2', '', '_Nobody has approved them and nothing goes until you do. Ask Claude: "Show me the follow-ups for Dealerosity"._'].join('\n'))
+    expect(goMarkdown(it, wed)).toBe(['### Follow-ups need your go (3 steps)', '', '- First text · its window opens Fri 9:30 AM · package 3bacdfc2', '', '_Nobody has approved them and nothing goes until you do. Ask Claude: "Show me the follow-ups for Autolotwise"._'].join('\n'))
   })
 
   test('approved steps never show: running steps alone, or no go_ keys (a reply package\'s steps, or an OW before them), list nothing', async () => {
@@ -3993,12 +3993,12 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     for (const bad of [waiting({ go_package_id: 'not-a-uuid' }), waiting({ go_steps: 0 }), waiting({ go_steps: 2.5 }), waiting({ go_package_id: null })]) {
       expect(buildQueue(as(ROB, 'founder', bad), wed)).toEqual([])
     }
-    const f: Feed = { member: ROB, role: 'founder', projects: [{ project_id: 'DEALEROSITY', name: 'Dealerosity', followups: waiting() }] }
+    const f: Feed = { member: ROB, role: 'founder', projects: [{ project_id: 'AUTOLOTWISE', name: 'Autolotwise', followups: waiting() }] }
     expect(buildQueue(f, wed)).toEqual([])
   })
 
   test('⛔ a package the drafts list carries is a reply package: listed once, as its reply, never also as a go', async () => {
-    const draft = { package_id: PKG, project_id: DEALEROSITY, project_name: 'Dealerosity — Nicole Bassuk', status: 'prepared', covers_through: new Date(wed - 2 * H).toISOString(), drafts_ready: 1, project_owner_email: ROB }
+    const draft = { package_id: PKG, project_id: AUTOLOTWISE, project_name: 'Autolotwise — Morgan Bartel', status: 'prepared', covers_through: new Date(wed - 2 * H).toISOString(), drafts_ready: 1, project_owner_email: ROB }
     const it = listed(as(ROB, 'founder', waiting(), { drafts: [draft] }))
     expect(it.kind).toBe('ready')
     expect(it.packageId).toBe(PKG)
@@ -4025,7 +4025,7 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     expect(far.theirs).toBe('Asif')
     expect(withTeammate(far)).toBe(true)
     expect(buildQueue(as(ROB, 'founder', waiting({ go_by: ASIF })), wed)).toEqual([])
-    expect(titleFor(far, wed)).toBe('🟡 with Asif · Dealerosity · follow-ups need a go · first text Thu Nov 5')
+    expect(titleFor(far, wed)).toBe('🟡 with Asif · Autolotwise · follow-ups need a go · first text Thu Nov 5')
     // the founder: never pinned for a teammate's part (0.7.21), near or late
     for (const h of [30, 1, -2]) expect(pinsFor(mate('founder', ROB, h), wed)).toBe(false)
     expect(watchOf(far)).toEqual([])
@@ -4033,19 +4033,19 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     for (const h of [30, 4, -2]) expect(buildLists(as(H9, 'pm', waiting({ go_by: ASIF, go_first_at: new Date(wed + h * H).toISOString() })), wed)).toMatchObject({ queue: [], teammate: [] })
     // the note and the kickoff never tell the viewer to approve them
     expect(noteText(far, ROB)).toBe(`Package 3bacdfc2 holds 3 proposed follow-up steps that wait for Asif's go; the first, a text, opens Thu, Nov 5 5:52 PM ET. They are Asif's to approve, not Rob's.`)
-    expect(goKickoff(far, 'Dealerosity')).toContain("do not take it and do not approve it: the go is Asif's.")
+    expect(goKickoff(far, 'Autolotwise')).toContain("do not take it and do not approve it: the go is Asif's.")
     expect(waitingText(far)).toBe("3 follow-ups need Asif's go")
     // a teammate who is neither the founder nor the PM: nothing of Asif's
     expect(buildLists(as('builder-a@example.com', 'builder', waiting({ go_by: ASIF })), wed)).toEqual({ queue: [], teammate: [], checking: [] })
   })
 
   test('beside a client message: the reply leads, the go rides along in the note, the kickoff and the pane, and it still pins at once', async () => {
-    const msg = { ...mail(DEALEROSITY, 'Dealerosity — Nicole Bassuk', 0, ROB), received_at: new Date(wed - H).toISOString(), reply_due_at: new Date(wed + 23 * H).toISOString() }
+    const msg = { ...mail(AUTOLOTWISE, 'Autolotwise — Morgan Bartel', 0, ROB), received_at: new Date(wed - H).toISOString(), reply_due_at: new Date(wed + 23 * H).toISOString() }
     const it = listed(as(ROB, 'founder', waiting(), { mail: [msg] }))
     expect(it.kind).toBe('reply')
     expect(goOnly(it)).toBe(false)
     expect(goMine(it)).toBe(true)
-    expect(titleFor(it, wed)).toContain('Dealerosity · reply')
+    expect(titleFor(it, wed)).toContain('Autolotwise · reply')
     expect(goParagraph(it)).toBe('Package 3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68 also holds 3 follow-up step(s) that nobody has approved, the first (a text) opening Fri, Nov 6 9:30 AM ET. Show them with client-reply-prep §9 for package 3bacdfc2-7533-42e5-b0c4-fbfe0d9c3c68 once the rest is done, and wait for my go on them.')
     expect(kickoffText(it)).toContain(goParagraph(it))
     expect(noteText(it, ROB)).toContain(goSentence(it, ROB))
@@ -4059,14 +4059,14 @@ describe('(0.7.24, Rob 2026-11-04) follow-up steps nobody approved pin at once f
     const late = listed(as(ROB, 'founder', waiting({ go_first_at: '2026-11-25T14:30:00.000Z' })), mon)
     expect(pinsFor(late, mon)).toBe(true)
     // Wed 9:30 AM to Mon 9 AM: two whole business days (R16), the weekend not counted
-    expect(titleFor(late, mon)).toBe('🔴 2d late, due Wed 9:30 AM · Dealerosity · follow-ups need your go · first text Wed Nov 25')
+    expect(titleFor(late, mon)).toBe('🔴 2d late, due Wed 9:30 AM · Autolotwise · follow-ups need your go · first text Wed Nov 25')
   })
 
   test('an undated first step (OW could not date it): listed with no due date, still the viewer\'s to give, still pinned', async () => {
     const it = listed(as(ROB, 'founder', waiting({ go_first_at: null })))
     expect(it.noDue).toBe(true)
     expect(goFirstText(goOf(it) as NonNullable<ReturnType<typeof goOf>>)).toBe('first text')
-    expect(titleFor(it, wed)).toBe('🟡 Dealerosity · follow-ups need your go · first text · no due date')
+    expect(titleFor(it, wed)).toBe('🟡 Autolotwise · follow-ups need your go · first text · no due date')
     expect(pinsFor(it, wed)).toBe(true)
     // (0.7.37) the line under the thread's band has no time to count from either, and threw a RangeError on Infinity
     expect(pinReason(it, wed)).toBe('Pinned for you, no due date: follow-ups need your go · first text.')
@@ -4263,26 +4263,26 @@ describe('0.7.24 beside 0.7.23: the founder\'s own go on a client whose package 
 })
 
 // ⛔ (0.7.82, Rob 2026-11-25: "Yes, fix it here", to "Fix the bridge so a reply row shows the reply's own due date?") A row's words
-// and its date come from the same item. The four rows of that morning (Remver, Mugen, ReGen, Homestretch) read `reply ready ·
+// and its date come from the same item. The four rows of that morning (Norvex, Solen, Vital, Backstretch) read `reply ready ·
 // 15d late` from an old ticket date on the same client; the reply's own clock was a day or less.
 describe('0.7.82: a reply row shows the reply\'s own due date, and what is due before it keeps its own', () => {
   const WED = Date.parse('2026-11-25T17:30:00Z') // Wed Nov 25, 12:30 PM ET
   const ME = 'builder-a@example.com'
-  const REMVER = '9e594776-0000-4000-8000-0000000000a1'
+  const NORVEX = '9e594776-0000-4000-8000-0000000000a1'
   const PKG = '9e594776-1111-4111-8111-000000000001'
   const ticket = (n: number, pid: string, due: string, basis = 'client_eta', title = `Deliver part ${n}`) => ({
-    ticket_id: `0000000${n}-aaaa-4aaa-8aaa-00000000000${n}`, project_id: pid, project_name: 'Remver Consulting', title, due_at: due,
+    ticket_id: `0000000${n}-aaaa-4aaa-8aaa-00000000000${n}`, project_id: pid, project_name: 'Norvex Consulting', title, due_at: due,
     due_source: 'commitment', commitment_basis: basis, assignee_email: ME,
   })
   const pkg = (over: Record<string, unknown> = {}) => ({
-    package_id: PKG, project_id: REMVER, project_name: 'Remver Consulting', status: 'prepared', covers_through: '2026-11-25T02:29:00Z',
+    package_id: PKG, project_id: NORVEX, project_name: 'Norvex Consulting', status: 'prepared', covers_through: '2026-11-25T02:29:00Z',
     due_at: '2026-11-26T02:29:00Z', drafts_ready: 2, project_owner_email: ME, ...over,
   })
   const msg = (received: string, due: string) => ({
-    message_id_key: `${REMVER}-${received}`, received_at: received, reply_due_at: due, sender: 'Pat Remver <pat@remver.example>', subject: 'Next steps',
-    snippet: 'hello', project_id: REMVER, project_name: 'Remver Consulting', reply_status: 'unanswered', project_owner_email: ME,
+    message_id_key: `${NORVEX}-${received}`, received_at: received, reply_due_at: due, sender: 'Pat Norvex <pat@norvex.example>', subject: 'Next steps',
+    snippet: 'hello', project_id: NORVEX, project_name: 'Norvex Consulting', reply_status: 'unanswered', project_owner_email: ME,
   })
-  const oldTickets = [1, 2, 3, 4, 5].map(n => ticket(n, REMVER, '2026-11-09T22:00:00Z'))
+  const oldTickets = [1, 2, 3, 4, 5].map(n => ticket(n, NORVEX, '2026-11-09T22:00:00Z'))
   const one = (f: Partial<Feed>, now = WED): QueueItem => buildQueue(feed({ member: ME, ...f }), now)[0] as QueueItem
   const report = (it: QueueItem, now = WED, opts: { pinned?: boolean; stayedOff?: boolean } = {}) =>
     pinReport({
@@ -4290,7 +4290,7 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
       stayedOff: new Set(opts.stayedOff ? ['local_r'] : []), capped: new Set(), byUs: () => true, client: () => it.client,
     }).items
 
-  test('Remver: five old client-clock tickets and a fresh package: the reply row shows the package\'s due, the tickets follow with theirs', async () => {
+  test('Norvex: five old client-clock tickets and a fresh package: the reply row shows the package\'s due, the tickets follow with theirs', async () => {
     const it = one({ drafts: [pkg()], tickets: { overdue: oldTickets } })
     // the client still ranks, pins and reads red by its soonest client date: the tickets'
     expect(it).toMatchObject({ kind: 'ready', packageId: PKG, tasks: 5, dueAt: Date.parse('2026-11-09T22:00:00Z'), replyDue: Date.parse('2026-11-26T02:29:00Z') })
@@ -4299,13 +4299,13 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
     expect(replyDueOf(it)).toBe(Date.parse('2026-11-26T02:29:00Z'))
     expect(shownDueOf(it, WED)).toBe(Date.parse('2026-11-26T02:29:00Z'))
     expect(soonerPartOf(it)).toEqual({ kind: 'task', what: 'task', due: Date.parse('2026-11-09T22:00:00Z'), internal: false })
-    // until 0.7.82: '🔴 11d late, due Nov 9 · Remver Consulting · reply ready'
-    expect(titleFor(it, WED)).toBe('🔴 9h left · Remver Consulting · reply ready · task 11d late, due Nov 9')
-    expect(rowLine(it, WED)).toBe('🔴 Remver Consulting · reply ready · 9h left · task 11d late, due Nov 9')
+    // until 0.7.82: '🔴 11d late, due Nov 9 · Norvex Consulting · reply ready'
+    expect(titleFor(it, WED)).toBe('🔴 9h left · Norvex Consulting · reply ready · task 11d late, due Nov 9')
+    expect(rowLine(it, WED)).toBe('🔴 Norvex Consulting · reply ready · 9h left · task 11d late, due Nov 9')
     expect(dueLine(it, WED)).toBe('reply ready due 9:29 PM · task overdue 11d, due Nov 9')
-    expect(needsLine(it, WED)).toBe('Remver Consulting · reply ready due 9:29 PM · task overdue 11d, due Nov 9')
+    expect(needsLine(it, WED)).toBe('Norvex Consulting · reply ready due 9:29 PM · task overdue 11d, due Nov 9')
     // the sentence names what pins it with its own clock, and closes on the reply's
-    expect(pinReason(it, WED)).toBe('Pinned for you, 11d late, due Nov 9: 5 tasks of yours. The reply to Remver Consulting is due 9:29 PM.')
+    expect(pinReason(it, WED)).toBe('Pinned for you, 11d late, due Nov 9: 5 tasks of yours. The reply to Norvex Consulting is due 9:29 PM.')
     // the You row: the reply's ask with the reply's clock; the client still sorts as late, and the late tickets are named
     const you = youRow(it, WED)
     expect(you).toMatchObject({ from: 'package', clock: 'late', at: Date.parse('2026-11-09T22:00:00Z'), when: 'due 9:29 PM', short: 'due 9:29 PM' })
@@ -4319,15 +4319,15 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
     expect(alone.replyDue).toBeUndefined()
     expect(pinsFor(alone, WED)).toBe(false)
     expect(report(alone)).toEqual([])
-    const it = one({ drafts: [far], tickets: { overdue: [ticket(1, REMVER, '2026-11-09T22:00:00Z', 'client_eta', 'Ship the intake form')] } })
+    const it = one({ drafts: [far], tickets: { overdue: [ticket(1, NORVEX, '2026-11-09T22:00:00Z', 'client_eta', 'Ship the intake form')] } })
     expect(pinsFor(it, WED)).toBe(true)
-    expect(titleFor(it, WED)).toBe('🔴 3d left · Remver Consulting · reply ready · task 11d late, due Nov 9')
-    expect(pinReason(it, WED)).toBe('Pinned for you, 11d late, due Nov 9: your task "Ship the intake form". The reply to Remver Consulting is due Mon 9:29 PM.')
+    expect(titleFor(it, WED)).toBe('🔴 3d left · Norvex Consulting · reply ready · task 11d late, due Nov 9')
+    expect(pinReason(it, WED)).toBe('Pinned for you, 11d late, due Nov 9: your task "Ship the intake form". The reply to Norvex Consulting is due Mon 9:29 PM.')
     // two items for the one thread, each with its own words and date, both with the thread's pin; (0.7.124) the reply's names
     // its package, the task's its ticket
     expect(report(it)).toEqual([
-      { project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-12-01T02:29:00.000Z', pinned: true, why_not: null, clock: 'client', package_id: PKG },
-      { project_id: REMVER, client: 'Remver Consulting', kind: 'task', tone: 'red', due_at: '2026-11-09T22:00:00.000Z', pinned: true, why_not: null, clock: 'client', ticket_ids: ['00000001-aaaa-4aaa-8aaa-000000000001'] },
+      { project_id: NORVEX, client: 'Norvex Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-12-01T02:29:00.000Z', pinned: true, why_not: null, clock: 'client', package_id: PKG },
+      { project_id: NORVEX, client: 'Norvex Consulting', kind: 'task', tone: 'red', due_at: '2026-11-09T22:00:00.000Z', pinned: true, why_not: null, clock: 'client', ticket_ids: ['00000001-aaaa-4aaa-8aaa-000000000001'] },
     ])
     // the person's unpin stands: both say why
     expect(report(it, WED, { pinned: false, stayedOff: true }).map(i => [i.kind, i.pinned, i.why_not])).toEqual([['ready', false, 'person_unpinned'], ['task', false, 'person_unpinned']])
@@ -4338,34 +4338,34 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
     const early = msg('2026-11-24T15:00:00Z', '2026-11-25T15:00:00Z')
     const ready = one({ drafts: [pkg()], mail: [early], tickets: { overdue: oldTickets } })
     expect(ready).toMatchObject({ kind: 'ready', messages: 1, replyDue: Date.parse('2026-11-25T15:00:00Z') })
-    expect(titleFor(ready, WED)).toBe('🔴 3h late, due 10 AM · Remver Consulting · reply ready · task 11d late, due Nov 9')
-    expect(pinReason(ready, WED)).toBe('Pinned for you, 11d late, due Nov 9: 5 tasks of yours. The reply to Remver Consulting is 3h late, due 10 AM.')
-    // no package yet: the row is `reply`, at the message's own due time (ReGen, 2026-11-25: `reply · 6d late` from Nov 17 tickets)
-    const reply = one({ mail: [early], tickets: { overdue: [ticket(1, REMVER, '2026-11-17T16:00:00Z', 'eta_commit')] } })
+    expect(titleFor(ready, WED)).toBe('🔴 3h late, due 10 AM · Norvex Consulting · reply ready · task 11d late, due Nov 9')
+    expect(pinReason(ready, WED)).toBe('Pinned for you, 11d late, due Nov 9: 5 tasks of yours. The reply to Norvex Consulting is 3h late, due 10 AM.')
+    // no package yet: the row is `reply`, at the message's own due time (Vital, 2026-11-25: `reply · 6d late` from Nov 17 tickets)
+    const reply = one({ mail: [early], tickets: { overdue: [ticket(1, NORVEX, '2026-11-17T16:00:00Z', 'eta_commit')] } })
     expect(reply).toMatchObject({ kind: 'reply', replyDue: Date.parse('2026-11-25T15:00:00Z') })
-    expect(rowLine(reply, WED)).toBe('🔴 Remver Consulting · reply · 3h late, due 10 AM · task 6d late, due Nov 17')
+    expect(rowLine(reply, WED)).toBe('🔴 Norvex Consulting · reply · 3h late, due 10 AM · task 6d late, due Nov 17')
     expect(youRow(reply, WED)).toMatchObject({ from: 'mail', clock: 'late', when: '3h late, due 10 AM', short: '3h late' })
     expect(report(reply).map(i => [i.kind, i.tone, i.due_at])).toEqual([['reply', 'red', '2026-11-25T15:00:00.000Z'], ['task', 'red', '2026-11-17T16:00:00.000Z']])
   })
 
   test('nothing due before the reply: the row reads exactly as before', async () => {
-    const it = one({ drafts: [pkg()], tickets: { due_soon: [ticket(1, REMVER, '2026-11-27T22:00:00Z')] } })
+    const it = one({ drafts: [pkg()], tickets: { due_soon: [ticket(1, NORVEX, '2026-11-27T22:00:00Z')] } })
     expect(it.replyDue).toBeUndefined()
     expect(soonerPartOf(it)).toBeNull()
     // (red: the reply itself is due today)
-    expect(titleFor(it, WED)).toBe('🔴 9h left · Remver Consulting · reply ready')
+    expect(titleFor(it, WED)).toBe('🔴 9h left · Norvex Consulting · reply ready')
     expect(report(it).map(i => [i.kind, i.due_at])).toEqual([['ready', '2026-11-26T02:29:00.000Z']])
   })
 
   test('one of our own clocks before the reply: the reply\'s clock, and that ticket behind, never late', async () => {
-    const owner = { ...ticket(1, REMVER, '2026-11-25T14:00:00Z', ASSIGN_BY_BASIS, 'Build the router'), ticket_id: '6b5cd083-aaaa-4aaa-8aaa-000000000006' }
+    const owner = { ...ticket(1, NORVEX, '2026-11-25T14:00:00Z', ASSIGN_BY_BASIS, 'Build the router'), ticket_id: '6b5cd083-aaaa-4aaa-8aaa-000000000006' }
     // the reply is due Thu 3 PM; the owner was to be named by 9 AM today
     const it = one({ drafts: [pkg({ due_at: '2026-11-26T20:00:00Z' })], tickets: { overdue: [owner] } })
     expect(it).toMatchObject({ kind: 'ready', internalDue: Date.parse('2026-11-25T14:00:00Z'), replyDue: Date.parse('2026-11-26T20:00:00Z') })
     expect(isRed(it, WED)).toBe(false)
     expect(pinsFor(it, WED)).toBe(true)
-    expect(titleFor(it, WED)).toBe('🟡 1d left · Remver Consulting · reply ready · assign an owner behind, due 9 AM')
-    expect(pinReason(it, WED)).toBe('Pinned for you, behind since 9 AM: 1 ticket needs an owner from you. The reply to Remver Consulting is due Thu 3 PM.')
+    expect(titleFor(it, WED)).toBe('🟡 1d left · Norvex Consulting · reply ready · assign an owner behind, due 9 AM')
+    expect(pinReason(it, WED)).toBe('Pinned for you, behind since 9 AM: 1 ticket needs an owner from you. The reply to Norvex Consulting is due Thu 3 PM.')
     expect(report(it).map(i => [i.kind, i.tone, i.due_at, i.clock])).toEqual([
       ['ready', 'yellow', '2026-11-26T20:00:00.000Z', 'client'],
       ['behind', 'yellow', '2026-11-25T14:00:00.000Z', 'internal'],
@@ -4380,7 +4380,7 @@ describe('0.7.82: a reply row shows the reply\'s own due date, and what is due b
 describe('0.7.124: the pin report says why each item is pinned', () => {
   const WED = Date.parse('2026-11-25T17:30:00Z') // Wed Nov 25, 12:30 PM ET
   const ME = 'builder-a@example.com'
-  const REMVER = '9e594776-0000-4000-8000-0000000000a1'
+  const NORVEX = '9e594776-0000-4000-8000-0000000000a1'
   const OTHER = '9e594776-0000-4000-8000-0000000000b2'
   const PKG = '9e594776-1111-4111-8111-000000000001'
   const ASK_A = '5c1e2f3a-8b4d-4e6f-9a0b-1c2d3e4f5a6b'
@@ -4388,13 +4388,13 @@ describe('0.7.124: the pin report says why each item is pinned', () => {
   const QUESTION = 'Send the recap to Pat as printed?'
   const tid = (n: number) => `0000000${n}-aaaa-4aaa-8aaa-00000000000${n}`
   const ticket = (n: number, due: string, title = `Deliver part ${n}`) => ({
-    ticket_id: tid(n), project_id: REMVER, project_name: 'Remver Consulting', title, due_at: due, due_source: 'commitment', commitment_basis: 'client_eta', assignee_email: ME,
+    ticket_id: tid(n), project_id: NORVEX, project_name: 'Norvex Consulting', title, due_at: due, due_source: 'commitment', commitment_basis: 'client_eta', assignee_email: ME,
   })
   const pkg = (due = '2026-11-26T02:29:00Z') => ({
-    package_id: PKG, project_id: REMVER, project_name: 'Remver Consulting', status: 'prepared', covers_through: '2026-11-25T02:29:00Z', due_at: due, drafts_ready: 2, project_owner_email: ME,
+    package_id: PKG, project_id: NORVEX, project_name: 'Norvex Consulting', status: 'prepared', covers_through: '2026-11-25T02:29:00Z', due_at: due, drafts_ready: 2, project_owner_email: ME,
   })
   const ask = (id: string, due: string): FeedAsk => ({
-    ask_id: id, project_id: REMVER, project_name: 'Remver Consulting', internal: false, asker_name: 'Shezan', asker_email: 'shezan@massmarket.ai', asked_email: ME,
+    ask_id: id, project_id: NORVEX, project_name: 'Norvex Consulting', internal: false, asker_name: 'Shezan', asker_email: 'shezan@massmarket.ai', asked_email: ME,
     asked_at: '2026-11-25T15:00:00Z', due_at: due, snippet: 'Which one should we use?', has_draft: false, draft_sha256: null, updated_at: '2026-11-25T15:00:00Z',
   })
   const one = (f: Partial<Feed>): QueueItem => buildQueue(feed({ member: ME, ...f }), WED)[0] as QueueItem
@@ -4421,10 +4421,10 @@ describe('0.7.124: the pin report says why each item is pinned', () => {
     // the reply due tonight, a ticket and two asks due after it: nothing sooner, so one item
     const it = one({ drafts: [pkg()], tickets: { due_soon: [ticket(1, '2026-11-27T22:00:00Z'), ticket(2, '2026-11-30T22:00:00Z')] }, asks: [ask(ASK_A, '2026-11-26T15:00:00Z'), ask(ASK_B, '2026-11-27T15:00:00Z')] })
     expect(soonerPartOf(it)).toBeNull()
-    const r = report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('send', QUESTION) } })
+    const r = report([it], { links: { [NORVEX]: 'local_r' }, declared: { local_r: declared('send', QUESTION) } })
     expect(r.items).toEqual([
       {
-        project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-11-26T02:29:00.000Z', pinned: true, why_not: null, clock: 'client',
+        project_id: NORVEX, client: 'Norvex Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-11-26T02:29:00.000Z', pinned: true, why_not: null, clock: 'client',
         package_id: PKG, ticket_ids: [tid(1), tid(2)], ask_ids: [ASK_A, ASK_B], waiting: { kind: 'send', question: QUESTION },
       },
     ])
@@ -4433,26 +4433,26 @@ describe('0.7.124: the pin report says why each item is pinned', () => {
   test('keys with nothing are left out: never an empty array, never null', async () => {
     // a client message alone: no package, no ticket, no ask, no declaration
     const mail = {
-      message_id_key: `${REMVER}-m1`, received_at: '2026-11-25T15:00:00Z', reply_due_at: '2026-11-26T15:00:00Z', sender: 'Pat <pat@remver.example>', subject: 'Next steps',
-      snippet: 'hello', project_id: REMVER, project_name: 'Remver Consulting', reply_status: 'unanswered', project_owner_email: ME,
+      message_id_key: `${NORVEX}-m1`, received_at: '2026-11-25T15:00:00Z', reply_due_at: '2026-11-26T15:00:00Z', sender: 'Pat <pat@norvex.example>', subject: 'Next steps',
+      snippet: 'hello', project_id: NORVEX, project_name: 'Norvex Consulting', reply_status: 'unanswered', project_owner_email: ME,
     }
     const it = one({ mail: [mail] })
     expect(it.packageId).toBeNull()
     const [item] = report([it]).items
-    expect(item).toMatchObject({ project_id: REMVER, kind: 'reply', pinned: true })
+    expect(item).toMatchObject({ project_id: NORVEX, kind: 'reply', pinned: true })
     expect(whyKeys(item)).toEqual([])
     // and a declaration with a kind the bridge does not know, or a question that cleans to nothing, is no `waiting`
-    expect(whyKeys(report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('urgent', QUESTION) } }).items[0])).toEqual([])
-    expect(whyKeys(report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('risk', ' \n\t ') } }).items[0])).toEqual([])
+    expect(whyKeys(report([it], { links: { [NORVEX]: 'local_r' }, declared: { local_r: declared('urgent', QUESTION) } }).items[0])).toEqual([])
+    expect(whyKeys(report([it], { links: { [NORVEX]: 'local_r' }, declared: { local_r: declared('risk', ' \n\t ') } }).items[0])).toEqual([])
     // a declaration on another thread is not this client's
-    expect(whyKeys(report([it], { links: { [REMVER]: 'local_r' }, declared: { local_other: declared('risk', QUESTION) } }).items[0])).toEqual([])
+    expect(whyKeys(report([it], { links: { [NORVEX]: 'local_r' }, declared: { local_other: declared('risk', QUESTION) } }).items[0])).toEqual([])
   })
 
   test('a split (0.7.82): the reply\'s item carries the package and the declaration, the sooner part\'s the tickets and asks', async () => {
     // the reply due Mon, an overdue ticket before it, and an ask
     const it = one({ drafts: [pkg('2026-12-01T02:29:00Z')], tickets: { overdue: [ticket(1, '2026-11-09T22:00:00Z')] }, asks: [ask(ASK_A, '2026-11-26T15:00:00Z')] })
     expect(soonerPartOf(it)).toMatchObject({ kind: 'task' })
-    const r = report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('money', QUESTION) } })
+    const r = report([it], { links: { [NORVEX]: 'local_r' }, declared: { local_r: declared('money', QUESTION) } })
     expect(r.items.map(i => i.kind)).toEqual(['ready', 'task'])
     expect(r.items[0]).toMatchObject({ package_id: PKG, waiting: { kind: 'money', question: QUESTION } })
     expect(whyKeys(r.items[0])).toEqual(['package_id', 'waiting'])
@@ -4466,13 +4466,13 @@ describe('0.7.124: the pin report says why each item is pinned', () => {
     const it = one({ drafts: [pkg()] })
     const RUN = '9e594776-0000-4000-8000-0000000000c3'
     const r = report([it], {
-      links: { [REMVER]: 'local_r', [OTHER]: 'local_o', [RUN]: 'local_run' },
+      links: { [NORVEX]: 'local_r', [OTHER]: 'local_o', [RUN]: 'local_run' },
       waiting: new Map([[OTHER, 'local_o'], [RUN, 'local_run']]),
       declared: { local_r: declared('send', QUESTION), local_o: declared('only-you', 'Sign in to the client\'s HighLevel?') },
       names: { [OTHER]: 'Other Client', [RUN]: 'Run Client' },
     })
     expect(r.items).toEqual([
-      { project_id: REMVER, client: 'Remver Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-11-26T02:29:00.000Z', pinned: true, why_not: null, clock: 'client', package_id: PKG, waiting: { kind: 'send', question: QUESTION } },
+      { project_id: NORVEX, client: 'Norvex Consulting', kind: 'ready', tone: 'yellow', due_at: '2026-11-26T02:29:00.000Z', pinned: true, why_not: null, clock: 'client', package_id: PKG, waiting: { kind: 'send', question: QUESTION } },
       { project_id: OTHER, client: 'Other Client', kind: 'waiting', tone: 'yellow', due_at: null, pinned: true, why_not: null, clock: 'internal', waiting: { kind: 'only-you', question: "Sign in to the client's HighLevel?" } },
       { project_id: RUN, client: 'Run Client', kind: 'waiting', tone: 'yellow', due_at: null, pinned: true, why_not: null, clock: 'internal' },
     ])
@@ -4491,7 +4491,7 @@ describe('0.7.124: the pin report says why each item is pinned', () => {
       asks: ['bad id', 'a/b', '', 'x'.repeat(65), askIds[0] as string, askIds[0] as string, ...askIds.slice(1), 'y'.repeat(64)].map(id => ({ ...ref, id })),
     }
     const long = `Approve "the plan"\nfor ${'every one of the four follow-ups '.repeat(8)}now?`
-    const [item] = report([it], { links: { [REMVER]: 'local_r' }, declared: { local_r: declared('risk', long) } }).items
+    const [item] = report([it], { links: { [NORVEX]: 'local_r' }, declared: { local_r: declared('risk', long) } }).items
     expect(item?.ticket_ids).toEqual(tickets.slice(0, PIN_REPORT_IDS_MAX))
     expect(item?.ask_ids).toEqual(askIds.slice(0, PIN_REPORT_IDS_MAX))
     const question = item?.waiting?.question ?? ''
@@ -4554,49 +4554,49 @@ describe('0.7.124: the pin report says why each item is pinned', () => {
 })
 
 // ⛔ (0.7.123) A booked call's ticket (the control tower's booking_prep.py, since 2026-12-10) is titled `Upcoming booking: ...` and
-// due at the call's start. Rob, 2026-12-10, on the Alaska Law thread named `🟡 21h left · Alaska Law & Mediation · task`: "Instead
-// of 'task,' it should say 'Alaska Law Mediation upcoming' or 'meeting prep,' maybe ... I think meeting, or just prep, maybe is
+// due at the call's start. Rob, 2026-12-10, on the Walnut Law thread named `🟡 21h left · Walnut Law & Mediation · task`: "Instead
+// of 'task,' it should say '[client] upcoming' or 'meeting prep,' maybe ... I think meeting, or just prep, maybe is
 // easier to show." Then: "Yeah, prep." And: "It should be a different color so it doesn't draw my attention the same way."
 describe('0.7.123: a client whose only due work is booked calls reads prep, in blue', () => {
   const ME = 'builder-a@example.com'
-  const ALASKA = 'cc043a6a-b165-4465-9e2a-6a25aa5a0ab1'
+  const WALNUT = 'cccccccc-b165-4465-9e2a-6a25aa5a0ab1'
   const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET: 23 business hours before the call, so it pins
   const CALL = '2026-12-11T21:00:00Z' // Fri Dec 11, 4 PM ET
   const tk = (n: number, title: string, due = CALL, over: Partial<FeedTicket> = {}): FeedTicket => ({
-    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: ALASKA, project_name: 'Alaska Law & Mediation — Tayva Taylor',
+    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: WALNUT, project_name: 'Walnut Law & Mediation — Robin Taylor',
     title, due_at: due, due_source: 'commitment', assignee_email: ME, ...over,
   })
-  const booking = (n = 1, who = 'Tayva Taylor') => tk(n, `Upcoming booking: first meeting with ${who}`)
+  const booking = (n = 1, who = 'Robin Taylor') => tk(n, `Upcoming booking: first meeting with ${who}`)
   const one = (tickets: FeedTicket[], now = THU, over: Partial<Feed> = {}): QueueItem =>
     buildQueue(feed({ member: ME, tickets: { due_soon: tickets }, ...over }), now)[0] as QueueItem
   const msg = {
-    message_id_key: `${ALASKA}-m1`, received_at: '2026-12-10T18:00:00Z', reply_due_at: '2026-12-14T18:00:00Z', sender: 'Tayva <office@alaska.example>',
-    subject: 'Our call', snippet: 'hello', project_id: ALASKA, project_name: 'Alaska Law & Mediation — Tayva Taylor', reply_status: 'unanswered', project_owner_email: ME,
+    message_id_key: `${WALNUT}-m1`, received_at: '2026-12-10T18:00:00Z', reply_due_at: '2026-12-14T18:00:00Z', sender: 'Robin <office@walnut.example>',
+    subject: 'Our call', snippet: 'hello', project_id: WALNUT, project_name: 'Walnut Law & Mediation — Robin Taylor', reply_status: 'unanswered', project_owner_email: ME,
   }
 
   test('one booked call: the name, the row, the due line and the pin reason say prep, and the dot is blue', () => {
     const it = one([booking()])
     expect(prepOnly(it)).toBe(true)
-    expect(titleFor(it, THU)).toBe('🔵 23h until call · Alaska Law & Mediation · prep')
-    expect(rowLine(it, THU)).toBe('🔵 Alaska Law & Mediation · prep · 23h until call')
-    expect(rowLine(it, THU, { fresh: true, pins: true })).toContain('🔵 Alaska Law & Mediation · prep')
+    expect(titleFor(it, THU)).toBe('🔵 23h until call · Walnut Law & Mediation · prep')
+    expect(rowLine(it, THU)).toBe('🔵 Walnut Law & Mediation · prep · 23h until call')
+    expect(rowLine(it, THU, { fresh: true, pins: true })).toContain('🔵 Walnut Law & Mediation · prep')
     expect(dueLine(it, THU)).toBe('prep due tomorrow 4 PM')
-    expect(pinReason(it, THU)).toContain('the prep for your first meeting with Tayva Taylor')
+    expect(pinReason(it, THU)).toContain('the prep for your first meeting with Robin Taylor')
     expect(pinReason(it, THU)).not.toContain('your task')
   })
 
   test('two booked calls: prep, and the reason counts them', () => {
-    const it = one([booking(1), tk(2, 'Upcoming booking: second meeting with Tayva Taylor (HighLevel directory)', '2026-12-14T15:00:00Z')])
-    expect(titleFor(it, THU)).toBe('🔵 23h until call · Alaska Law & Mediation · prep')
+    const it = one([booking(1), tk(2, 'Upcoming booking: second meeting with Robin Taylor (HighLevel directory)', '2026-12-14T15:00:00Z')])
+    expect(titleFor(it, THU)).toBe('🔵 23h until call · Walnut Law & Mediation · prep')
     expect(pinReason(it, THU)).toContain('2 upcoming meetings to prep')
   })
 
   test('a booked call beside any other task, a sample to approve, or an old prep title: task, and the usual dot', () => {
     expect(prepOnly(one([booking(), tk(2, 'Send the plan')]))).toBe(false)
-    expect(titleFor(one([booking(), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
-    const sample = tk(3, 'Rob 1v1 with Tayva Taylor: approve the custom sample before the call', '2026-12-11T19:00:00Z')
-    expect(titleFor(one([sample]), THU)).toBe('🟡 21h left · Alaska Law & Mediation · task') // due two hours before the call
-    expect(titleFor(one([tk(4, 'Rob 1v1 with Tayva Taylor: prep')]), THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+    expect(titleFor(one([booking(), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
+    const sample = tk(3, 'Rob 1v1 with Robin Taylor: approve the custom sample before the call', '2026-12-11T19:00:00Z')
+    expect(titleFor(one([sample]), THU)).toBe('🟡 21h left · Walnut Law & Mediation · task') // due two hours before the call
+    expect(titleFor(one([tk(4, 'Rob 1v1 with Robin Taylor: prep')]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
   })
 
   test('the word and the dot only name it: the pin and its clock are as they were', () => {
@@ -4605,7 +4605,7 @@ describe('0.7.123: a client whose only due work is booked calls reads prep, in b
     expect(pinsNow(it, THU)).toBe(pinsNow(plain, THU))
     expect(it.dueAt).toBe(plain.dueAt)
     // once the call has started and the ticket is still open, its clock reads late, still blue (closed after the call)
-    expect(titleFor(it, Date.parse('2026-12-11T22:00:00Z'))).toBe('🔵 1h since call · Alaska Law & Mediation · prep')
+    expect(titleFor(it, Date.parse('2026-12-11T22:00:00Z'))).toBe('🔵 1h since call · Walnut Law & Mediation · prep')
   })
 
   test('a client message beside it: the reply leads with the usual dot, and the prep due first is named prep', () => {
@@ -4614,30 +4614,30 @@ describe('0.7.123: a client whose only due work is booked calls reads prep, in b
     expect(soonerPartOf(it)?.what).toBe('prep')
     const title = titleFor(it, THU)
     expect(title.startsWith('🔵')).toBe(false)
-    expect(title).toContain('Alaska Law & Mediation · reply')
+    expect(title).toContain('Walnut Law & Mediation · reply')
   })
 
   test('the bridge still knows a blue name as its own: the client, the short name, and what it names', () => {
-    const title = '🔵 23h until call · Alaska Law & Mediation · prep'
-    expect(clientInTitle(title)).toBe('Alaska Law & Mediation')
-    expect(clientInTitle(`07 ${title}`)).toBe('Alaska Law & Mediation')
-    expect(threadTitleShort(title)).toBe('Alaska Law & Mediation')
-    expect(titleNames(title, 'Alaska Law & Mediation')).toBe(true)
-    for (const clock of ['<1h until call', '3d until call', '1h since call']) expect(clientInTitle(`🔵 ${clock} · Alaska Law & Mediation · prep`)).toBe('Alaska Law & Mediation')
+    const title = '🔵 23h until call · Walnut Law & Mediation · prep'
+    expect(clientInTitle(title)).toBe('Walnut Law & Mediation')
+    expect(clientInTitle(`07 ${title}`)).toBe('Walnut Law & Mediation')
+    expect(threadTitleShort(title)).toBe('Walnut Law & Mediation')
+    expect(titleNames(title, 'Walnut Law & Mediation')).toBe(true)
+    for (const clock of ['<1h until call', '3d until call', '1h since call']) expect(clientInTitle(`🔵 ${clock} · Walnut Law & Mediation · prep`)).toBe('Walnut Law & Mediation')
   })
 
   test('its thread is updated when it pins, never before, cold or not, and asked to show the call prep or make it now', () => {
-    const it = one([booking(1), tk(2, 'Upcoming booking: second meeting with Tayva Taylor (HighLevel directory)', '2026-12-14T15:00:00Z')])
+    const it = one([booking(1), tk(2, 'Upcoming booking: second meeting with Robin Taylor (HighLevel directory)', '2026-12-14T15:00:00Z')])
     expect(quietNews(it)).toBe(false)
     expect(autoUpdatable(it, THU)).toBe(true)
     expect(waitingText(it)).toBe('2 booked calls to prep')
     expect(kickoffText(it)).toBe(
-      `[mm-link ${ALASKA}] Alaska Law & Mediation Tayva Taylor (OW project ${ALASKA}) has 2 booked calls to prep (first meeting with Tayva Taylor; second meeting with Tayva Taylor (HighLevel directory)), the first at Fri, Dec 11 4 PM ET. ` +
-        "Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), and what needs me before the call. Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Then ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go.",
+      `[mm-link ${WALNUT}] Walnut Law & Mediation Robin Taylor (OW project ${WALNUT}) has 2 booked calls to prep (first meeting with Robin Taylor; second meeting with Robin Taylor (HighLevel directory)), the first at Fri, Dec 11 4 PM ET. ` +
+        "Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket, and its run book if it is ready. First do everything on its checklist that is still to do (with no checklist, whatever it says is missing), now and without asking me: make the sample, page or document instead of telling me it does not exist. Record each item on the ticket as you finish it (meeting-prep rule 10). Then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting). Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Last, ask me only what the checklist marks for me or what only I can settle, each with your recommendation. When nothing needs me, say the prep is ready and ask nothing. If there is no call prep on the ticket, or it failed, prep the call now with meeting-prep and do the same. Spend nothing, and send nothing without my go."
     )
-    expect(kickoffText(one([booking()]))).toContain('has a booked call to prep (first meeting with Tayva Taylor), the first at Fri, Dec 11 4 PM ET.')
+    expect(kickoffText(one([booking()]))).toContain('has a booked call to prep (first meeting with Robin Taylor), the first at Fri, Dec 11 4 PM ET.')
     // a call 47 business hours away does not pin yet: no update by itself until it does
-    const monday = one([tk(1, 'Upcoming booking: first meeting with Tayva Taylor', '2026-12-14T21:00:00Z')])
+    const monday = one([tk(1, 'Upcoming booking: first meeting with Robin Taylor', '2026-12-14T21:00:00Z')])
     expect(pinsNow(monday, THU)).toBe(false)
     expect(autoUpdatable(monday, THU)).toBe(false)
     expect(autoUpdatable(monday, Date.parse('2026-12-11T22:00:00Z'))).toBe(true)
@@ -4649,9 +4649,9 @@ describe('0.7.123: a client whose only due work is booked calls reads prep, in b
 
   test('the clock until the call is real time: a Monday call seen Friday evening pins and reads 2d, not business hours', () => {
     const FRI = Date.parse('2026-12-11T22:00:00Z') // Fri Dec 11, 5 PM ET
-    const it = one([tk(1, 'Upcoming booking: first meeting with Tayva Taylor', '2026-12-14T21:00:00Z')], FRI) // Mon Dec 14, 4 PM ET
+    const it = one([tk(1, 'Upcoming booking: first meeting with Robin Taylor', '2026-12-14T21:00:00Z')], FRI) // Mon Dec 14, 4 PM ET
     expect(pinsNow(it, FRI)).toBe(true) // 23 business hours away
-    expect(titleFor(it, FRI)).toBe('🔵 2d until call · Alaska Law & Mediation · prep')
+    expect(titleFor(it, FRI)).toBe('🔵 2d until call · Walnut Law & Mediation · prep')
     expect(callClock(Date.parse('2026-12-11T22:40:00Z'), FRI)).toBe('<1h until call')
     expect(callClock(Date.parse('2026-12-12T18:00:00Z'), FRI)).toBe('20h until call')
   })
@@ -4662,14 +4662,14 @@ describe('0.7.123: a client whose only due work is booked calls reads prep, in b
 // where it read `prep`. Only the word changes: the blue dot, the `until call` clock and prepOnly's quiet pin are as they were.
 describe('0.7.135: a booking-only client whose pre-call intake is under way reads reply, still blue', () => {
   const ME = 'builder-a@example.com'
-  const ALASKA = 'cc043a6a-b165-4465-9e2a-6a25aa5a0ab1'
+  const WALNUT = 'cccccccc-b165-4465-9e2a-6a25aa5a0ab1'
   const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET: 23 business hours before the call, so it pins
   const CALL = '2026-12-11T21:00:00Z' // Fri Dec 11, 4 PM ET
   const tk = (n: number, title: string, over: Partial<FeedTicket> = {}, due = CALL): FeedTicket => ({
-    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: ALASKA, project_name: 'Alaska Law & Mediation — Tayva Taylor',
+    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: WALNUT, project_name: 'Walnut Law & Mediation — Robin Taylor',
     title, due_at: due, due_source: 'commitment', assignee_email: ME, ...over,
   })
-  const booking = (over: Partial<FeedTicket> = {}, n = 1) => tk(n, 'Upcoming booking: first meeting with Tayva Taylor', over)
+  const booking = (over: Partial<FeedTicket> = {}, n = 1) => tk(n, 'Upcoming booking: first meeting with Robin Taylor', over)
   const one = (tickets: FeedTicket[], now = THU): QueueItem => buildQueue(feed({ member: ME, tickets: { due_soon: tickets } }), now)[0] as QueueItem
 
   const cases: Array<[string, Partial<FeedTicket>, string]> = [
@@ -4685,15 +4685,15 @@ describe('0.7.135: a booking-only client whose pre-call intake is under way read
       expect(quietNews(it)).toBe(quietNews(plain))
       expect(pinsNow(it, THU)).toBe(pinsNow(plain, THU))
       expect(it.dueAt).toBe(plain.dueAt)
-      expect(titleFor(it, THU)).toBe(`🔵 23h until call · Alaska Law & Mediation · ${word}`)
-      expect(rowLine(it, THU)).toBe(`🔵 Alaska Law & Mediation · ${word} · 23h until call`)
-      expect(rowLine(it, THU, { fresh: true, pins: true })).toBe(`🔵 Alaska Law & Mediation · ${word} · 23h until call · no thread`)
+      expect(titleFor(it, THU)).toBe(`🔵 23h until call · Walnut Law & Mediation · ${word}`)
+      expect(rowLine(it, THU)).toBe(`🔵 Walnut Law & Mediation · ${word} · 23h until call`)
+      expect(rowLine(it, THU, { fresh: true, pins: true })).toBe(`🔵 Walnut Law & Mediation · ${word} · 23h until call · no thread`)
       expect(dueLine(it, THU)).toBe(`${word} due tomorrow 4 PM`)
       // once the call has started, still blue and still the call's clock
-      expect(titleFor(it, Date.parse('2026-12-11T22:00:00Z'))).toBe(`🔵 1h since call · Alaska Law & Mediation · ${word}`)
+      expect(titleFor(it, Date.parse('2026-12-11T22:00:00Z'))).toBe(`🔵 1h since call · Walnut Law & Mediation · ${word}`)
       // the bridge still knows the name as its own
-      expect(clientInTitle(titleFor(it, THU))).toBe('Alaska Law & Mediation')
-      expect(titleNames(titleFor(it, THU), 'Alaska Law & Mediation')).toBe(true)
+      expect(clientInTitle(titleFor(it, THU))).toBe('Walnut Law & Mediation')
+      expect(titleNames(titleFor(it, THU), 'Walnut Law & Mediation')).toBe(true)
       // everything else the 0.7.123 prep says is unchanged
       expect(pinReason(it, THU)).toBe(pinReason(plain, THU))
       expect(kickoffText(it)).toBe(kickoffText(plain))
@@ -4702,16 +4702,89 @@ describe('0.7.135: a booking-only client whose pre-call intake is under way read
   }
 
   test('any one of two booked calls under way is enough; a null or another state reads prep', () => {
-    const second = tk(2, 'Upcoming booking: second meeting with Tayva Taylor (HighLevel directory)', {}, '2026-12-14T15:00:00Z')
-    expect(titleFor(one([booking(), { ...second, intake_state: 'sent' }]), THU)).toBe('🔵 23h until call · Alaska Law & Mediation · reply')
-    expect(titleFor(one([booking({ intake_state: null })]), THU)).toBe('🔵 23h until call · Alaska Law & Mediation · prep')
-    expect(titleFor(one([booking({ intake_state: 'draft_held' as never })]), THU)).toBe('🔵 23h until call · Alaska Law & Mediation · prep')
+    const second = tk(2, 'Upcoming booking: second meeting with Robin Taylor (HighLevel directory)', {}, '2026-12-14T15:00:00Z')
+    expect(titleFor(one([booking(), { ...second, intake_state: 'sent' }]), THU)).toBe('🔵 23h until call · Walnut Law & Mediation · reply')
+    expect(titleFor(one([booking({ intake_state: null })]), THU)).toBe('🔵 23h until call · Walnut Law & Mediation · prep')
+    expect(titleFor(one([booking({ intake_state: 'draft_held' as never })]), THU)).toBe('🔵 23h until call · Walnut Law & Mediation · prep')
   })
 
   test('a booked call beside another task keeps task and the usual dot, intake or not; a non-booking ticket never sets it', () => {
-    expect(titleFor(one([booking({ intake_state: 'packaged' }), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+    expect(titleFor(one([booking({ intake_state: 'packaged' }), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
     const it = one([tk(3, 'Send the plan', { intake_state: 'sent' })])
     expect(it.intakeUnderWay).toBeUndefined()
-    expect(titleFor(it, THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+    expect(titleFor(it, THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
+  })
+})
+
+// ⛔ (0.7.194) Rob, 2026-12-30: "we need a differentiated pin. It could say "Prep Ready" or "Needs You," with the blue icon that says the hours
+// until the call." OW's feed says where a booked call's prep stands; the name, its reason and the pin's list say it, and nothing else moves.
+describe('0.7.194: a booked call says what it needs: needs prep, needs you, prep ready', () => {
+  const ME = 'builder-a@example.com'
+  const WALNUT = 'd1d1d1d1-0000-4000-8000-00000000000d'
+  const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET
+  const CALL = '2026-12-11T21:00:00Z' // Fri Dec 11, 4 PM ET
+  const LATER = '2026-12-14T15:00:00Z'
+  const ASK = 'Is the sample right to show Robin? I recommend yes.'
+  const tk = (n: number, title: string, over: Partial<FeedTicket> = {}, due = CALL): FeedTicket => ({
+    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: WALNUT, project_name: 'Walnut Law & Mediation — Robin Example',
+    title, due_at: due, due_source: 'commitment', assignee_email: ME, ...over,
+  })
+  const booking = (over: Partial<FeedTicket> = {}, n = 1, due = CALL) => tk(n, 'Upcoming booking: first meeting with Robin Example', over, due)
+  const one = (tickets: FeedTicket[], now = THU): QueueItem => buildQueue(feed({ member: ME, tickets: { due_soon: tickets } }), now)[0] as QueueItem
+  const word = (tickets: FeedTicket[], now = THU): string => titleFor(one(tickets, now), now).split(' · ').pop() ?? ''
+
+  const cases: Array<[string, string, string, string]> = [
+    ['needs_prep', 'needs prep', 'the prep for your first meeting with Robin Example', 'prep for your first meeting with Robin Example'],
+    ['needs_you', 'needs you', 'your answer on the prep for your first meeting with Robin Example', `answer on the prep for your first meeting with Robin Example: "${ASK}"`],
+    ['prep_ready', 'prep ready', 'your first meeting with Robin Example, and its prep is ready', 'read the prep for your first meeting with Robin Example, it is ready'],
+  ]
+  for (const [state, says, reason, ask] of cases) {
+    test(`${state}: the name ends in "${says}"; the dot, the clock, the pin and what its thread was told are unchanged`, () => {
+      const it = one([booking({ call_prep_state: state, call_prep_question: ASK })])
+      const plain = one([booking()])
+      expect(titleFor(it, THU)).toBe(`🔵 23h until call · Walnut Law & Mediation · ${says}`)
+      expect(rowLine(it, THU)).toBe(`🔵 Walnut Law & Mediation · ${says} · 23h until call`)
+      expect(dueLine(it, THU)).toBe(`${says}, call Fri 4 PM`)
+      expect(pinReason(it, THU)).toContain(`: ${reason}.`)
+      expect(youAsk(it, THU)).toEqual({ ask, from: 'task' })
+      expect(clientInTitle(titleFor(it, THU))).toBe('Walnut Law & Mediation')
+      expect(titleNames(titleFor(it, THU), 'Walnut Law & Mediation')).toBe(true)
+      expect(prepOnly(it)).toBe(true)
+      expect(pinsNow(it, THU)).toBe(pinsNow(plain, THU))
+      expect(it.dueAt).toBe(plain.dueAt)
+      expect(quietNews(it)).toBe(quietNews(plain))
+      expect(kickoffText(it)).toBe(kickoffText(plain))
+      expect(signatureOf(it)).toBe(signatureOf(plain))
+      expect(waitingText(it)).toBe(waitingText(plain))
+    })
+  }
+
+  test('it stands in for the intake\'s reply; no standing, or a word nobody agreed, leaves both as they were', () => {
+    expect(word([booking({ intake_state: 'packaged', call_prep_state: 'needs_you' })])).toBe('needs you')
+    expect(word([booking({ intake_state: 'sent', call_prep_state: 'prep_ready' })])).toBe('prep ready')
+    for (const v of [undefined, null, '', 'Needs you', 'ready', 'constructor', 'toString', 7]) {
+      expect(word([booking({ call_prep_state: v as never })])).toBe('prep')
+      expect(word([booking({ intake_state: 'sent', call_prep_state: v as never })])).toBe('reply')
+    }
+  })
+
+  test('two calls: one that needs an answer speaks first, else the soonest does; a later one never speaks for a sooner', () => {
+    const two = (a: string | null, b: string | null) => word([booking({ call_prep_state: a }), booking({ call_prep_state: b }, 2, LATER)])
+    expect(two('prep_ready', 'needs_you')).toBe('needs you')
+    expect(two('prep_ready', 'needs_prep')).toBe('prep ready')
+    expect(two('needs_prep', 'prep_ready')).toBe('needs prep')
+    expect(two(null, 'prep_ready')).toBe('prep')
+    expect(two(null, 'needs_you')).toBe('needs you')
+    expect(pinReason(one([booking({ call_prep_state: 'prep_ready' }), booking({ call_prep_state: 'needs_you' }, 2, LATER)]), THU)).toContain('your answer on the prep for one of 2 upcoming meetings')
+  })
+
+  test('once the call has started its prep is over: the name says what it said before', () => {
+    const after = Date.parse('2026-12-11T22:00:00Z')
+    expect(titleFor(one([booking({ call_prep_state: 'needs_prep' })], after), after)).toBe('🔵 1h since call · Walnut Law & Mediation · prep')
+  })
+
+  test('beside another task the client keeps "task"; another ticket never carries it', () => {
+    expect(titleFor(one([booking({ call_prep_state: 'needs_you' }), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
+    expect(titleFor(one([tk(3, 'Send the plan', { call_prep_state: 'needs_you', call_prep_question: ASK })]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
   })
 })

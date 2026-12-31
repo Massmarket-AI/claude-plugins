@@ -1,4 +1,4 @@
-// ⛔ (0.7.97, Rob 2026-11-30, Taylor Peables: "Why has this surfaced for me to send a message?") A reply package whose only
+// ⛔ (0.7.97, Rob 2026-11-30, Taylor Winslow: "Why has this surfaced for me to send a message?") A reply package whose only
 // pending item is a teammate's go goes on that teammate's list and pins their thread, never the founder's.
 //
 // What happened: Taylor wrote back to Rob's email ("I did, thanks!"). OW's rule 2 ("Sent to Rob") named Rob the message's
