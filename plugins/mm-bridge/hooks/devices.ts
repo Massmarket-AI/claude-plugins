@@ -176,7 +176,7 @@ export async function devicesSeenOf(
 async function devicesReadOf(
   $: EngineInterface,
   o: DevicesAsk,
-): Promise<{ id: string; mine: PinDevice[] | null; servers?: unknown } | null> {
+): Promise<{ id: string; mine: PinDevice[] | null; servers?: unknown; asked?: number } | null> {
   try {
     const id = await machineIdOf($)
     const member = id ? await o.member() : null
@@ -189,7 +189,7 @@ async function devicesReadOf(
     const served = known && (had?.mine as PinDevice[]).some(d => d.server && d.id !== id && o.now - d.reportedAt < SERVER_SEEN_MS)
     const every = !known ? DEVICES_RETRY_MS : served ? DEVICES_SERVER_MS : shared ? DEVICES_SHARED_MS : DEVICES_READ_MS
     const ours = had?.member === member && had?.id === id
-    if (had && ours && age >= 0 && age < every) return { id, mine: known ? (had.mine as PinDevice[]) : null, servers: had.servers }
+    if (had && ours && age >= 0 && age < every) return { id, mine: known ? (had.mine as PinDevice[]) : null, servers: had.servers, ...(!known && typeof had.asked === 'number' ? { asked: had.asked } : {}) }
     let mine: PinDevice[] | null = null
     try {
       const r = await $.http.fetch(`${o.ext}/bridge-pins`, { headers: await o.headers(), timeoutMs: 15_000 })
@@ -197,11 +197,13 @@ async function devicesReadOf(
     } catch {
       mine = null
     }
-    // (0.7.177) a read that failed leaves the last one to age: `holdOf` stops vouching for it after an hour and drops it after a day
+    // (0.7.177) a read that failed leaves the last one to age: `holdOf` drops it after a day. (0.7.195) `asked`: when that last one was read
     const held = mine ? serverThreads(mine, id) : null
     const servers = held ? (Object.keys(held).length ? held : undefined) : ours ? had?.servers : undefined
-    await $.store.set(DEVICES_KEY, { at: o.now, member, id, mine, ...(servers ? { servers } : {}) })
-    return { id, mine, servers }
+    const last = mine || !servers ? undefined : known ? Number(had?.at) : had?.asked
+    const asked = typeof last === 'number' && Number.isFinite(last) ? { asked: last } : {}
+    await $.store.set(DEVICES_KEY, { at: o.now, member, id, mine, ...(servers ? { servers } : {}), ...asked })
+    return { id, mine, servers, ...asked }
   } catch {
     return null
   }
@@ -218,7 +220,7 @@ export async function serverHomeOf(
 ): Promise<ServerHome | undefined> {
   try {
     const seen = await devicesReadOf($, o)
-    return seen?.servers ? readHome({ key: (await o.key?.()) ?? '', threads: seen.servers }) : undefined
+    return seen?.servers ? readHome({ key: (await o.key?.()) ?? '', threads: seen.servers, asked: seen.asked }) : undefined
   } catch {
     return undefined
   }

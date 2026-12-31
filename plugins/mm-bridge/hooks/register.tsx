@@ -272,7 +272,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.194'
+export const VERSION = '0.7.195'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -1557,6 +1557,29 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
       delete was.unpinned[sid]
     }
   }
+  // (4) ⛔ (0.7.195) A PIN OF OURS THE APP PUT BACK (pin-back.ts): it is the bridge's again, so the rest of this pass keeps it or takes it off as
+  // it does its own. A clear already acted on for that thread is acted on again.
+  const tookOff = await storeGet<Record<string, TookOff>>($, TOOK_OFF_KEY, {})
+  const tookOffWas = copyOf(tookOff)
+  if (Object.keys(tookOff).length) {
+    const typedIn = await storeGet<Seen>($, 'mm.seen', {})
+    for (const [sid, rec] of Object.entries(tookOff)) {
+      const s = live.get(sid)
+      if (!s && !gone.has(sid)) continue
+      const next = s ? tookOffNow(rec, s.pinned === true, Number(typedIn[sid]?.human) || 0, now) : 'over'
+      if (typeof next === 'object') {
+        tookOff[sid] = next
+        continue
+      }
+      delete tookOff[sid]
+      const pid = ownerOf(sid, links) ?? pins[sid]?.projectId
+      if (next !== 'back' || !pid || nonClientProject(pid) || nonClientPin(pins[sid]) || carriedNow.has(sid)) continue
+      const record = pinFor(pid, sid, true)
+      if (record) handed[sid] = record
+      delete cleared[sid]
+      await logAuto($, `thread ${sid}: the app put back a pin the bridge had taken off before this computer slept; it is the bridge's again`)
+    }
+  }
   if (Object.keys(handed).length) {
     await patchStore<Record<string, Pin>>($, 'mm.pins', {}, fresh => {
       for (const [sid, record] of Object.entries(handed)) fresh[sid] = record
@@ -1977,6 +2000,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     if (heldBack(sid, pinned)) return false
     try {
       await mcpJson($, 'ccd_sidebar', 'set_pinned', { session_id: sid, pinned })
+      // (0.7.195) an unpin is watched until it is seen to hold (pin-back.ts)
+      if (pinned) delete tookOff[sid]
+      else tookOff[sid] = { at: now, from: now, last: now }
       if (pinWaits[sid]) {
         delete pinWaits[sid]
         await patchStore<Record<string, PinWait>>($, 'mm.pinwait', {}, fresh => {
@@ -2334,7 +2360,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     }
     if (writes >= MAX_WRITES) continue
     // ⛔ (0.7.177) An old thread of a client whose thread a server of theirs holds: the bridge's OWN pin comes off, on record as not ours
-    // any more (so it is never read as the person's unpin), and nothing else of it changes. A pin the person put there stays.
+    // any more (so it is never read as the person's unpin), and nothing else of it changes. A pin the person put there stays until the client is clear (the sweep below).
     if (!nonClientPin(pin) && (onServer(pin.projectId) || onServer(ownerOf(sid, links)))) {
       if (!pin.byUs) continue
       if (s.pinned) {
@@ -2418,8 +2444,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.44) nor a thread a handover carried, on that pass
     // (0.7.68) nor a thread a declaration pins this pass: its clear is acted on once the declaration goes
     if (asking.has(sid)) continue
-    // (0.7.177) nor an old thread of a client whose thread a server holds: its clear is acted on once this computer has the client again
-    if (onServer(pid)) continue
+    // ⛔ (0.7.195) The old thread of a client whose thread a server holds too, whoever pinned it. (Until 0.7.194 it was left out, so the pin on
+    // the copy of a call long over stayed for good. Rob, 2026-10-13: "Even if I manually pinned something, it should still unpin when it's cleared".)
     if (s.pinned && !pastCut.has(pid) && !carriedNow.has(sid)) {
       if (writes >= MAX_WRITES) continue
       // (0.7.28) refused: not recorded as cleared, so the next sync tries again
@@ -2659,6 +2685,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   await patchStore<Record<string, Unpinned>>($, 'mm.unpinned', {}, (fresh, stored) => keepNewest(fresh, was.unpinned, unpinned) || !stored)
   await patchStore<Record<string, Pin>>($, 'mm.pins', {}, (fresh, stored) => applyChanges(fresh, was.pins, pins) || !stored)
   await patchStore<Record<string, number>>($, 'mm.cleared', {}, fresh => applyChanges(fresh, was.cleared, cleared))
+  if (!sameValue(tookOffWas, tookOff)) await patchStore<Record<string, TookOff>>($, TOOK_OFF_KEY, {}, fresh => applyChanges(fresh, tookOffWas, tookOff))
   // (0.7.68) the declarations this pass let go (archived, gone, unlinked): only those, over a fresh copy
   // (0.7.168) the store's copy read as this pass read it, its keys in one order: `applyChanges` never changes one written in another
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
@@ -3093,6 +3120,8 @@ import { RC_FIX_LABEL, RC_FIX_SAYS, RC_FROM_PHONE, RC_KEPT, RC_ON_SAID, RC_STALE
 import { LOAD_EVERY_MS, capLine, capWhy, computerShort, founderWhy, routeFor, serverRoomOf, wakeRoom } from './load'
 import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, notePinAnswerOf } from './machine'
 import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
+import { TOOK_OFF_KEY, tookOffNow } from './pin-back'
+import type { TookOff } from './pin-back'
 import { SERVER_KNOWN_MS, heldThere, heldWith, holdOf, markLine, markWords, queuedThere, readHome, readMark, serverLink } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
 import { declaredIn, ownAsk, serverOpenCommand, withOwn, withStep, withoutOwn } from './threads'
