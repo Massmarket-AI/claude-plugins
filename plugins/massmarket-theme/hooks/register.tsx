@@ -298,8 +298,13 @@ export function glowFor(t: Fullness): number {
   return Math.max(glow, cold)
 }
 
-// The app's sans for reading, mono for tool rows, semibold small headings.
-// The app takes only generic font families. Only your messages have a box:
+// The app's own fonts, 15 points for reading, with semibold small headings.
+// Never name a fontFamily here, in any rule, not even the app's own sans: with one
+// named anywhere, the app clips every message bubble 16 points past its edge, and
+// the icons it hangs beside a message still waiting to be read (the X that cancels
+// it, copy, send now) are cut in half (Rob, 2026-12-31: "I see half of the X and
+// half of whatever's trying to appear beside the sent message"; Claude app 20.9373).
+// Only your messages have a box:
 // rounded, with a hairline edge, on a solid fill (Rob tried feathered edges,
 // 2026-11-24, and liked it better without; square corners read as a different
 // box from the app's own, so 2026-11-27 he asked for the app's rounded, edged
@@ -308,9 +313,8 @@ export function glowFor(t: Fullness): number {
 // 2026-11-25: "I kind of like it better with Claude's messages having the
 // transparent background and mine having the solid white or solid cream").
 const TYPE_STYLE = {
-  Text: { fontFamily: ['sans'], fontSize: 15, lineHeight: 24 },
-  Heading: { fontFamily: ['sans'], fontWeight: 'semibold', letterSpacing: -0.2 },
-  ToolUse: { fontFamily: ['mono'] },
+  Text: { fontSize: 15, lineHeight: 24 },
+  Heading: { fontWeight: 'semibold', letterSpacing: -0.2 },
 } as const satisfies NonNullable<ThemeSetArgs['style']>
 
 // The app's own rounding (10 points, measured off Rob's screenshot of 2026-11-27) and a hairline in the app's border
