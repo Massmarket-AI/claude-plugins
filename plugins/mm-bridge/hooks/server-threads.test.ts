@@ -12,7 +12,7 @@ import type { Last, Pin } from './register-pure'
 import { ON_SERVER, QUEUED_THERE, heldWith, holdOf, queuedThere, readHome, readMark, serverRows, serverThreads } from './server-home'
 import type { ServerHome } from './server-home'
 import {
-  CEDAR, HOUR, LONG, NOW, PROFILE_A, PROFILE_B, SELF, ago, bandLines, buttonsOf, cedarAlone, feed, kickoffsOf, lines, minutesOn, mm, pane, profileRec, rowsAsBefore, sessionCalls, starts, thread, tickOnce, tool,
+  CEDAR, HOUR, LONG, ME, NOW, PROFILE_A, PROFILE_B, SELF, ago, bandLines, buttonsOf, cedarAlone, feed, kickoffsOf, lines, minutesOn, mm, pane, profileRec, rowsAsBefore, sessionCalls, starts, thread, tickOnce, tool,
   world,
 } from './register-world.test-helper'
 
@@ -189,11 +189,53 @@ describe('the old thread on this computer', () => {
     expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: true })
   })
 
-  test('⛔ and stays when the client is clear, and with no pin record at all', LONG, async ($, on) => {
-    const w = withOld(on, [mac(), server(HELD)], null, { feed: { ...cedarAlone(), tickets: { due_today: [] }, projects: [{ project_id: CEDAR, name: 'Cedar Dental' }] } as never })
+  // 0.7.195. Until 0.7.194 it stayed: on 2026-12-31 the copies of calls that were over were still pinned.
+  for (const [what, pin] of [['the person\'s', { byUs: false }], ['one with no record', null]] as Array<[string, Partial<Pin> | null]>) test(`⛔ and comes off once the client is clear: ${what}`, LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], pin, { feed: { ...cedarAlone(), tickets: { due_today: [] }, projects: [{ project_id: CEDAR, name: 'Cedar Dental' }] } as never })
     await tickOnce($, w)
     await minutesOn(w, 11)
-    expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: true })
+    expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: false })
+    // pinned again after that clear, it is the person's
+    old(w).pinned = true
+    await minutesOn(w, 11)
+    expect(old(w).pinned).toBe(true)
+  })
+
+  // 0.7.195: 2026-12-31, 07:02:06. The unpin did not reach claude.ai before the Mac slept, and the app put the pin back.
+  const took = (over: Rec = {}): Opts => ({ store: { 'mm.links': { [CEDAR]: OLD }, 'mm.pins': { [OLD]: { projectId: CEDAR, client: 'Cedar Dental', byUs: false } }, 'mm.tookOff': { [OLD]: { at: NOW - 30 * 60_000, from: NOW - 30 * 60_000, last: NOW - 30 * 60_000, ...over } } } }) as unknown as Opts
+  test('⛔ our pin the app put back after a sleep comes off again, the client still due', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], null, took())
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(old(w).pinned).toBe(false)
+    expect(pinsOf(w)[OLD]?.byUs).toBe(false)
+    // seen to hold, it is watched no more, and the pin the person puts there then stays
+    await minutesOn(w, 11)
+    expect((w.stored['mm.tookOff'] as Rec | undefined)?.[OLD]).toBe(undefined)
+    old(w).pinned = true
+    await minutesOn(w, 11)
+    expect(old(w).pinned).toBe(true)
+  })
+
+  test('⛔ pinned again with no sleep in between, it is the person\'s and stays', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], null, took({ at: NOW - 60_000, from: NOW - 60_000, last: NOW - 60_000 }))
+    await tickOnce($, w)
+    await minutesOn(w, 11)
+    expect(old(w).pinned).toBe(true)
+  })
+
+  // 0.7.195: 2026-12-31, 06:01. A Mac that woke for ten seconds could not ask OW about the server, and pinned the old copies.
+  test('⛔ the look at the server fails after a sleep: the old copy gets no pin, no name, and nothing is started', LONG, async ($, on) => {
+    const seen = NOW - 9 * HOUR
+    const w = withOld(on, null, { byUs: false }, {
+      machineId: MINE, pinsRead: () => ({ status: 503, body: {} }), bridgePins: () => ({ status: 200, body: { ok: true } }),
+      store: { 'mm.links': { [CEDAR]: OLD }, 'mm.devices': { at: seen, member: ME, id: MINE, mine: [], servers: { [CEDAR]: { ...HELD, key: HERE, pinned: true, seen: seen - 60_000 } } } },
+    } as unknown as Opts, { pinned: false })
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect((w.stored['mm.devices'] as Rec).asked).toBe(seen)
+    expect(old(w)).toMatchObject({ title: 'Cedar intake', pinned: false })
+    expect(starts(w)).toEqual([])
   })
 
   // 0.7.178: the founder's own private project. 0.7.177 pinned its old copy here again while its thread ran on the server.

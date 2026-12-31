@@ -17,7 +17,11 @@ export type ServerRow = { key?: string; account?: string; link?: string; pinned?
 /** The same, with the time of the report that said it. */
 export type ServerThread = ServerRow & { seen: number }
 /** The person's server threads by project id (lower case), and the profile they are signed in to here (`here.ts` `profileKeyOf`; '' = not known). */
-export type ServerHome = { key: string; threads: Record<string, ServerThread> }
+/**
+ * (0.7.195) `asked`: when their servers were last asked about with an answer, there only while the newest try had none. The reports are
+ * then as old as that look, not as old as now.
+ */
+export type ServerHome = { key: string; threads: Record<string, ServerThread>; asked?: number }
 /** `here`: it counts as this profile's thread. `other`: on another Claude account. `off`: there, turned off. `unchecked`: no report for an hour, up to a day. */
 export type ServerHow = 'here' | 'other' | 'off' | 'unchecked'
 /** What a recommendation and a row carry about it. */
@@ -103,7 +107,8 @@ export function readHome(v: unknown): ServerHome | undefined {
     if (!t || !PID.test(pid) || typeof t.seen !== 'number' || !Number.isFinite(t.seen)) continue
     threads[pid] = { ...rowOf({ ...t, profile_key: t.key }), seen: t.seen }
   }
-  return Object.keys(threads).length ? { key: typeof o.key === 'string' && KEY.test(o.key) ? o.key : '', threads } : undefined
+  const asked = typeof o.asked === 'number' && Number.isFinite(o.asked) ? { asked: o.asked } : {}
+  return Object.keys(threads).length ? { key: typeof o.key === 'string' && KEY.test(o.key) ? o.key : '', threads, ...asked } : undefined
 }
 
 /**
@@ -116,13 +121,17 @@ export function readHome(v: unknown): ServerHome | undefined {
  * - `off`: reported less than an hour ago as turned off, on whichever account (Rob, 2026-12-27: "Bridge probably needs to check all
  *   server too"). Nobody works in it, so the client counts as missing, and whatever offers a start says to turn that one on instead.
  * - `unchecked`: the last report that showed it is an hour to a day old. It counts as missing and says the server could not be checked.
- * Null: no server of theirs showed one in the last day. Pure.
+ * Null: no server of theirs showed one in the last day.
+ *
+ * ⛔ (0.7.195) A look that got no answer says nothing of the server: until one does, for a day at most, what it said at the last look that
+ * worked stands (`asked`). On 2026-12-31 at 06:01 a Mac woke for ten seconds with its lid shut, could not reach OW for this, took the
+ * silence for the server's, and pinned the old copies of threads that ran there. An answered look that shows a silent server is as before. Pure.
  */
 export function holdOf(home: ServerHome | null | undefined, projectId: string, now: number): ServerMark | null {
   const t = home?.threads[projectId.toLowerCase()]
   if (!home || !t) return null
-  const age = Math.abs(now - t.seen)
-  if (age >= SERVER_KNOWN_MS) return null
+  if (Math.abs(now - t.seen) >= SERVER_KNOWN_MS) return null
+  const age = Math.abs((home.asked !== undefined && home.asked <= now ? home.asked : now) - t.seen)
   const how: ServerHow = age >= SERVER_SEEN_MS ? 'unchecked' : t.off ? 'off' : t.key && home.key !== t.key ? 'other' : 'here'
   return { how, ...(t.account ? { account: t.account } : {}), ...(t.link ? { link: t.link } : {}), ...(t.private ? { private: true as const } : {}), ...(t.queued && how === 'here' ? { queued: true as const } : {}) }
 }
