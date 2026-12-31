@@ -128,10 +128,34 @@ type Learned = ClickTool & { at: number }
 const isTool = (k: unknown, t: ClickTool): boolean => !!k && typeof k === 'object' && (k as ClickTool).server === t.server && (k as ClickTool).tool === t.tool
 const stillLearned = (k: unknown, now: number): boolean => now - Number((k as Learned).at) < LEARNED_MS
 
-/** ⛔ Whether a call of this tool is stopped before it runs. Pure. */
-export function clickTool(name: string, learned: unknown, now: number): boolean {
+/**
+ * ⛔ (0.7.196) The words a call runs, for a tool that is handed them (SQL): whether its box comes depends on them, so such a tool is judged one call
+ * at a time and never remembered. Until 0.7.195 one refused DELETE would have stopped every plain read through the same tool for 7 days.
+ */
+export function asksByText(input: unknown): string | null {
+  const i = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>
+  for (const k of ['query', 'sql', 'statement']) if (typeof i[k] === 'string') return i[k] as string
+  return null
+}
+
+/** SQL without its comments, strings and quoted names, so a word inside one of them is not read as a command. Pure. */
+const bareSql = (sql: string): string =>
+  sql.replace(/\$([A-Za-z_]\w*)?\$[\s\S]*?\$\1\$|'(?:[^']|'')*'|"(?:[^"]|"")*"|--[^\n]*|\/\*[\s\S]*?\*\//g, m => (m[0] === '"' ? 'q' : ' '))
+
+/**
+ * ⛔ Whether Supabase asks for a yes before it runs this SQL: a DROP, a DELETE, a TRUNCATE, or an UPDATE with no WHERE (its own words, read from the
+ * box a thread stood on, 2026-12-31). One this misses still meets `refuseBox`, so it leans to letting a call run. Pure.
+ */
+export const destructiveSql = (sql: string): boolean =>
+  bareSql(sql).split(';').some(s => /\bdrop\s+\w|\btruncate\s+\w|\bdelete\s+from\b/i.test(s) || (/\bupdate\s+(?:only\s+)?(?!set\b)[\w.]+(?:\s+(?:as\s+)?(?!set\b)\w+)?\s+set\b/i.test(s) && !/\bwhere\b/i.test(s)))
+const SQL_BOX = (t: ClickTool, text: string | null): boolean => /(?:^|[_-])supabase$/.test(t.server) && t.tool === 'execute_sql' && text !== null && destructiveSql(text)
+
+/** ⛔ Whether this call is stopped before it runs. Pure. */
+export function clickTool(name: string, learned: unknown, now: number, input: unknown = {}): boolean {
   const t = toolParts(name)
-  return t !== null && (SHIPPED(t) || (Array.isArray(learned) && learned.some(k => isTool(k, t) && stillLearned(k, now))))
+  if (t === null) return false
+  const text = asksByText(input)
+  return SHIPPED(t) || SQL_BOX(t, text) || (text === null && Array.isArray(learned) && learned.some(k => isTool(k, t) && stillLearned(k, now)))
 }
 
 /** The calls on their way that the box of this server may be of. ⛔ The box names its server and no tool (Claude Code 2.1.354). Pure. */
@@ -285,7 +309,7 @@ export async function callStarts($: EngineInterface, e: object): Promise<Flying 
   const said = e as Record<string, unknown>
   const tool = String(said.tool ?? '')
   if (!seat || tool.startsWith('mcp__mm-bridge__')) return undefined
-  if (tool.startsWith('mcp__') && clickTool(tool, await storeGet<unknown>($, TOOLS_KEY, []).catch(() => []), await $.clock.now())) return 'stop'
+  if (tool.startsWith('mcp__') && clickTool(tool, await storeGet<unknown>($, TOOLS_KEY, []).catch(() => []), await $.clock.now(), said)) return 'stop'
   const call: Flying = { id: String(said.tool_use_id ?? ''), seat, tool, e: said }
   flying.set(call.id, call)
   return call
@@ -297,14 +321,14 @@ export const withClickWords = <R extends { deny?: unknown }>(r: R, call: Flying)
 
 /**
  * ⛔ A server's own box is about to be drawn: true when it is refused, as it always is where nobody can see it. With one call of that server
- * on its way, that call's tool is remembered (LEARNED_MS); with several, which one it was is not known, so none is, and each that does more than
+ * on its way, that call's tool is remembered (LEARNED_MS), unless its box depends on what it was handed (`asksByText`); with several, which one it was is not known, so none is, and each that does more than
  * read is told.
  */
 export async function refuseBox($: EngineInterface, server: unknown): Promise<boolean> {
   if (!(await seatOf($))) return false
   const by = raisedBy(String(server ?? ''), [...flying.values()])
   for (const c of by) c.refused = by.length === 1 ? 'its' : (c.refused ?? 'maybe')
-  const t = by.length === 1 ? toolParts((by[0] as Flying).tool) : null
+  const t = by.length === 1 && asksByText((by[0] as Flying).e) === null ? toolParts((by[0] as Flying).tool) : null
   if (t) {
     const now = await $.clock.now()
     await patchStore<Learned[]>($, TOOLS_KEY, [], all => {

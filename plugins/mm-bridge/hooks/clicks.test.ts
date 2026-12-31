@@ -4,7 +4,7 @@
 // Every client, thread, tool, computer and id below is made up.
 
 import { describe, expect, test } from 'claude-code/testing'
-import {
+import { asksByText,
   CLICK_BAD, CLICK_CAME, CLICK_CLOSED, CLICK_NONE, CLICK_NOT_DROPPED, CLICK_NOWHERE, CLICK_OVER, CLICK_OWN, CLICK_UNSENT, CLICK_WORDS, KICKOFF, LEARNED_MS, OUTCOME,
   boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, endSteps, nowhereAsk, openAgain, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor, withClickWords,
 } from './clicks'
@@ -108,6 +108,24 @@ describe('the parts that decide', () => {
     for (const t of ['mcp__claude_ai_Supabase__execute_sql', 'mcp__other__apply_migration', 'mcp__notsupabase2__apply_migration', TOOL, 'Bash']) expect(clickTool(t, [], NOW)).toBe(false)
     expect(clickTool(TOOL, [{ server: 'vendor_data', tool: 'apply_change', at: NOW }], NOW)).toBe(true)
     for (const bad of [null, 'x', {}, [null, 3, {}]]) expect(clickTool(TOOL, bad, NOW)).toBe(false)
+  })
+
+  test('⛔ (0.7.196) SQL is judged one call at a time: what Supabase asks a yes for is stopped, anything else runs, whatever was learned', () => {
+    const SQL = 'mcp__claude_ai_Supabase__execute_sql'
+    const learned = [{ server: 'claude_ai_supabase', tool: 'execute_sql', at: NOW }]
+    const asks = [
+      "delete from notes n using people p where p.id = n.person and n.kind = 'old'", 'DROP TABLE notes', 'truncate notes', 'alter table notes drop column body', 'update notes set done = true',
+      'select 1; Delete\n from "Notes" where id = 1', 'update only public.notes as n set done = true', 'update "notes" set done = true; select 1 where true', 'with gone as (delete from notes where id = 1 returning *) select * from gone',
+    ]
+    const runs = [
+      'select * from notes', "update notes set done = true where id = 1", "select 'drop table notes; delete from notes' as words", 'select 1 -- delete from notes', '/* truncate notes */ select 1', 'select "delete from" from notes',
+      'insert into notes (id) values (1) on conflict (id) do update set done = true', 'select * from notes for update', 'select deleted_at, dropped from notes', 'create table notes (id int references people on delete cascade)', "select $x$ drop table notes $x$", '',
+    ]
+    for (const query of asks) expect([query, clickTool(SQL, [], NOW, { query })]).toEqual([query, true])
+    for (const query of runs) for (const l of [[], learned]) expect([query, clickTool(SQL, l, NOW, { query })]).toEqual([query, false])
+    // another vendor's tool that is handed SQL is known by its box alone, and is never stopped whole for one call
+    expect(clickTool('mcp__Vendor_Data__run', [{ server: 'vendor_data', tool: 'run', at: NOW }], NOW, { sql: 'drop table notes' })).toBe(false)
+    expect([{ query: 'a' }, { sql: 'b' }, { statement: 'c' }, { query: 3 }, {}, null, 'x'].map(asksByText)).toEqual(['a', 'b', 'c', null, null, null, null])
   })
 
   test('⛔ a learned tool is stopped for 7 days; one with no date is not, and the shipped one always is', () => {
@@ -224,6 +242,28 @@ describe('in a thread on the server', () => {
     expect(w.stored['mm.clickTools']).toEqual([other, { server: 'vendor_data', tool: 'apply_change', at: w.clock.now() }])
     expect(await call($, TOOL, 'toolu_2')).toMatchObject({ deny: CLICK_WORDS })
     expect(seen.ran).toBe(1)
+  })
+
+  test('⛔ (0.7.196) a DELETE never runs there and is told how to go on; a plain read before and after it runs', LONG, async ($, on) => {
+    const SQL = 'mcp__claude_ai_Supabase__execute_sql'
+    const w = lane(on)
+    const ran: unknown[] = []
+    on('tool.call', { tool: SQL } as never, ((_: unknown, e: { query?: unknown }) => (ran.push(e.query), { result: 'rows' })) as never)
+    await begins($)
+    expect((await call($, SQL, 'toolu_1', { query: 'select 1' })).result).toBe('rows')
+    expect(await call($, SQL, 'toolu_2', { query: 'delete from notes where id = 1' })).toMatchObject({ deny: CLICK_WORDS })
+    expect((await call($, SQL, 'toolu_3', { query: 'select 2' })).result).toBe('rows')
+    expect([ran, w.stored['mm.clickTools']]).toEqual([['select 1', 'select 2'], undefined])
+  })
+
+  test('⛔ (0.7.196) SQL the rule let through and the connector still asked about: its box is refused, it is told so, and the next read runs', LONG, async ($, on) => {
+    const SQL = 'mcp__claude_ai_Supabase__execute_sql'
+    const w = lane(on)
+    const seen = boxes(on, $, SQL, 'claude.ai Supabase')
+    await begins($)
+    expect(await call($, SQL, 'toolu_1', { query: 'do $$ begin delete from notes; end $$' })).toMatchObject({ result: 'not confirmed', context: [CLICK_WORDS] })
+    expect((await call($, SQL, 'toolu_2', { query: 'select 1' })).deny).toBe(undefined)
+    expect([seen.ran, seen.drawn, w.stored['mm.clickTools']]).toEqual([2, 0, undefined])
   })
 
   test('learned 7 days ago, and its box comes no more: it runs, and runs again', LONG, async ($, on) => {
