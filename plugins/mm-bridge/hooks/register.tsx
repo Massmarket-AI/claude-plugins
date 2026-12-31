@@ -3,7 +3,7 @@ import type { Elements, EngineInterface, Register, RenderElement } from 'claude-
 import type { MmBand, MmBrowser, MmBrowserAsk, MmBrowserChoice, MmCard, MmFolds, MmTeamNow, MmLineAsk, MmLineChoice, MmNotice, MmPeople, MmPerson, MmProject, MmQueue, MmSuggestion, MmTeam, MmTrack, MmTrackLine, MmView } from '../types'
 
 import {
-  INTERNAL_OPS, INTERNAL_PROJECTS, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
+  INTERNAL_OPS, INTERNAL_PROJECTS, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isHandSend, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
   peopleRows, routeChoices, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, threadTitle, titleFor,
   asksMarkdown, needsYouNow, olderHeading, olderMarkdown, openAsks, queueMarkdown, queuedOf, shownText,
   hasDue, clientActivity, isRecent, mayStart,
@@ -272,7 +272,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.192'
+export const VERSION = '0.7.193'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -3104,6 +3104,7 @@ import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
 import { dropLaneRun, dropLaneWait, keepLaneRun, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
 import { forgetGone, noteGone } from './sent-here'
+import { LOOK_AGAIN_MS, lookAgainAfter } from './look-again'
 import { packageGone } from './sent-packages'
 import type { Gone } from './sent-packages'
 import { hubOf } from './hub-name'
@@ -5348,7 +5349,8 @@ async function askSync($: EngineInterface): Promise<void> {
   })
 }
 
-async function syncAsked($: EngineInterface): Promise<void> {
+/** `again` (0.7.193): a look after a send, which no request in the store stands for. */
+async function syncAsked($: EngineInterface, again = false): Promise<void> {
   try {
     if ((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) !== 'claude-desktop') return
     if (await pausedHere($)) return
@@ -5359,7 +5361,7 @@ async function syncAsked($: EngineInterface): Promise<void> {
     const asked = Number(await storeGet<number>($, 'mm.ask', 0)) || 0
     const last = await storeGet<Last | null>($, 'mm.last', null)
     // (a sync made in the very millisecond of the request may have read the store before the change it is for)
-    if (last && last.at > asked) return
+    if (again ? last !== null && (await $.clock.now()) - last.at < LOOK_AGAIN_MS / 2 : last !== null && last.at > asked) return
     await sync($)
     // (0.5.11) as a tick does, once the sync is on record
     await autoUpdates($).catch(err => noteFailure($, 'auto update', err))
@@ -11418,6 +11420,8 @@ export const register: Register = on => {
         // R6: the feed is read again at once
         noteSettled()
         await askSync($)
+        // (0.7.193) and until OW has the email that went (look-again.ts)
+        await lookAgainAfter($, () => syncAsked($, true))
         // R11: a link this thread has by itself is the person's from here on: a closing route worked in this
         // thread. ⛔ Only a route: a send by any other path (a Gmail script, an HL call) claims nothing.
         await claimUsed($)
@@ -11425,6 +11429,11 @@ export const register: Register = on => {
         // (0.7.189) and after a ticket's own change, which may be what holds the pin. Never a claim: it says nothing of whose thread this is
         noteSettled()
         await askSync($)
+      } else if (finished && isHandSend(command)) {
+        // (0.7.193) and after an email or a text sent by hand, which OW links to the client minutes later. Never a claim either
+        noteSettled()
+        await askSync($)
+        await lookAgainAfter($, () => syncAsked($, true))
       }
     } catch {
       // the next five-minute sync shows it

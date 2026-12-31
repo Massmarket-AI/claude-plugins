@@ -4670,7 +4670,15 @@ const CLOSING_ROUTE = String.raw`\/(?:reply-draft\/(?:sent|discard|post-team)|re
 /** A write: what a read (GET) never is. */
 const WRITE = String.raw`(?:POST|PATCH|PUT|DELETE)`
 /** As the gateway helper is called: `mm-api.mjs ext POST /reply-draft/sent ...`, the path quoted or not. */
-const VIA_HELPER = new RegExp(String.raw`\bmm-api\.mjs["']?\s+ext\s+${WRITE}\s+["']?${CLOSING_ROUTE}`)
+/**
+ * (0.7.193) Or by a variable that holds the helper: `M=~/.../mm-api.mjs; node "$M" ext POST /ticket-status ...`, which until then asked for no
+ * sync at all (2026-12-29: a client's thread stayed pinned for four minutes after its reply went and its tickets were closed). The command
+ * has to name the helper, and the call has to follow a variable: words about a call are not one.
+ */
+const HELPER = /\bmm-api\.mjs\b/
+const VARIABLE = String.raw`\$(?:\w+|\{\w+\})["']?`
+const callOf = (route: string): RegExp => new RegExp(String.raw`(?:\bmm-api\.mjs["']?|${VARIABLE})\s+ext\s+${WRITE}\s+["']?${route}`)
+const CLOSING_CALL = callOf(CLOSING_ROUTE)
 /** And as the route itself is called: a write to `.../api/ext/reply-draft/sent`. */
 const VIA_URL = new RegExp(String.raw`\/api\/ext${CLOSING_ROUTE}`)
 const WRITE_WORD = new RegExp(String.raw`\b${WRITE}\b`)
@@ -4683,6 +4691,9 @@ const WRITE_WORD = new RegExp(String.raw`\b${WRITE}\b`)
  */
 const VIA_PACKAGE_SENDER = /\bpython3?(?:\.\d+)?["']?\s+(?:-\S+\s+)*["']?(?:[^\s"'|;&]*\/)?send_package\.py["']?\s[^\n]*--package-sha256\b/
 const DRY_RUN = /(?:^|\s)--dry-run\b/
+/** (0.7.193) The same run with the script's path in a variable: `P=.../send_package.py; python3 "$P" --package <id> --package-sha256 <hash>`. */
+const PACKAGE_SENDER = /\bsend_package\.py\b/
+const PACKAGE_RUN = new RegExp(String.raw`\bpython3?(?:\.\d+)?["']?\s+(?:-\S+\s+)*["']?${VARIABLE}\s[^\n]*--package-sha256\b`)
 
 /**
  * Whether a shell command is a call to one of those routes, or (0.7.41) a run of the package sender. ⛔ This is all the bridge
@@ -4691,7 +4702,21 @@ const DRY_RUN = /(?:^|\s)--dry-run\b/
  */
 export function isClosingRoute(command: unknown): boolean {
   if (typeof command !== 'string' || command.length > 200_000) return false
-  return VIA_HELPER.test(command) || (VIA_URL.test(command) && WRITE_WORD.test(command)) || (VIA_PACKAGE_SENDER.test(command) && !DRY_RUN.test(command))
+  const packageRun = VIA_PACKAGE_SENDER.test(command) || (PACKAGE_SENDER.test(command) && PACKAGE_RUN.test(command))
+  return (HELPER.test(command) && CLOSING_CALL.test(command)) || (VIA_URL.test(command) && WRITE_WORD.test(command)) || (packageRun && !DRY_RUN.test(command))
+}
+
+/**
+ * (0.7.193) A message to a person sent by hand, outside a package: `send-client-email.py ... --send`, or a write to HighLevel's
+ * `/conversations/messages` through the helper. What it answers holds a pin too, so the list is read again as after a closed package.
+ * ⛔ Apart from `isClosingRoute`: it says nothing of whose thread this is (`claimUsed`). Without `--send` the script only shows the email.
+ */
+const EMAIL_SENDER = /\bsend-client-email\.py\b/
+const EMAIL_RUN = new RegExp(String.raw`\bpython3?(?:\.\d+)?["']?\s+(?:-\S+\s+)*["']?(?:(?:[^\s"'|;&]*\/)?send-client-email\.py["']?|${VARIABLE})\s(?:[^\n]|\\\n)*--send(?![\w-])`)
+const HL_MESSAGE = new RegExp(String.raw`(?:\bmm-api\.mjs["']?|${VARIABLE})\s+highlevel\s+POST\s+["']?\/conversations\/messages(?![\w\/-])`)
+export function isHandSend(command: unknown): boolean {
+  if (typeof command !== 'string' || command.length > 200_000) return false
+  return (EMAIL_SENDER.test(command) && EMAIL_RUN.test(command)) || (HELPER.test(command) && HL_MESSAGE.test(command))
 }
 
 /**
@@ -4700,11 +4725,11 @@ export function isClosingRoute(command: unknown): boolean {
  * `isClosingRoute`: a ticket's change never makes the thread's link the person's (`claimUsed`).
  */
 const TICKET_ROUTE = String.raw`\/ticket-status(?![\w\/-])`
-const TICKET_VIA_HELPER = new RegExp(String.raw`\bmm-api\.mjs["']?\s+ext\s+${WRITE}\s+["']?${TICKET_ROUTE}`)
+const TICKET_CALL = callOf(TICKET_ROUTE)
 const TICKET_VIA_URL = new RegExp(String.raw`\/api\/ext${TICKET_ROUTE}`)
 export function isTicketRoute(command: unknown): boolean {
   if (typeof command !== 'string' || command.length > 200_000) return false
-  return TICKET_VIA_HELPER.test(command) || (TICKET_VIA_URL.test(command) && WRITE_WORD.test(command))
+  return (HELPER.test(command) && TICKET_CALL.test(command)) || (TICKET_VIA_URL.test(command) && WRITE_WORD.test(command))
 }
 
 /** The name 0.5.1 gave it (a reply draft was sent or discarded); the same test now. */
