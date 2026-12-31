@@ -2893,7 +2893,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
   const NORTH_ID = sid(4)
   /** Four projects the search tells apart, among 100 others (so the picker pages), as an OW that sends client_name and aliases gives them. */
   const SEARCHABLE: NonNullable<Feed['route_projects']> = [
-    { id: COOL_ID, name: 'Easy Calc', client_name: 'Wes Fairfax', aliases: [] },
+    { id: COOL_ID, name: 'Cork Calc', client_name: 'Wes Fairfax', aliases: [] },
     { id: CALC_ID, name: 'Calc Partners', client_name: null, aliases: null },
     { id: HARBOR_ID, name: 'Harbor Society', client_name: 'Lena Okafor', aliases: ['Wavecrest Rx'] },
     { id: NORTH_ID, name: 'Northwind Interiors', client_name: 'Dana Whitfield' },
@@ -2905,7 +2905,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
   const pickerOf = async (ui: Drawing & { find: (q: { type?: string; key?: string }) => Promise<{ props: unknown } | undefined> }) => (await ui.find({ key: PICKER }))?.props as Picker | undefined
   const sendOf = async (ui: Drawing) => (await peopleButtons(ui)).filter(([k]) => k === `mm-person:send:${PRIYA}`)
 
-  test('Search: "Kool Kalk" narrows the picker to Easy Calc and picks it, and Route sends that project', async ($, on) => {
+  test('Search: "Kork Kalk" narrows the picker to Cork Calc and picks it, and Route sends that project', async ($, on) => {
     const w = world(on, { feed: founderFeed({ route_projects: SEARCHABLE }), resolve: routed(1) })
     await mm($, '')
     for (const surface of ['terminal', 'desktop'] as const) {
@@ -2917,17 +2917,17 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
       expect(field?.type).toBe('Input')
       expect(field?.props).toMatchObject({ label: 'Search', placeholder: 'Client or company name', value: '' })
       expect((await pickerOf(ui))?.label).toBe('Project (1 to 50 of 104)')
-      await ui.input({ key: SEARCH, text: 'Kool Kalk', kind: 'change' })
+      await ui.input({ key: SEARCH, text: 'Kork Kalk', kind: 'change' })
       const narrowed = await pickerOf(ui)
       expect(narrowed?.label).toBe('Project (1 project found)')
       expect(narrowed?.options).toEqual([
         { value: 'none', label: 'Choose a project' },
-        { value: COOL_ID, label: 'Easy Calc · Wes Fairfax' },
+        { value: COOL_ID, label: 'Cork Calc · Wes Fairfax' },
       ])
       // one project found: it is picked
       expect(narrowed?.value).toBe(COOL_ID)
-      expect(await sendOf(ui)).toEqual([[`mm-person:send:${PRIYA}`, 'Route to Easy Calc']])
-      expect((await ui.find({ key: SEARCH }))?.props).toMatchObject({ value: 'Kool Kalk' })
+      expect(await sendOf(ui)).toEqual([[`mm-person:send:${PRIYA}`, 'Route to Cork Calc']])
+      expect((await ui.find({ key: SEARCH }))?.props).toMatchObject({ value: 'Kork Kalk' })
       expect(w.resolves).toEqual([])
       if (surface === 'terminal') {
         await ui.press({ key: `mm-person:cancel:${PRIYA}` })
@@ -2936,7 +2936,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
       }
       await ui.press({ key: `mm-person:send:${PRIYA}` })
       expect(w.resolves.map(r => r.body)).toEqual([{ alert_id: PRIYA, action: 'route', project_id: COOL_ID }])
-      expect(await lines(ui)).toContain('Routed to Easy Calc. 1 email filed.')
+      expect(await lines(ui)).toContain('Routed to Cork Calc. 1 email filed.')
       await ui.unmount()
     }
   })
@@ -3036,9 +3036,9 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
 
   test("OW's guess: the one project it names is picked when the picker opens, on its page, and the guess is drawn as text", async ($, on) => {
     const guessed = (guess: string | null) => founderFeed({ route_projects: SEARCHABLE, person_alerts: ALERTS.map(a => (a.id === PRIYA ? { ...a, project_guess: guess } : a)) })
-    const w = world(on, { feed: guessed('Cool Calk'), resolve: routed(2) })
+    const w = world(on, { feed: guessed('Cork Calk'), resolve: routed(2) })
     // a guess misspelt, or with more words than the project's names, still names one; a pick of another keeps the guess drawn
-    for (const [n, [guess, id, name]] of ([['Cool Calk', COOL_ID, 'Easy Calc'], ['Wavecrest Rx store', HARBOR_ID, 'Harbor Society']] as const).entries()) {
+    for (const [n, [guess, id, name]] of ([['Cork Calk', COOL_ID, 'Cork Calc'], ['Wavecrest Rx store', HARBOR_ID, 'Harbor Society']] as const).entries()) {
       w.setFeed(guessed(guess))
       await mm($, '')
       const ui = await pane($)

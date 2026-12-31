@@ -2823,7 +2823,7 @@ export const ROUTE_ALIASES_MAX = 20
  * (0.7.66, Rob 2026-11-20: "sometimes I'm going to search by the client's name, sometimes the company name. I might
  * misspell the company name or the client name.") A text folded for the Route picker's search, as the time tracker's
  * project search folds it (popup.js `normalizeForSearch`): accents dropped, lower case, nothing but letters and digits,
- * then ph to f, ck to c, k to c and z to s, so `Kool Kalk` and `Easy Calc` both fold to `coolcalc`.
+ * then ph to f, ck to c, k to c and z to s, so `Kork Kalk` and `Cork Calc` both fold to `corccalc`.
  */
 export function searchFold(text: unknown): string {
   return (typeof text === 'string' ? text : '')

@@ -1995,7 +1995,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   // (0.7.66, Rob 2026-11-20) the Route picker's search: the client's name or the company's, misspelt or not
   const pid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-${String(n).padStart(12, '0')}`
   /** Made-up projects, as routeChoices gives them: named after the company or the person, the other in `client`. */
-  const COOL = { projectId: pid(1), name: 'Easy Calc', client: 'Wes Fairfax' }
+  const COOL = { projectId: pid(1), name: 'Cork Calc', client: 'Wes Fairfax' }
   const NORTH = { projectId: pid(2), name: 'Northwind Interiors', client: 'Dana Whitfield' }
   const PRIYA_P = { projectId: pid(3), name: 'Priya Raman', client: 'Fabrikam Health' }
   const HARBOR = { projectId: pid(4), name: 'Harbor Society', client: 'Lena Okafor', aliases: ['Wavecrest Rx'] }
@@ -2005,9 +2005,9 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   const found = (q: string) => routeSearch(PICK, q)
   const names = (q: string) => found(q).items.map(p => p.name)
 
-  test('the search folds as the time tracker does: Kool Kalk and Easy Calc are the same letters', async () => {
-    expect(searchFold('Kool Kalk')).toBe('coolcalc')
-    expect(searchFold('Easy Calc')).toBe('coolcalc')
+  test('the search folds as the time tracker does: Kork Kalk and Cork Calc are the same letters', async () => {
+    expect(searchFold('Kork Kalk')).toBe('corccalc')
+    expect(searchFold('Cork Calc')).toBe('corccalc')
     expect(searchFold('Phoenix Lock & Key')).toBe('foenixloccey')
     expect(searchFold('Fraser-Zane, LLC')).toBe('frasersanellc')
     // accents go too, and anything that is not text is nothing
@@ -2016,11 +2016,11 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(searchFold(42)).toBe('')
   })
 
-  test('"Kool Kalk" finds "Easy Calc", and as plain words, not a near spelling', async () => {
-    expect(found('Kool Kalk')).toEqual({ items: [COOL], close: false })
-    expect(names('kool')).toEqual(['Easy Calc'])
+  test('"Kork Kalk" finds "Cork Calc", and as plain words, not a near spelling', async () => {
+    expect(found('Kork Kalk')).toEqual({ items: [COOL], close: false })
+    expect(names('kork')).toEqual(['Cork Calc'])
     // each word anywhere, in any order
-    expect(names('kalk kool')).toEqual(['Easy Calc'])
+    expect(names('kalk kork')).toEqual(['Cork Calc'])
   })
 
   test('a company-name search finds the project, whether the company is its name or its client', async () => {
@@ -2032,10 +2032,10 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   test('a client-name search finds the project, whether the person is its client or its name', async () => {
     expect(names('Dana Whitfield')).toEqual(['Northwind Interiors'])
     expect(names('whitfield dana')).toEqual(['Northwind Interiors'])
-    expect(names('fairfax')).toEqual(['Easy Calc'])
+    expect(names('fairfax')).toEqual(['Cork Calc'])
     expect(names('Priya')).toEqual(['Priya Raman'])
     // a person and a company together
-    expect(names('wes cool')).toEqual(['Easy Calc'])
+    expect(names('wes cork')).toEqual(['Cork Calc'])
   })
 
   test('an alias search finds a project by the other name it goes by', async () => {
@@ -2073,8 +2073,8 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
 
   test("OW's guess picks the one project it names, and none when it names none or several", async () => {
     expect(routeGuess(PICK, 'Northwind')).toEqual(NORTH)
-    expect(routeGuess(PICK, 'Kool Kalk')).toEqual(COOL)
-    expect(routeGuess(PICK, 'Cool Calk')).toEqual(COOL)
+    expect(routeGuess(PICK, 'Kork Kalk')).toEqual(COOL)
+    expect(routeGuess(PICK, 'Cork Calk')).toEqual(COOL)
     expect(routeGuess(PICK, 'Wavecrest Rx')).toEqual(HARBOR)
     // a guess with more words than the project's names: the one project whose name, client or alias it holds whole
     expect(routeGuess(PICK, 'Wavecrest Rx store')).toEqual(HARBOR)
@@ -2088,7 +2088,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
   })
 
   test('the picker lists a project with its client when its name does not hold it, and finds the page a project is on', async () => {
-    expect(routeLabel(COOL)).toBe('Easy Calc · Wes Fairfax')
+    expect(routeLabel(COOL)).toBe('Cork Calc · Wes Fairfax')
     expect(routeLabel(CALC)).toBe('Calc Partners')
     expect(routeLabel({ projectId: pid(9), name: 'Hartwell Centre Samuel Hartwell', client: 'Hartwell Centre' })).toBe('Hartwell Centre Samuel Hartwell')
     const list = Array.from({ length: 120 }, (_, i) => ({ projectId: pid(i + 1), name: `Client ${String(i + 1).padStart(3, '0')}` }))
@@ -2103,17 +2103,17 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     const choices = routeChoices(feed({
       role: 'founder',
       route_projects: [
-        { id: pid(1), name: 'Easy Calc', client_name: 'Wes\nFairfax', aliases: ['Kool Kalk', 'Easy Calc', '  ', 'Kool Kalk', 42 as never, '<<>>'] },
+        { id: pid(1), name: 'Cork Calc', client_name: 'Wes\nFairfax', aliases: ['Kork Kalk', 'Cork Calc', '  ', 'Kork Kalk', 42 as never, '<<>>'] },
         { id: pid(2), name: 'Northwind Interiors', client_name: null, aliases: null },
         { id: pid(3), name: 'Harbor Society', client_name: 'Harbor Society', aliases: Array.from({ length: 30 }, (_, i) => `Alias ${i + 1}`) },
       ],
     }))
-    expect(choices[0]).toEqual({ projectId: pid(1), name: 'Easy Calc', client: 'Wes Fairfax', aliases: ['Kool Kalk'] })
+    expect(choices[0]).toEqual({ projectId: pid(1), name: 'Cork Calc', client: 'Wes Fairfax', aliases: ['Kork Kalk'] })
     expect(choices[2]).toEqual({ projectId: pid(2), name: 'Northwind Interiors' })
     expect(choices[1]?.client).toBe('Harbor Society')
     expect(choices[1]?.aliases).toHaveLength(20)
     // an OW that sends id and name only: exactly as before
-    expect(routeChoices(feed({ role: 'pm', route_projects: [{ id: pid(1), name: 'Easy Calc' }] }))).toEqual([{ projectId: pid(1), name: 'Easy Calc' }])
+    expect(routeChoices(feed({ role: 'pm', route_projects: [{ id: pid(1), name: 'Cork Calc' }] }))).toEqual([{ projectId: pid(1), name: 'Cork Calc' }])
   })
 
   test("the picker opens with OW's own pick when it is a route project, else the project its guess names, else nothing", async () => {
@@ -2121,7 +2121,7 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     expect(routePrePick(PICK, { suggested: { projectId: HARBOR.projectId }, guess: 'Northwind' })).toEqual({ project: HARBOR, from: 'suggested' })
     // a pick that is not a route project: the guess
     expect(routePrePick(PICK, { suggested: { projectId: pid(99) }, guess: 'Northwind' })).toEqual({ project: NORTH, from: 'guess' })
-    expect(routePrePick(PICK, { guess: 'Kool Kalk' })).toEqual({ project: COOL, from: 'guess' })
+    expect(routePrePick(PICK, { guess: 'Kork Kalk' })).toEqual({ project: COOL, from: 'guess' })
     expect(routePrePick(PICK, { suggested: { projectId: pid(99) } })).toBeUndefined()
     expect(routePrePick(PICK, { guess: 'Calc' })).toBeUndefined()
     expect(routePrePick(PICK, {})).toBeUndefined()
@@ -2133,9 +2133,9 @@ describe('New people: who wrote to us with no project matched (founder and PMs o
     const rows = peopleRows(feed({
       role: 'founder',
       person_alerts: [
-        { ...alerts[0]!, suggested_project: { id: SUG, name: 'Easy Calc', rule: 'thread-continuity', reason: 'Same Gmail\nthread as an email filed to it' } },
-        { ...alerts[1]!, suggested_project: { id: SUG, name: 'Easy Calc', rule: 'exact-contact', reason: 'x' } },
-        { ...alerts[2]!, suggested_project: { id: 'COOL', name: 'Easy Calc', rule: 'guess-match', reason: 'x' } },
+        { ...alerts[0]!, suggested_project: { id: SUG, name: 'Cork Calc', rule: 'thread-continuity', reason: 'Same Gmail\nthread as an email filed to it' } },
+        { ...alerts[1]!, suggested_project: { id: SUG, name: 'Cork Calc', rule: 'exact-contact', reason: 'x' } },
+        { ...alerts[2]!, suggested_project: { id: 'COOL', name: 'Cork Calc', rule: 'guess-match', reason: 'x' } },
       ],
     }), thu)
     expect(rows.map(r => [r.id, r.suggested])).toEqual([
