@@ -746,7 +746,7 @@ export function feedProjects(feed: Feed): string[] {
   // (fix round 1, F5) `start_now` too
   for (const k of [feed.tickets?.overdue, feed.tickets?.due_today, feed.tickets?.due_soon, feed.tickets?.start_now]) for (const t of k ?? []) add(t.project_id)
   // (0.7.18, A) and the viewer's undated client tickets (`tickets.undated`): on 11-03 `/mm link <id>` answered "No client
-  // named ... is in your feed" for Black-Peak and Ground Crew Systems, listed by those alone, because the ids were looked up
+  // named ... is in your feed" for Green-Vale and Harbor Crew Systems, listed by those alone, because the ids were looked up
   // here while the lists (`buildLists`) and the names (`feedClients`) read `tickets.undated` since 0.7.4
   for (const t of feed.tickets?.undated ?? []) add(t?.project_id)
   for (const t of Array.isArray(feed.threads) ? feed.threads : []) add(t?.project_id)
@@ -1079,7 +1079,7 @@ export const DRAW_FAILED = (label: string): string =>
  * (0.7.75) What this thread's card owes the screen, kept in the plugin's store by the thread's session id, so that a new process of the
  * thread, or this one after a reload of the bridge's code, has it too: `asked`, the live `mm card` call (`askedOf` keeps it in `$.state`,
  * which outlives a reload of the code but never the process); `line`, the reply row that took its card; `told`, the tags the thread was
- * told of. Spotlight Dentistry thread, 2026-11-19, from the app's log (ET): `mm card` answered ready at 11:08:31 AM; the app reloaded the
+ * told of. Riverbend Dentistry thread, 2026-11-19, from the app's log (ET): `mm card` answered ready at 11:08:31 AM; the app reloaded the
  * plugins at 11:10, 11:17 and 11:23, which emptied this module (the owed check, the line, the tags told), and evicted the process at
  * 11:23:45, which emptied the state too. Rob opened the thread at 1:01 PM. A new process drew it with no live call on record: the call's
  * row drew one dim line, no line took a card, nothing was owed and no note came. He saw one line, no package and no button. The session id
@@ -1136,7 +1136,7 @@ export const EARLIER_WAIT_MS = 30_000
  * call's card), at or before it (an older reply of the same tag: it never takes a newer call's card), not in the transcript yet
  * (`pending`: still streaming; drawn again at the turn's end), or the transcript could not say (`unread`: the 0.7.48 rule stands).
  *
- * Agency Acquisition thread, 2026-11-18 (Package 8840c9137e2e, asked at 12:04 PM ET and again at 4:02 PM ET): the app shut the
+ * Studio Acquisition thread, 2026-11-18 (Package 8840c9137e2e, asked at 12:04 PM ET and again at 4:02 PM ET): the app shut the
  * thread's process down at 12:34 PM after 30 minutes idle, and the process that answered the 4:02 call had never drawn the 12:04
  * line, so nothing bound that line to the 12:04 call (`callOfLine` lives in the process). The 12:04 line ends with the same
  * `Package 8840c9137e2e.` as the 4:03 one, and the app draws a transcript top down, so the 12:04 line was bound to the 4:02 call and
@@ -1764,7 +1764,7 @@ export function capOf(counted: ReadonlyArray<{ at: number; from: number | undefi
 }
 
 /**
- * ⛔ (0.7.99, John David Kabel 2026-12-01: his reply package 805e8c3f landed at 18:58Z, after this computer's 40th update by itself
+ * ⛔ (0.7.99, Alan Colin Moran 2026-12-01: his reply package 805e8c3f landed at 18:58Z, after this computer's 40th update by itself
  * that day, and his thread was never given it nor named in the notice log: the day's cap held it, and the pass stopped at the first
  * capped client) What lets one update by itself go past the hour's and the day's caps, never past AUTO_UPDATES_PER_SYNC: an arrival
  * for the client, each used once. The keys, for client `pid` and its linked thread `sid`:

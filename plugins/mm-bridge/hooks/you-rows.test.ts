@@ -33,12 +33,12 @@ const mail = (sender: string, subject: string, at = '2026-11-24T13:00:00Z') => (
 
 describe('0.7.73: what is needed, from the item itself', () => {
   test('a reply package ready for the go: approve the reply, to the newest sender, about their subject', () => {
-    const it = item({ client: 'Crucial Hire', kind: 'ready', packageId: 'pkg', messages: 2, mail: [mail('Zach Hill <zach@crucial.example>', 'Re: Invite failures', '2026-11-24T14:00:00Z'), mail('amy@crucial.example', 'Older', '2026-11-23T14:00:00Z')] })
-    expect(youAsk(it, NOW)).toEqual({ ask: 'approve the reply to Zach Hill about "Invite failures"', from: 'package' })
+    const it = item({ client: 'Pivotal Hire', kind: 'ready', packageId: 'pkg', messages: 2, mail: [mail('Cole Hill <cole@pivotal.example>', 'Re: Invite failures', '2026-11-24T14:00:00Z'), mail('amy@pivotal.example', 'Older', '2026-11-23T14:00:00Z')] })
+    expect(youAsk(it, NOW)).toEqual({ ask: 'approve the reply to Cole Hill about "Invite failures"', from: 'package' })
   })
 
   test('a package with no client message: the package itself', () => {
-    expect(youAsk(item({ client: 'Paradigm Group', kind: 'ready', packageId: 'pkg' }), NOW)).toEqual({ ask: "approve Paradigm Group's reply package", from: 'package' })
+    expect(youAsk(item({ client: 'Keystone Group', kind: 'ready', packageId: 'pkg' }), NOW)).toEqual({ ask: "approve Keystone Group's reply package", from: 'package' })
   })
 
   test('a client message with no package yet: answer them, and how many more', () => {
@@ -76,14 +76,14 @@ describe('0.7.73: what is needed, from the item itself', () => {
   })
 
   test('(0.7.123) a booked call: prep for it, never deliver it', () => {
-    const it = item({ client: 'Alaska Law', tasks: 2, taskTitles: ['Upcoming booking: first meeting with Tayva Taylor (HighLevel directory)', 'Upcoming booking: second meeting with Tayva Taylor'], dueAt: NOW + 30 * H })
-    expect(youAsk(it, NOW)).toEqual({ ask: 'prep for your first meeting with Tayva Taylor (HighLevel directory) (+1 more)', from: 'task' })
-    expect(youAsk({ ...it, taskTitles: ['Upcoming booking: first meeting with Tayva Taylor', 'Send the plan'] }, NOW).ask).toBe('deliver "Upcoming booking first meeting with Tayva Taylor" (+1 more)') // a booking beside other work: as any ticket
+    const it = item({ client: 'Walnut Law', tasks: 2, taskTitles: ['Upcoming booking: first meeting with Robin Taylor (HighLevel directory)', 'Upcoming booking: second meeting with Robin Taylor'], dueAt: NOW + 30 * H })
+    expect(youAsk(it, NOW)).toEqual({ ask: 'prep for your first meeting with Robin Taylor (HighLevel directory) (+1 more)', from: 'task' })
+    expect(youAsk({ ...it, taskTitles: ['Upcoming booking: first meeting with Robin Taylor', 'Send the plan'] }, NOW).ask).toBe('deliver "Upcoming booking first meeting with Robin Taylor" (+1 more)') // a booking beside other work: as any ticket
   })
 
   test('what the server found still open after our reply comes first', () => {
-    const it = item({ client: 'Crucial Hire', kind: 'ready', packageId: 'pkg' })
-    expect(youAsk(it, NOW, ['the invite link for Zach', 'the price'])).toEqual({ ask: 'finish what your reply to Crucial Hire left open: the invite link for Zach (+1 more)', from: 'open' })
+    const it = item({ client: 'Pivotal Hire', kind: 'ready', packageId: 'pkg' })
+    expect(youAsk(it, NOW, ['the invite link for Cole', 'the price'])).toEqual({ ask: 'finish what your reply to Pivotal Hire left open: the invite link for Cole (+1 more)', from: 'open' })
   })
 
   test('nothing on the item names a specific ask: said so, as `none`', () => {
@@ -129,9 +129,9 @@ describe('0.7.73: the pin, and why', () => {
   })
 
   test('why: the clock and what is waiting, and a thread\'s mm waiting question', () => {
-    const it = item({ client: 'Crucial Hire', kind: 'ready', packageId: 'pkg', messages: 1, mail: [mail('Zach', 'Invite failures')], dueAt: Date.parse('2026-11-24T20:45:00Z') })
+    const it = item({ client: 'Pivotal Hire', kind: 'ready', packageId: 'pkg', messages: 1, mail: [mail('Cole', 'Invite failures')], dueAt: Date.parse('2026-11-24T20:45:00Z') })
     const r = youRow(it, NOW, { pin: { pinned: true }, waiting: 'Send the reply now?', target: 'local_x' })
-    expect(r).toMatchObject({ client: 'Crucial Hire', ask: 'approve the reply to Zach about "Invite failures"', when: 'due 3:45 PM', pin: 'pinned', target: 'local_x' })
+    expect(r).toMatchObject({ client: 'Pivotal Hire', ask: 'approve the reply to Cole about "Invite failures"', when: 'due 3:45 PM', pin: 'pinned', target: 'local_x' })
     expect(r.why).toBe('due within 24 business hours · reply ready for your go · waiting on you: Send the reply now')
   })
 })
@@ -177,11 +177,11 @@ describe('0.7.73: the order, and the band\'s next', () => {
 })
 
 describe('0.7.73 (Rob 2026-11-25: "more specific client task details" than the thread name): the lines under a row', () => {
-  const zach = { at: '2026-11-24T14:00:00Z', sender: 'Zach Hill <zach@crucial.example>', subject: 'Re: Invite failures', snippet: 'The invites bounce when a second user is added.' }
+  const zach = { at: '2026-11-24T14:00:00Z', sender: 'Cole Hill <cole@pivotal.example>', subject: 'Re: Invite failures', snippet: 'The invites bounce when a second user is added.' }
 
   test('the newest message (who, how long ago, its first words, how many) and the ready package (what mail it covers)', () => {
-    const it = item({ client: 'Crucial Hire', kind: 'ready', packageId: 'pkg', coversThrough: '2026-11-24T14:30:00Z', messages: 2, mail: [zach, mail('amy@crucial.example', 'Older', '2026-11-23T14:00:00Z')] })
-    expect(youDetails(it, NOW, 'package')).toEqual(['Zach Hill wrote 1h ago: "The invites bounce when a second user is added." (2 messages)', 'Reply package: ready, covers mail through 9:30 AM'])
+    const it = item({ client: 'Pivotal Hire', kind: 'ready', packageId: 'pkg', coversThrough: '2026-11-24T14:30:00Z', messages: 2, mail: [zach, mail('amy@pivotal.example', 'Older', '2026-11-23T14:00:00Z')] })
+    expect(youDetails(it, NOW, 'package')).toEqual(['Cole Hill wrote 1h ago: "The invites bounce when a second user is added." (2 messages)', 'Reply package: ready, covers mail through 9:30 AM'])
     // and on the row itself
     expect(youRow(it, NOW).details).toEqual(youDetails(it, NOW, 'package'))
   })
@@ -189,7 +189,7 @@ describe('0.7.73 (Rob 2026-11-25: "more specific client task details" than the t
   test('a message with no words in the feed: its subject; a long one is cut with an ellipsis', () => {
     expect(youDetails(item({ client: 'Acme Roofing', kind: 'reply', messages: 1, mail: [mail('jo.smith@acme.example', 'Fwd: Quote for the roof')] }), NOW, 'mail')).toEqual(['Jo Smith wrote 2h ago: "Quote for the roof"'])
     const long = { ...zach, snippet: 'word '.repeat(40) }
-    const [line] = youDetails(item({ client: 'Crucial Hire', kind: 'reply', messages: 1, mail: [long] }), NOW, 'mail')
+    const [line] = youDetails(item({ client: 'Pivotal Hire', kind: 'reply', messages: 1, mail: [long] }), NOW, 'mail')
     expect(line).toEndWith('…"')
     expect([...(line ?? '')].length).toBeLessThan(130)
   })
@@ -223,14 +223,14 @@ describe('0.7.73 (Rob 2026-11-25: "more specific client task details" than the t
 
   test(`at most ${YOU_DETAIL_MAX} lines, in order: message, package, ask, tickets, hours`, () => {
     const it = item({
-      client: 'Crucial Hire', kind: 'reply', messages: 1, mail: [zach], taskTitles: ['Fix the router'],
+      client: 'Pivotal Hire', kind: 'reply', messages: 1, mail: [zach], taskTitles: ['Fix the router'],
       open: { id: 'o', state: 'held_by_me', by: '', at: null, unsent: 1, newer: 0 },
       asks: [{ id: 'a', asker: 'Asif', askedAt: NOW - H, dueAt: NOW + H, snippet: 'Ping me', hasDraft: false, link: '', draftSha: null }],
       pace: { state: 'behind', need: 2.5, paid: 2, logged: 1, short: 0, date: NOW + 24 * H },
     })
     const lines = youDetails(it, NOW, 'mail')
     expect(lines).toHaveLength(YOU_DETAIL_MAX)
-    expect(lines.map(l => l.split(/[: ]/)[0])).toEqual(['Zach', 'Reply', 'Asif'])
+    expect(lines.map(l => l.split(/[: ]/)[0])).toEqual(['Cole', 'Reply', 'Asif'])
   })
 
   test('(0.7.77) a row whose head already says to send the draft does not say it again: only what came after the package', () => {
@@ -249,14 +249,14 @@ describe('0.7.73 (Rob 2026-11-25: "more specific client task details" than the t
 describe('0.7.77 (Rob 2026-11-25: "I think we need some more detail"): Details, the client\'s whole part under its row', () => {
   test('first when we last wrote to the client (or that nothing we sent is in the feed), the package and the hours, then the client\'s part', () => {
     const it = item({
-      client: 'Crucial Hire', kind: 'reply', messages: 1, mail: [{ at: '2026-11-24T14:00:00Z', sender: 'Zach Hill <zach@crucial.example>', subject: 'Re: Invite failures', snippet: 'The invites bounce.' }],
+      client: 'Pivotal Hire', kind: 'reply', messages: 1, mail: [{ at: '2026-11-24T14:00:00Z', sender: 'Cole Hill <cole@pivotal.example>', subject: 'Re: Invite failures', snippet: 'The invites bounce.' }],
       open: { id: 'o', state: 'held_by_other', by: 'Asif', at: null, unsent: 2, newer: 1 },
       pace: { state: 'behind', need: 2.5, paid: 2, logged: null, short: 0, date: Date.parse('2026-11-25T22:00:00Z') },
       lastOut: NOW - 26 * H,
     })
     const lines = youPage(it, NOW).split('\n')
     expect(lines.slice(0, 3)).toEqual([
-      '- We last wrote to Crucial Hire 26h ago (Mon 8 AM).',
+      '- We last wrote to Pivotal Hire 26h ago (Mon 8 AM).',
       '- Reply package: Asif holds it · 2 drafts not sent · 1 message came after it',
       '- Hours: needs 2.5 h a day, 2 paid · due Wed 5 PM',
     ])

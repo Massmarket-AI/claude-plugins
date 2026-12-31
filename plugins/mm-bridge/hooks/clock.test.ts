@@ -105,12 +105,12 @@ describe('(0.7.60) only a client date turns a thread red', () => {
     expect(report(it)[0]).toMatchObject({ tone: 'red', clock: 'client', kind: 'task' })
   })
 
-  // ⛔ (0.7.119, 12-03 switch fix 7) the daily LinkedIn seat check: Leader Transcend 5a820529, Massmarket AI b16b8b7f and F&I 7bf4ca1d
+  // ⛔ (0.7.119, 12-03 switch fix 7) the daily LinkedIn seat check: Beacon Northfork 5a820529, Massmarket AI b16b8b7f and F&I 7bf4ca1d
   // read "🔴 3h late" at 5 PM on 12-03 as team_move tickets. OW now stamps them seat_watch; past 5 PM they read behind, in yellow.
   test('5c. a seat_watch ticket (the daily LinkedIn seat check) 3 hours past its 5 PM due time pins yellow as behind, never late', () => {
     const fivePm = Date.parse('2026-11-18T22:00:00Z')
     const eightPm = fivePm + 3 * HOUR
-    const it = only(feedOf({ overdue: [ticket({ title: 'LinkedIn seat check: Leader Transcend', commitment_basis: 'seat_watch', due_at: new Date(fivePm).toISOString() })] }), eightPm)
+    const it = only(feedOf({ overdue: [ticket({ title: 'LinkedIn seat check: Beacon Northfork', commitment_basis: 'seat_watch', due_at: new Date(fivePm).toISOString() })] }), eightPm)
     expect(pinsFor(it, eightPm)).toBe(true)
     expect(isRed(it, eightPm)).toBe(false)
     expect(statusOf(it, eightPm)?.kind).toBe('behind')
@@ -196,12 +196,12 @@ describe('(0.7.60) one owner per client reply', () => {
   const NAYAN = 'nayan@massmarket.ai'
   const SHEZAN = 'shezan@massmarket.ai'
   const PKG = 'ce533126-0000-4000-8000-000000000000'
-  const remverMail = { message_id_key: 'm1', received_at: iso(-2), reply_due_at: iso(22), sender: 'client@remver.com', subject: 'Hi', snippet: 'hello', project_id: P1, project_name: 'Remver Consulting', reply_status: 'unanswered', project_owner_email: NAYAN, reply_holder_email: SHEZAN }
-  const remverPkg = { package_id: PKG, project_id: P1, project_name: 'Remver Consulting', status: 'picked_up', covers_through: iso(-2), drafts_ready: 1, drafts_unsent: 1, picked_up_by: SHEZAN, picked_up_at: iso(-1), project_owner_email: NAYAN, reply_holder_email: SHEZAN }
+  const norvexMail = { message_id_key: 'm1', received_at: iso(-2), reply_due_at: iso(22), sender: 'client@norvex.com', subject: 'Hi', snippet: 'hello', project_id: P1, project_name: 'Norvex Consulting', reply_status: 'unanswered', project_owner_email: NAYAN, reply_holder_email: SHEZAN }
+  const norvexPkg = { package_id: PKG, project_id: P1, project_name: 'Norvex Consulting', status: 'picked_up', covers_through: iso(-2), drafts_ready: 1, drafts_unsent: 1, picked_up_by: SHEZAN, picked_up_at: iso(-1), project_owner_email: NAYAN, reply_holder_email: SHEZAN }
 
   test('9. the owner who does not hold the package: no pin, no pin reason, listed with the holder', () => {
-    for (const drafts of [[], [remverPkg]]) {
-      const lists = buildLists({ member: NAYAN, role: 'builder', mail: [remverMail], drafts } as unknown as Feed, NOW)
+    for (const drafts of [[], [norvexPkg]]) {
+      const lists = buildLists({ member: NAYAN, role: 'builder', mail: [norvexMail], drafts } as unknown as Feed, NOW)
       expect(lists.queue.length).toBe(0)
       expect(lists.teammate.length).toBe(1)
       const it = lists.teammate[0] as QueueItem
@@ -211,7 +211,7 @@ describe('(0.7.60) one owner per client reply', () => {
   })
 
   test('9. the holder keeps it: pinned, and the mail counts on their row', () => {
-    const lists = buildLists({ member: SHEZAN, role: 'builder', mail: [remverMail], drafts: [remverPkg] } as unknown as Feed, NOW)
+    const lists = buildLists({ member: SHEZAN, role: 'builder', mail: [norvexMail], drafts: [norvexPkg] } as unknown as Feed, NOW)
     expect(lists.queue.length).toBe(1)
     const it = lists.queue[0] as QueueItem
     expect(it.kind).toBe('ready')
@@ -221,7 +221,7 @@ describe('(0.7.60) one owner per client reply', () => {
   })
 
   test('9. the owner keeps a task of their own on the client: the row is for the task, never `reply`', () => {
-    const lists = buildLists({ member: NAYAN, role: 'builder', mail: [remverMail], tickets: { due_today: [ticket({ assignee_email: NAYAN, project_name: 'Remver Consulting', due_at: iso(2), commitment_basis: 'client_eta' })] } } as unknown as Feed, NOW)
+    const lists = buildLists({ member: NAYAN, role: 'builder', mail: [norvexMail], tickets: { due_today: [ticket({ assignee_email: NAYAN, project_name: 'Norvex Consulting', due_at: iso(2), commitment_basis: 'client_eta' })] } } as unknown as Feed, NOW)
     const it = lists.queue[0] as QueueItem
     expect(it.kind).toBe('task')
     expect(it.messages).toBe(0)
@@ -230,7 +230,7 @@ describe('(0.7.60) one owner per client reply', () => {
 
   test('a prepared package whose assignee is a teammate: the owner gets no ready row, the assignee does', () => {
     const ASIF = 'asif@massmarket.ai'
-    const pkg = { package_id: '21f9c346-0000-4000-8000-000000000000', project_id: P1, project_name: 'Sonya Vicars', status: 'prepared', covers_through: iso(-2), drafts_ready: 1, drafts_unsent: 1, picked_up_by: null, project_owner_email: ASIF, reply_holder_email: NAYAN }
+    const pkg = { package_id: '21f9c346-0000-4000-8000-000000000000', project_id: P1, project_name: 'Paula Newton', status: 'prepared', covers_through: iso(-2), drafts_ready: 1, drafts_unsent: 1, picked_up_by: null, project_owner_email: ASIF, reply_holder_email: NAYAN }
     const asif = buildLists({ member: ASIF, role: 'builder', drafts: [pkg] } as unknown as Feed, NOW)
     expect(asif.queue.length).toBe(0)
     const nayan = buildLists({ member: NAYAN, role: 'builder', drafts: [pkg] } as unknown as Feed, NOW)
@@ -239,7 +239,7 @@ describe('(0.7.60) one owner per client reply', () => {
   })
 
   test('no holder named: the owner, as before', () => {
-    const { reply_holder_email: _h, ...plain } = remverMail
+    const { reply_holder_email: _h, ...plain } = norvexMail
     const lists = buildLists({ member: NAYAN, role: 'builder', mail: [plain] } as unknown as Feed, NOW)
     expect(lists.queue.length).toBe(1)
     expect(lists.queue[0]?.kind).toBe('reply')

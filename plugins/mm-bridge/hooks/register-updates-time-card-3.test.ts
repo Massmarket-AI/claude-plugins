@@ -306,7 +306,7 @@ describe('0.7.26 the reply-package card in the bridge\'s own pane, on the deskto
     })
 
     test('(0.7.75) the pane showing another client: `mm card` puts this thread\'s client back in it first, as `mm view` does, and answers ready', async ($, on) => {
-      // Spotlight Dentistry thread, 2026-11-19 at 1:02 PM ET: answered not ready because nothing had put the client in the pane yet
+      // Riverbend Dentistry thread, 2026-11-19 at 1:02 PM ET: answered not ready because nothing had put the client in the pane yet
       // (0.7.77) another client in the pane: Drafts on a row drawn as the rows under the list are (a You row draws none)
       rowsAsBefore(on)
       const w = world(on, own)
@@ -1823,7 +1823,7 @@ describe('0.7.34: Team now, Needs you now that folds, the pin marks and the no-t
   })
 
   describe('the no-thread card (Rob: "still should have started a chip for them"; "Once they had reply packages ready")', () => {
-        /** A package ready for a client far outside the pin's window: never pinned, as Doug Brockbank, Advanced Credit Therapy and Nirvvana were on 11-07. */
+        /** A package ready for a client far outside the pin's window: never pinned, as Neil Winterton, Thornton Credit Therapy and Serenova were on 11-07. */
     const farPackage = () => feed({ mail: [], tickets: {}, drafts: [{ package_id: PKG, project_id: ACME, project_name: 'Acme Roofing — Pat', status: 'prepared', covers_through: ago(3), due_at: new Date(NOW + 60 * HOUR).toISOString(), drafts_ready: 2, project_owner_email: ME }] })
 
     test('a client due now with no thread: a proposal card, no folder, never a start', async ($, on) => {
@@ -1909,7 +1909,7 @@ describe('0.7.34: Team now, Needs you now that folds, the pin marks and the no-t
   })
 })
 
-describe('0.7.35 (measured 11-07: 73 of 97 pin records were threads of the profile Rob left on 11-05, and NextProjectX, due Monday, read neither away nor missing)', () => {
+describe('0.7.35 (measured 11-07: 73 of 97 pin records were threads of the profile Rob left on 11-05, and NovaProjectY, due Monday, read neither away nor missing)', () => {
   const recOf = (w: { stored: Record<string, unknown> }, pid: string) => (w.stored['mm.last'] as { recs: Record<string, Record<string, unknown>> }).recs[pid]
   /** Forty-five pin records of threads in profile A: they spend the sync's record files before Cedar's link is reached. */
   const farPins = Object.fromEntries(Array.from({ length: 45 }, (_, n) => [`local_p${n}`, ourPin(`${String(n).padStart(8, '0')}-0000-4000-8000-0000000007a1`, `Client ${n}`)]))

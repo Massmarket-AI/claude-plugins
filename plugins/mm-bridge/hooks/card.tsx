@@ -1565,7 +1565,7 @@ function drawRuns(els: Els, runs: readonly MmCardRun[], ctx: Ctx): Node[] {
 /**
  * (0.7.49) A link's address as the card draws it. An `@` after the host is written `%40`, as `sourceLink` writes the
  * pane's: the desktop app draws a link whose address holds a raw `@` as plain text, and OW's Gmail links name the
- * mailbox in the path (`/mail/u/<mailbox>/#all/<id>`). In the real Game Day card on 11-11 that was 8 links. An address
+ * mailbox in the path (`/mail/u/<mailbox>/#all/<id>`). In the real Open Day card on 11-11 that was 8 links. An address
  * with a user name or password before the host, or one that does not parse, is no link: '' (its words are drawn as text).
  */
 export function drawHref(href: string): string {
@@ -1656,7 +1656,7 @@ export function mediaCaption(m: MmCardMedia): string {
  * packages should render like reply packages"): the title as a link that opens it, a grey line with the provider and a video's
  * length, and for a Google Doc a button that opens its text on the card, in a box the pane scrolls past.
  *
- * No picture. Measured on the desktop on 2026-11-27 (Foreign Nurses' check, in a side pane): a Markdown picture of a Loom
+ * No picture. Measured on the desktop on 2026-11-27 (Visiting Nurses' check, in a side pane): a Markdown picture of a Loom
  * poster or a Drive first page drew as its alt text, so every item said its title twice in link colour. No video plays either:
  * the desktop has no video or frame element, and claude.ai refuses outside media and frames (delivery_media.py has the evidence).
  * The tree keeps the poster for a renderer that draws it. A link the card cannot draw safely (the Onboarding Wizard's own, which

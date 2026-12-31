@@ -34,7 +34,7 @@ export const PROPOSED = 'Proposed: goes at the go'
 /**
  * The lines of the page that carry nothing of the package. ⛔ A line goes here only if it is the same for every package.
  * (0.7.58) `Message:` too: the label over a LinkedIn message step's words, as `Note:` and `Transcript:` are over theirs. A package
- * with one (Clarity FI, 2026-11-16) answered "the page holds a line the card does not (Message:)".
+ * with one (Horizon FI, 2026-11-16) answered "the page holds a line the card does not (Message:)".
  */
 export const STRUCTURAL: readonly RegExp[] = [/^\|?[-:| ]+\|?$/, /^-{3,}$/, /^(?:Note|Transcript|Message):$/, /^_No client email in this package\._$/, GROUP_LINE]
 

@@ -4,7 +4,7 @@
 // something new from the client. I think that's an issue that's probably wasting a lot of tokens team-wide. Once there's
 // a new bridge thread, the old ones should stop being updated."
 //
-// What was found, Sellers Hub, 11-18: the client's new thread opened with the kickoff its old thread had handed out and
+// What was found, Traders Hub, 11-18: the client's new thread opened with the kickoff its old thread had handed out and
 // took the link, and every update after that went to the new thread. But (1) an update sent at 6:08 PM to the old thread,
 // in the middle of a turn then, was held by the app and delivered at 7:14 PM, a minute after the link moved; and (2) the
 // old thread stayed one of the client's current threads (the feed still gave its sessions to the client), so its pane
@@ -168,7 +168,7 @@ describe('0.7.64: no update goes by itself into a thread in the middle of a turn
     expect(sentTo(w)).toEqual(['local_a'])
   })
 
-  test('Sellers Hub, 11-18: the client\'s thread is busy, and its new thread takes the link meanwhile; the update goes to the new thread, never the old one', LONG, async ($, on) => {
+  test('Traders Hub, 11-18: the client\'s thread is busy, and its new thread takes the link meanwhile; the update goes to the new thread, never the old one', LONG, async ($, on) => {
     const w = world(on, {
       feed: acmeOnly(),
       threads: [thread('local_a', 'Roof quote', 30, { isRunning: true }), thread('local_new', 'Acme Roofing: reply to the client', 2)],
@@ -191,7 +191,7 @@ describe('0.7.64: no update goes by itself into a thread in the middle of a turn
   })
 })
 
-describe('⛔ 0.7.129 (Roman Stone, 2026-12-14): a replaced thread is told, on its next message of any kind, that the newer thread has the client', () => {
+describe('⛔ 0.7.129 (Devon Stone, 2026-12-14): a replaced thread is told, on its next message of any kind, that the newer thread has the client', () => {
   const LINE = "[mm-bridge] Acme Roofing's newer thread (local_new) has this client now: it replaced this thread and holds the client's link and pin. Do nothing more for Acme Roofing here: send, book, draft, approve or file nothing for them, and stop any watcher or background job this thread started for them. If this message is about Acme Roofing, say in one line that local_new has it, and leave it there. Work for anyone else goes on as before."
   const NOTICE = '<task-notification>\n<task-id>b1</task-id>\n<summary>Monitor event: "Acme: the client picked a time"</summary>\n</task-notification>'
   const entered = (w: { prompts: Array<{ text: string }> }) => w.prompts.map(p => p.text)

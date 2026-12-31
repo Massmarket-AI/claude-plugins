@@ -76,7 +76,7 @@ const text = (v: unknown, max = 80): string | null => {
   const t = v.replace(/\s+/g, ' ').trim()
   return t ? t.slice(0, max) : null
 }
-/** A client's name for one line: what comes before ` — ` or ` - ` (`Sonya Vicars — AI Receptionist for Movers` reads `Sonya Vicars`). */
+/** A client's name for one line: what comes before ` — ` or ` - ` (`Paula Newton — AI Receptionist for Movers` reads `Paula Newton`). */
 const shortClient = (v: unknown): string | null => {
   const t = text(v)
   return t ? (t.split(/\s[—–-]\s/)[0] as string).trim() || t : null
@@ -267,7 +267,7 @@ function personRight(p: TeamPerson, now: number): string {
   return p.seen ? 'No report from this bridge' : 'No bridge yet'
 }
 
-/** A thread of `Working now`: `▶ Doug Brockbank · 25m · reply drafts`. A thread with no client said is never named: it may be personal. */
+/** A thread of `Working now`: `▶ Neil Winterton · 25m · reply drafts`. A thread with no client said is never named: it may be personal. */
 function threadLine(t: TeamThread, now: number): string {
   const span = t.since === null ? '' : `${spanWords(now - t.since)}${t.capped ? '+' : ''}`
   return `▶ ${[t.client ?? 'a thread, no client said', ...(span ? [span] : []), ...(t.task ? [t.task] : []), ...(t.auto ? ['automatic'] : [])].join(' · ')}`

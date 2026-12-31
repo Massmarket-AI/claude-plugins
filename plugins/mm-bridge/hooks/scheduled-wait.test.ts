@@ -150,7 +150,7 @@ describe('0.7.70: what the thread says, as the bridge reads it', () => {
     const run = { at: NOW }
     const notes = [
       note(NOW - HOUR, 'Day one check: set up'),
-      note(NOW + 5 * MIN, 'Cyris thread: looked at the seat, nothing SHORT here'),
+      note(NOW + 5 * MIN, 'Norah thread: looked at the seat, nothing SHORT here'),
       note(NOW + 20 * MIN, 'Day one check (2026-10-12): ON PLAN. Nothing short; no fix owed.'),
       `  continued line of the same note`,
     ].join('\n')

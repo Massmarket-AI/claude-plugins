@@ -2893,7 +2893,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
   const NORTH_ID = sid(4)
   /** Four projects the search tells apart, among 100 others (so the picker pages), as an OW that sends client_name and aliases gives them. */
   const SEARCHABLE: NonNullable<Feed['route_projects']> = [
-    { id: COOL_ID, name: 'Cool Calc', client_name: 'Wes Fairfax', aliases: [] },
+    { id: COOL_ID, name: 'Easy Calc', client_name: 'Wes Fairfax', aliases: [] },
     { id: CALC_ID, name: 'Calc Partners', client_name: null, aliases: null },
     { id: HARBOR_ID, name: 'Harbor Society', client_name: 'Lena Okafor', aliases: ['Wavecrest Rx'] },
     { id: NORTH_ID, name: 'Northwind Interiors', client_name: 'Dana Whitfield' },
@@ -2905,7 +2905,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
   const pickerOf = async (ui: Drawing & { find: (q: { type?: string; key?: string }) => Promise<{ props: unknown } | undefined> }) => (await ui.find({ key: PICKER }))?.props as Picker | undefined
   const sendOf = async (ui: Drawing) => (await peopleButtons(ui)).filter(([k]) => k === `mm-person:send:${PRIYA}`)
 
-  test('Search: "Kool Kalk" narrows the picker to Cool Calc and picks it, and Route sends that project', async ($, on) => {
+  test('Search: "Kool Kalk" narrows the picker to Easy Calc and picks it, and Route sends that project', async ($, on) => {
     const w = world(on, { feed: founderFeed({ route_projects: SEARCHABLE }), resolve: routed(1) })
     await mm($, '')
     for (const surface of ['terminal', 'desktop'] as const) {
@@ -2922,11 +2922,11 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
       expect(narrowed?.label).toBe('Project (1 project found)')
       expect(narrowed?.options).toEqual([
         { value: 'none', label: 'Choose a project' },
-        { value: COOL_ID, label: 'Cool Calc · Wes Fairfax' },
+        { value: COOL_ID, label: 'Easy Calc · Wes Fairfax' },
       ])
       // one project found: it is picked
       expect(narrowed?.value).toBe(COOL_ID)
-      expect(await sendOf(ui)).toEqual([[`mm-person:send:${PRIYA}`, 'Route to Cool Calc']])
+      expect(await sendOf(ui)).toEqual([[`mm-person:send:${PRIYA}`, 'Route to Easy Calc']])
       expect((await ui.find({ key: SEARCH }))?.props).toMatchObject({ value: 'Kool Kalk' })
       expect(w.resolves).toEqual([])
       if (surface === 'terminal') {
@@ -2936,7 +2936,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
       }
       await ui.press({ key: `mm-person:send:${PRIYA}` })
       expect(w.resolves.map(r => r.body)).toEqual([{ alert_id: PRIYA, action: 'route', project_id: COOL_ID }])
-      expect(await lines(ui)).toContain('Routed to Cool Calc. 1 email filed.')
+      expect(await lines(ui)).toContain('Routed to Easy Calc. 1 email filed.')
       await ui.unmount()
     }
   })
@@ -3038,7 +3038,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
     const guessed = (guess: string | null) => founderFeed({ route_projects: SEARCHABLE, person_alerts: ALERTS.map(a => (a.id === PRIYA ? { ...a, project_guess: guess } : a)) })
     const w = world(on, { feed: guessed('Cool Calk'), resolve: routed(2) })
     // a guess misspelt, or with more words than the project's names, still names one; a pick of another keeps the guess drawn
-    for (const [n, [guess, id, name]] of ([['Cool Calk', COOL_ID, 'Cool Calc'], ['Wavecrest Rx store', HARBOR_ID, 'Harbor Society']] as const).entries()) {
+    for (const [n, [guess, id, name]] of ([['Cool Calk', COOL_ID, 'Easy Calc'], ['Wavecrest Rx store', HARBOR_ID, 'Harbor Society']] as const).entries()) {
       w.setFeed(guessed(guess))
       await mm($, '')
       const ui = await pane($)
@@ -3372,7 +3372,7 @@ describe('New people: the founder and a PM route, start or dismiss someone no pr
   })
 })
 
-// (0.5.28, internal asks) Rob, 2026-10-23: an internal ask "should show up in my brige thread for creg with my draft
+// (0.5.28, internal asks) Rob, 2026-10-23: an internal ask "should show up in my brige thread for [client] with my draft
 // reply to him", and "there should be massmarket internal thread in bridge as well". OW's feed lists the caller's open
 // asks (`asks`); the bridge lists each on its client's item, pins its thread on the ask's clock, shows the ask's page in
 // the pane, and reads the feed again after a write to it. It sends and posts nothing.

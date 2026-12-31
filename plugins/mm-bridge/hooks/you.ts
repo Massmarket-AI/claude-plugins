@@ -7,10 +7,10 @@
  *
  * Where each row's ask comes from (`YouSource`), first that applies:
  *   noreply  the package says no reply is owed                     "close Acme's package: no reply is owed"
- *   draft    a draft the person holds and has not sent             "send your draft to Zach (2 left)"
- *   package  a reply package ready for the person's go             "approve the reply to Zach about "Invite failures""
- *   ok       (the founder) a package that waits on his OK          "give your OK on the reply to Zach (Asif sends it)"
- *   mail     a client message with no package yet                  "answer Zach about "Invite failures""
+ *   draft    a draft the person holds and has not sent             "send your draft to Cole (2 left)"
+ *   package  a reply package ready for the person's go             "approve the reply to Cole about "Invite failures""
+ *   ok       (the founder) a package that waits on his OK          "give your OK on the reply to Cole (Asif sends it)"
+ *   mail     a client message with no package yet                  "answer Cole about "Invite failures""
  *   ask      a teammate's internal ask                             "answer Asif's ask: "Can we move the call?""
  *   eta      a ticket of theirs that owes an ETA                   "give an ETA for "Inbound lead router""
  *   owner    a ticket of theirs to give an owner                   "assign an owner to "Inbound lead router""
@@ -76,7 +76,7 @@ function newestMail(it: Pick<QueueItem, 'mail'>): QueueItem['mail'][number] | nu
   return mail.reduce((a, b) => ((Date.parse(b.at) || 0) > (Date.parse(a.at) || 0) ? b : a))
 }
 
-/** `Zach about "Invite failures"`, `Zach`, or the client's name when the feed names no sender. */
+/** `Cole about "Invite failures"`, `Cole`, or the client's name when the feed names no sender. */
 function whoAbout(it: QueueItem): string {
   const m = newestMail(it)
   const who = senderName(m?.sender) || cleanName(it.client) || 'the client'
@@ -119,7 +119,7 @@ export function youAsk(it: QueueItem, now: number, stillOpen?: readonly string[]
   const dated = committedCount(it)
   const title = Array.isArray(it.taskTitles) ? it.taskTitles.find(t => typeof t === 'string' && t.trim()) : undefined
   if (dated > 0 && title) {
-    // (0.7.123) a booked call (booking_prep.py's `Upcoming booking: ...`): `prep for your first meeting with Tayva Taylor`
+    // (0.7.123) a booked call (booking_prep.py's `Upcoming booking: ...`): `prep for your first meeting with Robin Taylor`
     // (0.7.194) or what its prep needs of them, when OW says: `answer on the prep for your first meeting with Pat Example: "..."`
     const call = callPrepRef(it)
     if (call?.prep === 'needs_you') return { ask: `answer on the prep for your ${cleanText(call.title, 80)}${call.question ? `: "${cleanQuestion(call.question, 120)}"` : ''}${more(dated - 1)}`, from: 'task' }

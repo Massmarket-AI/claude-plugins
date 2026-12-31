@@ -3081,7 +3081,7 @@ describe('(0.7.6, Rob 10-27) a client\'s own archived thread comes back, once pe
 describe('0.7.12: a pin needs a clock, late says when it was due, undated says so, and nothing before the cut counts', () => {
   /** An ET wall-clock time (the zone's offset given) as the feed's ISO text. */
   const iso = (local: string) => new Date(Date.parse(local)).toISOString()
-  const KIN = 'Kin Properties'
+  const KIN = 'Elm Properties'
   const ACME = 'Acme Legal'
   /** A client message received at `received`, its reply due at `due` (null: no due date). */
   const msg = (n: number, name: string, received: string, due: string | null) => ({ ...mail(n, name), message_id_key: `m${n}-${received}`, received_at: iso(received), reply_due_at: due === null ? null : iso(due) })

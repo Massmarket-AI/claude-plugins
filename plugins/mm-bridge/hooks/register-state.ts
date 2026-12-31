@@ -1051,7 +1051,7 @@ export async function storedNeeds($: EngineInterface, now: number, left?: boolea
   if (!me || !fresh || !last) return null
   // (0.7.34) Where the app gives no spawn_task (Claude.app since 10-14) a thread's kickoff has no chip: the pane's Update
   // does it there. A client with no thread gets its card (`mintChip`). ((0.5.25 to 0.7.33: none at all, Rob 10-22, as a card
-  // never opened for him then. That is why no chip came for Doug Brockbank, Advanced Credit Therapy and Nirvvana on 11-07.)
+  // never opened for him then. That is why no chip came for Neil Winterton, Thornton Credit Therapy and Serenova on 11-07.)
   const tools = await sessionTools($)
   if (!tools.spawn && !tools.start) return []
   const lease = await storeGet<{ owner?: string } | null>($, 'mm.lease', null)
@@ -1081,7 +1081,7 @@ export async function storedNeeds($: EngineInterface, now: number, left?: boolea
   // ⛔ (0.7.55) on a shared login, no card from a list stored for the other person's token (asked only there, so a login one
   // person uses reads nothing more than before)
   if (where.shared && !(await lastIsHolders($, last, true))) return null
-  // ⛔ (0.7.127, the 12-12 switch: Roman Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both) a
+  // ⛔ (0.7.127, the 12-12 switch: Devon Stone had this card from 12:09 AM and the routine's own from 12:45 AM, and Rob pressed both) a
   // client whose switch card is up (`mm cards`, `cardedSince`) gets no card of its own here, and one already up is withdrawn
   const carded = await cardedSince($, now)
   const kept = carded.size ? needs.filter(n => !(n.kind === 'nothread' && carded.has(n.it.projectId.toLowerCase()))) : needs
@@ -1316,9 +1316,9 @@ export async function tellBuildUnpinned($: EngineInterface): Promise<void> {
 const replacedTold = new Map<string, string>()
 
 /**
- * ⛔ (0.7.129, Roman Stone 2026-12-14; see `replacedLine`) A thread the client's newer thread has replaced (`replacedChecked`: its
+ * ⛔ (0.7.129, Devon Stone 2026-12-14; see `replacedLine`) A thread the client's newer thread has replaced (`replacedChecked`: its
  * record is the bridge's word on the client, and the client's linked thread opened with the client's marker after it): the next
- * message into it, whoever sends it (the person, a peer, a task's notification: what led Roman Stone's old thread on), carries
+ * message into it, whoever sends it (the person, a peer, a task's notification: what led Devon Stone's old thread on), carries
  * `replacedLine`, once a replacement. The person's own word on the client in this thread (a band press, their /mm link) is never
  * read as replaced, and an internal project's threads (one client, several department threads) are left out. Nothing for a
  * kickoff (its marker), a started thread's first task or a SINGLE-SESSION run. Two store reads on any other message; the

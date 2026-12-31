@@ -324,7 +324,7 @@ export async function restoreThread($: EngineInterface, it: QueueItem, last: Las
  * first of all): recorded as that thread's marker (`mm.marked`, and when, `mm.markedAt`), as the marker of a thread's
  * opening message is (`linkFromMarker`). The thread's own hook never records it: it is the bridge's send, not the
  * person's prompt, and it does not open the thread. So a thread whose link later goes is still the client's own, and is
- * taken back or brought back (`ownThreads`) before the client's row offers Start (Leader Transcend, 10-27).
+ * taken back or brought back (`ownThreads`) before the client's row offers Start (Beacon Northfork, 10-27).
  * ⛔ Never over another client's marker: a thread that carried two clients' markers is nobody's by itself (B3).
  * The time is the first marker's, as `linkFromMarker` keeps it.
  */
@@ -694,7 +694,7 @@ export function recordReader(
     return said
   }
   const list = () => (files ??= listRecords($, now).catch(() => null))
-  // ⛔ (0.7.127, 12-12: Roman Seges's new thread here was called "in the other profile" 19 hours after the switch, and a second
+  // ⛔ (0.7.127, 12-12: Devon Marsh's new thread here was called "in the other profile" 19 hours after the switch, and a second
   // thread was started for him) this thread's own record is read before any other file of the sync, from its budget: `read`
   // never asked for it first, so once the records of the profile left had spent RECORDS_PER_SYNC it went unread, and every
   // linked thread came back away. Every path that opens a file from `budget` waits for it first, so the sync still opens at
@@ -732,7 +732,7 @@ export function recordReader(
       if (own === undefined || files.some(f => f.dir === own)) return undefined
       const said = await read(all, sid)
       // ⛔ (0.7.35, measured on Rob's computer 2026-11-07: 73 of 97 pin records were threads of the profile he left on 11-05, so
-      // they spent the sync's files before the links were reached and NextProjectX, due Monday, read neither away nor missing)
+      // they spent the sync's files before the links were reached and NovaProjectY, due Monday, read neither away nor missing)
       // The listing has already said it has no record here. A file only adds whether it is archived there, and either way the
       // client has no thread in this profile.
       if (!said) return budget.left <= 0 ? 'away' : undefined

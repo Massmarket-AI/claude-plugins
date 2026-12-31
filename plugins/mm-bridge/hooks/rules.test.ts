@@ -780,7 +780,7 @@ describe("Rob's statuses, one test per rule (0.7.27)", () => {
 })
 
 // ⛔ (0.7.39) Since 2026-11-04 a client message that needs no reply still gets a reply package, with `reply_owed` false and
-// no client email or text, and a person's one go closes it (client-reply-prep §2b). BST Executive Search, 2026-11-06:
+// no client email or text, and a person's one go closes it (client-reply-prep §2b). QRT Executive Search, 2026-11-06:
 // package bf68fd64 had been prepared for 9 hours when the kickoff said "no package exists yet, so run prep (§2) to build
 // one", and the band said no reply drafts were prepared. A thread that obeys that researches again or builds a second package.
 describe('0.7.39: an open package that owes no reply and has no draft reaches its thread as a package', () => {
@@ -884,7 +884,7 @@ describe('0.7.39: an open package that owes no reply and has no draft reaches it
     expect(first(one(feed({ drafts: [noReply({ status: 'picked_up', picked_up_by: ASIF })], mail: [covered()] })))).toBe(`[mm-link ${P(1)}] ${WHO}: Asif picked up the reply drafts (package ${PKG}) and has 0 not sent yet. Load the client's project skill first, then show me what the client sent and what is due, and wait for me. Do not run prep and do not draft a second reply. Send nothing without my go.`)
   })
 
-  test('a follow-ups-only package that covers the client\'s message is the client\'s package (Money Badger, 2026-11-06), never prep', () => {
+  test('a follow-ups-only package that covers the client\'s message is the client\'s package (Penny Walrus, 2026-11-06), never prep', () => {
     const GO = P(301)
     /** The project row of a follow-ups-only package covering through an hour ago: `covered` came an hour before that. */
     const project = (by: string, through: string | undefined = iso(NOW - H)) => ({ project_id: P(1), name: `${ACME} — Jeff`, followups: { active: 0, next_at: null, next_kind: null, awaiting_go: 3, go_package_id: GO, go_first_at: iso(NOW + 72 * H), go_first_kind: 'client_email', go_by: by, go_steps: 3, ...(through ? { go_covers_through: through } : {}) } })

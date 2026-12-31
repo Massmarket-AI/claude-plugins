@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { buildLists, buildQueue, pinsNow, titleFor } from './queue'
 import type { Feed, FeedDraft, QueueItem } from './queue'
 
-// A reply package a NEW RULE reopens (OW, 2026-11-29). Kevin Gerken (Wellington Steele) wrote on LinkedIn on Tue Nov 10.
+// A reply package a NEW RULE reopens (OW, 2026-11-29). Lewis Hobart (Harrington Colton) wrote on LinkedIn on Tue Nov 10.
 // Package d169bfa1 suggested no reply and Rob's go closed it with no reply owed on Nov 12. On Sun Nov 29 the LinkedIn
 // playbook's §3d rule made one reply owed again, and package c41064f5 was stored covering the same Nov 10 message. With no
 // `due_at` on its feed row the bridge counted 24 business hours from `covers_through` and named the thread "🔴 12d late, due
@@ -25,7 +25,7 @@ const feed = (draft: Partial<FeedDraft>): Feed => ({
     {
       package_id: PKG,
       project_id: KEVIN,
-      project_name: 'Wellington Steele & Associates — Kevin Gerken',
+      project_name: 'Harrington Colton & Associates — Lewis Hobart',
       status: 'prepared',
       covers_through: '2026-11-10T15:51:34.475Z',
       drafts_ready: 1,

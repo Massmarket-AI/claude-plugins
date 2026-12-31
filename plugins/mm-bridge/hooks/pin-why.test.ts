@@ -59,10 +59,10 @@ describe('0.7.189: what holds a client\'s pin, item by item', () => {
   })
 
   test('a booked call: nothing is needed before it, and it says the pin comes off after the call; once it is over, the ticket is to be closed', () => {
-    const before = holds(tickets(ticket(T1, 'Upcoming booking: first meeting with Tayva Taylor', 20)))
-    expect(before).toEqual([{ what: 'The prep for your first meeting with Tayva Taylor, Tue 7 AM (ticket a1a1a1a1)', clears: 'after the call, when this thread closes ticket a1a1a1a1 with what was agreed', need: 'none' }])
-    const after = holds(tickets(ticket(T1, 'Upcoming booking: first meeting with Tayva Taylor', -2)))
-    expect(after[0]).toEqual({ what: 'Your first meeting with Tayva Taylor was 9 AM, and its ticket a1a1a1a1 is still open', clears: 'this thread closes the ticket with what was agreed on the call', need: 'yes' })
+    const before = holds(tickets(ticket(T1, 'Upcoming booking: first meeting with Robin Taylor', 20)))
+    expect(before).toEqual([{ what: 'The prep for your first meeting with Robin Taylor, Tue 7 AM (ticket a1a1a1a1)', clears: 'after the call, when this thread closes ticket a1a1a1a1 with what was agreed', need: 'none' }])
+    const after = holds(tickets(ticket(T1, 'Upcoming booking: first meeting with Robin Taylor', -2)))
+    expect(after[0]).toEqual({ what: 'Your first meeting with Robin Taylor was 9 AM, and its ticket a1a1a1a1 is still open', clears: 'this thread closes the ticket with what was agreed on the call', need: 'yes' })
   })
 
   test('(0.7.194) a booked call says where its prep stands; what waits for an answer is asked by itself, never in the shared yes', () => {
@@ -310,7 +310,7 @@ describe('0.7.189: a pinned thread is told, and its turn ends with it', () => {
 
   test('⛔ a pin that needs nothing from them, or only a send with its own go, is never sent back; the list still reaches Claude', LONG, async ($, on) => {
     wrapApp(on)
-    const w = cedarWorld(on, tickets(ticket(T1, 'Upcoming booking: first meeting with Tayva Taylor', 20)))
+    const w = cedarWorld(on, tickets(ticket(T1, 'Upcoming booking: first meeting with Robin Taylor', 20)))
     await tickOnce($, w)
     await $.turn.start({ turnId: 't1' } as never)
     const r = await wrap($, { recap: 'The prep is ready.' })

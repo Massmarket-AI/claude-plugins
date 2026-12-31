@@ -4,7 +4,7 @@
 // Why: the bridge asks a client thread the app shows as a child to detach itself (0.7.44, Rob 2026-11-10: "we always want it to
 // be parent threads"), and asks again every 7 days while the app still shows it a child. The app refuses a detach for a thread
 // the person placed under its parent themselves, and nothing in `get_session` or the list tells such a thread apart. Law Office
-// of Gilda McDowell's thread was asked four times (11-11, 11-18, 11-27, 12-04) and refused each time, a turn of its own each
+// of Marta Kingsley's thread was asked four times (11-11, 11-18, 11-27, 12-04) and refused each time, a turn of its own each
 // time. The person nesting a thread is the person's choice: the bridge learns it from the refusal and leaves it there.
 //
 // Every client and thread below is made up.
@@ -14,7 +14,7 @@ import { DETACH_SELF_NOTE, TOP_LEVEL_STEP } from './threads'
 import type { Thread } from './register-world.test-helper'
 import { NOW, HOUR, DAYS, LONG, ago, ACME, BOLT, SELF, INTERNAL, ACME_KICKOFF, BOLT_AUTO_UPDATE, thread, feed, world, sends, mm, steppedUpdate, tickOnce } from './register-world.test-helper'
 
-/** The app's refusal, verbatim (Law Office of Gilda McDowell's thread, 12-04). */
+/** The app's refusal, verbatim (Law Office of Marta Kingsley's thread, 12-04). */
 const PLACED = 'Refusing to detach this session: the user placed it under its parent (a fork or a task they started there), so moving it is theirs to do from the sidebar.'
 /** The app's other refusal: the thread asking did not start that one. Nothing about the person. */
 const NOT_MINE = 'Refusing to detach session local_x ("Roof quote"): detach_session only moves a session this session started, or this session itself.'
@@ -38,7 +38,7 @@ describe('0.7.108: a thread the person placed under a parent is never asked to d
   // ---------------------------------------------------------------- the refusal, seen in the thread that got it
 
   test('the thread\'s own detach refused as placed by the person: on record, logged once, and the answer handed back untouched', async ($, on) => {
-    const w = world(on, { self: child(SELF, 'Gilda work', 0) })
+    const w = world(on, { self: child(SELF, 'Marta work', 0) })
     on('tool.call', { tool: DETACH }, () => answered(PLACED))
     const r = (await $.tool.call({ tool: DETACH, session_id: 'self' } as never)) as { isError?: boolean; text?: string }
     expect(r.isError).toBe(true)
@@ -65,7 +65,7 @@ describe('0.7.108: a thread the person placed under a parent is never asked to d
     ['a refusal before the app (a deny)', { deny: 'The user declined this tool call.' }],
   ] as Array<[string, unknown]>) {
     test(`${what}: nothing on record`, async ($, on) => {
-      const w = world(on, { self: child(SELF, 'Gilda work', 0) })
+      const w = world(on, { self: child(SELF, 'Marta work', 0) })
       on('tool.call', { tool: DETACH }, () => answer as never)
       await $.tool.call({ tool: DETACH, session_id: 'self' } as never)
       expect(w.stored['mm.userPlaced']).toBeUndefined()

@@ -251,7 +251,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 // ⛔ (0.7.108) Except a thread the person placed under its parent in the sidebar: that is their choice, and the app refuses its
 // detach. Nothing the app answers tells it apart, so the refusal is the word of it: the thread that gets it puts itself on
 // record (`mm.userPlaced`, the `tool.call` hook on detach_session), a refusal from before is found in the app's transcripts
-// (`userPlacedNow`), and no note, update step or press step goes to a thread on record again. Law Office of Gilda McDowell's
+// (`userPlacedNow`), and no note, update step or press step goes to a thread on record again. Law Office of Marta Kingsley's
 // thread had been asked four times (11-11 to 12-04), a turn each time.
 // ⛔ (0.7.44, Rob 2026-11-10, of the client threads still pinned after a switch: "they can be updated, and we can keep them...
 // but they should at least all be parents. The bridge should update them if they still need to be pinned, and if they don't
@@ -430,7 +430,7 @@ async function fetchFeedTwice($: EngineInterface): Promise<Feed> {
 }
 
 /**
- * ⛔ (0.7.20, measured 2026-11-04: Agile Process Solutions' and Legacy Law's threads here were past the app's 60 most recent,
+ * ⛔ (0.7.20, measured 2026-11-04: Swift Process Solutions' and Walden Law's threads here were past the app's 60 most recent,
  * so `ownHere` never saw them and `kickoffs` offered to start new ones) The open threads past the app's list that may be a
  * missing client's own here by the bridge's name for it, asked for by id: those the bridge has named (`mm.titles` keeps
  * their own names: the index of what it named, on this computer for every profile), whose record is in this profile's
@@ -1097,7 +1097,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // calls and RECORDS_PER_SYNC record files.
   // (0.7.6, Rob 2026-10-27) Its newest OWN thread (`ownThreads`): one with its marker (its opening message's, an
   // Update's, or the link it had when the app showed it archived), or the thread its kickoff last went to (`mm.sent`,
-  // whose message carried its marker; Leader Transcend, 10-27), never one `mm.shared` holds. And an archived one is no
+  // whose message carried its marker; Beacon Northfork, 10-27), never one `mm.shared` holds. And an archived one is no
   // longer passed over: the newest own thread the app HERE shows archived is brought back (`revive`: unarchived, then
   // linked as above, and pinned and named below like any linked thread; the update by itself follows under all its
   // guards), for a client the update by itself may go to (`autoUpdatable`), never an internal project's, never while
@@ -1164,8 +1164,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * The bridge's name for the client is evidence by itself: its own name on record (`mm.titles`) is no longer needed, since
    * an older bridge, or the bridge in another profile, may have named it. The name is read with an older bridge's marks too
    * (a two-digit rank in front: `OUR_NAME`), and matched against every name the bridge may have called the client by
-   * (`nameOwners`): the feed's short name and project name, a list's, a pin record's. So `✓ Legacy Law · clear 4:28 PM`
-   * names the project "Legacy Law — Bethany Casey", which its kickoffs call Legacy Law Bethany Casey. ⛔ A name two clients
+   * (`nameOwners`): the feed's short name and project name, a list's, a pin record's. So `✓ Walden Law · clear 4:28 PM`
+   * names the project "Walden Law — Shelley Quinn", which its kickoffs call Walden Law Shelley Quinn. ⛔ A name two clients
    * in the feed could both claim is evidence for neither. `pool`: where to look, the app's list (`live`) when left out; past
    * the list, the threads `namedBeyond` found (below).
    */
@@ -1335,8 +1335,8 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
 
     // ⛔ (0.7.18, A; Rob 2026-11-03: "we should open those so that it can always repin the oldest one in the future. It should
     // always either update the thread or hand me a new card in that thread after pinning it and updating the title") A CLIENT
-    // WHOSE THREAD IS IN THIS PROFILE IS LINKED TO IT, NEVER COUNTED AS MISSING. On 11-03 after Rob's switch, Black-Peak and
-    // Ground Crew Systems each had an open thread here, marked as theirs (`mm.marked`), and no link: the loop above takes a
+    // WHOSE THREAD IS IN THIS PROFILE IS LINKED TO IT, NEVER COUNTED AS MISSING. On 11-03 after Rob's switch, Green-Vale and
+    // Harbor Crew Systems each had an open thread here, marked as theirs (`mm.marked`), and no link: the loop above takes a
     // client's own threads newest first, their newest was the thread their last kickoff went to (`mm.sent`), in a third
     // profile, and finding that out needs its record file, but the sync's RECORDS_PER_SYNC files were spent on the other
     // profiles' links and pins first, so the loop stopped there ('stop') on every pass and the thread here was never reached.
@@ -1386,13 +1386,13 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
 
     // ⛔ (0.7.20, measured 2026-11-04 16:48 UTC on Rob's computer, 0.7.19 holding the sync; Rob: "Yes, fix it" to "Fix the
     // bridge so it recognizes a client's existing thread by its name?") PAST THE APP'S LIST. After a profile switch the mm
-    // tool's `kickoffs` offered to start new threads for Agile Process Solutions and Legacy Law, each linked to its thread in
-    // another profile, though each had an OPEN thread in this one named by the bridge for it (`🔴 16h left · Agile Process
-    // Solutions · reply ready`, an older bridge's wording, and `✓ Legacy Law · clear 4:28 PM`). `ownHere` would have taken
+    // tool's `kickoffs` offered to start new threads for Swift Process Solutions and Walden Law, each linked to its thread in
+    // another profile, though each had an OPEN thread in this one named by the bridge for it (`🔴 16h left · Swift Process
+    // Solutions · reply ready`, an older bridge's wording, and `✓ Walden Law · clear 4:28 PM`). `ownHere` would have taken
     // either by that name; it was never shown them. It looks only in the app's list, which holds the 60 most recently
     // active threads (a list of 200 came back as no list at all on 10-20, 0.5.21), and the two were last active on 10-19 and
     // 10-20 while 93 open threads of that profile were more recent. At 16:50 another thread sent each one a message, both
-    // went to the top of the list, and the next sync (16:51:11) linked Agile by this very rule. So, for each client the
+    // went to the top of the list, and the next sync (16:51:11) linked Swift by this very rule. So, for each client the
     // loops above left with no link here (none, or a thread not open here): the threads the bridge has named (their own
     // names are on record in `mm.titles`: the index of what it named, kept on this computer for every profile) whose record
     // is in THIS profile's folder (the record listing alone, no file opened) and that the app's list left out are asked for
@@ -1420,7 +1420,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // pin something myself, it should stay there until I unpin it, except for when I'm switching profiles. We always clear
   // out all the pins and then figure out the best way to reorganize all the work I've been working on the last 24 hours
   // (including the clients that need to be repinned because they need me).") At his switch at 22:04Z on 11-03 the switch
-  // routine started a thread for Roman Seges with its [mm-link] marker and pinned it (its Step 5 said to). The bridge
+  // routine started a thread for Devon Marsh with its [mm-link] marker and pinned it (its Step 5 said to). The bridge
   // first saw that thread already pinned, so it recorded the pin as his (`byUs: false`); the client's only items were a
   // teammate's late tickets (no clock), and the bridge takes off only its own pin, so the thread stayed pinned for good.
   // So after a switch the bridge, not Claude and not a stale record, decides the pins on client threads, by (1) to (3):
@@ -4014,7 +4014,7 @@ async function cardAnswer($: EngineInterface, arg: string, ownCall: boolean): Pr
 /**
  * (0.7.75) This thread's client in the side pane, as `mm view` puts it there (`showList`'s client part): from what the last sync stored, its
  * part read and its card drawn on this computer (`beginClient`), and the pane opened. Only when that client's waiting package is the one
- * asked about: anything else is for `mm card` to answer as it finds it. No sync, no note to Claude, no claim, no pickup. Spotlight Dentistry
+ * asked about: anything else is for `mm card` to answer as it finds it. No sync, no note to Claude, no claim, no pickup. Riverbend Dentistry
  * thread, 2026-11-19 at 1:02 PM ET: a new process of the thread answered `card not ready: the side pane is not showing this package` before
  * anything had put the client in its pane, so the thread printed the page where the card could have been drawn. Never throws.
  */
@@ -5954,7 +5954,7 @@ async function selfLiner(
  * Each one is claimed (`mm.updating`, a lease per client and signature, as `mm.starting` is) and sent once the claim
  * has held (`autoUpdate`): two threads never both send it. At AUTO_UPDATES_PER_SYNC from this sync, nothing more from
  * this sync. (F4) Nothing at all where the time-tracking hook would count it as the person's time (`hookCountsAuto`).
- * ⛔ (0.7.99, John David Kabel 2026-12-01) At the hour's or the day's cap, the client's line goes to the notice log (once per
+ * ⛔ (0.7.99, Alan Colin Moran 2026-12-01) At the hour's or the day's cap, the client's line goes to the notice log (once per
  * client per hour, `capNotice`) and the pass goes on to the next client: until 0.7.99 it stopped at the first capped client,
  * and every client after it was skipped with no line. An arrival goes past those two caps, once (`capExemptKeys`: a reply
  * package the thread was never given, or a new pin for the person), and such clients are asked first, soonest due first.
@@ -6055,7 +6055,7 @@ async function autoUpdates($: EngineInterface): Promise<void> {
     // (0.5.13) once per client per hour, across every running thread
     await capNotice($, pid, `not updated ${cleanName(it.client)} (${pid}) sig ${sigHash(signature)}: this computer updated ${AUTO_UPDATES_PER_HOUR} threads in the last hour or ${AUTO_UPDATES_PER_DAY} in the last day`)
     // ⛔ (0.7.99) and on to the next client: until 0.7.99 the pass stopped here, and every client after this one was skipped with
-    // no line in the log (John David Kabel's new package on 2026-12-01). Each capped client has its own line, once an hour.
+    // no line in the log (Alan Colin Moran's new package on 2026-12-01). Each capped client has its own line, once an hour.
   }
 }
 
@@ -6200,7 +6200,7 @@ async function autoUpdate($: EngineInterface, it: QueueItem, sid: string, signat
     // the next sync tries again.
     const active = found.lastActivityAt ? Date.parse(found.lastActivityAt) : NaN
     if (Number.isFinite(active) && now - active < AUTO_IDLE_MS) return
-    // ⛔ (0.7.64, Sellers Hub 2026-11-18) nor while the thread is in the middle of a turn (`running`): the app holds a message
+    // ⛔ (0.7.64, Traders Hub 2026-11-18) nor while the thread is in the middle of a turn (`running`): the app holds a message
     // to a busy thread and delivers it when the turn ends. An update sent at 6:08 PM to the client's thread, busy then, was
     // delivered at 7:14 PM, a minute after the client's new thread had taken the link, and the old thread ran a turn on it.
     // Nothing is on record, so the next sync tries again, and finds the link where it is by then.
@@ -6916,7 +6916,7 @@ async function startFor($: EngineInterface, it: QueueItem, pass: Pass, typed: bo
  * off the list too when that thread is pinned there (`awayOffList`), its kickoff naming the old thread and its transcript
  * (`awayHandoverText`, `carryKickoff`), held back while pending like any other. A quiet client (`dormant`: nothing from
  * it in ACTIVE_WINDOW_MS, nothing due for the person) is never handed out without being named.
- * ⛔ (0.7.20, measured 2026-11-04 16:48 UTC: it handed out Agile Process Solutions and Legacy Law, though each had an open
+ * ⛔ (0.7.20, measured 2026-11-04 16:48 UTC: it handed out Swift Process Solutions and Walden Law, though each had an open
  * thread here with the bridge's name for it, past the app's 60 most recent; Rob: "Yes, fix it") A client it would hand out
  * that has no thread here (no link, or one in another profile) is first looked for here: it runs a sync (`deep`) that links
  * such a client to its thread here by the bridge's rule (`relink`, `namedBeyond`), and hands out only the clients still
@@ -7687,7 +7687,7 @@ async function updateThread($: EngineInterface, feed: Feed | null, it: QueueItem
     })
   // ⛔ (0.7.9) and, when the kickoff asked the thread to build the package (case 6), that it did (`Sent.prep`), as an
   // update sent by itself records it (F3): the package that then appears is the thread's own work, never something new
-  // to send it. Until 0.7.9 a press left it out. Kin Properties, 10-29: Rob pressed Update at 7:00 PM, the thread built
+  // to send it. Until 0.7.9 a press left it out. Elm Properties, 10-29: Rob pressed Update at 7:00 PM, the thread built
   // and picked up package 7916e4d8 at 7:09, and the row said Update again, the bridge about to send the thread its
   // own package as new once it had been quiet 10 minutes.
   const given: Sent = { sid, sig: signature, at, ...(asksForPrep(cur) ? { prep: true as const } : {}) }
@@ -11162,12 +11162,12 @@ export const register: Register = on => {
   })
 
   // ⛔ (0.7.108) This thread's detach (or one it asked for by id) refused because the person placed that thread under its parent:
-  // on record for good (`noteUserPlaced`), so no bridge asks it to detach itself again. Law Office of Gilda McDowell's thread
+  // on record for good (`noteUserPlaced`), so no bridge asks it to detach itself again. Law Office of Marta Kingsley's thread
   // was asked four times (11-11 to 12-04) and refused each time. ⛔ The tool's answer is handed back untouched and never
   // refused (the record is one store write after it came): anything going wrong here is swallowed.
   // ⛔ (0.7.140, the 12-15 profile switch) THE APP'S DETACH TAKES NO PIN ("takes no pin", its own tool text): the thread it moves to
   // top level comes out unpinned. At 22:19 the switch coordinator pinned each lane and carried client thread, each card's first
-  // step had the thread detach itself, and every one came out unpinned (Roman Stone's thread: pinned at 22:19:24, unpinned after
+  // step had the thread detach itself, and every one came out unpinned (Devon Stone's thread: pinned at 22:19:24, unpinned after
   // its detach at 22:19:32). Rob, 2026-12-15: "If I had it pinned and was working on it, that means I felt like I needed to
   // finish it before I unpinned it ... So, if you could repin them." So the thread a detach moves is asked for first, and when it
   // was pinned and the detach worked it is pinned again at once, client thread or not, whoever pinned it. Every step text that

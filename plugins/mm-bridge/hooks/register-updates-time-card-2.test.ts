@@ -1380,11 +1380,11 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
   const ROAD = '44444444-4444-4444-8444-444444444444'
   const LT = '88888888-8888-4888-8888-888888888888'
   const FNI = '77777777-7777-4777-8777-777777777777'
-  /** Road Dog's own thread, archived (a made-up id: the real one, archived on 10-23, was local_e3d41434-…). */
+  /** Iron Fox's own thread, archived (a made-up id: the real one, archived on 10-23, was local_e3d41434-…). */
   const ROAD_SID = 'local_roaddog'
-  const ROAD_OLD_TITLE = '🔴 3h late · Road Dog Industrial · your draft'
-  /** The name a thread of Road Dog's gets while its drafts are ready, whatever the hours left on the test's clock. */
-  const ROAD_NAMED = /^🟡 \d+h left · Road Dog Industrial · reply ready$/
+  const ROAD_OLD_TITLE = '🔴 3h late · Iron Fox Industrial · your draft'
+  /** The name a thread of Iron Fox's gets while its drafts are ready, whatever the hours left on the test's clock. */
+  const ROAD_NAMED = /^🟡 \d+h left · Iron Fox Industrial · reply ready$/
   const LT_SID = 'local_leadertr'
   /** Every line written to the notice log (the pretend disk never reads a write back, so each write holds its new line alone). */
   const notices = (w: { written: Array<{ path: string; text: string }> }) => w.written.filter(f => f.path.endsWith('bridge-notices.log')).map(f => f.text).join('')
@@ -1397,22 +1397,22 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
   const draftFor = (projectId: string, name: string, covers = ago(3)) => ({
     package_id: `aaaaaaaa-bbbb-4ccc-8ddd-${projectId.slice(-12)}`, project_id: projectId, project_name: name, status: 'prepared', covers_through: covers, drafts_ready: 1, project_owner_email: ME,
   })
-  const roadFeed = (covers = ago(3)): Feed => feed({ drafts: [draftFor(ROAD, 'Road Dog Industrial', covers)], mail: [], tickets: {}, threads: [] })
-  /** Road Dog on the list, its own thread archived in the app (last active 13 days ago); an unrelated open thread keeps the list complete. */
+  const roadFeed = (covers = ago(3)): Feed => feed({ drafts: [draftFor(ROAD, 'Iron Fox Industrial', covers)], mail: [], tickets: {}, threads: [] })
+  /** Iron Fox on the list, its own thread archived in the app (last active 13 days ago); an unrelated open thread keeps the list complete. */
   const roadWorld = (on: On, more: WorldOptions = {}) =>
     world(on, {
       tools: 'start',
       feed: roadFeed(),
       threads: [thread('local_other', 'Unrelated notes', 100), thread(ROAD_SID, ROAD_OLD_TITLE, 13 * 24, { isArchived: true })],
       ...more,
-      store: { 'mm.links': { [ROAD]: ROAD_SID }, 'mm.titles': { [ROAD_SID]: "Road Dog: send Mark's email as Jim or as Rob?" }, ...(more.store ?? {}) },
+      store: { 'mm.links': { [ROAD]: ROAD_SID }, 'mm.titles': { [ROAD_SID]: "Iron Fox: send Mark's email as Jim or as Rob?" }, ...(more.store ?? {}) },
     })
 
   for (const [how, store] of [
     ['linked when it was archived', {}],
     ['let go by an older version (10-23: "archived = let go"), and opened with its marker', { 'mm.links': {}, 'mm.marked': { [ROAD_SID]: ROAD }, 'mm.markedAt': { [ROAD_SID]: NOW - 13 * 24 * HOUR } }],
   ] as Array<[string, Record<string, unknown>]>) {
-    test(`[Road Dog] its own archived thread (${how}) is unarchived, linked, pinned and named, and its update goes in by itself; no Start is offered`, LONG, async ($, on) => {
+    test(`[Iron Fox] its own archived thread (${how}) is unarchived, linked, pinned and named, and its update goes in by itself; no Start is offered`, LONG, async ($, on) => {
       const w = roadWorld(on, { store })
       await tickOnce($, w)
       expect(unarchives(w)).toEqual([ROAD_SID])
@@ -1423,7 +1423,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
       expect(t?.isArchived).toBe(false)
       expect(t?.pinned).toBe(true)
       expect(t?.title).toMatch(ROAD_NAMED)
-      expect(count(notices(w), `brought back Road Dog Industrial (${ROAD}): unarchived ${ROAD_SID}, its own thread, to link, pin and name it`)).toBe(1)
+      expect(count(notices(w), `brought back Iron Fox Industrial (${ROAD}): unarchived ${ROAD_SID}, its own thread, to link, pin and name it`)).toBe(1)
       // its row is its thread's Update, and no client needs a thread started
       const ui = await pane($)
       expect(await buttonsOf(ui, ROAD)).toEqual([])
@@ -1457,7 +1457,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
       // the one app call for that thread is the ask itself: no pin, no name, no message
       expect(w.writes().filter(x => x.includes(ROAD_SID))).toEqual([`unarchive_session | ${ROAD_SID} | `])
       expect((w.stored['mm.revived'] as Record<string, { pid: string; ok: boolean | null }>)[ROAD_SID]).toMatchObject({ pid: ROAD, ok: false })
-      const line = `not brought back Road Dog Industrial (${ROAD}) ${ROAD_SID}: the app did not unarchive it (refused, failed, or no answer in 15 seconds); asked again only when something newer arrives`
+      const line = `not brought back Iron Fox Industrial (${ROAD}) ${ROAD_SID}: the app did not unarchive it (refused, failed, or no answer in 15 seconds); asked again only when something newer arrives`
       expect(count(notices(w), line)).toBe(1)
       // (0.7.10, Rob 10-28; until 0.7.10 its row was a Start, and Start missing threads gave it) its own thread is still
       // its own: the row offers Restore thread, and no new thread is handed out for it
@@ -1496,7 +1496,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
     const ui = await pane($)
     expect(await buttonsOf(ui, ROAD)).toEqual(['Restore thread'])
     await ui.unmount()
-    // something newer for Road Dog: brought back, once
+    // something newer for Iron Fox: brought back, once
     w.setFeed(roadFeed(ago(1)))
     await after(w, 7)
     expect(unarchives(w)).toEqual([ROAD_SID, ROAD_SID])
@@ -1533,8 +1533,8 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
     expect(sends(w)).toEqual([])
   })
 
-  test('[Leader Transcend] a thread whose only marker came in an Update: the Update puts it on record, and once its link is gone the thread is taken back; no Start', LONG, async ($, on) => {
-    const w = world(on, { tools: 'start', feed: feed({ drafts: [draftFor(LT, 'Leader Transcend')], mail: [], tickets: {}, threads: [] }), threads: [thread('local_other', 'Unrelated notes', 100), thread(LT_SID, 'Vistage chair candidates Long Island', 30)], store: { 'mm.links': { [LT]: LT_SID } } })
+  test('[Beacon Northfork] a thread whose only marker came in an Update: the Update puts it on record, and once its link is gone the thread is taken back; no Start', LONG, async ($, on) => {
+    const w = world(on, { tools: 'start', feed: feed({ drafts: [draftFor(LT, 'Beacon Northfork')], mail: [], tickets: {}, threads: [] }), threads: [thread('local_other', 'Unrelated notes', 100), thread(LT_SID, 'Vistage chair candidates Long Island', 30)], store: { 'mm.links': { [LT]: LT_SID } } })
     await tickOnce($, w)
     await after(w, 11)
     await w.clock.advance(3_000)
@@ -1556,11 +1556,11 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
     expect(unarchives(w)).toEqual([])
   })
 
-  test('[Leader Transcend] the same from what an older version left: no marker, no link, but its kickoff last went to that thread (`mm.sent`): taken back; no Start', async ($, on) => {
+  test('[Beacon Northfork] the same from what an older version left: no marker, no link, but its kickoff last went to that thread (`mm.sent`): taken back; no Start', async ($, on) => {
     const w = world(on, {
       tools: 'start',
-      feed: feed({ drafts: [draftFor(LT, 'Leader Transcend')], mail: [], tickets: {}, threads: [] }),
-      threads: [thread('local_other', 'Unrelated notes', 100), thread(LT_SID, '✓ Leader Transcend · clear 10:07 PM', 11 * 24)],
+      feed: feed({ drafts: [draftFor(LT, 'Beacon Northfork')], mail: [], tickets: {}, threads: [] }),
+      threads: [thread('local_other', 'Unrelated notes', 100), thread(LT_SID, '✓ Beacon Northfork · clear 10:07 PM', 11 * 24)],
       store: { 'mm.sent': { [LT]: { sid: LT_SID, sig: 'an older signature', at: NOW - 11 * 24 * HOUR } } },
     })
     await mm($, '')
@@ -1585,7 +1585,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
   })
 
   test('a linked thread 30 business days old: its row says Update, its update goes into it by itself, and nothing is started', LONG, async ($, on) => {
-    const w = world(on, { tools: 'start', feed: roadFeed(), threads: [thread('local_other', 'Unrelated notes', 100), thread(ROAD_SID, 'Road Dog intake', 42 * 24)], store: { 'mm.links': { [ROAD]: ROAD_SID } } })
+    const w = world(on, { tools: 'start', feed: roadFeed(), threads: [thread('local_other', 'Unrelated notes', 100), thread(ROAD_SID, 'Iron Fox intake', 42 * 24)], store: { 'mm.links': { [ROAD]: ROAD_SID } } })
     await tickOnce($, w)
     const ui = await pane($)
     expect(await buttonsOf(ui, ROAD)).toEqual([])
@@ -1605,7 +1605,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
 
   test('[F&I] a client worked only in threads shared with another client: its row keeps Start, and a shared thread is never pinned, named, unarchived or updated for it, even once the feed stops listing its sessions', LONG, async ($, on) => {
     const rows = [declared(FNI, 'cli-f1', 20), declared(ACME, 'cli-a1', 10), declared(FNI, 'cli-f2', 100), declared(ACME, 'cli-a2', 90)]
-    const fni = (threads: Feed['threads']): Feed => feed({ drafts: [draftFor(FNI, 'F&I Solutions'), draftFor(ACME, 'Acme Roofing — Pat')], mail: [], tickets: {}, threads })
+    const fni = (threads: Feed['threads']): Feed => feed({ drafts: [draftFor(FNI, 'K&L Solutions'), draftFor(ACME, 'Acme Roofing — Pat')], mail: [], tickets: {}, threads })
     const w = world(on, {
       tools: 'start',
       feed: fni(rows),
@@ -1630,7 +1630,7 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
     const ui = await pane($)
     expect(await buttonsOf(ui, FNI)).toEqual(['Start thread'])
     await ui.unmount()
-    expect((await kickoffsOf($)).map(k => k.client)).toContain('F&I Solutions')
+    expect((await kickoffsOf($)).map(k => k.client)).toContain('K&L Solutions')
     // the feed lists the last 14 days only: once it no longer lists those sessions, the shared threads stay nobody's
     w.setFeed(fni([]))
     await after(w, 30)
@@ -1648,16 +1648,16 @@ describe('0.7.6 (Rob, 10-27: "always pin the most recent thread from that client
 describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in the client-thread folder, and an archived own thread is restored, never restarted', () => {
   const ROAD = '44444444-4444-4444-8444-444444444444'
   const ROAD_SID = 'local_roaddog'
-  const ROAD_OLD_TITLE = '🔴 3h late · Road Dog Industrial · your draft'
+  const ROAD_OLD_TITLE = '🔴 3h late · Iron Fox Industrial · your draft'
   const unarchives = (w: { calls: Call[] }) => w.calls.filter(c => c.tool === 'unarchive_session').map(c => String(c.args.session_id))
   const roadFeed = (covers = ago(3)): Feed =>
     feed({
-      drafts: [{ package_id: `aaaaaaaa-bbbb-4ccc-8ddd-${ROAD.slice(-12)}`, project_id: ROAD, project_name: 'Road Dog Industrial', status: 'prepared', covers_through: covers, drafts_ready: 1, project_owner_email: ME }],
+      drafts: [{ package_id: `aaaaaaaa-bbbb-4ccc-8ddd-${ROAD.slice(-12)}`, project_id: ROAD, project_name: 'Iron Fox Industrial', status: 'prepared', covers_through: covers, drafts_ready: 1, project_owner_email: ME }],
       mail: [],
       tickets: {},
       threads: [],
     })
-  /** Road Dog on the list, its own thread archived; the app answers unarchive_session as `mode()` says at the time. */
+  /** Iron Fox on the list, its own thread archived; the app answers unarchive_session as `mode()` says at the time. */
   const roadWorld = (on: On, mode: () => 'refuse' | 'error' | 'silent' | undefined, more: WorldOptions = {}) =>
     world(on, {
       tools: 'start',
@@ -1763,7 +1763,7 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     })
   }
 
-  test('[Road Dog] its own thread stays archived (the app refused): Restore thread on its row, never Start; kickoffs hands out nothing for it, and a single ask says to restore it', LONG, async ($, on) => {
+  test('[Iron Fox] its own thread stays archived (the app refused): Restore thread on its row, never Start; kickoffs hands out nothing for it, and a single ask says to restore it', LONG, async ($, on) => {
     const w = roadWorld(on, () => 'refuse')
     await tickOnce($, w)
     expect(unarchives(w)).toEqual([ROAD_SID])
@@ -1775,7 +1775,7 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(await tool($, 'kickoffs')).toBe('No client needs a new thread now.')
     const one = await tool($, 'kickoffs road dog')
     expect(kicksIn(one)).toEqual([])
-    expect(one).toBe('Own thread archived: Road Dog Industrial. Never start a new thread for it: bring it back with mm "restore Road Dog Industrial" (the app may ask the person first).')
+    expect(one).toBe('Own thread archived: Iron Fox Industrial. Never start a new thread for it: bring it back with mm "restore Iron Fox Industrial" (the app may ask the person first).')
     // ⛔ not in the band's Start missing threads, and not on its no-thread list
     const band = await bandOf($)
     expect((await buttons(band)).filter(b => b[0] === 'mm-start-missing')).toEqual([['mm-start-missing', 'All threads started']])
@@ -1784,7 +1784,7 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(starts(w)).toEqual([])
   })
 
-  test('[Road Dog] Restore thread, pressed: the same thread is unarchived, linked, pinned and named; nothing is started', LONG, async ($, on) => {
+  test('[Iron Fox] Restore thread, pressed: the same thread is unarchived, linked, pinned and named; nothing is started', LONG, async ($, on) => {
     let mode: 'refuse' | undefined = 'refuse'
     const w = roadWorld(on, () => mode)
     await tickOnce($, w)
@@ -1807,14 +1807,14 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(w.fills).toEqual([])
   })
 
-  test('[Road Dog] /mm restore <client> (and the mm tool\'s restore): the same; refused again, nothing is linked and it says so', LONG, async ($, on) => {
+  test('[Iron Fox] /mm restore <client> (and the mm tool\'s restore): the same; refused again, nothing is linked and it says so', LONG, async ($, on) => {
     let mode: 'refuse' | undefined = 'refuse'
     const w = roadWorld(on, () => mode)
     await tickOnce($, w)
-    expect(await tool($, 'restore road dog')).toBe('The app did not bring back Road Dog Industrial\'s thread (refused, failed, or no answer in 15 seconds). Nothing was started: press Restore thread to ask again.')
+    expect(await tool($, 'restore road dog')).toBe('The app did not bring back Iron Fox Industrial\'s thread (refused, failed, or no answer in 15 seconds). Nothing was started: press Restore thread to ask again.')
     expect(w.stored['mm.links']).toEqual({})
     mode = undefined
-    expect(await mm($, 'restore road dog')).toMatch(/^Road Dog Industrial's own thread is back: ".+"\. It is linked again, and pinned and named as the list comes up to date\.$/)
+    expect(await mm($, 'restore road dog')).toMatch(/^Iron Fox Industrial's own thread is back: ".+"\. It is linked again, and pinned and named as the list comes up to date\.$/)
     expect(w.stored['mm.links']).toEqual({ [ROAD]: ROAD_SID })
     expect(w.threads.get(ROAD_SID)).toMatchObject({ isArchived: false, pinned: true })
     expect(starts(w)).toEqual([])
@@ -1850,14 +1850,14 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
       files: { ...profileRec(PROFILE_B, SELF), ...profileRec(PROFILE_A, 'local_a1', { isStarred: true, cliSessionId: CLI_A1, cwd: '/work/acme' }), ...(more.files ?? {}) },
       store: { 'mm.links': { [ACME]: 'local_a1' }, 'mm.pins': { local_a1: ourPin(ACME, 'Acme Roofing') }, 'mm.titles': { local_a1: 'Roof quote' }, ...(more.store ?? {}) },
     })
-  /** Leader Transcend: on no list in B, its thread pinned in A. */
+  /** Beacon Northfork: on no list in B, its thread pinned in A. */
   const ltIn = (on: On, store: Record<string, unknown> = {}) =>
     inB(on, {
       feed: feed({ drafts: [], mail: [], tickets: {}, threads: [] }),
       files: profileRec(PROFILE_A, 'local_lt', { isStarred: true, cliSessionId: CLI_LT, cwd: '/work/lt' }),
-      store: { 'mm.links': { [LT]: 'local_lt' }, 'mm.pins': { local_lt: ourPin(LT, 'Leader Transcend') }, 'mm.titles': { local_lt: 'LT build' }, ...store },
+      store: { 'mm.links': { [LT]: 'local_lt' }, 'mm.pins': { local_lt: ourPin(LT, 'Beacon Northfork') }, 'mm.titles': { local_lt: 'LT build' }, ...store },
     })
-  const LT_KICKOFF = `[mm-link ${LT}] Leader Transcend (OW project ${LT}) has nothing on my list right now, and its pinned thread is in another Claude profile. Load the client's project skill first, then show me where it stands and wait for me. Send nothing without my go.\n\nThis client's last thread is in another Claude profile: thread local_lt ("LT build") for Leader Transcend. The session tools here cannot open it. Before anything else, read the last part of its transcript on this computer, /home/someone/.claude/projects/-work-lt/${CLI_LT}.jsonl (only its last 200 lines or so, never the whole file), and list anything left open in it: a question waiting on me, something promised and not done, a draft that was not sent. Keep that list to ten lines, then carry on from where that thread stopped.`
+  const LT_KICKOFF = `[mm-link ${LT}] Beacon Northfork (OW project ${LT}) has nothing on my list right now, and its pinned thread is in another Claude profile. Load the client's project skill first, then show me where it stands and wait for me. Send nothing without my go.\n\nThis client's last thread is in another Claude profile: thread local_lt ("LT build") for Beacon Northfork. The session tools here cannot open it. Before anything else, read the last part of its transcript on this computer, /home/someone/.claude/projects/-work-lt/${CLI_LT}.jsonl (only its last 200 lines or so, never the whole file), and list anything left open in it: a question waiting on me, something promised and not done, a draft that was not sent. Keep that list to ten lines, then carry on from where that thread stopped.`
 
   for (const [how, store] of [
     ['its link in B from before', { 'mm.profileLinks': { [PROFILE_B]: { [ACME]: 'local_b1' } } }],
@@ -1948,7 +1948,7 @@ describe('0.7.11 (Rob, 10-30: "switching profiles all the time. It needs to be a
     expect((await buttons(ui)).filter(b => b[0] === 'mm-away-start')).toEqual([])
     await ui.unmount()
     expect(await kickoffsOf($)).toEqual([])
-    expect(carryKickoff(LT, 'Leader Transcend', { sid: 'local_lt', title: 'LT build', transcript: `/home/someone/.claude/projects/-work-lt/${CLI_LT}.jsonl` })).toBe(LT_KICKOFF)
+    expect(carryKickoff(LT, 'Beacon Northfork', { sid: 'local_lt', title: 'LT build', transcript: `/home/someone/.claude/projects/-work-lt/${CLI_LT}.jsonl` })).toBe(LT_KICKOFF)
     expect(starts(w)).toEqual([])
   })
 
@@ -2100,10 +2100,10 @@ describe('0.7.11 (Rob, 10-30: "I don\'t think we need to be creating threads for
   /** The founder: Bolt listed by an undated ticket of his alone (nothing from Bolt in the feed). */
   const quietBolt = (over: Partial<Feed> = {}): Feed => ({ member: ME, role: 'founder', mail: [], drafts: [], tickets: { undated: [undatedOn(BOLT, 'Bolt Staffing (Sam)')] }, threads: [], ...over })
   const recOf = (w: { stored: Record<string, unknown> }, pid: string) => (w.stored['mm.last'] as { recs: Record<string, Record<string, unknown>> }).recs[pid]
-  /** A teammate's ticket on Remver, its ETA needed four hours ago: Remver's only item on the founder's feed. */
-  const remverLate = (): Feed => ({
+  /** A teammate's ticket on Norvex, its ETA needed four hours ago: Norvex's only item on the founder's feed. */
+  const norvexLate = (): Feed => ({
     member: FOUNDER, role: 'founder', mail: [], drafts: [], threads: [],
-    tickets: { overdue: [{ ticket_id: tid(9), project_id: REM, project_name: 'Remver Consulting', title: 'Source the NDA', due_at: null, due_source: null, assignee_email: ME, eta_needed_by: new Date(NOW - 4 * HOUR).toISOString(), eta_ask: 'no ETA' } as FeedTicket] },
+    tickets: { overdue: [{ ticket_id: tid(9), project_id: REM, project_name: 'Norvex Consulting', title: 'Source the NDA', due_at: null, due_source: null, assignee_email: ME, eta_needed_by: new Date(NOW - 4 * HOUR).toISOString(), eta_ask: 'no ETA' } as FeedTicket] },
   })
 
   test('a client listed by undated tickets alone, with nothing from it in six weeks: its row stays with no Start; Start missing threads and kickoffs leave it out; a new message from it brings Start back on the next sync', async ($, on) => {
@@ -2147,7 +2147,7 @@ describe('0.7.11 (Rob, 10-30: "I don\'t think we need to be creating threads for
   })
 
   test('a teammate\'s late ticket is never a reason for a Start: that client, its thread in the other profile, is not in the band or kickoffs; (0.7.13) nor once it wrote in the last six weeks: nothing of it has a clock for the person', async ($, on) => {
-    const w = world(on, { tools: 'start', feed: remverLate(), threads: [thread('local_other', 'Unrelated notes', 100)], files: { ...profileRec(PROFILE_B, SELF), ...profileRec(PROFILE_A, 'local_r1') }, store: { 'mm.links': { [REM]: 'local_r1' } } })
+    const w = world(on, { tools: 'start', feed: norvexLate(), threads: [thread('local_other', 'Unrelated notes', 100)], files: { ...profileRec(PROFILE_B, SELF), ...profileRec(PROFILE_A, 'local_r1') }, store: { 'mm.links': { [REM]: 'local_r1' } } })
     await mm($, '')
     expect(recOf(w, REM)).toMatchObject({ state: 'start', away: true, dormant: true })
     const ui = await pane($)
@@ -2156,7 +2156,7 @@ describe('0.7.11 (Rob, 10-30: "I don\'t think we need to be creating threads for
     expect(await kickoffsOf($)).toEqual([])
     await $.prompt.submit({ text: 'morning', wait: false, origin: { kind: 'composer' } })
     expect(w.prompts.map(p => p.text)).toEqual(['morning'])
-    // Remver wrote two days ago
+    // Norvex wrote two days ago
     w.stored['mm.activity'] = { [REM]: NOW - 2 * DAYS }
     await mm($, '')
     const again = await pane($)
@@ -2251,7 +2251,7 @@ describe('0.7.11, as 0.7.12 has it: an ACTIVE client\'s thread with nothing date
       feed: undatedBolt(),
       threads: [thread('local_other', 'Unrelated notes', 100), thread('local_b', 'Bolt work', 20, { pinned: true })],
       files: { ...profileRec(PROFILE_B, SELF), ...profileRec(PROFILE_A, 'local_lt', { isStarred: true }) },
-      store: { 'mm.links': { [BOLT]: 'local_b', [LT]: 'local_lt' }, 'mm.pins': { local_b: notOurs, local_lt: ourPin(LT, 'Leader Transcend') } },
+      store: { 'mm.links': { [BOLT]: 'local_b', [LT]: 'local_lt' }, 'mm.pins': { local_b: notOurs, local_lt: ourPin(LT, 'Beacon Northfork') } },
     })
     await mm($, '')
     expect(w.threads.get('local_b')?.pinned).toBe(true)
@@ -2265,20 +2265,20 @@ describe('0.7.11, as 0.7.12 has it: an ACTIVE client\'s thread with nothing date
 // (0.7.16, Rob 2026-11-03: "The profile switch routine is supposed to work in conjunction with the bridge and shouldn't
 // prevent the bridge from pinning or unpinning anything that should be pinned. I never pinned it myself. Of course, if I
 // pin something myself, it should stay there until I unpin it, except for when I'm switching profiles.") At the switch of
-// 11-03 the switch routine pinned a new Roman Seges thread; the bridge first saw it pinned, recorded the pin as his, and
+// 11-03 the switch routine pinned a new Devon Marsh thread; the bridge first saw it pinned, recorded the pin as his, and
 // with no clock for that client the thread stayed pinned for good. A switch now hands the client threads' pins to the
 // bridge once, and a brand-new kickoff thread's first pin is the bridge's.
 describe('0.7.16 (Rob, 11-03: "We always clear out all the pins and then figure out the best way to reorganize"): after a profile switch the bridge decides the pins on client threads', () => {
-  const ROMAN = 'abcdabcd-0000-4000-8000-000000000716'
+  const DEVON = 'abcdabcd-0000-4000-8000-000000000716'
   const CORE = '3e439f40-a17f-48e2-bcfe-723af5b741fc'
   const tid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-0000000000cc`
   /** When the switch into B was recorded: ten minutes ago. */
   const SINCE = NOW - 10 * 60_000
   const switched = (since = SINCE) => ({ dir: PROFILE_B, since, from: PROFILE_A })
-  /** The founder's feed: Roman Seges listed only by a teammate's ticket past its ETA (no clock for him), as on 11-03. */
+  /** The founder's feed: Devon Marsh listed only by a teammate's ticket past its ETA (no clock for him), as on 11-03. */
   const romanLate = (): Feed => ({
     member: FOUNDER, role: 'founder', mail: [], drafts: [], threads: [],
-    tickets: { overdue: [{ ticket_id: tid(1), project_id: ROMAN, project_name: 'Roman Seges', title: 'Send the onboarding form', due_at: null, due_source: null, assignee_email: ME, eta_needed_by: new Date(NOW - 4 * HOUR).toISOString(), eta_ask: 'no ETA' } as FeedTicket] },
+    tickets: { overdue: [{ ticket_id: tid(1), project_id: DEVON, project_name: 'Devon Marsh', title: 'Send the onboarding form', due_at: null, due_source: null, assignee_email: ME, eta_needed_by: new Date(NOW - 4 * HOUR).toISOString(), eta_ask: 'no ETA' } as FeedTicket] },
   })
   /** The founder's feed: Bolt listed only by an undated ticket of his (no clock), and Cedar's task due in 5 hours (a clock). */
   const boltAndCedar = (cedarDue = NOW + 5 * HOUR): Feed => {
@@ -2300,19 +2300,19 @@ describe('0.7.16 (Rob, 11-03: "We always clear out all the pins and then figure 
   const pinCalls = (w: { writes: () => string[] }, sid: string) => w.writes().filter(c => c.startsWith(`set_pinned | ${sid} `))
 
   for (const [what, f, pid, client] of [
-    ['[Roman Seges, 11-03] a teammate\'s late ticket', romanLate(), ROMAN, 'Roman Seges'],
+    ['[Devon Marsh, 11-03] a teammate\'s late ticket', romanLate(), DEVON, 'Devon Marsh'],
     ['undated tickets only', boltAndCedar(), BOLT, 'Bolt Staffing'],
   ] as Array<[string, Feed, string, string]>) {
     // ⛔ (0.7.21, Rob 2026-11-05: "When things are overdue but not assigned to me, I don't think they should be pinned here") a
-    // teammate's late ticket never pins the founder's thread: Roman Seges's is handed over and the pass takes it off, as for
-    // Bolt (0.7.18 to 0.7.20 kept it pinned, as ours, named `🔴 Roman Seges · check on Builder A · task 4h late`)
-    const roman = pid === ROMAN
+    // teammate's late ticket never pins the founder's thread: Devon Marsh's is handed over and the pass takes it off, as for
+    // Bolt (0.7.18 to 0.7.20 kept it pinned, as ours, named `🔴 Devon Marsh · check on Builder A · task 4h late`)
+    const roman = pid === DEVON
     test(`(a) a switch hands his recorded pin on a client thread with no clock to the bridge, and the pass takes it off (${what}); with no switch on record it stays, as before`, async ($, on) => {
       const w = inB(on, f, [thread('local_c1', 'Client work', 1, { pinned: true })], { 'mm.links': { [pid]: 'local_c1' }, 'mm.pins': { local_c1: hisPin(pid, client) } })
       await mm($, '')
       expect(w.threads.get('local_c1')?.pinned).toBe(false)
       expect(pinCalls(w, 'local_c1')).toEqual(['set_pinned | local_c1 | false'])
-      if (roman) expect(w.threads.get('local_c1')?.title).toBe('🟡 with Builder A · Roman Seges · no ETA')
+      if (roman) expect(w.threads.get('local_c1')?.title).toBe('🟡 with Builder A · Devon Marsh · no ETA')
       expect(w.stored['mm.switchPins']).toEqual({ since: SINCE, at: NOW })
       // the switch stays where it was: this pass did not see a new one
       expect(w.stored['mm.profile']).toEqual(switched())
@@ -2404,7 +2404,7 @@ describe('0.7.16 (Rob, 11-03: "We always clear out all the pins and then figure 
     expect((w.stored['mm.switchPins'] as { since: number }).since).toBe(w.clock.now() - 60_000)
   })
 
-  // (0.7.18) (e) and (f) on Bolt, listed by an undated ticket alone (no clock): until 0.7.18 they were on Roman Seges, whose
+  // (0.7.18) (e) and (f) on Bolt, listed by an undated ticket alone (no clock): until 0.7.18 they were on Devon Marsh, whose
   // teammate's late ticket now pins for the founder to check on them (0.7.18, C; (a) above)
   for (const [age, handed] of [
     [47, true],
@@ -2446,7 +2446,7 @@ describe('0.7.16 (Rob, 11-03: "We always clear out all the pins and then figure 
     })
   }
 
-  test('(f) [Roman Seges, 11-03] the kickoff thread the switch routine pinned, its client with no clock: the pin comes off; marked 45 minutes ago, or for another client, it stays his', async ($, on) => {
+  test('(f) [Devon Marsh, 11-03] the kickoff thread the switch routine pinned, its client with no clock: the pin comes off; marked 45 minutes ago, or for another client, it stays his', async ($, on) => {
     // (0.7.18) on Bolt, listed by an undated ticket alone (no clock); the other client's marker is Acme's
     const w = world(on, {
       feed: boltAndCedar(),
@@ -2583,7 +2583,7 @@ describe('0.7.18 B (Rob, 11-03: "Our bridge should repin it if there\'s still so
 })
 
 describe('0.7.18 A (Rob, 11-03: "it can always repin the oldest one"): a client whose thread is in this profile is linked to it, never counted as missing', () => {
-  /** The founder's feed: Bolt listed by an undated ticket of his alone, as Black-Peak and Ground Crew Systems were on 11-03. */
+  /** The founder's feed: Bolt listed by an undated ticket of his alone, as Green-Vale and Harbor Crew Systems were on 11-03. */
   const undatedBolt = (): Feed => {
     const base = feed()
     return { ...base, role: 'founder', mail: [], drafts: [], tickets: { undated: [{ ticket_id: '00000001-0000-4000-8000-0000000007a0', project_id: BOLT, project_name: 'Bolt Staffing (Sam)', title: 'Undated 1', due_at: null, due_source: null, assignee_email: ME }] }, threads: [] }
@@ -2600,7 +2600,7 @@ describe('0.7.18 A (Rob, 11-03: "it can always repin the oldest one"): a client 
       store: { 'mm.profile': { dir: PROFILE_B, since: NOW - DAYS, from: PROFILE_A }, 'mm.switchPins': { since: NOW - DAYS, at: NOW - DAYS }, 'mm.activity': { [BOLT]: NOW - 15 * DAYS, [ACME]: NOW - 2 * DAYS }, ...store },
     })
 
-  test('[Black-Peak, 11-03] its thread here is marked as its own, its newest own thread (the last kickoff\'s) is in another profile, and the sync\'s record files are spent: linked to its thread here, named, and not counted as missing', async ($, on) => {
+  test('[Green-Vale, 11-03] its thread here is marked as its own, its newest own thread (the last kickoff\'s) is in another profile, and the sync\'s record files are spent: linked to its thread here, named, and not counted as missing', async ($, on) => {
     const w = inB(on, undatedBolt(), [thread('local_bp', '🔴 2h left · Bolt Staffing · your draft', 3)], {
       'mm.pins': farPins,
       'mm.marked': { local_bp: BOLT, local_far: BOLT },
@@ -2654,7 +2654,7 @@ describe('0.7.18 A (Rob, 11-03: "it can always repin the oldest one"): a client 
     expect((w.stored['mm.links'] as Record<string, string>)[BOLT]).toBe('local_n')
   })
 
-  test('[Black-Peak, 11-03] /mm link <project id> links a client listed only by an undated ticket (it answered "No client named ... is in your feed")', async ($, on) => {
+  test('[Green-Vale, 11-03] /mm link <project id> links a client listed only by an undated ticket (it answered "No client named ... is in your feed")', async ($, on) => {
     const w = inB(on, undatedBolt(), [], {})
     expect(await mm($, `link ${BOLT}`)).not.toContain('is in your feed')
     expect((w.stored['mm.links'] as Record<string, string>)[BOLT]).toBe(SELF)
@@ -2665,13 +2665,13 @@ describe('0.7.18 A (Rob, 11-03: "it can always repin the oldest one"): a client 
 
 // ⛔ (0.7.20, measured 2026-11-04 16:48 UTC on Rob's computer, 0.7.19 holding the sync; Rob answered "Yes, fix it" to "Fix
 // the bridge so it recognizes a client's existing thread by its name?") After a profile switch the mm tool's `kickoffs`
-// offered to start new threads for Agile Process Solutions and Legacy Law, each linked to its thread in another profile,
-// though each had an OPEN thread in this profile named by the bridge for it (`🔴 16h left · Agile Process Solutions · reply
-// ready`, an older bridge's wording, and `✓ Legacy Law · clear 4:28 PM`). 0.7.18's `ownHere` would have taken either by
+// offered to start new threads for Swift Process Solutions and Walden Law, each linked to its thread in another profile,
+// though each had an OPEN thread in this profile named by the bridge for it (`🔴 16h left · Swift Process Solutions · reply
+// ready`, an older bridge's wording, and `✓ Walden Law · clear 4:28 PM`). 0.7.18's `ownHere` would have taken either by
 // that name, but it looks only in the app's list, which holds the 60 most recently active threads: the two were last active
 // on 10-19 and 10-20, and 93 open threads of that profile were more recent. When another thread sent each one a message at
-// 16:50 (both went to the top of the list), the next sync, at 16:51:11, linked Agile by that very rule. Here Apex Process
-// Partners stands for Agile, and Linden Law (project "Linden Law — Jo Park") for Legacy Law; `unlisted` threads are open
+// 16:50 (both went to the top of the list), the next sync, at 16:51:11, linked Swift by that very rule. Here Apex Process
+// Partners stands for Agile, and Linden Law (project "Linden Law — Jo Park") for Walden Law; `unlisted` threads are open
 // but older than the app's 60 most recent, so the app answers for them only when asked by id.
 describe('0.7.20 (Rob, 11-04: "Yes, fix it"): a client\'s thread here is found by its name, never counted as missing', () => {
   const APEX = '44444444-4444-4444-8444-444444444444'
@@ -2726,7 +2726,7 @@ describe('0.7.20 (Rob, 11-04: "Yes, fix it"): a client\'s thread here is found b
   const linksOf = (w: { stored: Record<string, unknown> }) => w.stored['mm.links'] as Record<string, string>
   const kicked = async ($: Engine) => kicksIn(await tool($, 'kickoffs')).map(k => k.client)
 
-  test('[Agile Process Solutions, 11-04] its thread here, past the app\'s 60 most recent, carries an older bridge\'s name for it, and its link is its thread in another profile: linked to its thread here, pinned and named, and kickoffs offers no new one', async ($, on) => {
+  test('[Swift Process Solutions, 11-04] its thread here, past the app\'s 60 most recent, carries an older bridge\'s name for it, and its link is its thread in another profile: linked to its thread here, pinned and named, and kickoffs offers no new one', async ($, on) => {
     const w = at1648(on)
     await mm($, '')
     expect(linksOf(w)[APEX]).toBe('local_f4')
@@ -2736,7 +2736,7 @@ describe('0.7.20 (Rob, 11-04: "Yes, fix it"): a client\'s thread here is found b
     expect(kicksIn(kicks).map(k => k.client)).not.toContain('Apex Process Partners')
   })
 
-  test('[Legacy Law, 11-04] its thread here, past the app\'s 60 most recent, is named "✓ Linden Law · clear 4:28 PM" for the project "Linden Law — Jo Park" (its kickoff calls it Linden Law Jo Park): linked to it, and kickoffs offers no new one', async ($, on) => {
+  test('[Walden Law, 11-04] its thread here, past the app\'s 60 most recent, is named "✓ Linden Law · clear 4:28 PM" for the project "Linden Law — Jo Park" (its kickoff calls it Linden Law Jo Park): linked to it, and kickoffs offers no new one', async ($, on) => {
     const w = at1648(on)
     await mm($, '')
     expect(linksOf(w)[LINDEN]).toBe('local_b0')
