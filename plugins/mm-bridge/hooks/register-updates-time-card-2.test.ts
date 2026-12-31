@@ -1773,7 +1773,7 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     expect(await buttonsOf(ui, ROAD)).toEqual(['Restore thread'])
     await ui.unmount()
     expect(await tool($, 'kickoffs')).toBe('No client needs a new thread now.')
-    const one = await tool($, 'kickoffs road dog')
+    const one = await tool($, 'kickoffs iron fox')
     expect(kicksIn(one)).toEqual([])
     expect(one).toBe('Own thread archived: Iron Fox Industrial. Never start a new thread for it: bring it back with mm "restore Iron Fox Industrial" (the app may ask the person first).')
     // ⛔ not in the band's Start missing threads, and not on its no-thread list
@@ -1811,10 +1811,10 @@ describe('0.7.10 (Rob, 10-28): kickoffs never hand a client out twice, start in 
     let mode: 'refuse' | undefined = 'refuse'
     const w = roadWorld(on, () => mode)
     await tickOnce($, w)
-    expect(await tool($, 'restore road dog')).toBe('The app did not bring back Iron Fox Industrial\'s thread (refused, failed, or no answer in 15 seconds). Nothing was started: press Restore thread to ask again.')
+    expect(await tool($, 'restore iron fox')).toBe('The app did not bring back Iron Fox Industrial\'s thread (refused, failed, or no answer in 15 seconds). Nothing was started: press Restore thread to ask again.')
     expect(w.stored['mm.links']).toEqual({})
     mode = undefined
-    expect(await mm($, 'restore road dog')).toMatch(/^Iron Fox Industrial's own thread is back: ".+"\. It is linked again, and pinned and named as the list comes up to date\.$/)
+    expect(await mm($, 'restore iron fox')).toMatch(/^Iron Fox Industrial's own thread is back: ".+"\. It is linked again, and pinned and named as the list comes up to date\.$/)
     expect(w.stored['mm.links']).toEqual({ [ROAD]: ROAD_SID })
     expect(w.threads.get(ROAD_SID)).toMatchObject({ isArchived: false, pinned: true })
     expect(starts(w)).toEqual([])
@@ -2306,13 +2306,13 @@ describe('0.7.16 (Rob, 11-03: "We always clear out all the pins and then figure 
     // ⛔ (0.7.21, Rob 2026-11-05: "When things are overdue but not assigned to me, I don't think they should be pinned here") a
     // teammate's late ticket never pins the founder's thread: Devon Marsh's is handed over and the pass takes it off, as for
     // Bolt (0.7.18 to 0.7.20 kept it pinned, as ours, named `🔴 Devon Marsh · check on Builder A · task 4h late`)
-    const roman = pid === DEVON
+    const devon = pid === DEVON
     test(`(a) a switch hands his recorded pin on a client thread with no clock to the bridge, and the pass takes it off (${what}); with no switch on record it stays, as before`, async ($, on) => {
       const w = inB(on, f, [thread('local_c1', 'Client work', 1, { pinned: true })], { 'mm.links': { [pid]: 'local_c1' }, 'mm.pins': { local_c1: hisPin(pid, client) } })
       await mm($, '')
       expect(w.threads.get('local_c1')?.pinned).toBe(false)
       expect(pinCalls(w, 'local_c1')).toEqual(['set_pinned | local_c1 | false'])
-      if (roman) expect(w.threads.get('local_c1')?.title).toBe('🟡 with Builder A · Devon Marsh · no ETA')
+      if (devon) expect(w.threads.get('local_c1')?.title).toBe('🟡 with Builder A · Devon Marsh · no ETA')
       expect(w.stored['mm.switchPins']).toEqual({ since: SINCE, at: NOW })
       // the switch stays where it was: this pass did not see a new one
       expect(w.stored['mm.profile']).toEqual(switched())
