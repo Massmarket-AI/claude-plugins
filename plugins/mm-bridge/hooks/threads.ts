@@ -737,12 +737,21 @@ export function signatureOf(it: QueueItem, opts: { queue?: boolean } = {}): stri
   const plain: QueueItem = nodate ? { ...queuedPlain, tasks: it.tasks - nodate, undatedTitles: [], undatedTasks: 0 } : queuedPlain
   // (0.7.155) nor what a build run needs (`buildKickoff`): the thread's band and pin follow the run, so no update goes in for it
   const { buildRun: _run, ...said }: QueueItem = owesNoReply(plain) && afterPackage(it) === 0 ? withoutNoReply(plain) : plain
-  return [kickoffText(said).split(PAGE_WORDS).join(PAGE_WORDS_BEFORE), it.coversThrough ?? '', mine ? `held:${o.newer}` : (it.packageUpdatedAt ?? '')].join('\n')
+  return [kickoffText(said).split(PAGE_WORDS).join(PAGE_WORDS_BEFORE).split(PREP_STEPS).join(PREP_STEPS_BEFORE), it.coversThrough ?? '', mine ? `held:${o.newer}` : (it.packageUpdatedAt ?? '')].join('\n')
 }
 
 /** (0.7.39) What the kickoffs call the page client-reply-prep §9.3 prints, and what they called it before 0.7.39 (`signatureOf`). */
 const PAGE_WORDS = 'the one-package page'
 const PAGE_WORDS_BEFORE = 'the five-part pickup view'
+
+/**
+ * (0.7.194) What the thread of a booked call is asked to do (`prepKickoff`), and what it was asked until 0.7.194 (`signatureOf`): the new words
+ * alone update nobody's thread. Opus-authored, placed verbatim.
+ */
+const PREP_STEPS =
+  " Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket, and its run book if it is ready. First do everything on its checklist that is still to do (with no checklist, whatever it says is missing), now and without asking me: make the sample, page or document instead of telling me it does not exist. Record each item on the ticket as you finish it (meeting-prep rule 10). Then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting). Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Last, ask me only what the checklist marks for me or what only I can settle, each with your recommendation. When nothing needs me, say the prep is ready and ask nothing. If there is no call prep on the ticket, or it failed, prep the call now with meeting-prep and do the same. Spend nothing, and send nothing without my go."
+const PREP_STEPS_BEFORE =
+  " Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), and what needs me before the call. Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Then ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go."
 
 /** (0.7.39) An item as it reads with no word of its package owing no reply (`signatureOf`). */
 function withoutNoReply(it: QueueItem): QueueItem {
@@ -1574,6 +1583,7 @@ export function kickoffText(it: QueueItem, opts: { update?: boolean; replaces?: 
  * the thread is updated when it's pinned and everything, so that the call prep is done ahead of time." The call-prep job (control
  * tower, com.massmarket.call-prep) writes the run book before the pin and puts it on the ticket; this asks the thread to show it,
  * or to prep the call now when there is none (meeting-prep). The meetings come from the tickets' titles, cleaned (`cleanText`).
+ * ⛔ (0.7.194) It does what is left first (`PREP_STEPS`): on 2026-12-30 a thread said a sample did not exist, and waited for Rob.
  */
 function prepKickoff(it: QueueItem, who: string, due: string): string {
   const calls = (Array.isArray(it.taskTitles) ? it.taskTitles : [])
@@ -1584,7 +1594,7 @@ function prepKickoff(it: QueueItem, who: string, due: string): string {
   const list = calls.length ? ` (${calls.slice(0, 3).join('; ')}${calls.length > 3 ? `; +${calls.length - 3} more` : ''})` : ''
   const nodate = undatedCount(it)
   const open = nodate ? ` I also have ${nodate} open ticket(s) here with no due date.` : ''
-  return `[mm-link ${it.projectId}] ${who} has ${n === 1 ? 'a booked call' : `${n} booked calls`} to prep${list}${due ? `, the first at ${due}` : ''}.${open} Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), and what needs me before the call. Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Then ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go.`
+  return `[mm-link ${it.projectId}] ${who} has ${n === 1 ? 'a booked call' : `${n} booked calls`} to prep${list}${due ? `, the first at ${due}` : ''}.${open}${PREP_STEPS}`
 }
 
 function tasksLead(it: QueueItem, who: string, tasksDue: string): string {

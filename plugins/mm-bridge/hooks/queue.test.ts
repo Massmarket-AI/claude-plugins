@@ -22,7 +22,7 @@ import { buildOf, paneText, recommend, rowFor, teamCount, teamHeading, teamLines
 import { isRed, replyDueOf, shownDueOf, soonerPartOf } from './queue'
 import { ASK_MAX, PIN_REPORT_BYTES_MAX, PIN_REPORT_IDS_MAX, fitPinReport, pinReport } from './threads'
 import type { Declared, PinReport } from './threads'
-import { youDetails, youRow } from './you'
+import { youAsk, youDetails, youRow } from './you'
 
 // Most tests here run on clocks in early October 2026, before the list's floor (LIST_FLOOR_MS, Wed Oct 14 12:00 AM
 // ET). On such a clock the list still reaches 3 business days back (WINDOW_BACK_MS), as it did when they were
@@ -4633,7 +4633,7 @@ describe('0.7.123: a client whose only due work is booked calls reads prep, in b
     expect(waitingText(it)).toBe('2 booked calls to prep')
     expect(kickoffText(it)).toBe(
       `[mm-link ${ALASKA}] Alaska Law & Mediation Tayva Taylor (OW project ${ALASKA}) has 2 booked calls to prep (first meeting with Tayva Taylor; second meeting with Tayva Taylor (HighLevel directory)), the first at Fri, Dec 11 4 PM ET. ` +
-        "Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket. If its run book is ready, read it, then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting), and what needs me before the call. Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Then ask for my OK. If there is none, or it failed, prep the call now with meeting-prep and show me the same. Send nothing without my go.",
+        "Load the client's project skill first, then follow meeting-prep for a pinned booking ticket: read the call prep on the ticket, and its run book if it is ready. First do everything on its checklist that is still to do (with no checklist, whatever it says is missing), now and without asking me: make the sample, page or document instead of telling me it does not exist. Record each item on the ticket as you finish it (meeting-prep rule 10). Then show me what the meeting is about, the goal and the three lines (Spoken before, Why this meeting was booked, Promised for this meeting). Make the run book a page I can read: a private artifact, with its link (no artifact tool here: print it in the thread instead). Never show me an .md file or its path. Last, ask me only what the checklist marks for me or what only I can settle, each with your recommendation. When nothing needs me, say the prep is ready and ask nothing. If there is no call prep on the ticket, or it failed, prep the call now with meeting-prep and do the same. Spend nothing, and send nothing without my go."
     )
     expect(kickoffText(one([booking()]))).toContain('has a booked call to prep (first meeting with Tayva Taylor), the first at Fri, Dec 11 4 PM ET.')
     // a call 47 business hours away does not pin yet: no update by itself until it does
@@ -4713,5 +4713,78 @@ describe('0.7.135: a booking-only client whose pre-call intake is under way read
     const it = one([tk(3, 'Send the plan', { intake_state: 'sent' })])
     expect(it.intakeUnderWay).toBeUndefined()
     expect(titleFor(it, THU)).toBe('🟡 23h left · Alaska Law & Mediation · task')
+  })
+})
+
+// ⛔ (0.7.194) Rob, 2026-12-30: "we need a differentiated pin. It could say "Prep Ready" or "Needs You," with the blue icon that says the hours
+// until the call." OW's feed says where a booked call's prep stands; the name, its reason and the pin's list say it, and nothing else moves.
+describe('0.7.194: a booked call says what it needs: needs prep, needs you, prep ready', () => {
+  const ME = 'builder-a@example.com'
+  const WALNUT = 'd1d1d1d1-0000-4000-8000-00000000000d'
+  const THU = Date.parse('2026-12-10T22:00:00Z') // Thu Dec 10, 5 PM ET
+  const CALL = '2026-12-11T21:00:00Z' // Fri Dec 11, 4 PM ET
+  const LATER = '2026-12-14T15:00:00Z'
+  const ASK = 'Is the sample right to show Robin? I recommend yes.'
+  const tk = (n: number, title: string, over: Partial<FeedTicket> = {}, due = CALL): FeedTicket => ({
+    ticket_id: `0000000${n}-bbbb-4bbb-8bbb-00000000000${n}`, project_id: WALNUT, project_name: 'Walnut Law & Mediation — Robin Example',
+    title, due_at: due, due_source: 'commitment', assignee_email: ME, ...over,
+  })
+  const booking = (over: Partial<FeedTicket> = {}, n = 1, due = CALL) => tk(n, 'Upcoming booking: first meeting with Robin Example', over, due)
+  const one = (tickets: FeedTicket[], now = THU): QueueItem => buildQueue(feed({ member: ME, tickets: { due_soon: tickets } }), now)[0] as QueueItem
+  const word = (tickets: FeedTicket[], now = THU): string => titleFor(one(tickets, now), now).split(' · ').pop() ?? ''
+
+  const cases: Array<[string, string, string, string]> = [
+    ['needs_prep', 'needs prep', 'the prep for your first meeting with Robin Example', 'prep for your first meeting with Robin Example'],
+    ['needs_you', 'needs you', 'your answer on the prep for your first meeting with Robin Example', `answer on the prep for your first meeting with Robin Example: "${ASK}"`],
+    ['prep_ready', 'prep ready', 'your first meeting with Robin Example, and its prep is ready', 'read the prep for your first meeting with Robin Example, it is ready'],
+  ]
+  for (const [state, says, reason, ask] of cases) {
+    test(`${state}: the name ends in "${says}"; the dot, the clock, the pin and what its thread was told are unchanged`, () => {
+      const it = one([booking({ call_prep_state: state, call_prep_question: ASK })])
+      const plain = one([booking()])
+      expect(titleFor(it, THU)).toBe(`🔵 23h until call · Walnut Law & Mediation · ${says}`)
+      expect(rowLine(it, THU)).toBe(`🔵 Walnut Law & Mediation · ${says} · 23h until call`)
+      expect(dueLine(it, THU)).toBe(`${says}, call Fri 4 PM`)
+      expect(pinReason(it, THU)).toContain(`: ${reason}.`)
+      expect(youAsk(it, THU)).toEqual({ ask, from: 'task' })
+      expect(clientInTitle(titleFor(it, THU))).toBe('Walnut Law & Mediation')
+      expect(titleNames(titleFor(it, THU), 'Walnut Law & Mediation')).toBe(true)
+      expect(prepOnly(it)).toBe(true)
+      expect(pinsNow(it, THU)).toBe(pinsNow(plain, THU))
+      expect(it.dueAt).toBe(plain.dueAt)
+      expect(quietNews(it)).toBe(quietNews(plain))
+      expect(kickoffText(it)).toBe(kickoffText(plain))
+      expect(signatureOf(it)).toBe(signatureOf(plain))
+      expect(waitingText(it)).toBe(waitingText(plain))
+    })
+  }
+
+  test('it stands in for the intake\'s reply; no standing, or a word nobody agreed, leaves both as they were', () => {
+    expect(word([booking({ intake_state: 'packaged', call_prep_state: 'needs_you' })])).toBe('needs you')
+    expect(word([booking({ intake_state: 'sent', call_prep_state: 'prep_ready' })])).toBe('prep ready')
+    for (const v of [undefined, null, '', 'Needs you', 'ready', 'constructor', 'toString', 7]) {
+      expect(word([booking({ call_prep_state: v as never })])).toBe('prep')
+      expect(word([booking({ intake_state: 'sent', call_prep_state: v as never })])).toBe('reply')
+    }
+  })
+
+  test('two calls: one that needs an answer speaks first, else the soonest does; a later one never speaks for a sooner', () => {
+    const two = (a: string | null, b: string | null) => word([booking({ call_prep_state: a }), booking({ call_prep_state: b }, 2, LATER)])
+    expect(two('prep_ready', 'needs_you')).toBe('needs you')
+    expect(two('prep_ready', 'needs_prep')).toBe('prep ready')
+    expect(two('needs_prep', 'prep_ready')).toBe('needs prep')
+    expect(two(null, 'prep_ready')).toBe('prep')
+    expect(two(null, 'needs_you')).toBe('needs you')
+    expect(pinReason(one([booking({ call_prep_state: 'prep_ready' }), booking({ call_prep_state: 'needs_you' }, 2, LATER)]), THU)).toContain('your answer on the prep for one of 2 upcoming meetings')
+  })
+
+  test('once the call has started its prep is over: the name says what it said before', () => {
+    const after = Date.parse('2026-12-11T22:00:00Z')
+    expect(titleFor(one([booking({ call_prep_state: 'needs_prep' })], after), after)).toBe('🔵 1h since call · Walnut Law & Mediation · prep')
+  })
+
+  test('beside another task the client keeps "task"; another ticket never carries it', () => {
+    expect(titleFor(one([booking({ call_prep_state: 'needs_you' }), tk(2, 'Send the plan')]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
+    expect(titleFor(one([tk(3, 'Send the plan', { call_prep_state: 'needs_you', call_prep_question: ASK })]), THU)).toBe('🟡 23h left · Walnut Law & Mediation · task')
   })
 })

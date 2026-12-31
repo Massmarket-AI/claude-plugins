@@ -65,6 +65,23 @@ describe('0.7.189: what holds a client\'s pin, item by item', () => {
     expect(after[0]).toEqual({ what: 'Your first meeting with Tayva Taylor was 9 AM, and its ticket a1a1a1a1 is still open', clears: 'this thread closes the ticket with what was agreed on the call', need: 'yes' })
   })
 
+  test('(0.7.194) a booked call says where its prep stands; what waits for an answer is asked by itself, never in the shared yes', () => {
+    const call = (over: Partial<FeedTicket>, hours = 20) => holds(tickets(ticket(T1, 'Upcoming booking: first meeting with Robin Example', hours, over)))
+    const asks = call({ call_prep_state: 'needs_you', call_prep_question: 'Is the sample right?\n I "recommend" yes: $0, `now`.' })
+    expect(asks).toHaveLength(1)
+    expect(asks[0]?.what).toMatch(/^The prep for your first meeting with Robin Example, .* \(ticket a1a1a1a1\), needs your answer: "Is the sample right\? I recommend yes: \$0, now \."$/)
+    expect(asks[0]?.need).toBe('own')
+    expect(call({ call_prep_state: 'needs_you' })[0]?.what).toMatch(/, needs your answer$/)
+    const ready = call({ call_prep_state: 'prep_ready', call_prep_question: 'left over' })
+    expect(ready[0]?.what).toMatch(/\(ticket a1a1a1a1\), is ready$/)
+    expect(ready[0]?.need).toBe('none')
+    const left = call({ call_prep_state: 'needs_prep' })
+    expect(left[0]?.what).toMatch(/, is not finished, and this thread does what is left$/)
+    expect(left[0]?.need).toBe('none')
+    // once the call has started, its ticket is what is open
+    expect(call({ call_prep_state: 'needs_you' }, -2)).toEqual(holds(tickets(ticket(T1, 'Upcoming booking: first meeting with Robin Example', -2))))
+  })
+
   test('⛔ a reply package keeps its own go: its whole id for the card, and never one of the items an answer covers', () => {
     const got = holds(feed(), ACME)
     expect(got.length).toBe(1)

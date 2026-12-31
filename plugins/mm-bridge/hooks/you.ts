@@ -26,11 +26,13 @@ import {
   BOOKING_PREFIX,
   assignAsksOf,
   bookingsOnly,
+  callPrepRef,
   clientDueOf,
   clockAndDue,
   clockLead,
   clockText,
   cleanName,
+  cleanQuestion,
   cleanText,
   clientSections,
   committedCount,
@@ -118,6 +120,10 @@ export function youAsk(it: QueueItem, now: number, stillOpen?: readonly string[]
   const title = Array.isArray(it.taskTitles) ? it.taskTitles.find(t => typeof t === 'string' && t.trim()) : undefined
   if (dated > 0 && title) {
     // (0.7.123) a booked call (booking_prep.py's `Upcoming booking: ...`): `prep for your first meeting with Tayva Taylor`
+    // (0.7.194) or what its prep needs of them, when OW says: `answer on the prep for your first meeting with Pat Example: "..."`
+    const call = callPrepRef(it)
+    if (call?.prep === 'needs_you') return { ask: `answer on the prep for your ${cleanText(call.title, 80)}${call.question ? `: "${cleanQuestion(call.question, 120)}"` : ''}${more(dated - 1)}`, from: 'task' }
+    if (call?.prep === 'prep_ready') return { ask: `read the prep for your ${cleanText(call.title, 80)}, it is ready${more(dated - 1)}`, from: 'task' }
     if (bookingsOnly(it)) return { ask: `prep for your ${cleanText(title.slice(BOOKING_PREFIX.length), 80)}${more(dated - 1)}`, from: 'task' }
     const notStarted = typeof it.startBy === 'number' && Number.isFinite(it.startBy) && it.startBy <= now
     return { ask: `${notStarted ? 'start' : 'deliver'} ${quoted(title)}${more(dated - 1)}`, from: 'task' }

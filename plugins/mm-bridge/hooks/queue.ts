@@ -209,6 +209,12 @@ export type FeedTicket = {
    * other ticket, and on a server that does not send it yet: read as before (`intakeUnderWay`).
    */
   intake_state?: 'packaged' | 'sent' | null
+  /**
+   * (0.7.194) OW's `details.booking_prep.call_prep.standing` of a booked call's ticket (closeout.ts `callPrepOf`): `needs_prep`, `needs_you`
+   * or `prep_ready`, and with `needs_you` the one question that waits. Absent on any other ticket, and on a server that does not send it yet.
+   */
+  call_prep_state?: string | null
+  call_prep_question?: string | null
 }
 
 /**
@@ -647,9 +653,11 @@ export const NOBODY = 'nobody on record'
 /**
  * (0.7.189) One of the viewer's own dated tickets on a client: when it is due (an owed ETA: when that is needed by) and, where OW gives
  * one, when its work must start. `ask`: it wants an ETA or an owner from them, not the work itself. `call`: a booked call's
- * (`BOOKING_PREFIX`), due as the call starts, its title without that prefix.
+ * (`BOOKING_PREFIX`), due as the call starts, its title without that prefix. (0.7.194) `prep`: where that call's prep stands, until the
+ * call starts, and `question` what waits for the person's answer, with `needs_you` only (`callPrepRef`).
  */
-export type DatedRef = { id: string; title: string; due: number; start?: number; ask?: 'eta' | 'owner'; call?: true }
+export type DatedRef = { id: string; title: string; due: number; start?: number; ask?: 'eta' | 'owner'; call?: true; prep?: CallPrep; question?: string }
+export type CallPrep = 'needs_prep' | 'needs_you' | 'prep_ready'
 
 export type QueueItem = {
   projectId: string
@@ -992,6 +1000,26 @@ export const PREP_WHAT = 'prep'
  */
 export const INTAKE_STATES: ReadonlySet<string> = new Set(['packaged', 'sent'])
 export const intakeUnderWay = (it: Pick<QueueItem, 'intakeUnderWay'>): boolean => it.intakeUnderWay === true
+
+/**
+ * ⛔ (0.7.194) What a booked call's name ends in once OW says where its prep stands. Rob, 2026-12-30: "we need a differentiated pin. It could
+ * say "Prep Ready" or "Needs You," with the blue icon that says the hours until the call." And: "It's kind of confusing when I think it just
+ * doesn't necessarily need me." The three endings are the recommendation he approved the same day. They stand in for `prep` and for the
+ * intake's `reply`; with no standing on the ticket both stay as they were. ⛔ Only words: the dot, the clock, the pin and its quiet stay.
+ */
+export const CALL_PREP_WORDS: Readonly<Record<CallPrep, string>> = { needs_prep: 'needs prep', needs_you: 'needs you', prep_ready: 'prep ready' }
+export const isCallPrep = (v: unknown): v is CallPrep => typeof v === 'string' && Object.prototype.hasOwnProperty.call(CALL_PREP_WORDS, v)
+
+/**
+ * (0.7.194) The booked call a booking-only client's name speaks of: one that waits for the person's answer, else the soonest, whose clock the
+ * name shows. Null with no standing on it: a later call's `prep ready` never speaks for a sooner one nobody has recorded.
+ */
+export function callPrepRef(it: QueueItem): (DatedRef & { prep: CallPrep }) | null {
+  if (!bookingsOnly(it)) return null
+  const calls = datedOf(it).filter(d => d.call === true)
+  const ref = calls.find(d => d.prep === 'needs_you') ?? calls[0]
+  return ref && isCallPrep(ref.prep) ? { ...ref, prep: ref.prep } : null
+}
 
 /**
  * ⛔ (0.7.123) The dot of a client whose only due work is booked calls (`prepOnly`). Rob, 2026-12-10: "It should be a different
@@ -1498,6 +1526,11 @@ export function cleanText(text: unknown, max: number): string {
   const kept = (typeof text === 'string' ? text : '').normalize('NFC').replace(/[^\p{L}\p{N} .,&'()/-]/gu, ' ')
   return kept.replace(/ +/g, ' ').trim().slice(0, max).trim()
 }
+/** (0.7.194) A question from the feed: `cleanText`, with the marks a question needs (? ! : ; $ %). ⛔ Never a quote mark: it is shown inside quotes. */
+export function cleanQuestion(text: unknown, max: number): string {
+  const kept = (typeof text === 'string' ? text : '').normalize('NFC').replace(/[^\p{L}\p{N} .,&'()/?!:;$%-]/gu, ' ')
+  return kept.replace(/ +/g, ' ').trim().slice(0, max).trim()
+}
 /** A client or project name, as it may go into a kickoff, a result, a thread title or a tool argument. */
 export const cleanName = (name: unknown): string => cleanText(name, 80)
 /** A thread's title, as it may be shown in a sentence. */
@@ -1987,6 +2020,10 @@ function ownReason(it: QueueItem): string {
 function meetingsReason(it: QueueItem, committed: number): string | null {
   if (!bookingsOnly(it)) return null
   const one = committed === 1 ? cleanText(String(it.taskTitles[0] ?? '').slice(BOOKING_PREFIX.length), 80) : ''
+  // (0.7.194) where the prep stands, when OW says (`callPrepRef`)
+  const prep = callPrepRef(it)?.prep
+  if (prep === 'needs_you') return `your answer on the prep for ${one ? `your ${one}` : `one of ${several(committed, 'upcoming meeting')}`}`
+  if (prep === 'prep_ready') return one ? `your ${one}, and its prep is ready` : `${several(committed, 'upcoming meeting')}, and the prep for the first is ready`
   return one ? `the prep for your ${one}` : `${several(committed, 'upcoming meeting')} to prep`
 }
 
@@ -3425,7 +3462,9 @@ function build(feed: Feed, now: number, cut: number = listCutoff(now)): QueueIte
         const starts = Number.isFinite(startBy) && startBy < due ? { start: startBy } : {}
         const call = !etaAsk && !assignAsk && typeof tk.title === 'string' && tk.title.startsWith(BOOKING_PREFIX)
         const title = cleanText(call ? tk.title.slice(BOOKING_PREFIX.length) : tk.title, MATE_TITLE_MAX) || 'Untitled ticket'
-        const ref: DatedRef = { id: tk.ticket_id.toLowerCase(), title, due, ...starts, ...(etaAsk ? { ask: 'eta' as const } : assignAsk ? { ask: 'owner' as const } : call ? { call: true as const } : {}) }
+        const ref: DatedRef = { id: tk.ticket_id.toLowerCase(), title, due, ...starts, ...(etaAsk ? { ask: 'eta' as const } : assignAsk ? { ask: 'owner' as const } : call ? { call: true as const } : {}), ...(call && due > now && isCallPrep(tk.call_prep_state) ? { prep: tk.call_prep_state } : {}) }
+        const question = ref.prep === 'needs_you' ? cleanQuestion(tk.call_prep_question, 300) : ''
+        if (question) ref.question = question
         it.dated = [...datedOf(it), ref].sort((a, b) => (a.start ?? a.due) - (b.start ?? b.due))
       }
       if (undatedRow && !etaAsk) undated(it)
@@ -3975,6 +4014,9 @@ function taskWhat(it: QueueItem): string {
   if (it.tasks === 0 && mates.length) return mates.some(m => m.eta) ? 'no ETA' : 'past ETA'
   // (0.7.123) only booked calls: `prep` (Rob, 2026-12-10: "Yeah, prep."); ⛔ (0.7.135) `reply` once one's intake is under way
   // (Rob, 2026-12-15: "Reply" after they book)
+  // ⛔ (0.7.194) or where the call's prep stands, when OW says
+  const prep = callPrepRef(it)?.prep
+  if (prep) return CALL_PREP_WORDS[prep]
   if (bookingsOnly(it)) return intakeUnderWay(it) ? 'reply' : PREP_WHAT
   return 'task'
 }
@@ -3985,6 +4027,8 @@ export function dueLine(it: QueueItem, now: number): string {
   // what is due before it after it (`reply ready due tomorrow 9 PM · task overdue 15d, due Nov 9`)
   const due = shownDueOf(it, now)
   const part = soonerPartOf(it)
+  // (0.7.194) `needs you, call Fri 4 PM`: the call is then, the answer is not due then
+  if (Number.isFinite(due) && prepOnly(it) && callPrepRef(it)) return `${whatOf(it)}, call ${clockText(due, now)}`
   if (Number.isFinite(due)) return `${whatOf(it)} ${whenText(due, now)}${part ? ` · ${partWhen(part, now)}` : ''}`
   const behind = internalBehindAt(it, now)
   // (R17) nothing due: what it is, and no clock
