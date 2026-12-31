@@ -251,13 +251,16 @@ export function serverWhyIn(text: unknown, now: number): PinWhy | null | undefin
  * Why a server thread is pinned, for the server's own job (the control tower's server-why.mjs), which writes it down for the bridge in
  * that thread. `items`: its clients' own items, none for a thread that is no client's; `ask` and `box`: its own question; `missed`: a run
  * it waits on has not reported, or failed. Null: nothing holds it.
+ * ⛔ (0.7.192) `client`: the names of the thread's clients, '' for a thread that is no client's. A client's thread with nothing due but a
+ * question was told "This is not a client's thread" (2026-12-30). A job from before gives none, and it is read by the items alone.
  */
-export function serverWhyOf(o: { items?: readonly QueueItem[]; ask?: { type: unknown; ask: string; answered?: number } | undefined; box?: boolean; missed?: boolean; now: number }): PinWhy | null {
+export function serverWhyOf(o: { items?: readonly QueueItem[]; ask?: { type: unknown; ask: string; answered?: number } | undefined; box?: boolean; missed?: boolean; client?: string; now: number }): PinWhy | null {
   const items = o.items ?? []
   const asked = o.box ? [askHold('only-you', '', { box: true })] : o.ask && isAnswerType(o.ask.type) ? [askHold(o.ask.type, o.ask.ask, { answered: o.ask.answered !== undefined })] : []
   const missed: Hold[] = o.missed ? [{ what: 'A run this thread waits on failed, or did not report on time', clears: 'the run is checked and this thread says "waiting clear"', need: 'yes' }] : []
   // a thread that holds two clients names whose each item is
   const theirs = items.flatMap(it => holdsOf(it, o.now).map(h => (items.length > 1 ? { ...h, what: `${it.client}: ${h.what}` } : h)))
   const holds = [...asked, ...missed, ...theirs]
-  return holds.length ? { client: items.map(it => it.client).join(', '), holds, ...(items.length ? {} : { keeps: 'plain' as const }) } : null
+  const client = items.map(it => it.client).join(', ') || cleanName(o.client ?? '')
+  return holds.length ? { client, holds, ...(items.length || client ? {} : { keeps: 'plain' as const }) } : null
 }

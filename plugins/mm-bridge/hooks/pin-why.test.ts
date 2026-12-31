@@ -187,6 +187,19 @@ describe('0.7.189: the words', () => {
     expect(two?.holds.map(h => h.what.split(':')[0])).toEqual(['Cedar Dental', 'Acme Roofing'])
   })
 
+  test("⛔ (0.7.192) serverWhyOf: a client's thread with nothing due but its question is still that client's; '' is no client's", () => {
+    const ask = { type: 'send', ask: 'Send the reply?' }
+    const theirs = serverWhyOf({ ask, client: 'Cedar Dental', now: NOW })
+    expect(theirs).toEqual({ client: 'Cedar Dental', holds: [askHold('send', 'Send the reply?')] })
+    expect(pinNote(theirs as PinWhy)).not.toContain("not a client's thread")
+    expect(serverWhyOf({ ask, client: '', now: NOW })?.keeps).toBe('plain')
+    // a job from before gives none: read by the items alone, as it was
+    expect(serverWhyOf({ ask, now: NOW })).toEqual({ client: '', holds: [askHold('send', 'Send the reply?')], keeps: 'plain' })
+    // what is due names its own client
+    expect(serverWhyOf({ items: [itemOf(feed(), ACME)], client: 'Someone Else', now: NOW })?.client).toBe(itemOf(feed(), ACME).client)
+    expect(serverWhyOf({ client: 'Cedar Dental', now: NOW })).toBe(null)
+  })
+
   test('isTicketRoute: a write to a ticket, by the helper or the route; never a read, a create or a dry look at the script', () => {
     const helper = 'node ~/.claude/skills/team-api-gateway/scripts/mm-api.mjs ext'
     expect(isTicketRoute(`${helper} POST /ticket-status --body '{"ticket_id":"x"}'`)).toBe(true)

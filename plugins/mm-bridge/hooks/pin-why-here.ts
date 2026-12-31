@@ -19,6 +19,7 @@ import { askApp, currentFor, satelliteHere, sessOf, storeGet, whyHere } from './
 import { SIGNED_GO } from './register-pure'
 import type { Last, Pin } from './register-pure'
 import { knownSelf, selfId } from './register-state'
+import { goneHere } from './sent-here'
 import { declaredOf, ownerOf, runState, runWaitWhy, runWaitsOf } from './threads'
 import type { Declared } from './threads'
 import { serverSelf } from './waits'
@@ -149,6 +150,15 @@ export async function promptWhy($: EngineInterface, text: string, read: Read): P
   }
 }
 
+/** (0.7.192) What a prompt tells the thread once of a package that has gone (sent-here.ts): with a prompt that may carry a note, by the same rule. `undefined`: nothing. ⛔ Never throws. */
+export async function promptGone($: EngineInterface, text: string): Promise<{ key: string; at: number; text: string } | undefined> {
+  try {
+    return SIGNED_GO.test(text.trim()) || !(await maySay($)) ? undefined : await goneHere($)
+  } catch {
+    return undefined
+  }
+}
+
 /** A turn of the main conversation begins: its wrap_up may be sent back once, and what only the app or OW knows is asked for meanwhile. */
 export async function whyTurnBegan($: EngineInterface, read: Read): Promise<void> {
   here.held = false
@@ -195,8 +205,14 @@ export async function wrapUp($: EngineInterface, input: { ask?: unknown; recap?:
   }
 }
 
-/** `mm why`: this thread's list in words; with none, the band's own sentence for a client's thread. */
+/** `mm why`: this thread's list in words; with none, the band's own sentence for a client's thread. (0.7.192) What the thread is still to be told of a package that has gone stands first. */
 export async function whyAnswer($: EngineInterface, read: Read): Promise<string> {
+  const gone = await goneHere($)
+  const why = await whySaid($, read)
+  return gone ? `${gone.text}\n\n${why}` : why
+}
+
+async function whySaid($: EngineInterface, read: Read): Promise<string> {
   const why = await pinWhyHere($, read, 'read')
   if (why || (await satelliteHere($)) || (await laneHere($))) return whyText(why)
   const last = await storeGet<Last | null>($, 'mm.last', null)

@@ -18,7 +18,7 @@ import { SERVER_NAME_FIRST_MS, SERVER_NAME_MS, giveServerName, noteServerWork, q
 import { giveServerNews } from './server-news'
 // (0.7.189) why this thread is pinned, given to its Claude: with a prompt, at the turn's end, and as `mm why`
 import { CLEAR_PIN } from './pin-why'
-import { SETTLED_AFTER_MS, noteSettled, pressClearPin, promptWhy, takeSettled, whyAnswer, whyStatus, whyTurnBegan, wrapUp } from './pin-why-here'
+import { SETTLED_AFTER_MS, noteSettled, pressClearPin, promptGone, promptWhy, takeSettled, whyAnswer, whyStatus, whyTurnBegan, wrapUp } from './pin-why-here'
 import {
   LABEL, THREAD_ID, autoLinkFate, autoLinkFor, bandWords, buttonLabel, claimText, clientThreads, declaredOther, foldGroups, hasWaiting, isStillOpenRow, kickoffText, onlyClients,
   newerThreadFor, openCommand, ownerOf, platformOf, recommend, feedRowsOf, threadIndex,
@@ -272,7 +272,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.191'
+export const VERSION = '0.7.192'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -776,6 +776,20 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // here has and that is over goes first, and the question that waited behind it is that thread's again
   let owHeard: unknown = null
   const owWaits = (await matchWaits($, owOf($), declared, now, sid => ({ projectId: clientOfThread(sid), title: live.get(sid)?.title }), body => endSteps(declared, clicksOf((owHeard = body))))) ?? []
+  // ⛔ (0.7.192; the owner, 2026-12-30: "That's a bug that should be fixed, probably.") A question about a reply package that has gone since, sent
+  // or closed by anyone, is over (`packageGone`: anything unclear keeps it). Off the record here, so the pin below follows what is due;
+  // OW and the thread are told once the store has taken it (where `mm.waiting` is written back)
+  const packagesGone = new Map<string, { asked: number; gone: Gone }>()
+  for (const [sid, d] of Object.entries(declared)) {
+    const own = ownAsk(d)
+    const pid = own ? clientOfThread(sid) : undefined
+    const gone = own && pid ? packageGone(own, [pid], feed) : null
+    if (!own || !gone) continue
+    packagesGone.set(sid, { asked: own.at, gone })
+    const steps = withoutOwn(d)
+    if (steps) declared[sid] = steps
+    else delete declared[sid]
+  }
   /**
    * ⛔ (0.7.70, Rob 2026-11-24: "it should probably unpin and then only repin after the run goes or it fails") What each linked
    * thread said it waits on: scheduled runs (`mm waiting scheduled`), as this pass read it, with each due run's report looked
@@ -1635,7 +1649,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     }
   const placed = owWaits.length
     ? await placeAsks($, {
-        ow: owOf($), rows: owWaits.filter(w => !ended.has(w.sid)), declared, now, machine: (await machineIdOf($)) ?? '', profile: await profileKeyOf($),
+        ow: owOf($), rows: owWaits.filter(w => !ended.has(w.sid) && !packagesGone.has(w.sid)), declared, now, machine: (await machineIdOf($)) ?? '', profile: await profileKeyOf($),
         personHere,
         place: sid => {
           const s = live.get(sid)
@@ -2649,8 +2663,16 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   // (0.7.168) the store's copy read as this pass read it, its keys in one order: `applyChanges` never changes one written in another
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
     for (const [sid, d] of Object.entries(declaredOf(fresh))) fresh[sid] = d
-    return applyChanges(fresh, declaredWas, declared)
+    const changed = applyChanges(fresh, declaredWas, declared)
+    // (0.7.192) a question answered or asked again while this pass ran stands: nothing is said of it
+    for (const [sid, { asked }] of packagesGone) if (ownAsk(declaredIn(fresh, sid))?.at === asked) packagesGone.delete(sid)
+    return changed
   })
+  for (const [sid, { gone }] of packagesGone) {
+    await noteGone($, sid, gone)
+    await clearWait($, owOf($), sid, 'cleared')
+    await logAuto($, `thread ${sid}: the package it asked about was ${gone.status} at ${new Date(gone.at).toISOString()}, so its question is over`)
+  }
   // (0.7.155) and the questions OW holds for threads here with nothing on this computer's record
   await adoptWaits($, placed.adopt)
   // (0.7.70) and the scheduled waits: the reports this pass found, and the waits it ended or let go
@@ -3081,10 +3103,13 @@ import { WAIT_OVER, adoptWaits, askName, asksNote, bringAsks, clearWait, dropAsk
 import type { Ow } from './waits'
 import { boxesOf, NEXT_TURN_MS, openBoxes, turnActedOn, withBoxes } from './boxes'
 import { dropLaneRun, dropLaneWait, keepLaneRun, keepLaneWait, laneAnswer, laneAnswered, laneHere } from './lane-ask'
+import { forgetGone, noteGone } from './sent-here'
+import { packageGone } from './sent-packages'
+import type { Gone } from './sent-packages'
 import { hubOf } from './hub-name'
 import { pinnedThere, serverPins } from './server-pins'
 import { NOT_PINNED_HEADING, drawNotPinned, listUnread, notPinnedAfter, notPinnedPass, notPinnedStatus } from './not-pinned'
-import { LANE_GUARD_LEAD, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
+import { LANE_GUARD_LEAD, LANE_STATUS, LANE_WAIT_CLEARED, LANE_WAIT_NOT_KEPT, laneRunNoted, laneWaitNoted } from './lane-waits'
 import { noteStartWhy, startWhyNow } from './start-why'
 // (0.7.184) where the person's new client threads open: their server, or this computer first
 import { HERE_BECAUSE_ASKED, forgetHeld, heldNow, holdForServer, leftToServer, onTheServer, OPEN_ON_UNREAD, openOnLine, openOnShown, openOnWords, saveWorkOn, workOnKept, workOnOf } from './work-on'
@@ -8594,6 +8619,7 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
   if (verb === 'status') {
     const last = await storeGet<Last | null>($, 'mm.last', null)
     const paused = Boolean(await $.store.get('mm.paused'))
+    const lane = await laneHere($)
     const lease = await storeGet<{ owner: string; until: number } | null>($, 'mm.lease', null)
     const links = await storeGet<Record<string, string>>($, 'mm.links', {})
     // the pins the person took off and that are still off: of threads linked to a client now
@@ -8609,14 +8635,15 @@ async function runCommand($: EngineInterface, args: string, by: By, press = fals
       // (0.7.184) and which of them are pinned nowhere, as the side panel says it. ⛔ Not on a server, nor paused: the stored copy is old there
       ...(paused || (await satelliteHere($)) ? [] : notPinnedStatus(last)),
       ...(late > 0 ? [`${split.behind > 0 ? teamSplitText(split) : `${LATE_WITH_TEAM}: ${late}`} (${teamLateWho(team)})`] : []),
-      `linked threads: ${Object.keys(links).length} · this thread: ${await selfId($)}`,
+      // ⛔ (0.7.192) a thread the server runs by itself has no id in the app, and its bridge is paused there on purpose: it says what does its work
+      `linked threads: ${Object.keys(links).length}${lane ? '' : ` · this thread: ${await selfId($)}`}`,
       // (0.7.189) and how much holds this one's pin
       ...(await whyStatus($, () => fetchFeed($))),
       // (0.6.0) every thread with a current project, and the second threads among them
       await currentLine($),
       `pins you took off: ${off}`,
       `poller: ${lease?.owner === (await instanceId($)) ? 'this thread' : 'another thread'}`,
-      paused ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
+      lane ? LANE_STATUS : paused ? PAUSED_SAID : 'paused: false', ...(await satelliteLines($)), ...(await idleLines($)), ...(await reapedLines($, await $.clock.now())),
       `alerts (a notification for a new pin, a sound for a pin or a package): ${alertsOn(await $.store.get(ALERTS_SWITCH)) ? 'on' : 'off'}`,
       `auto-update: ${(await autoStartOn($)) ? 'on' : 'off'}`,
       // ⛔ (0.7.136, Rob 2026-12-15) how many threads work at once here, and why: memory, pressure, load and the plan's tier
@@ -10334,7 +10361,8 @@ async function answerCommand($: EngineInterface, arg: string): Promise<string> {
       return LANE_WAIT_CLEARED
     }
     const at = await $.clock.now()
-    if (!(await keepLaneWait($, lane, { type: asked.type, ask: asked.ask, at }))) return LANE_WAIT_NOT_KEPT
+    if (!(await keepLaneWait($, lane, { type: asked.type, ask: asked.ask, at, ...(asked.pkg ? { pkg: asked.pkg } : {}) }))) return LANE_WAIT_NOT_KEPT
+    await forgetGone($, lane)
     // (0.7.182) a question replaces a wait on runs, as on a computer: the thread waits on the person now
     await dropLaneRun($, lane)
     return laneWaitNoted(ANSWER_LABEL[asked.type])
@@ -10357,7 +10385,8 @@ async function answerCommand($: EngineInterface, arg: string): Promise<string> {
   const internal = linkedTo !== undefined && (INTERNAL_PROJECTS.has(linkedTo) || listedIn(last).some(i => i && i.projectId === linkedTo && i.internal === true) || (await storeGet<Record<string, Pin>>($, 'mm.pins', {}))[me]?.internal === true)
   const pid = linkedTo !== undefined && isUuid(linkedTo) && !internal ? linkedTo : undefined
   const at = await $.clock.now()
-  const said: Declared = { type: asked.type, ask: asked.ask, at, ...(pid ? {} : { loose: true as const }) }
+  const said: Declared = { type: asked.type, ask: asked.ask, at, ...(pid ? {} : { loose: true as const }), ...(asked.pkg ? { pkg: asked.pkg } : {}) }
+  await forgetGone($, me)
   await patchStore<Record<string, Declared>>($, 'mm.waiting', {}, fresh => {
     // (0.7.190) a step that needs a click stands before it until its answer
     fresh[me] = withOwn(declaredIn(fresh, me), said)
@@ -11210,6 +11239,9 @@ export const register: Register = on => {
     if (text.includes(SWITCH_PREP_CARD_LEAD)) void switchPrepPressed($).catch(err => noteFailure($, 'switch prep: the press', err))
     const origin = (e.origin as { kind?: string } | undefined)?.kind
     let sentence: string | undefined
+    // ⛔ (0.7.192) before the prompt can answer the question: one about a package that has gone is over, and the thread is told so, once.
+    // Never with a command (no turn may follow one)
+    const gone = (e as { command?: unknown }).command === undefined ? await promptGone($, text) : undefined
     try {
       // (0.5.3) the person going on in a client's thread while a chip to replace it waits: a claim in place
       // (before the marker is read: a kickoff never claims, and the link is as it was)
@@ -11243,11 +11275,13 @@ export const register: Register = on => {
     // approved to close out a thread") a pinned thread's Claude gets what holds its pin, in a note only it reads: the person's words
     // stay as they typed them. Never with a command (no turn may follow one), nor with the words that sign a package
     const why = (e as { command?: unknown }).command === undefined ? await promptWhy($, text, () => fetchFeed($)) : undefined
-    const told = why ? { ...e, context: [...((e as { context?: readonly string[] }).context ?? []), why] } : e
+    const notes = [gone?.text, why].filter((n): n is string => Boolean(n))
+    const told = notes.length ? { ...e, context: [...((e as { context?: readonly string[] }).context ?? []), ...notes] } : e
     // R5: a kickoff for a client another linked thread already has carries Rob's sentence, last; (0.7.11) and the first
     // prompt after a switch of Claude profiles, its one line
     const entered = await next(sentence ? { ...told, text: `${text}\n\n${sentence}` } : told)
     if (pageGo && !(entered as { drop?: unknown } | undefined)?.drop) pagePressing = pagePress($, pageGo)
+    if (gone && !(entered as { drop?: unknown } | undefined)?.drop) await forgetGone($, gone.key, gone.at)
     // ⛔ (0.7.101, the speed pass, 2026-12-03) Bookkeeping that changes nothing the prompt carries runs once the prompt is on its way:
     // each store read is a read of the whole store file, and noting the person's prompt was four of them, two folder files and a
     // write ahead of every prompt. In order: (0.5.4, C3) the person is working in this thread now; (0.6.0) the Tracking part, the
