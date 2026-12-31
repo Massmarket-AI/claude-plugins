@@ -2671,7 +2671,7 @@ describe('0.7.18 A (Rob, 11-03: "it can always repin the oldest one"): a client 
 // that name, but it looks only in the app's list, which holds the 60 most recently active threads: the two were last active
 // on 10-19 and 10-20, and 93 open threads of that profile were more recent. When another thread sent each one a message at
 // 16:50 (both went to the top of the list), the next sync, at 16:51:11, linked Swift by that very rule. Here Apex Process
-// Partners stands for Agile, and Linden Law (project "Linden Law — Jo Park") for Walden Law; `unlisted` threads are open
+// Partners stands for Swift, and Linden Law (project "Linden Law — Jo Park") for Walden Law; `unlisted` threads are open
 // but older than the app's 60 most recent, so the app answers for them only when asked by id.
 describe('0.7.20 (Rob, 11-04: "Yes, fix it"): a client\'s thread here is found by its name, never counted as missing', () => {
   const APEX = '44444444-4444-4444-8444-444444444444'

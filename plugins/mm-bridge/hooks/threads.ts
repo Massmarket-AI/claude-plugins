@@ -612,7 +612,7 @@ function markedOf(projectId: string, links: Readonly<Record<string, string>>, fe
  *   the marker    `markedThreads`: the thread opened with the client's [mm-link] marker, or (0.7.6) an Update carried
  *                 that marker into it, or (0.7.6) it was the client's linked thread when the app showed it archived
  *   the last send `given` (`mm.sent`): the thread the bridge last gave this client's kickoff to, dated when it went.
- *                 Every Update carries the client's marker, and before 0.7.6 that was recorded nowhere else (Leader
+ *                 Every Update carries the client's marker, and before 0.7.6 that was recorded nowhere else (Beacon
  *                 Northfork, 10-27: a thread holding an Update with its marker, unlinked, and a new thread offered)
  * A thread in both is dated by the later of the two. ⛔ Every rule of `markedThreads` holds for each: never a thread
  * linked to any client, one the person unlinked, one a client was moved off (`released`), one reached by sessions of
