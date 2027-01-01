@@ -748,6 +748,12 @@ export function noteAwake(id: string, now: number): number {
   return run.since
 }
 
+/** (0.7.197) Since when this session has ticked without a break, as of now: a gap since its last tick is a break too. Undefined before its first tick. */
+export function awakeSince(id: string, now: number): number | undefined {
+  const run = awake.get(id)
+  return run && (now - run.last > AWAKE_GAP_MS || now < run.last ? now : run.since)
+}
+
 /**
  * ⛔ (0.7.117, OW ticket 5ca6ac05) After the sync this thread made as the lease's holder: the threads the app still runs whose
  * bridge stopped there (stopped.ts says how they are found). Kept in `mm.stopped` for every thread's band and pane, written
