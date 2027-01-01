@@ -6,7 +6,7 @@ import type { On } from 'claude-code'
 import { describe, expect, test } from 'claude-code/testing'
 import type { Feed, FeedAsk, FeedQueueTicket, FeedTicket } from './queue'
 import { INTERNAL_OPS, SELF_FUNNEL, buildLists, queueMore, queuedOf, shownQueue } from './queue'
-import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, noteKickoffGiven, noteSalesGiven, routeSync, splitFeed, ticketDepartment } from './departments'
+import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, noteKickoffGiven, noteSalesGiven, routeSync, splitFeed, ticketDepartment, withoutOutreach } from './departments'
 import type { DeptSent } from './departments'
 import type { AppThread } from './threads'
 import { NOW, HOUR, LONG, ME, SELF, ago, feed, world, sends, thread, tickOnce, mm } from './register-world.test-helper'
@@ -266,6 +266,36 @@ describe('0.7.160: the self-funnel project\'s tickets are in the queue', () => {
   test('a client\'s ticket in the queue is still nobody\'s', () => {
     const l = buildLists(queueFeed([queued(1, { project_id: '11111111-1111-1111-1111-111111111111' })]), NOW)
     expect([...l.queue, ...l.teammate, ...l.checking]).toEqual([])
+  })
+})
+
+describe('0.7.198: our own outreach\'s tickets are the outreach thread\'s while a server holds it', () => {
+  const rows = [queued(1), queued(2, FUNNEL_ROW), queued(3, { ...FUNNEL_ROW, department: 'Sales and outreach' })]
+  const older = [queued(4, FUNNEL_ROW), queued(5)]
+  const all = () =>
+    ({ ...queueFeed(rows), tickets: { internal_queue: rows, internal_queue_older: older }, summary: { internal_queue_total: 9, internal_queue_active_total: 6, internal_queue_older_total: 3 } }) as Feed
+  const ids = (list: FeedQueueTicket[] | undefined) => list?.map(t => t.ticket_id)
+
+  test('held there: off the internal project\'s row, and off its counts', () => {
+    const f = withoutOutreach(all(), true)
+    expect([ids(f.tickets?.internal_queue), ids(f.tickets?.internal_queue_older)]).toEqual([[ticketId(1)], [ticketId(5)]])
+    expect(f.summary).toEqual({ internal_queue_total: 6, internal_queue_active_total: 4, internal_queue_older_total: 2 })
+    expect(buildLists(f, NOW).queue[0]?.queue?.tickets.map(t => t.id)).toEqual([ticketId(1)])
+  })
+
+  test('⛔ not held: the feed itself, so no ticket is listed nowhere', () => {
+    const f = all()
+    expect(withoutOutreach(f, false)).toBe(f)
+  })
+
+  test('⛔ its dated tickets, an ask and a feed with none of its tickets are untouched', () => {
+    const due = queued(6, { ...FUNNEL_ROW, due_at: new Date(NOW + 2 * HOUR).toISOString() })
+    const f = { ...all(), tickets: { internal_queue: rows, due_today: [due] } } as Feed
+    expect(withoutOutreach(f, true).tickets?.due_today).toEqual([due])
+    const none = queueFeed([queued(1)])
+    expect(withoutOutreach(none, true)).toBe(none)
+    const bare = { ...none, tickets: undefined } as Feed
+    expect(withoutOutreach(bare, true)).toBe(bare)
   })
 })
 
