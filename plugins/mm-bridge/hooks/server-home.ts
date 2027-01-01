@@ -140,6 +140,16 @@ export function holdOf(home: ServerHome | null | undefined, projectId: string, n
 export const heldThere = (home: ServerHome | null | undefined, projectId: string, now: number): boolean => holdOf(home, projectId, now)?.how === 'here'
 
 /**
+ * ⛔ (0.7.197) How long after the person last wrote in a thread here it is the one they work in, though a server holds that client too. Rob,
+ * 2026-12-30: "we just only need one of each pinned at any given time". The server starts a client's thread while their computer sleeps; back at
+ * the computer they go on in the thread they had. That one is then pinned and named as any other, and the server takes its own pin off
+ * (`pinSide` in the server's server-owner.mjs). Nothing else changes: no update goes into it and none is started. The four hours are Claude's.
+ */
+export const IN_USE_MS = 4 * 3_600_000
+/** Whether they wrote in it that lately. Pure. */
+export const inUseHere = (wroteAt: unknown, now: number): boolean => typeof wroteAt === 'number' && now >= wroteAt && now - wroteAt < IN_USE_MS
+
+/**
  * ⛔ (0.7.182, Rob 2026-12-27: "yeah when a send is scheduled its supposed to unpin") Whether that thread waits only on runs already armed,
  * by a report of the last hour: until the server's job ends the wait, its client does not need the person. It is on no list of who does,
  * pinned or not, and in no count, alert or report of this computer's; and it still has its thread. Pure.

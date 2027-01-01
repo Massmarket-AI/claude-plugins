@@ -224,6 +224,41 @@ describe('the old thread on this computer', () => {
     expect(old(w).pinned).toBe(true)
   })
 
+  // 0.7.197: 2027-01-01. Six minutes between two wakes is no longer a gap than between two syncs of a Mac that is awake.
+  test('⛔ our pin the app put back between two short wakes comes off again', LONG, async ($, on) => {
+    const at = NOW - 6 * 60_000
+    const w = withOld(on, [mac(), server(HELD)], null, took({ at, from: at, last: at }))
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(old(w).pinned).toBe(false)
+    expect(pinsOf(w)[OLD]?.byUs).toBe(false)
+  })
+
+  // 0.7.197. Rob, 2026-12-30: "we just only need one of each pinned at any given time": the one they write in
+  const wrote = (hours: number): Opts => ({ store: { 'mm.links': { [CEDAR]: OLD }, 'mm.seen': { [OLD]: { tick: NOW, human: NOW - hours * HOUR } } }, bridgePins: () => ({ status: 200, body: { ok: true } }) }) as unknown as Opts
+  test('⛔ one they write in is no old copy: pinned and named here as any other, and said so to OW; nothing is started and no update goes in', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], null, wrote(1), { pinned: false })
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(old(w).pinned).toBe(true)
+    expect(old(w).title).toContain('Cedar Dental')
+    expect(pinsOf(w)[OLD]?.byUs).toBe(true)
+    const said = (w.pinPosts.at(-1)?.body as { items?: Rec[] } | undefined)?.items ?? []
+    expect(said.filter(i => i.project_id === CEDAR)).toMatchObject([{ pinned: true }])
+    expect(starts(w)).toEqual([])
+    expect(w.acted().filter(c => c.tool === 'send_message')).toEqual([])
+  })
+
+  test('⛔ four hours after they last wrote there it is an old copy again, and our pin comes off', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], null, wrote(3.9), { pinned: false })
+    await tickOnce($, w)
+    expect(old(w).pinned).toBe(true)
+    await minutesOn(w, 12)
+    expect(old(w).pinned).toBe(false)
+    expect(pinsOf(w)[OLD]?.byUs).toBe(false)
+    expect((w.stored['mm.unpinned'] as Rec | undefined)?.[OLD]).toBe(undefined)
+  })
+
   // 0.7.195: 2026-12-31, 06:01. A Mac that woke for ten seconds could not ask OW about the server, and pinned the old copies.
   test('⛔ the look at the server fails after a sleep: the old copy gets no pin, no name, and nothing is started', LONG, async ($, on) => {
     const seen = NOW - 9 * HOUR
