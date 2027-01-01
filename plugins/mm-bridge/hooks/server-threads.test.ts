@@ -9,6 +9,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 import { profileHash } from './here'
 import type { Last, Pin } from './register-pure'
+import { INTERNAL_OPS, SELF_FUNNEL } from './queue'
 import { ON_SERVER, QUEUED_THERE, heldWith, holdOf, queuedThere, readHome, readMark, serverRows, serverThreads } from './server-home'
 import type { ServerHome } from './server-home'
 import {
@@ -621,5 +622,31 @@ describe('a client queued on the server', () => {
     await tickOnce($, w)
     expect(lastOf(w).recs[CEDAR]).toMatchObject({ state: 'current', reason: WORDS })
     expect([lastOf(w).rowPins, lastOf(w).pinned, lastOf(w).held]).toEqual([{}, 0, { [CEDAR]: QUEUED_THERE }])
+  })
+})
+
+describe('0.7.198: our own outreach, whose thread runs on the server', () => {
+  const row = (n: number, project_id: string) => ({ ticket_id: `0000000${n}-0000-4000-8000-000000000000`, id: `0000000${n}-0000-4000-8000-000000000000`, project_id, project_name: 'Made up', title: `Item ${n}`, severity: 'low', assignee_email: ME, internal: project_id === INTERNAL_OPS, queue_tier: 'now', queue_rank: n, queue_reason: 'made up' })
+  const queue = () => ({ ...feed([]), role: 'founder', tickets: { internal_queue: [row(1, INTERNAL_OPS), row(2, SELF_FUNNEL)] }, summary: { internal_queue_total: 2 } })
+  const outreach = (key: string) => server(null, { items: [{ project_id: SELF_FUNNEL, client: null, by: 'bridge', profile_key: key, account: 'goso', link: LINK, pinned: true }] })
+  const listed = (w: W) => lastOf(w).items.find(i => i.projectId === INTERNAL_OPS)?.queue?.tickets.map(t => t.title)
+  const at = (on: On, devices: Rec[]) => home(on, devices, { startMissing: false, feed: queue() } as unknown as Opts)
+
+  test('on this same profile: its ticket is not on the internal project\'s row', LONG, async ($, on) => {
+    const w = at(on, [mac(), outreach(HERE)])
+    await tickOnce($, w)
+    expect(listed(w)).toEqual(['Item 1'])
+  })
+
+  test('⛔ on another account, or nowhere: it stays on the row', LONG, async ($, on) => {
+    const w = at(on, [mac(), outreach(OTHER)])
+    await tickOnce($, w)
+    expect(listed(w)).toEqual(['Item 1', 'Item 2'])
+  })
+
+  test('⛔ no server: it stays on the row', LONG, async ($, on) => {
+    const w = at(on, [mac()])
+    await tickOnce($, w)
+    expect(listed(w)).toEqual(['Item 1', 'Item 2'])
   })
 })

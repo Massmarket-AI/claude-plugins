@@ -3,7 +3,7 @@ import type { Elements, EngineInterface, Register, RenderElement } from 'claude-
 import type { MmBand, MmBrowser, MmBrowserAsk, MmBrowserChoice, MmCard, MmFolds, MmTeamNow, MmLineAsk, MmLineChoice, MmNotice, MmPeople, MmPerson, MmProject, MmQueue, MmSuggestion, MmTeam, MmTrack, MmTrackLine, MmView } from '../types'
 
 import {
-  INTERNAL_OPS, INTERNAL_PROJECTS, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isHandSend, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
+  INTERNAL_OPS, INTERNAL_PROJECTS, SELF_FUNNEL, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isHandSend, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
   peopleRows, routeChoices, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, threadTitle, titleFor,
   asksMarkdown, needsYouNow, olderHeading, olderMarkdown, openAsks, queueMarkdown, queuedOf, shownText,
   hasDue, clientActivity, isRecent, mayStart,
@@ -272,7 +272,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.197'
+export const VERSION = '0.7.198'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -540,8 +540,13 @@ async function knownActivity($: EngineInterface, feed: Feed, now: number): Promi
  * out a client with no thread here, which may ask the app for up to KICKOFF_NAMED_LOOKUPS threads past its list.
  * ⛔ Sends nothing and starts nothing.
  */
-async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { deep?: boolean; readOnly?: boolean } = {}): Promise<Pass> {
+async function reconcile($: EngineInterface, read: Feed, known?: Pairs, opts: { deep?: boolean; readOnly?: boolean } = {}): Promise<Pass> {
   const now = await $.clock.now()
+  const member = memberText(read.member)
+  // (0.7.177) the threads the person's own servers hold, read once a pass (devices.ts): what each rule below goes by, first this one
+  const serverHome = await serverHomeOf($, { ...owOf($, now), member: async () => (member ? member.toLowerCase() : null), key: () => profileKeyOf($) })
+  // ⛔ (0.7.198) our own outreach's tickets are the outreach thread's while that runs on a server (departments.ts)
+  const feed = withoutOutreach(read, heldThere(serverHome, SELF_FUNNEL, now))
   // (0.7.143, chip routing) the server's room as the feed carries it, for `routeNow`; none sent, none kept
   await $.store.set(SERVER_ROOM_KEY, serverRoomOf(feed.server_room)).catch(() => {})
   // Lists, a client in exactly one. Only `items` pins and is counted. Clients whose reply drafts a teammate holds are
@@ -568,7 +573,6 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.184) and where the person's new client threads open, as this feed says it: nothing when it does not
     ...workOnKept(feed),
   }
-  const member = memberText(feed.member)
   /** (0.7.27) What his page leaves out goes by this, on a redraw from the stored sync too. */
   const founderMark = feed.role === 'founder' ? { founder: true as const } : {}
   // (0.7.188) and which of the list are no client's: the side panel's late counts leave them out, as the Remote Control name does
@@ -611,10 +615,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const canStart = (it: QueueItem): boolean => mayStart(it, lastFrom.get(it.projectId), now, internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId))
   /**
    * ⛔ (0.7.177, Rob 2026-12-27: "the start missing threads should be accurate no matter if the client threads are open on my mac or the
-   * server, it needs to be based off the profile im in") The threads the person's own servers hold, read once a pass (devices.ts), and
-   * what the one rule says of a client's (`holdOf`, server-home.ts). Undefined for a person with no server: nothing below changes.
+   * server, it needs to be based off the profile im in") What the one rule says of a client's thread on the person's own servers (`serverHome`
+   * above; `holdOf`, server-home.ts). It is undefined for a person with no server: nothing below changes.
    */
-  const serverHome = await serverHomeOf($, { ...owOf($, now), member: async () => (member ? member.toLowerCase() : null), key: () => profileKeyOf($) })
   /**
    * (0.7.177) A client's recommendation with the server's word on it: held there, it is that word alone; otherwise the ordinary one, marked.
    * ⛔ A non-client project with a live thread `here` keeps the ordinary one, unmarked: its threads are the person's (`onServer`).
@@ -3150,7 +3153,7 @@ import { HERE_BECAUSE_ASKED, forgetHeld, heldNow, holdForServer, leftToServer, o
 import type { WorkOn } from './work-on'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
-import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
+import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf, withoutOutreach } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { RcEntry, RcRecord, RcWait } from './rc'
 import { stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
