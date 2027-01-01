@@ -69,11 +69,15 @@ const settingsBytes = (home) => {
   }
 };
 
-/** A local stand-in for raw.githubusercontent.com. versions: { <name>: "1.0.11" | { status, body } }. */
+/** A local stand-in for raw.githubusercontent.com. versions: { <name>: "1.0.11" | { status, body } }, or one status for all. */
 function latestServer(versions) {
   const hits = [];
   const server = http.createServer((req, res) => {
     hits.push(req.url);
+    if (typeof versions === "number") {
+      res.writeHead(versions);
+      return res.end(versions + ": Not Found");
+    }
     const m = /^\/plugins\/([^/]+)\/\.claude-plugin\/plugin\.json$/.exec(req.url);
     const v = m ? versions[m[1]] : undefined;
     if (v === undefined) {
@@ -94,7 +98,8 @@ function latestServer(versions) {
 
 /**
  * A fake `claude` that appends { args, cwd } to argv.log. cfg: failOn (an argv prefix that exits 1 with failMessage),
- * sleepMs, bump ({ <id>: version } that `plugin update <id>` writes into installed_plugins.json, as the real CLI does) and
+ * sleepMs, checkout ({ dir, versions }: what `plugin marketplace update` writes as the refreshed marketplace checkout),
+ * say (printed on a success), bump ({ <id>: version } that `plugin update <id>` writes into installed_plugins.json, as the real CLI does) and
  * installs ({ <id>: version } that `plugin install <id>` adds there as a user-scope row).
  */
 function fakeCli(cfg = {}) {
@@ -110,6 +115,13 @@ const args = process.argv.slice(2);
 fs.appendFileSync(path.join(__dirname, "argv.log"), JSON.stringify({ args, cwd: process.cwd() }) + "\\n");
 if (cfg.sleepMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, cfg.sleepMs);
 if (cfg.failOn && args.join(" ").startsWith(cfg.failOn)) { process.stderr.write(cfg.failMessage || "Error: failed\\n"); process.exit(1); }
+if (args[1] === "marketplace" && cfg.checkout) {
+  for (const [name, version] of Object.entries(cfg.checkout.versions)) {
+    const dir = path.join(cfg.checkout.dir, "plugins", name, ".claude-plugin");
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "plugin.json"), JSON.stringify({ name, version }));
+  }
+}
 if (args[0] === "plugin" && args[1] === "update" && cfg.bump && cfg.bump[args[2]]) {
   const file = path.join(process.env.MM_HOOK_HOME, ".claude", "plugins", "installed_plugins.json");
   const doc = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -123,7 +135,7 @@ if (args[0] === "plugin" && args[1] === "install" && cfg.installs && cfg.install
   doc.plugins[args[2]] = [{ scope: "user", version: cfg.installs[args[2]], installedAt: new Date().toISOString() }];
   fs.writeFileSync(file, JSON.stringify(doc, null, 2));
 }
-process.stdout.write("done\\n");
+process.stdout.write((cfg.say || "done") + "\\n");
 `
   );
   let bin;
@@ -351,8 +363,8 @@ test("⛔ a plugin that is not installed (or only at project scope) is never ins
     assert.equal(su.result, "current");
     assert.deepEqual(su.plugins[BRIDGE], { action: "not-installed" });
 
-    // No installed_plugins.json at all: nothing to do.
-    const bare = makeHome({ installed: null });
+    // No installed_plugins.json at all, and the theme turned off: nothing to look up, nothing to do.
+    const bare = makeHome({ installed: null, settings: { enabledPlugins: { [THEME]: false } } });
     await runChild(envFor(bare, { MM_CLAUDE_BIN: cli.bin, MM_PLUGIN_LATEST_BASE: srv.base }));
     assert.deepEqual(cli.calls(), []);
     assert.equal(statusOf(bare).self_update.result, "current");
@@ -496,6 +508,208 @@ test("latest version unreadable: that plugin is skipped; when nothing else is du
   const su = statusOf(home).self_update;
   assert.equal(su.result, "failed");
   assert.match(su.error, /^could not read the latest version of mm-hooks \(.+\), mm-bridge \(.+\)$/);
+});
+
+// ───────────────────────────────────────────────────────────── a repository that is not publicly readable
+
+const MARKET_UPDATE = ["plugin", "marketplace", "update", "massmarket"];
+const defaultCheckout = (home) => path.join(home, ".claude", "plugins", "marketplaces", "massmarket");
+
+/** A home whose known_marketplaces.json records the marketplace checkout at `dir`, in the shape Claude Code writes. */
+function recordCheckout(home, dir) {
+  const row = { source: { source: "github", repo: "Massmarket-AI/claude-plugins" }, installLocation: dir, lastUpdated: "2027-01-01T00:00:00.000Z", autoUpdate: true };
+  fs.writeFileSync(path.join(home, ".claude", "plugins", "known_marketplaces.json"), JSON.stringify({ massmarket: row }));
+}
+
+/** One check against a GitHub that answers `status` for everything. Returns the record, the CLI's argvs and the home. */
+async function privateCheck({ status = 404, home = makeHome(), cli, env = {} }) {
+  const srv = await latestServer(status);
+  try {
+    await runChild(envFor(home, Object.assign({ MM_CLAUDE_BIN: cli.bin, MM_PLUGIN_LATEST_BASE: srv.base }, env)));
+  } finally {
+    await srv.close();
+  }
+  return { home, su: statusOf(home).self_update, argvs: cli.calls().map((c) => c.args) };
+}
+
+test("private: a public answer is used as before, with read_from public and no extra CLI call", async () => {
+  const srv = await latestServer({ "mm-hooks": "1.0.10", "mm-bridge": "0.6.0", "massmarket-theme": "1.0.0" });
+  try {
+    const home = makeHome({ installed: { [HOOKS]: "1.0.10", [BRIDGE]: "0.6.0", [THEME]: "1.0.0" } });
+    const cli = fakeCli();
+    await runChild(envFor(home, { MM_CLAUDE_BIN: cli.bin, MM_PLUGIN_LATEST_BASE: srv.base }));
+    assert.deepEqual(cli.calls(), []);
+    assert.equal(statusOf(home).self_update.result, "current");
+    assert.equal(statusOf(home).self_update.read_from, "public");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("private: 404, 401 and 403 with access update a behind plugin from the recorded checkout, one marketplace update only", async () => {
+  await Promise.all(
+    [404, 401, 403].map(async (status) => {
+      const home = makeHome();
+      const dir = path.join(tmp("mm-up-checkout-"), "massmarket");
+      recordCheckout(home, dir);
+      const cli = fakeCli({ checkout: { dir, versions: { "mm-hooks": "1.0.10", "mm-bridge": "0.6.1" } }, bump: { [BRIDGE]: "0.6.1" } });
+      const before = settingsBytes(home);
+      const { su, argvs } = await privateCheck({ status, home, cli });
+      assert.deepEqual(argvs, [MARKET_UPDATE, ["plugin", "update", BRIDGE, "--scope", "user"]], "HTTP " + status);
+      noYes(cli.calls());
+      for (const c of cli.calls()) assert.equal(c.cwd, fs.realpathSync(home));
+      assert.equal(su.result, "updated");
+      assert.equal(su.read_from, "checkout");
+      assert.deepEqual(su.plugins[BRIDGE], { from: "0.6.0", latest: "0.6.1", to: "0.6.1", action: "updated" });
+      assert.equal(su.plugins[HOOKS].action, "current");
+      assert.match(logLines(home)[0], / read=checkout cli=MM_CLAUDE_BIN$/);
+      assert.equal(settingsBytes(home), before);
+    })
+  );
+});
+
+test("private: already current is current; with no known_marketplaces.json the usual folder is read", async () => {
+  const home = makeHome();
+  const cli = fakeCli({ checkout: { dir: defaultCheckout(home), versions: { "mm-hooks": "1.0.10", "mm-bridge": "0.6.0" } } });
+  const { su, argvs } = await privateCheck({ home, cli });
+  assert.deepEqual(argvs, [MARKET_UPDATE]);
+  assert.equal(su.result, "current");
+  assert.equal(su.read_from, "checkout");
+  assert.equal(su.error, undefined);
+});
+
+test("⛔ private: no GitHub sign-in or access gives the exact words, runs nothing else and leaves the plugins alone", async () => {
+  await Promise.all(
+    [
+      "fatal: could not read Username for 'https://github.com': terminal prompts disabled",
+      "fatal: Authentication failed for 'https://github.com/x/y.git/'",
+      "ERROR: Repository not found.",
+      "git@github.com: Permission denied (publickey).",
+    ].map(async (words) => {
+      const home = makeHome();
+      const before = JSON.stringify(installedOf(home));
+      // An old checkout that says "current": a failed update must not read it.
+      const old = path.join(defaultCheckout(home), "plugins", "mm-hooks", ".claude-plugin");
+      fs.mkdirSync(old, { recursive: true });
+      fs.writeFileSync(path.join(old, "plugin.json"), JSON.stringify({ name: "mm-hooks", version: "1.0.10" }));
+      // The real CLI prints git's words some lines down.
+      const cli = fakeCli({ failOn: "plugin marketplace update", failMessage: "Failed to update marketplace(s): failed on both attempts.\n\nOriginal error: Cloning into 'x'...\n" + words + "\n" });
+      const { su, argvs } = await privateCheck({ home, cli });
+      assert.deepEqual(argvs, [MARKET_UPDATE]);
+      assert.equal(su.result, "failed");
+      assert.equal(su.error, "private repository: this computer is not signed in to GitHub with access to our plugins");
+      assert.equal(su.read_from, undefined, "no version was read");
+      assert.equal(su.plugins[HOOKS].action, "latest-unreadable");
+      assert.equal(JSON.stringify(installedOf(home)), before);
+    })
+  );
+});
+
+test("private: any other failure of the marketplace update, or of reading the checkout, is failed with its scrubbed reason", async () => {
+  const fakeToken = "ghp_" + "a1B2".repeat(9);
+  const home = makeHome();
+  const [other, slow, kept, missing] = await Promise.all([
+    privateCheck({ home, cli: fakeCli({ failOn: "plugin marketplace update", failMessage: `no space left in ${home}/x for https://u:${fakeToken}@github.com/x\n` }) }),
+    privateCheck({ cli: fakeCli({ sleepMs: 5000 }), env: { MM_HOOK_PLUGIN_TIMEOUT_MS: "300" } }),
+    // CLAUDE_CODE_PLUGIN_KEEP_MARKETPLACE_ON_FAILURE: the CLI exits 0 though it fetched nothing.
+    privateCheck({ cli: fakeCli({ say: "Marketplace massmarket was not updated: its remote could not be reached, so its saved copy stays in use" }) }),
+    privateCheck({ cli: fakeCli() }),
+  ]);
+  for (const r of [other, slow, kept, missing]) {
+    assert.equal(r.su.result, "failed");
+    assert.match(r.su.error, /^private repository: /);
+    assert.deepEqual(r.argvs.slice(1), []);
+  }
+  assert.match(other.su.error, /exited 1: no space left in ~\/x/);
+  for (const text of [other.su.error, logLines(home).join("\n")]) {
+    assert.equal(text.includes(fakeToken), false);
+    assert.equal(text.includes(home), false);
+  }
+  assert.match(slow.su.error, /timed out after/);
+  assert.match(kept.su.error, /was not updated: its remote could not be reached/);
+  assert.match(missing.su.error, /marketplace checkout could not be read/);
+});
+
+test("private: a timeout-like read, a 500 or an answer that is not JSON is not a private repository: nothing is run", async () => {
+  const dead = await latestServer({});
+  await dead.close();
+  const silent = http.createServer(() => {});
+  await new Promise((r) => silent.listen(0, "127.0.0.1", r));
+  const broken = await latestServer({ "mm-hooks": { body: "<html>" }, "mm-bridge": { body: "<html>" }, "massmarket-theme": { body: "<html>" } });
+  const failing = await latestServer(500);
+  try {
+    await Promise.all(
+      [dead.base, `http://127.0.0.1:${silent.address().port}/plugins`, broken.base, failing.base].map(async (base) => {
+        const home = makeHome();
+        const cli = fakeCli();
+        await runChild(envFor(home, { MM_CLAUDE_BIN: cli.bin, MM_PLUGIN_LATEST_BASE: base }));
+        assert.deepEqual(cli.calls(), []);
+        const su = statusOf(home).self_update;
+        assert.equal(su.result, "failed");
+        assert.match(su.error, /^could not read the latest version of mm-hooks \(.+\), mm-bridge \(.+\)$/);
+        assert.equal(su.read_from, undefined);
+      })
+    );
+  } finally {
+    silent.closeAllConnections();
+    await Promise.all([broken.close(), failing.close(), new Promise((r) => silent.close(r))]);
+  }
+});
+
+test("private: a 404 beside a public answer is a plugin that is not published, not a private repository", () => {
+  const no = (status) => ({ error: "HTTP " + status, status });
+  assert.deepEqual(up.notPublic({ [HOOKS]: { version: "1.0.10" }, [THEME]: no(404) }), []);
+  assert.deepEqual(up.notPublic({ [HOOKS]: no(404), [BRIDGE]: no(403) }), [HOOKS, BRIDGE]);
+  assert.deepEqual(up.notPublic({ [HOOKS]: no(404), [BRIDGE]: { error: "timed out after 5 s" } }), [HOOKS]);
+  assert.deepEqual(up.notPublic({ [HOOKS]: no(500) }), []);
+  assert.deepEqual(up.notPublic({}), []);
+});
+
+test("private: install once takes the theme's version from the checkout, after one marketplace update, and only once", async () => {
+  const home = makeHome();
+  const cli = fakeCli({ checkout: { dir: defaultCheckout(home), versions: { "mm-hooks": "1.0.10", "mm-bridge": "0.6.0", "massmarket-theme": "1.0.0" } }, installs: { [THEME]: "1.0.0" } });
+  const first = await privateCheck({ home, cli });
+  const install = ["plugin", "install", THEME, "--scope", "user"];
+  assert.deepEqual(first.argvs, [MARKET_UPDATE, install]);
+  assert.equal(first.su.result, "installed");
+  assert.equal(first.su.install_once[THEME].state, "installed");
+  const second = await privateCheck({ home, cli });
+  assert.deepEqual(second.argvs, [MARKET_UPDATE, install, MARKET_UPDATE], "the second check only reads");
+  assert.equal(second.su.result, "current");
+
+  // No access: the theme waits, and no install attempt is counted.
+  const out = await privateCheck({ cli: fakeCli({ failOn: "plugin marketplace update", failMessage: "ERROR: Repository not found.\n" }) });
+  assert.equal(out.su.install_once[THEME].state, "waiting");
+  assert.equal(out.su.install_once[THEME].attempts, undefined);
+});
+
+test("private: auto-update fully on still gives Claude Code its 2 hours after the checkout is read", async () => {
+  const home = makeHome({ settings: { extraKnownMarketplaces: { massmarket: { autoUpdate: true } } } });
+  const cli = fakeCli({ checkout: { dir: defaultCheckout(home), versions: { "mm-hooks": "1.0.11", "mm-bridge": "0.6.0" } } });
+  const { su, argvs } = await privateCheck({ home, cli, env: { FORCE_AUTOUPDATE_PLUGINS: "1" } });
+  assert.deepEqual(argvs, [MARKET_UPDATE]);
+  assert.equal(su.result, "skipped-auto-update-pending");
+});
+
+test("⛔ private: a settings.json that does not parse, or no CLI, runs nothing", async () => {
+  const cli = fakeCli();
+  const broken = await privateCheck({ home: makeHome({ settings: '{ "enabledPlugins": { ' }), cli });
+  assert.deepEqual(broken.argvs, []);
+  assert.equal(broken.su.result, "failed");
+  assert.match(broken.su.error, /^settings\.json does not parse/);
+  const none = await privateCheck({ cli, env: { MM_CLAUDE_BIN: "" } });
+  assert.deepEqual(none.argvs, []);
+  assert.equal(none.su.result, "no-cli");
+});
+
+test("private: where the checkout is, with Mac, Linux and Windows paths", () => {
+  const at = (installLocation) => ({ massmarket: { installLocation } });
+  assert.equal(up.marketplaceCheckout(at("/home/x/.claude/plugins/marketplaces/massmarket"), "/p", path.posix), "/home/x/.claude/plugins/marketplaces/massmarket");
+  assert.equal(up.marketplaceCheckout(at("D:\\claude\\plugins\\marketplaces\\massmarket"), "C:\\Users\\x\\.claude\\plugins", path.win32), "D:\\claude\\plugins\\marketplaces\\massmarket");
+  for (const known of [null, {}, { massmarket: null }, at(undefined), at(""), at(7), at("marketplaces/massmarket")]) {
+    assert.equal(up.marketplaceCheckout(known, "/home/x/.claude/plugins", path.posix), "/home/x/.claude/plugins/marketplaces/massmarket");
+    assert.equal(up.marketplaceCheckout(known, "C:\\Users\\x\\.claude\\plugins", path.win32), "C:\\Users\\x\\.claude\\plugins\\marketplaces\\massmarket");
+  }
 });
 
 test("other plugin-sync.json keys are kept: sync-hook.js's top-level record and sync-extension.js's `extension`", async () => {
