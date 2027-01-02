@@ -2,7 +2,8 @@
 // i need all on server but once im home my local machine should be prioritized when resources allow like teammmembers as well".
 //
 // The rule, the words and the press (work-on.ts), against the pretend app (register-world.test-helper.ts). Every client here is made up.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { helpText, MM_TOOL_TEXT } from './help'
 import type { Last, Need } from './register-pure'
 import type { Feed, QueueItem } from './queue'

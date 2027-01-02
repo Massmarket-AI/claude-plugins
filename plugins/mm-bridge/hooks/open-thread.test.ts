@@ -5,7 +5,8 @@
 // update into that thread anyway, so the person does not have to ask Claude for it by hand.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { OPEN_FAILED_OFFER } from './register'
 import {
   HANDLER_QUERY, OPEN_DETAIL_MAX, OPEN_FAILURE_KEEP_MS, detailLine, handlerOf, openFailureFor, openRejection, openWhyWords,

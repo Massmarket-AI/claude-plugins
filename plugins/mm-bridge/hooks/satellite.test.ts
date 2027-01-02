@@ -6,7 +6,8 @@
 //
 // Every client and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { SATELLITE_PANE } from './register-pure'
 import { SATELLITE_TEXT } from './register'
 import { SERVER_CLIENT_ONLY, namesClient } from './room'

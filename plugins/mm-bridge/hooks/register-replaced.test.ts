@@ -13,7 +13,8 @@
 // Every client and address below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Feed } from './queue'
 import type { WorldOptions } from './register-world.test-helper'
 import {

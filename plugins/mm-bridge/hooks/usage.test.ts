@@ -3,7 +3,8 @@
 // pretend desktop app and OW (register-world.test-helper.ts). OW's route may not be live yet: these answers are the contract's.
 // Read-only: nothing here sends, pins or sounds. Every person is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { LONG, NOW, feed, lines, mm, onlyReads, pane, sends, tickOnce, world } from './register-world.test-helper'
 import { VERSION } from './register'
 import type { Drawing } from './register-world.test-helper'

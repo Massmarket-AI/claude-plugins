@@ -11,7 +11,8 @@
 // client below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import { BOX_ASK, boxesOf, openBoxes, turnActedOn, withBoxes } from './boxes'
 import { answerTitle, answerWhy, goingWhy, threadWhy } from './queue'

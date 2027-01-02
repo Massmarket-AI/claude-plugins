@@ -3,7 +3,8 @@
 // words first, then the bridge against a pretend desktop app, disk and OW (register-world.test-helper.ts). Read-only apart from
 // the owner's own Fable record: nothing here sends, pins or sounds. The account names are the owner's real profile names.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { LONG, NOW, feed, lines, onlyReads, pane, sends, tickOnce, world } from './register-world.test-helper'
 import type { Drawing } from './register-world.test-helper'
 import { LIVE_STALE_MS, agoWords, alerterAccounts, fableSeenFrom, fableSeenWith, hereOf, liveFrom, planLines, resetWords } from './plans'

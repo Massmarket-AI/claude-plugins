@@ -9,7 +9,8 @@
 // asks Claude to get the ETA first: at most once a handoff a thread a New York day. Every client below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import type { Feed, FeedAsk } from './queue'
 import { handoffPromptNote } from './threads'

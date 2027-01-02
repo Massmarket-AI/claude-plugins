@@ -3,7 +3,8 @@
 // Needs you lists exactly the clients the pin report says should be pinned; the rest of the dated list is one Coming up line.
 // Pure functions over made-up items; every client is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { QueueItem } from './queue'
 import { COMING_UP_MAX, comingUpText, needsYouSet } from './you'
 

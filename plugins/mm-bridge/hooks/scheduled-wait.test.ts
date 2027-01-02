@@ -12,7 +12,8 @@
 // recommendation in the build, not Rob's number. Every client below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Feed } from './queue'
 import {
   RUN_GRACE_MS, RUN_WAIT_REFUSED, RUN_WAIT_TOOL_TEXT, baselineOf, failWordIn, newSince, noteEntries, reportedAt, runMissedTitle, runReport, runState,

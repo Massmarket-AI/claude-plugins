@@ -11,7 +11,8 @@
 // thread and client below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Feed } from './queue'
 import { DETACH_SELF_NOTE, recordPrs, rowPrOpen } from './threads'
 import type { Call, Thread, WorldOptions } from './register-world.test-helper'

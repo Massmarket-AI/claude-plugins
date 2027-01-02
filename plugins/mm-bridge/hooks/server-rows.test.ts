@@ -3,7 +3,8 @@
 //
 // Every client, person, account and address below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { buildQueue } from './queue'
 import type { Feed, QueueItem } from './queue'
 import { withCardLine } from './devices'

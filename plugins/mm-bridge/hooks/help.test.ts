@@ -3,7 +3,8 @@
 // pin both halves: every rule is still in the description, every sentence of detail that left it is in `mm help`, word for word, and
 // a command given words it cannot read answers with its usage.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { HELP_INDEX, MM_TOOL_TEXT, helpText, unknownCommand } from './help'
 import { ANSWER_REFUSED, ANSWER_TOOL_TEXT, RUN_WAIT_REFUSED, RUN_WAIT_TOOL_TEXT } from './threads'
 import { world, tool, mm } from './register-world.test-helper'

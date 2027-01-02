@@ -2,7 +2,8 @@
 // 2026-12-26: "Clocks and basically the same way it works in my machine". Every client, person and ticket below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import type { Feed } from './queue'
 import { INTERNAL_OPS, buildLists } from './queue'

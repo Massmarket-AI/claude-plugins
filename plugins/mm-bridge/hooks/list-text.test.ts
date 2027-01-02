@@ -1,6 +1,7 @@
 // (0.7.180, Rob 2026-12-27: "im still not seeing bridge on mac in any server threads in the app") The app draws no pane in a thread that
 // runs on another computer, so /mm there answers with the list itself. On the person's own computer the pane is the list, as before.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Last } from './register-pure'
 import { LIST_TEXT_MAX, listText } from './register-pure'
 import type { MmYouRow } from '../types'

@@ -5,7 +5,8 @@
 //
 // Every client, person and device below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { deviceCall, deviceInUse, devicesOf, isServer, onNow, roleOf, serverHomeOf, withCardLine } from './devices'
 import type { PinDevice } from './devices'
 import { VERSION, computersIn } from './register'

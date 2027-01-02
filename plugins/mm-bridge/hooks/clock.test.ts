@@ -2,7 +2,8 @@
 // client message waiting on us, shows late; an internal clock (INTERNAL_CLOCK_BASES, or an owed ETA) pins as before and,
 // past its time, reads `behind` (yellow), never red, never late (Rob 2026-11-19: "i dont want it to stop showbin behind").
 // And one owner per client reply: the holder of a client's open package answers its mail and takes its ready row.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import {
   INTERNAL_CLOCK_BASES, buildLists, clientMarkdown, dueLine, etaMarkdown, isInternalClockBasis, isRed, pinReason, pinsFor, rowLine, statusOf, titleFor,

@@ -1,5 +1,6 @@
 // 0.7.195: an unpin is watched until it is seen to hold (pin-back.ts). Every time below is made up.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { BREAK_MS, FORGET_MS, HOLDS_MS, tookOffNow } from './pin-back'
 import { SERVER_KNOWN_MS, SERVER_SEEN_MS, holdOf, readHome } from './server-home'
 

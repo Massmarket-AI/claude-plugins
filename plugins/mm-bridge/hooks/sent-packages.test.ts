@@ -4,7 +4,8 @@
 // 6 PM the thread was still pinned on the question and its Claude asked for the go again. "That's a bug that should be fixed, probably."
 // ⛔ "If they need me, they should always be pinned": anything unclear keeps the question. Every client and person below is made up.
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { LANES_FILE } from './lane-ask'
 import { LANE_STATUS, LANE_WAITS, laneWaitsOf } from './lane-waits'
 import type { Feed, FeedClosure, FeedDraft } from './queue'

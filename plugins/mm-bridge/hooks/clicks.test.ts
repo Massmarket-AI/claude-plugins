@@ -3,7 +3,8 @@
 //
 // Every client, thread, tool, computer and id below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { asksByText,
   CLICK_BAD, CLICK_CAME, CLICK_CLOSED, CLICK_NONE, CLICK_NOT_DROPPED, CLICK_NOWHERE, CLICK_OVER, CLICK_OWN, CLICK_UNSENT, CLICK_WORDS, KICKOFF, LEARNED_MS, OUTCOME,
   boxSays, clickArgs, clickDropped, clickKept, clickKickoff, clickOfPrompt, clickTool, clicksOf, endSteps, nowhereAsk, openAgain, outcomeText, raisedBy, standingNote, stepOf, unstarted, waitingFor, withClickWords,

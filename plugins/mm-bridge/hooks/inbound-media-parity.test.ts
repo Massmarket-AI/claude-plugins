@@ -2,7 +2,8 @@
 // an `rp-att` row: an icon and the line). The check of the card against the page reads them as any other line of "Their message":
 // never as an image (`IMAGE`, `holdsImage`), which would hold every such card back from standing in for the page. The card draws
 // them as plain text rows: the pictures and videos themselves open beside the package (media.ts), never in the card.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { MmCard, MmCardTree } from '../types'
 import { drawCard, readTree } from './card'

@@ -1,7 +1,8 @@
 // (0.7.153) A Start card that went up with no start tried (no room for another thread, the person's computers not known yet) turns into the
 // bridge's own start once one can be made. Found 2026-12-21 on a teammate's 16 GB Mac: room for two threads at once, six clients with
 // something due and no thread; before this, the clients past the room got cards that nothing ever tried again.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { helpText } from './help'
 import { CARD_TAKEN_BACK } from './register-pure'
 import { HOUR, LONG, ME, NOW, SELF, ago, feed, proposals, starts, thread, tickOnce, world, type WorldOptions } from './register-world.test-helper'

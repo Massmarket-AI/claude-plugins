@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import { publicKeyOf, sign, verify } from './ed25519'
 import { ME, fakeApp, hooks, mm, next, pid } from './fake-app.test-helper'

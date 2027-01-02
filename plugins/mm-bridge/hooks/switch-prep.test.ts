@@ -7,7 +7,8 @@
 // (register-world.test-helper.ts).
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { WorldOptions } from './register-world.test-helper'
 import { NOW, LONG, SELF, feed, world, mm, pane, proposals, starts, sends, thread } from './register-world.test-helper'
 import { CARD_SELF_STEP, awayBandText, awayPromptLine, cardedClients, kickoffsAnswer } from './threads'

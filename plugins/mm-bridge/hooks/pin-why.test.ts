@@ -4,7 +4,8 @@
 // pinned. I keep having to ask, 'Why is this pinned? ...'". Every client, ticket and person below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import { CLEAR_PIN_ASK, HOLDS_SHOWN, SERVER_WHY_DIR, SERVER_WHY_MS, WHY_AGAIN_MS, askHold, givenLately, holdsOf, pinNote, saysPin, serverWhyFile, serverWhyIn, serverWhyOf, wantsYes, whySig, whyText, wrapHeld } from './pin-why'
 import type { PinWhy } from './pin-why'
