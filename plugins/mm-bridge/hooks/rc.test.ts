@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import {
   RC_AGREE, RC_APP_SHARE, RC_FROM_PHONE, RC_HOLD_MS, RC_NEEDED_MS, RC_PER_THREAD, RC_RESERVE_FLOOR, RC_SEEN_MS, RC_STALE_MS, appLiveCap, heldOf, memOfMac, memOfMeminfo, memOfWindows, rcAdopt, rcCeiling, rcLastSign, rcMemoryN, rcNeedOf, rcNumber, rcPlan, rcReserve, rcSettle, rcStale,

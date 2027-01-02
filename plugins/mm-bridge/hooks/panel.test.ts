@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import { buildQueue, needsYouNow, rowLine } from './queue'
 import type { Feed, QueueItem } from './queue'

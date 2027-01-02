@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import { buildLists, ownActBy, ownPins, pinReason, pinsFor, prepOnly, titleFor } from './queue'
 import type { Feed, FeedAsk, FeedDraft, FeedTicket, QueueItem } from './queue'

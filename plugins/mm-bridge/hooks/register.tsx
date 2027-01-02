@@ -3,7 +3,7 @@ import type { Elements, EngineInterface, Register, RenderElement } from 'claude-
 import type { MmBand, MmBrowser, MmBrowserAsk, MmBrowserChoice, MmCard, MmFolds, MmTeamNow, MmLineAsk, MmLineChoice, MmNotice, MmPeople, MmPerson, MmProject, MmQueue, MmSuggestion, MmTeam, MmTrack, MmTrackLine, MmView } from '../types'
 
 import {
-  INTERNAL_OPS, INTERNAL_PROJECTS, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isHandSend, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
+  INTERNAL_OPS, INTERNAL_PROJECTS, SELF_FUNNEL, buildLists, byDue, isNewerVersion, checkingTitle, internalProjects, ownerPrivateProjects, cleanName, cleanTitle, clearedTitle, clientInTitle, clientMarkdown, clockText, feedClients, fastState, holdBanner, isClosingRoute, isHandSend, isTicketRoute, isUuid, mailLookbackHours, noteText, pastCutClients,
   peopleRows, routeChoices, routeLabel, routePage, routePageOf, routePrePick, routeSearch, routedText, threadTitle, titleFor,
   asksMarkdown, needsYouNow, olderHeading, olderMarkdown, openAsks, queueMarkdown, queuedOf, shownText,
   hasDue, clientActivity, isRecent, mayStart,
@@ -272,7 +272,7 @@ import type { ClientTime, Current, ScopeLine, SkillEntry, TimeProject, TimeRecor
 
 // Keep equal to .claude-plugin/plugin.json; scripts/release.mjs checks it. (0.7.19) Exported for the tests alone: the lease
 // another session of this same version holds.
-export const VERSION = '0.7.195'
+export const VERSION = '0.7.198'
 const CLIENT_HEADER = { 'X-MM-Client': `mm-bridge/${VERSION}` }
 const VIEW = { plugin: 'mm-bridge', key: 'view' } as const
 const QUEUE = { plugin: 'mm-bridge', key: 'queue' } as const
@@ -540,8 +540,13 @@ async function knownActivity($: EngineInterface, feed: Feed, now: number): Promi
  * out a client with no thread here, which may ask the app for up to KICKOFF_NAMED_LOOKUPS threads past its list.
  * ⛔ Sends nothing and starts nothing.
  */
-async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { deep?: boolean; readOnly?: boolean } = {}): Promise<Pass> {
+async function reconcile($: EngineInterface, read: Feed, known?: Pairs, opts: { deep?: boolean; readOnly?: boolean } = {}): Promise<Pass> {
   const now = await $.clock.now()
+  const member = memberText(read.member)
+  // (0.7.177) the threads the person's own servers hold, read once a pass (devices.ts): what each rule below goes by, first this one
+  const serverHome = await serverHomeOf($, { ...owOf($, now), member: async () => (member ? member.toLowerCase() : null), key: () => profileKeyOf($) })
+  // ⛔ (0.7.198) our own outreach's tickets are the outreach thread's while that runs on a server (departments.ts)
+  const feed = withoutOutreach(read, heldThere(serverHome, SELF_FUNNEL, now))
   // (0.7.143, chip routing) the server's room as the feed carries it, for `routeNow`; none sent, none kept
   await $.store.set(SERVER_ROOM_KEY, serverRoomOf(feed.server_room)).catch(() => {})
   // Lists, a client in exactly one. Only `items` pins and is counted. Clients whose reply drafts a teammate holds are
@@ -568,7 +573,6 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
     // (0.7.184) and where the person's new client threads open, as this feed says it: nothing when it does not
     ...workOnKept(feed),
   }
-  const member = memberText(feed.member)
   /** (0.7.27) What his page leaves out goes by this, on a redraw from the stored sync too. */
   const founderMark = feed.role === 'founder' ? { founder: true as const } : {}
   // (0.7.188) and which of the list are no client's: the side panel's late counts leave them out, as the Remote Control name does
@@ -611,10 +615,9 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const canStart = (it: QueueItem): boolean => mayStart(it, lastFrom.get(it.projectId), now, internalNow.has(it.projectId) || INTERNAL_PROJECTS.has(it.projectId))
   /**
    * ⛔ (0.7.177, Rob 2026-12-27: "the start missing threads should be accurate no matter if the client threads are open on my mac or the
-   * server, it needs to be based off the profile im in") The threads the person's own servers hold, read once a pass (devices.ts), and
-   * what the one rule says of a client's (`holdOf`, server-home.ts). Undefined for a person with no server: nothing below changes.
+   * server, it needs to be based off the profile im in") What the one rule says of a client's thread on the person's own servers (`serverHome`
+   * above; `holdOf`, server-home.ts). It is undefined for a person with no server: nothing below changes.
    */
-  const serverHome = await serverHomeOf($, { ...owOf($, now), member: async () => (member ? member.toLowerCase() : null), key: () => profileKeyOf($) })
   /**
    * (0.7.177) A client's recommendation with the server's word on it: held there, it is that word alone; otherwise the ordinary one, marked.
    * ⛔ A non-client project with a live thread `here` keeps the ordinary one, unmarked: its threads are the person's (`onServer`).
@@ -728,7 +731,10 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
    * new on it: no pin, name or return from the archive. (0.7.177 left the founder's private projects out, so the old copy of one was
    * pinned again here while its thread ran there.) Never an internal project: it has several threads, and the one here may be in use.
    */
-  const oldCopy = (pid: string | undefined): boolean => pid !== undefined && heldThere(serverHome, pid, now) && !internal.has(pid) && !INTERNAL_PROJECTS.has(pid)
+  const heldCopy = (pid: string | undefined): boolean => pid !== undefined && heldThere(serverHome, pid, now) && !internal.has(pid) && !INTERNAL_PROJECTS.has(pid)
+  /** ⛔ (0.7.197) Unless they write in it: then it is no old copy, and its pin and name go by the usual rules (`inUseHere`). */
+  const wroteIn = serverHome && Object.keys(links).some(pid => heldCopy(pid)) ? await storeGet<Seen>($, 'mm.seen', {}) : {}
+  const oldCopy = (pid: string | undefined): boolean => heldCopy(pid) && !inUseHere(wroteIn[links[pid as string] ?? '']?.human, now)
   /**
    * ⛔ (0.7.177) A client whose thread a server of theirs holds: nothing is done to an old thread of it on this computer (no pin, name,
    * update or return from the archive), and the bridge's own pin comes off it. Never a non-client project: its threads are the person's.
@@ -1283,7 +1289,7 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
           // (0.7.11) a client off the list is never brought back from the archive by itself, as before
           // (0.7.11) nor a quiet client's (`canStart`): its row offers Restore, the person's to press
           // (0.7.177) nor one whose thread a server of theirs holds (`onServer`)
-          if (!onList || paused || internalItem || oldCopy(pid) || !canStart(it) || !autoUpdatable(it, now) || !mayRevive(tried[sid], it)) there = 'skip'
+          if (!onList || paused || internalItem || heldCopy(pid) || !canStart(it) || !autoUpdatable(it, now) || !mayRevive(tried[sid], it)) there = 'skip'
           else if (revivals >= REVIVALS_PER_SYNC) there = 'stop'
           else {
             revivals++
@@ -1563,10 +1569,11 @@ async function reconcile($: EngineInterface, feed: Feed, known?: Pairs, opts: { 
   const tookOffWas = copyOf(tookOff)
   if (Object.keys(tookOff).length) {
     const typedIn = await storeGet<Seen>($, 'mm.seen', {})
+    const awakeFrom = awakeSince(await instanceId($), now)
     for (const [sid, rec] of Object.entries(tookOff)) {
       const s = live.get(sid)
       if (!s && !gone.has(sid)) continue
-      const next = s ? tookOffNow(rec, s.pinned === true, Number(typedIn[sid]?.human) || 0, now) : 'over'
+      const next = s ? tookOffNow(rec, s.pinned === true, Number(typedIn[sid]?.human) || 0, now, awakeFrom) : 'over'
       if (typeof next === 'object') {
         tookOff[sid] = next
         continue
@@ -3122,7 +3129,7 @@ import { idleCheckOf, idleHereOf, idleLinesOf, machineHeaderOf, machineIdOf, not
 import { deviceStartOf, inUseElsewhere, serverHomeOf, withCardLine } from './devices'
 import { TOOK_OFF_KEY, tookOffNow } from './pin-back'
 import type { TookOff } from './pin-back'
-import { SERVER_KNOWN_MS, heldThere, heldWith, holdOf, markLine, markWords, queuedThere, readHome, readMark, serverLink } from './server-home'
+import { SERVER_KNOWN_MS, heldThere, heldWith, holdOf, inUseHere, markLine, markWords, queuedThere, readHome, readMark, serverLink } from './server-home'
 import type { ServerHome, ServerMark } from './server-home'
 import { declaredIn, ownAsk, serverOpenCommand, withOwn, withStep, withoutOwn } from './threads'
 // (0.7.155) the profile and the computer in use, a question wherever its thread runs, and why a client's thread was not started
@@ -3146,7 +3153,7 @@ import { HERE_BECAUSE_ASKED, forgetHeld, heldNow, holdForServer, leftToServer, o
 import type { WorkOn } from './work-on'
 import { reapPass, reapedLines } from './reap'
 import { noteOnServer, ranOnServer, roomPass, serverClientNote, serverHostOf } from './room'
-import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf } from './departments'
+import { departmentUpdates, isSalesOwn, mayLane, noteKickoffGiven, noteSalesGiven, partsOf, routeSync, routedLists, threadsOf, withoutOutreach } from './departments'
 import type { DeptPart, DeptSent } from './departments'
 import type { RcEntry, RcRecord, RcWait } from './rc'
 import { stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'
@@ -3203,7 +3210,7 @@ import {
   timeRecords, token, tracks, useExempt, whyHere, within,
 } from './register-engine'
 import {
-  alertsAfter, answering, archiveListedAt, askViews, autoChosen, autoUpdating, behindBy, callOfLine, capNotice, chipsSeen, claimCheck, claimingHere,
+  alertsAfter, answering, archiveListedAt, askViews, autoChosen, autoUpdating, awakeSince, behindBy, callOfLine, capNotice, chipsSeen, claimCheck, claimingHere,
   claimUsed, clearCurrent, declaredTask, deliverAlerts, drawFailTold, drawnRows, feedHolder, firstRowFailure, forgetLine, forgetRow, hookCountsAuto,
   hookLogged, inboundRead, keepClaims, keepShown, knownKey, knownSelf, leaseHeld, lineAsk, lineOfCall, lineWrittenOf, liveAsked, loadNow, lookAgainSoon,
   lookedAgain, mintedHere, minting, mintPause, newDraw, newerMod, noteAwake, noteInbound, noteRow, noteSeen, notFinishedBy, oneAtATime, ownCheck, ownChips,

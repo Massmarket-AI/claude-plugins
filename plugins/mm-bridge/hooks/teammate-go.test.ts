@@ -15,7 +15,8 @@
 //
 // Pure functions over a made-up feed; every client, address and id is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import { buildLists, pinsFor, withTeammate } from './queue'
 import type { Feed, FeedAsk, FeedMail, FeedProject, FeedTicket, QueueItem } from './queue'

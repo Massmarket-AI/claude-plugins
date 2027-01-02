@@ -8,6 +8,10 @@
 // every test ran about three times slower, and a timer-heavy test passed the kit's 5 s default. Add a test to the file
 // its topic belongs to, and keep the two about even.
 //
+// (2027-01-01) More and shorter files, since our own Linux runner takes about 3 times as long as GitHub's Mac: the kit kills a file
+// at 600 s however many cores there are, and two of the six there were then passed it. Keep each under about 100 s on GitHub's Mac
+// (the sum of its tests' times), which is about half of the 600 s there.
+//
 // Never imported by the hooks module (hooks.json loads register.tsx alone).
 
 import type { On } from 'claude-code'
@@ -39,6 +43,9 @@ export const ago = (hours: number) => new Date(NOW - hours * HOUR).toISOString()
  * to two hours of the clock passed 5 s. So every test that took over 1 s on CI's slowest green run of the single
  * file (43080447597 attempt 2) has 30 s too, 35 more. Give it to a new test that runs the timers for ten minutes or
  * more, or takes over 1 s on CI. The timeout guards against a test that hangs; no test asserts it.
+ *
+ * (2027-01-01) Every test has at least 300 s now (test-limit.test-helper.ts): on our own Linux runner even 30 s was passed. `LONG`
+ * still marks the tests that run the timers for long.
  */
 export const LONG = { timeoutMs: 30_000 }
 

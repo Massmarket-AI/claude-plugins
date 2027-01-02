@@ -309,6 +309,39 @@ const salesOwn = (row: FeedQueueTicket): boolean =>
   field(row, 'seat_failure') !== true &&
   (row.project_id === SELF_FUNNEL || departmentNamed(field(row, 'department')) === DEFAULT_DEPARTMENT)
 
+/**
+ * ⛔ (0.7.198) The feed without our own outreach's queued tickets, while a server of the person's holds the outreach thread (`held`: the server
+ * reports it by the SELF_FUNNEL project, control tower skills/profile-switch/server-outreach.mjs). Rob, 2027-01-01, of Bark replies that stood in
+ * "Massmarket AI · internal queue": "I'm not sure why that's landing there." They belong in "the outreach thread", which is pinned and told of
+ * them there. Until then this project's tickets were on the internal project's row, in no thread that could pin them. Not held: as before, so no
+ * ticket is ever listed nowhere. ⛔ Its dated ones, a client's and every row of the internal project itself are untouched. Pure.
+ */
+export function withoutOutreach(feed: Feed, held: boolean): Feed {
+  const t = feed.tickets
+  if (!held || !t) return feed
+  const keep = (rows: FeedQueueTicket[] | undefined): FeedQueueTicket[] | undefined => (Array.isArray(rows) ? rows.filter(r => r?.project_id !== SELF_FUNNEL) : rows)
+  const [queue, older] = [keep(t.internal_queue), keep(t.internal_queue_older)]
+  const gone = (t.internal_queue?.length ?? 0) - (queue?.length ?? 0)
+  const goneOlder = (t.internal_queue_older?.length ?? 0) - (older?.length ?? 0)
+  if (!gone && !goneOlder) return feed
+  const sum = feed.summary
+  const less = (v: number | null | undefined, n: number): number | null | undefined => (typeof v === 'number' ? Math.max(0, v - n) : v)
+  return {
+    ...feed,
+    tickets: { ...t, ...(queue ? { internal_queue: queue } : {}), ...(older ? { internal_queue_older: older } : {}) },
+    ...(sum
+      ? {
+          summary: {
+            ...sum,
+            ...('internal_queue_total' in sum ? { internal_queue_total: less(sum.internal_queue_total, gone + goneOlder) } : {}),
+            ...('internal_queue_active_total' in sum ? { internal_queue_active_total: less(sum.internal_queue_active_total, gone) } : {}),
+            ...('internal_queue_older_total' in sum ? { internal_queue_older_total: less(sum.internal_queue_older_total, goneOlder) } : {}),
+          },
+        }
+      : {}),
+  }
+}
+
 /** The lists from the feed as Sales and outreach is to have it (the feed itself when nothing is routed). */
 export function routedLists(feed: Feed, now: number, depts: DeptThreads): Lists {
   const split = splitFeed(feed, depts)

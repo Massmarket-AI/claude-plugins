@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import {
   CAP_AGREE, CAP_STEPS, CAP_UNREAD, LOAD_CRITICAL_PER_CORE, LOAD_EVERY_MS, LOAD_WARN_PER_CORE, baseCap, capAt, capHeldOf, capLine, capOf, capSettle, levelOf, loadLevel, loadOfLinux, loadOfMac, memoryLevel,

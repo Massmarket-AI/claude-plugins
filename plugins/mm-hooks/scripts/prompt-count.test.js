@@ -337,11 +337,13 @@ test("the SessionStart step: at most once every 20 hours, claimed in plugin-sync
   assert.equal(pc.fastPath(env(due), NOW + 1000), false);
 });
 
-test("--dry-run prints the rows it would send and sends and writes nothing", { skip: process.platform !== "darwin" }, async () => {
+// The pretend home is a Mac's, and the command line takes no platform, so the child is told it is on one: this runs on Linux too.
+const AS_MAC = 'data:text/javascript,Object.defineProperty(process,"platform",{value:"darwin"})';
+test("--dry-run prints the rows it would send and sends and writes nothing", async () => {
   const ow = await fakeOw(200);
   try {
     const home = makeHome();
-    const r = spawnSync(process.execPath, [SCRIPT, "--dry-run"], { env: env(home, { MM_TRACKER_API_BASE: ow.base, TZ: "America/New_York" }), encoding: "utf8" });
+    const r = spawnSync(process.execPath, ["--import", AS_MAC, SCRIPT, "--dry-run"], { env: env(home, { MM_TRACKER_API_BASE: ow.base, TZ: "America/New_York" }), encoding: "utf8" });
     assert.equal(r.status, 0);
     const lines = r.stdout.trim().split("\n").map((l) => JSON.parse(l));
     assert.ok(lines.length >= 1);

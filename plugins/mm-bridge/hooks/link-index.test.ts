@@ -6,7 +6,8 @@
 // a session the pairs do not know, an archived thread. Every answer with the index must be the answer without it, and the
 // answer of the copy. Every client and thread here is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { FeedThread } from './queue'
 import { LONG } from './register-world.test-helper'

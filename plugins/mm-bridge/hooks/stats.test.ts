@@ -3,7 +3,8 @@
 // desktop app and OW (register-world.test-helper.ts), on the desktop and on the phone. Read-only: nothing here sends, pins or sounds.
 // Every person and client is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { NOW, LONG, PANE, feed, world, mm, pane, buttons, lines, onlyReads, sends, tickOnce } from './register-world.test-helper'
 import type { Drawing } from './register-world.test-helper'
 import { hoursWords, isToday, myStatsLine, myStatsSays, nyDay, parallelWords, statsFrom, teamStatsLines, teamStatsText, tokenWords } from './stats'

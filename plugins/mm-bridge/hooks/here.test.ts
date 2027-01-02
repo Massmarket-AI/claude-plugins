@@ -5,7 +5,8 @@
 //
 // Every client, account and id below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { hereOfStore, profileHash, staleBy } from './here'
 import { AUTO_START_PAUSE_MS, AUTO_START_TRIES } from './register-pure'
 import type { PinReport } from './threads'

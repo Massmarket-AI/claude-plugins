@@ -2,7 +2,8 @@
 // sync, said in every other thread's band and under the thread's row in the pane. Read only: nothing goes into any thread.
 // The bridge against a pretend desktop app, feed and store (register-world.test-helper.ts); every client and thread is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { threadTitleShort } from './queue'
 import { ACME, NOW, bandLines, feed, lines, pane, thread, tickOnce, world } from './register-world.test-helper'
 import { AWAKE_GAP_MS, STOPPED_MS, findStopped, stoppedBandLines, stoppedLine, stoppedOf, stoppedToDraw } from './stopped'

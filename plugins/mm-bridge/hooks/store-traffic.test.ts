@@ -6,7 +6,8 @@
 // against the pretend desktop app, feed and store (register-world.test-helper.ts). Every client is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { ACME, BOLT, CEDAR, HOUR, LONG, ME, NOW, PAIRS, feed, thread, world } from './register-world.test-helper'
 
 const log = (s: string) => (globalThis as unknown as { console?: { log: (s: string) => void } }).console?.log(s)

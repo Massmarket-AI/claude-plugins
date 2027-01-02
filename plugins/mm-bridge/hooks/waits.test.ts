@@ -3,7 +3,8 @@
 //
 // Every client, thread and id below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { ANSWER_CLEARED, ANSWER_NO_THREAD, ANSWER_NOT_SENT, ANSWER_REFUSED, answerNoted, answerNotedThere } from './threads'
 import type { PinReport } from './threads'
 import { SATELLITE_TEXT } from './register'

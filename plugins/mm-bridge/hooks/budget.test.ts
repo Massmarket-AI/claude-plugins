@@ -12,7 +12,8 @@
 // Nothing reaches a network or a real thread: the pretend app, feed and store are register-world.test-helper.ts's.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import { SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'
 import type { Feed, FeedMail, FeedDraft, FeedTicket, FeedQueueTicket } from './queue'

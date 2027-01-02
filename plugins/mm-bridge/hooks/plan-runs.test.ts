@@ -6,7 +6,8 @@
 // different emoji. The scope always needs to be looked at." The design (control tower handoffs/payment-starts-plan-prep-2026-12-15.md
 // §5, §6, §8, §13) was approved 2026-12-15: "Approve all ten". Every client, person and run below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import {
   BUILD_DOT, BUILD_RAISE_DEFAULT, PLAN_SCOPE_DUE_HOURS, buildPins, buildRow, buildRunsOf, buildTaskTitle, buildTitle, buildUnpinLine, buildWhy, buildWords,
   buildWorking, clientVerdict, planHelpText, raiseMoment, raisedFresh, runVerdict,

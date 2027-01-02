@@ -3,7 +3,8 @@
 // pretend desktop app, feed and store (register-world.test-helper.ts); every client is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import type { AlertDue, Alerted, NewPin } from './alerts'
 import { ALERTS_DUE, ALERT_CHARS, ALERT_GAP_MS, ALERT_MAX, ALERT_TITLE, DUE_MAX_MS, HANDOFF_MS, PIN_KEEP_MS, SOUND_ASSET, SOUND_GAIN, alertedOf, alertsOn, claimDue, cutAlert, moreAlertText, pinAlertText, pinSig, planAlerts, prepSig, waitingAlertText, waitingSig } from './alerts'

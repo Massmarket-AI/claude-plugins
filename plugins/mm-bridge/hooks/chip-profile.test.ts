@@ -5,7 +5,8 @@
 //
 // Every client, person, device and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { profileHash } from './here'
 import { CHIP_GEN, chipsHere } from './register-pure'
 import type { Chip, Last } from './register-pure'

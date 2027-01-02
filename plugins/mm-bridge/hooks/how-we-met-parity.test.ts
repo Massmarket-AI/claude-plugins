@@ -2,7 +2,8 @@
 // their post, our outreach to them before their response so im fully filled in."). A person's first package carries
 // "### How we met them"; the card must hold every line of it, or `mm card` answers not ready and the thread prints the
 // whole page instead.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { MmCardTree } from '../types'
 import { readTree } from './card'

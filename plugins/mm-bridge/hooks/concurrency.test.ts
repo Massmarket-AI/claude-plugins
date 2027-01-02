@@ -1,5 +1,6 @@
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { Feed } from './queue'
 import { VERSION, register } from './register'

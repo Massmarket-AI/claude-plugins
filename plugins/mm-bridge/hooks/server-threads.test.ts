@@ -6,9 +6,11 @@
 //
 // Every client, person, device and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { profileHash } from './here'
 import type { Last, Pin } from './register-pure'
+import { INTERNAL_OPS, SELF_FUNNEL } from './queue'
 import { ON_SERVER, QUEUED_THERE, heldWith, holdOf, queuedThere, readHome, readMark, serverRows, serverThreads } from './server-home'
 import type { ServerHome } from './server-home'
 import {
@@ -222,6 +224,41 @@ describe('the old thread on this computer', () => {
     await tickOnce($, w)
     await minutesOn(w, 11)
     expect(old(w).pinned).toBe(true)
+  })
+
+  // 0.7.197: 2027-01-01. Six minutes between two wakes is no longer a gap than between two syncs of a Mac that is awake.
+  test('⛔ our pin the app put back between two short wakes comes off again', LONG, async ($, on) => {
+    const at = NOW - 6 * 60_000
+    const w = withOld(on, [mac(), server(HELD)], null, took({ at, from: at, last: at }))
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(old(w).pinned).toBe(false)
+    expect(pinsOf(w)[OLD]?.byUs).toBe(false)
+  })
+
+  // 0.7.197. Rob, 2026-12-30: "we just only need one of each pinned at any given time": the one they write in
+  const wrote = (hours: number): Opts => ({ store: { 'mm.links': { [CEDAR]: OLD }, 'mm.seen': { [OLD]: { tick: NOW, human: NOW - hours * HOUR } } }, bridgePins: () => ({ status: 200, body: { ok: true } }) }) as unknown as Opts
+  test('⛔ one they write in is no old copy: pinned and named here as any other, and said so to OW; nothing is started and no update goes in', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], null, wrote(1), { pinned: false })
+    await tickOnce($, w)
+    await minutesOn(w, 6)
+    expect(old(w).pinned).toBe(true)
+    expect(old(w).title).toContain('Cedar Dental')
+    expect(pinsOf(w)[OLD]?.byUs).toBe(true)
+    const said = (w.pinPosts.at(-1)?.body as { items?: Rec[] } | undefined)?.items ?? []
+    expect(said.filter(i => i.project_id === CEDAR)).toMatchObject([{ pinned: true }])
+    expect(starts(w)).toEqual([])
+    expect(w.acted().filter(c => c.tool === 'send_message')).toEqual([])
+  })
+
+  test('⛔ four hours after they last wrote there it is an old copy again, and our pin comes off', LONG, async ($, on) => {
+    const w = withOld(on, [mac(), server(HELD)], null, wrote(3.9), { pinned: false })
+    await tickOnce($, w)
+    expect(old(w).pinned).toBe(true)
+    await minutesOn(w, 12)
+    expect(old(w).pinned).toBe(false)
+    expect(pinsOf(w)[OLD]?.byUs).toBe(false)
+    expect((w.stored['mm.unpinned'] as Rec | undefined)?.[OLD]).toBe(undefined)
   })
 
   // 0.7.195: 2026-12-31, 06:01. A Mac that woke for ten seconds could not ask OW about the server, and pinned the old copies.
@@ -586,5 +623,31 @@ describe('a client queued on the server', () => {
     await tickOnce($, w)
     expect(lastOf(w).recs[CEDAR]).toMatchObject({ state: 'current', reason: WORDS })
     expect([lastOf(w).rowPins, lastOf(w).pinned, lastOf(w).held]).toEqual([{}, 0, { [CEDAR]: QUEUED_THERE }])
+  })
+})
+
+describe('0.7.198: our own outreach, whose thread runs on the server', () => {
+  const row = (n: number, project_id: string) => ({ ticket_id: `0000000${n}-0000-4000-8000-000000000000`, id: `0000000${n}-0000-4000-8000-000000000000`, project_id, project_name: 'Made up', title: `Item ${n}`, severity: 'low', assignee_email: ME, internal: project_id === INTERNAL_OPS, queue_tier: 'now', queue_rank: n, queue_reason: 'made up' })
+  const queue = () => ({ ...feed([]), role: 'founder', tickets: { internal_queue: [row(1, INTERNAL_OPS), row(2, SELF_FUNNEL)] }, summary: { internal_queue_total: 2 } })
+  const outreach = (key: string) => server(null, { items: [{ project_id: SELF_FUNNEL, client: null, by: 'bridge', profile_key: key, account: 'goso', link: LINK, pinned: true }] })
+  const listed = (w: W) => lastOf(w).items.find(i => i.projectId === INTERNAL_OPS)?.queue?.tickets.map(t => t.title)
+  const at = (on: On, devices: Rec[]) => home(on, devices, { startMissing: false, feed: queue() } as unknown as Opts)
+
+  test('on this same profile: its ticket is not on the internal project\'s row', LONG, async ($, on) => {
+    const w = at(on, [mac(), outreach(HERE)])
+    await tickOnce($, w)
+    expect(listed(w)).toEqual(['Item 1'])
+  })
+
+  test('⛔ on another account, or nowhere: it stays on the row', LONG, async ($, on) => {
+    const w = at(on, [mac(), outreach(OTHER)])
+    await tickOnce($, w)
+    expect(listed(w)).toEqual(['Item 1', 'Item 2'])
+  })
+
+  test('⛔ no server: it stays on the row', LONG, async ($, on) => {
+    const w = at(on, [mac()])
+    await tickOnce($, w)
+    expect(listed(w)).toEqual(['Item 1', 'Item 2'])
   })
 })

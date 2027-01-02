@@ -3,7 +3,8 @@
 //
 // Every client and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { SERVER_FRESH_MS, SERVER_MAX_LOAD, SERVER_MINE_MAX, SERVER_MIN_FREE, computerShort, routeFor, serverRoomNow, serverRoomOf } from './load'
 import { serverRoomOfStored } from './register-pure'
 import { CEDAR, LONG, NOW, feed, kickoffsOf, mm, world } from './register-world.test-helper'

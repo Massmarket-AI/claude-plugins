@@ -2,7 +2,8 @@
 // OW's `inbound_media[]` read, each stored picture, video and audio fetched through the media route (or its signed URL) into the
 // cache by SHA-256, and ONE page written in the thread's folder for SendUserFile to open. A pretend computer: files with modes, the
 // commands they are made with, and the media helper's two ops done here in its place. Nothing reaches a real file or OW.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import {
   CACHE_DIR, ITEM_MAX, MEDIA_DIR, MEDIA_PY, PAGE_MAX, PLAYABLE, TO_JPEG, VIEWER_FILE, mediaWords, nameOf, pageBytes, prepareViewer, readInboundMedia, viewerParts, viewerSentence,

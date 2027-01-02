@@ -6,7 +6,8 @@
 // asked of a client, it should be pinned, even while the thread continues to work." · "there needs to be a timer ... "waiting,"
 // "1 hour waiting," and it should go up as the time goes past it". Every client and run below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import {
   BUILD_ASK_KINDS, BUILD_MISSED_GRACE_MS, BUILD_RAISE_DEFAULT, BUILD_RETRY, BUILD_RETRY_CLASSES, RAISE_REFUSED, buildHelpText, buildPins, buildRetryJson, buildRunsOf, buildTitle,
   buildUnpinLine, buildWhy, buildWords, clientVerdict, raiseArgs, raiseMoment, raiseSettingOf, raisedFresh, runVerdict, waitClock,

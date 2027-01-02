@@ -13,11 +13,19 @@
 //     started 6 hours ago or more, and no other check is running (plugin-update.lock). Then it claims the check in
 //     plugin-sync.json, starts itself again detached (--child) and exits. The session never waits for it.
 //   - The child takes plugin-update.lock (stale after 20 minutes), reads each plugin's latest version from the
-//     repository on GitHub and the user-scope install Claude Code recorded in plugins/installed_plugins.json. A plugin
+//     repository on GitHub (without signing in) and the user-scope install Claude Code recorded in
+//     plugins/installed_plugins.json. A plugin
 //     installed at user scope, not turned off, whose latest version is strictly higher, is due. For the due ones it
 //     runs, from the home folder and each with a 300-second deadline: claude plugin marketplace update massmarket,
 //     then claude plugin update <id> --scope user. It stops at the first command that fails. The child touches its
 //     lock before each command, so a run of four commands never looks stale to the next session.
+//   - Where the repository is not publicly readable (GitHub answers 404, 401 or 403 and no plugin's version could be
+//     read from it), the child runs claude plugin marketplace update massmarket first, which fetches with the git
+//     sign-in this computer already has and never prompts, and reads the versions from the refreshed marketplace
+//     checkout on disk. Everything after that is the same, without a second marketplace update. When that update fails
+//     the check is "failed" with "private repository: <why>", and the installed plugins stay as they are. A timeout, a
+//     5xx or no network is not a private repository: nothing is run for those. `read_from` on the record says how the
+//     versions were read: "public" or "checkout".
 //   - Install once (Rob, 2026-11-24, his answer "Auto-install once"): where massmarket-theme has never been on this
 //     computer, the same child runs claude plugin install massmarket-theme@massmarket --scope user, last, after the
 //     marketplace update and any plugin update, under the same lock and deadline. "Never been on this computer" means:
@@ -45,7 +53,7 @@
 //     and a turned-off massmarket-theme is never installed.
 //   - downgrade, or act on a version that is not plain dot-separated numbers.
 //   - write any settings.json, or run the CLI while the user settings.json does not parse (the CLI writes that file).
-//   - touch the token or consent.json.
+//   - touch the token or consent.json, or read, ask for or store a GitHub sign-in: git uses its own.
 //   - pass -y, --yes or --accept-command. A marketplace-declared install command is never accepted on anyone's behalf:
 //     without a terminal the CLI refuses it, and that failure is recorded.
 //   - print anything, or fail or slow the session. Every error is swallowed. What it did goes to `self_update` in
@@ -76,6 +84,15 @@ const FETCH_TIMEOUT_MS = 5000;
 const FETCH_MAX_BYTES = 64 * 1024;
 const CLI_TIMEOUT_MS = 300000;
 const LOG_KEEP_LINES = 200;
+// What GitHub answers for a repository that cannot be read without signing in.
+const NOT_PUBLIC_STATUS = [401, 403, 404];
+const PRIVATE_PREFIX = "private repository: ";
+const NOT_SIGNED_IN = PRIVATE_PREFIX + "this computer is not signed in to GitHub with access to our plugins";
+// git's own words for a missing sign-in or no access, anywhere in what the CLI printed.
+const GIT_ACCESS_RE = /could not read (?:Username|Password)|Authentication failed|Repository not found|Permission denied \(publickey/i;
+// With CLAUDE_CODE_PLUGIN_KEEP_MARKETPLACE_ON_FAILURE on, a marketplace update that reached nothing still exits 0 and
+// prints "Marketplace massmarket was not updated: ...". The checkout is then an old copy.
+const KEPT_OLD_COPY_RE = /Marketplace \S+ was not updated/i;
 const ERROR_MAX = 300;
 // A version this step compares: one to four dot-separated integers. Anything else ("1.0.11-beta", a sha) is skipped.
 const VERSION_RE = /^\d{1,9}(\.\d{1,9}){0,3}$/;
@@ -97,6 +114,8 @@ function paths(env = process.env) {
     installedFile: path.join(claudeDir, "plugins", "installed_plugins.json"),
     settingsFile: path.join(claudeDir, "settings.json"),
     cacheDir: path.join(claudeDir, "plugins", "cache", MARKETPLACE),
+    pluginsDir: path.join(claudeDir, "plugins"),
+    knownMarketplacesFile: path.join(claudeDir, "plugins", "known_marketplaces.json"),
   };
 }
 
@@ -348,7 +367,7 @@ function fetchJson(url, timeoutMs = FETCH_TIMEOUT_MS) {
       req = mod.get(url, { headers: { "user-agent": "mm-hooks-update-plugins", accept: "application/json" } }, (res) => {
         if (res.statusCode !== 200) {
           res.resume();
-          return finish({ error: "HTTP " + res.statusCode });
+          return finish({ error: "HTTP " + res.statusCode, status: res.statusCode });
         }
         const chunks = [];
         let size = 0;
@@ -373,7 +392,13 @@ function fetchJson(url, timeoutMs = FETCH_TIMEOUT_MS) {
   });
 }
 
-/** { <id>: { version } | { error } } for each id, read from <base>/<name>/.claude-plugin/plugin.json in parallel. */
+/** A plugin.json's { version }, or { error } when it is not that plugin's. */
+function versionFrom(value, name) {
+  if (!value || typeof value !== "object" || (value.name !== undefined && value.name !== name)) return { error: "not " + name + "'s plugin.json" };
+  return { version: value.version };
+}
+
+/** { <id>: { version } | { error, status? } } for each id, read from <base>/<name>/.claude-plugin/plugin.json in parallel. */
 async function fetchLatest(ids, base) {
   const root = String(base || LATEST_BASE).replace(/\/+$/, "");
   const out = {};
@@ -381,11 +406,39 @@ async function fetchLatest(ids, base) {
     ids.map(async (id) => {
       const name = id.split("@")[0];
       const r = await fetchJson(root + "/" + name + "/.claude-plugin/plugin.json");
-      if (r.error) out[id] = { error: r.error };
-      else if (!r.value || typeof r.value !== "object" || (r.value.name !== undefined && r.value.name !== name)) out[id] = { error: "not " + name + "'s plugin.json" };
-      else out[id] = { version: r.value.version };
+      out[id] = r.error ? { error: r.error, status: r.status } : versionFrom(r.value, name);
     })
   );
+  return out;
+}
+
+/**
+ * The ids to read from the marketplace checkout instead: those GitHub answered 404, 401 or 403 for, when it answered
+ * none of the others. PURE. One public answer proves the repository is public, and a 404 beside it is only a plugin
+ * that is not published there.
+ */
+function notPublic(latest) {
+  const ids = Object.keys(latest);
+  if (ids.some((id) => !latest[id].error)) return [];
+  return ids.filter((id) => NOT_PUBLIC_STATUS.indexOf(latest[id].status) !== -1);
+}
+
+/** The marketplace's checkout: the installLocation Claude Code recorded, else its usual folder. PURE. */
+function marketplaceCheckout(known, pluginsDir, P = path) {
+  const row = known && known[MARKETPLACE];
+  const at = row && typeof row === "object" ? row.installLocation : null;
+  return typeof at === "string" && P.isAbsolute(at) ? at : P.join(pluginsDir, "marketplaces", MARKETPLACE);
+}
+
+/** { <id>: { version } | { error } } for each id, read from the marketplace checkout on disk. */
+function readCheckout(ids, p) {
+  const dir = marketplaceCheckout(readJsonFile(p.knownMarketplacesFile).value, p.pluginsDir);
+  const out = {};
+  for (const id of ids) {
+    const name = id.split("@")[0];
+    const r = readJsonFile(path.join(dir, "plugins", name, ".claude-plugin", "plugin.json"), FETCH_MAX_BYTES);
+    out[id] = r.value ? versionFrom(r.value, name) : { error: "no readable plugin.json in the marketplace checkout" };
+  }
   return out;
 }
 
@@ -534,6 +587,14 @@ function cliFailureWords(args, r, timeoutMs) {
   return command + " exited " + String(r.status) + (detail ? ": " + detail : "");
 }
 
+/** Why the marketplace update failed on a repository that is not public. */
+function privateFailureWords(args, r, timeoutMs) {
+  const all = r.stderr + "\n" + r.stdout;
+  if (GIT_ACCESS_RE.test(all)) return NOT_SIGNED_IN;
+  const kept = r.ok && all.split(/\r?\n/).filter((l) => KEPT_OLD_COPY_RE.test(l))[0];
+  return PRIVATE_PREFIX + (kept ? kept.trim() : cliFailureWords(args, r, timeoutMs));
+}
+
 /**
  * A short, safe error for the record and the log: values of secret-looking environment variables, URL credentials and
  * token-shaped strings become [redacted], the home folder becomes ~, one line, at most 300 characters.
@@ -558,6 +619,7 @@ function logLine(rec) {
     const versions = target ? (p.from ? p.from + "->" + target : target) : p.from || "";
     parts.push(id.split("@")[0] + ":" + p.action + (versions ? ":" + versions : ""));
   }
+  if (rec.read_from === "checkout") parts.push("read=checkout");
   if (rec.cli) parts.push("cli=" + rec.cli);
   if (rec.error) parts.push("error=" + JSON.stringify(rec.error));
   return parts.join(" ");
@@ -612,11 +674,37 @@ async function check(env, p, now, onStep = () => {}) {
 
   const lookup = PLUGIN_IDS.filter((id) => (installed.versions[id] !== undefined && !turnedOff(settings, id) && parseVersion(installed.versions[id])) || toInstall.indexOf(id) !== -1);
   const latest = lookup.length ? await fetchLatest(lookup, env.MM_PLUGIN_LATEST_BASE) : {};
+  if (lookup.some((id) => !latest[id].error)) rec.read_from = "public";
+
+  const timeoutMs = Number(env.MM_HOOK_PLUGIN_TIMEOUT_MS) > 0 ? Number(env.MM_HOOK_PLUGIN_TIMEOUT_MS) : CLI_TIMEOUT_MS;
+  const marketplaceUpdate = ["plugin", "marketplace", "update", MARKETPLACE];
+  const settingsBroken = { result: "failed", error: "settings.json does not parse, so the CLI was not run (it writes that file)" };
+  let cli = null;
+  // The repository is not publicly readable: refresh the marketplace checkout with git's own sign-in and read it there.
+  // `stopped` is how the check ends when that cannot be done; nothing is due then, so no other command runs.
+  let stopped = null;
+  const hidden = notPublic(latest);
+  if (hidden.length) {
+    if (!settingsRead.ok) stopped = settingsBroken;
+    else if (!(cli = discoverClaudeCli(env))) stopped = { result: "no-cli" };
+    else {
+      rec.cli = cli.source;
+      onStep();
+      const r = runClaudeCli(cli.path, marketplaceUpdate, { cwd: p.home, env, timeoutMs });
+      if (!r.ok || KEPT_OLD_COPY_RE.test(r.stderr + "\n" + r.stdout)) {
+        stopped = { result: "failed", error: scrub(privateFailureWords(marketplaceUpdate, r, timeoutMs), env) };
+      } else {
+        Object.assign(latest, readCheckout(hidden, p));
+        if (hidden.some((id) => !latest[id].error)) rec.read_from = "checkout";
+        else stopped = { result: "failed", error: scrub(PRIVATE_PREFIX + "the marketplace checkout could not be read (" + latest[hidden[0]].error + ")", env) };
+      }
+    }
+  }
   const d = decide({ installed: installed.versions, settings, latest, autoOn: rec.auto_update, behindSince: prev.behind_since, now });
   rec.plugins = d.plugins;
   if (Object.keys(d.behindSince).length) rec.behind_since = d.behindSince;
   if (d.retryAt !== null) rec.retry_at = new Date(d.retryAt).toISOString();
-  const unreadableWords = () => scrub("could not read the latest version of " + d.unreadable.map((id) => id.split("@")[0] + " (" + latest[id].error + ")").join(", "), env);
+  const unreadableWords = () => scrub((rec.read_from === "checkout" ? PRIVATE_PREFIX : "") + "could not read the latest version of " + d.unreadable.map((id) => id.split("@")[0] + " (" + latest[id].error + ")").join(", "), env);
 
   // An install-once plugin is installed only once its latest version is read from GitHub: it is published, and the
   // network is up. Until then it waits for a later check (the record makes that the 6-hour throttle, not every session).
@@ -631,6 +719,7 @@ async function check(env, p, now, onStep = () => {}) {
     return false;
   });
   if (Object.keys(once).length) rec.install_once = once;
+  if (stopped) return Object.assign(rec, stopped);
 
   if (!d.act.length && !toInstall.length) {
     if (d.pending.length) rec.result = "skipped-auto-update-pending";
@@ -638,14 +727,14 @@ async function check(env, p, now, onStep = () => {}) {
     else rec.result = "current";
     return rec;
   }
-  if (!settingsRead.ok) return Object.assign(rec, { result: "failed", error: "settings.json does not parse, so the CLI was not run (it writes that file)" });
-  const cli = discoverClaudeCli(env);
+  if (!settingsRead.ok) return Object.assign(rec, settingsBroken);
+  cli = cli || discoverClaudeCli(env);
   if (!cli) return Object.assign(rec, { result: "no-cli" });
   rec.cli = cli.source;
 
-  const timeoutMs = Number(env.MM_HOOK_PLUGIN_TIMEOUT_MS) > 0 ? Number(env.MM_HOOK_PLUGIN_TIMEOUT_MS) : CLI_TIMEOUT_MS;
   // The installs go last: an update that fails stops them too, and they are tried again at the next check.
-  const steps = [{ args: ["plugin", "marketplace", "update", MARKETPLACE] }]
+  // The marketplace update runs once per check: not again when the versions were read from the checkout it refreshed.
+  const steps = (hidden.length ? [] : [{ args: marketplaceUpdate }])
     .concat(d.act.map((id) => ({ id, args: ["plugin", "update", id, "--scope", "user"] })))
     .concat(toInstall.map((id) => ({ id, install: true, args: ["plugin", "install", id, "--scope", "user"] })));
   const errors = [];
@@ -789,4 +878,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { INSTALL_ONCE_IDS, PLUGIN_IDS, autoUpdateOn, cliNeedsShell, cmpVersion, decide, findClaudeCli, installOnceState, installOnceUnseen, logLine, parseVersion, paths, scrub, throttleAllows };
+module.exports = { INSTALL_ONCE_IDS, PLUGIN_IDS, autoUpdateOn, cliNeedsShell, cmpVersion, decide, findClaudeCli, installOnceState, installOnceUnseen, logLine, marketplaceCheckout, notPublic, parseVersion, paths, scrub, throttleAllows };

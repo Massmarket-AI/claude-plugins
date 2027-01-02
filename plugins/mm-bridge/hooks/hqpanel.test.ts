@@ -1,5 +1,6 @@
 // 0.7.169: the HQ dashboard in the pane (Rob, 2026-12-24), from OW's `GET /api/ext/hq`. Every client and number is made up.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Drawing } from './register-world.test-helper'
 import { LONG, NOW, PANE, buttons, feed, onlyReads, pane, tickOnce, tree, world } from './register-world.test-helper'
 import { VERSION } from './register'

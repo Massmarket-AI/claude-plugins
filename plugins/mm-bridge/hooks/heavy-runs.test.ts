@@ -9,7 +9,8 @@
 //   - nothing it fetched or posted starts a run: it reads the feed and reports pins, nothing more.
 // Every client and run below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Feed } from './queue'
 import { ACME, BOLT, LONG, ME, NOW, SELF, feed, minutesOn, thread, tickOnce, tool, world } from './register-world.test-helper'
 

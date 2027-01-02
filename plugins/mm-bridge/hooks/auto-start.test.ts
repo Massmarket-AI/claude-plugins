@@ -8,7 +8,8 @@
 //
 // Every client and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { MM_TOOL_TEXT, helpText } from './help'
 import { AUTO_START_PAUSE_MS, computersIn } from './register'
 import { PLAYBOOK_STEP, TOP_LEVEL_STEP, autoStartPrompt, autoStartStep, kickoffText, withPlaybooks, withTopLevelStep, withoutTopLevelStep } from './threads'

@@ -4,7 +4,8 @@
 // no quote line, it's the team member who needs to be alerted. Work doesn't start until after the client has approved the new
 // scope, right?" Every client, person and ticket below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import {
   STOP_ANSWER_WORDS, STOPS_KEPT_MS, keptStops, namingStop, proposeStop, scopeStopsOf, stopDay, stopHours, stopNoteKey, stopNoteText, stopOursArgs, stopPins,
   stopTitle, stopWhy, stopsFresh, storedStops,

@@ -1,12 +1,15 @@
 // ⛔ (0.7.145, token fix 6; Rob approved fixes 2–7 of the 12-15 token audit on 12-15, confirmed 12-16) Internal items go straight
 // to the department thread that owns them, by their own OW fields, and a department thread is woken by itself at most once an hour.
 // Until 0.7.145 every internal item went into "Massmarket · Sales and outreach", which forwarded most of them: two wakes for one.
+//
+// Two files since 2027-01-01, for the kit's 600 s limit a file on our own runner: departments.test.ts and departments-2.test.ts.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Feed, FeedAsk, FeedQueueTicket, FeedTicket } from './queue'
 import { INTERNAL_OPS, SELF_FUNNEL, buildLists, queueMore, queuedOf, shownQueue } from './queue'
-import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, noteKickoffGiven, noteSalesGiven, routeSync, splitFeed, ticketDepartment } from './departments'
+import { DEPT_BATCH_MS, askDepartment, departmentNamed, departmentThreads, laneOf, laneThreads, noteKickoffGiven, noteSalesGiven, routeSync, splitFeed, ticketDepartment, withoutOutreach } from './departments'
 import type { DeptSent } from './departments'
 import type { AppThread } from './threads'
 import { NOW, HOUR, LONG, ME, SELF, ago, feed, world, sends, thread, tickOnce, mm } from './register-world.test-helper'
@@ -269,6 +272,36 @@ describe('0.7.160: the self-funnel project\'s tickets are in the queue', () => {
   })
 })
 
+describe('0.7.198: our own outreach\'s tickets are the outreach thread\'s while a server holds it', () => {
+  const rows = [queued(1), queued(2, FUNNEL_ROW), queued(3, { ...FUNNEL_ROW, department: 'Sales and outreach' })]
+  const older = [queued(4, FUNNEL_ROW), queued(5)]
+  const all = () =>
+    ({ ...queueFeed(rows), tickets: { internal_queue: rows, internal_queue_older: older }, summary: { internal_queue_total: 9, internal_queue_active_total: 6, internal_queue_older_total: 3 } }) as Feed
+  const ids = (list: FeedQueueTicket[] | undefined) => list?.map(t => t.ticket_id)
+
+  test('held there: off the internal project\'s row, and off its counts', () => {
+    const f = withoutOutreach(all(), true)
+    expect([ids(f.tickets?.internal_queue), ids(f.tickets?.internal_queue_older)]).toEqual([[ticketId(1)], [ticketId(5)]])
+    expect(f.summary).toEqual({ internal_queue_total: 6, internal_queue_active_total: 4, internal_queue_older_total: 2 })
+    expect(buildLists(f, NOW).queue[0]?.queue?.tickets.map(t => t.id)).toEqual([ticketId(1)])
+  })
+
+  test('⛔ not held: the feed itself, so no ticket is listed nowhere', () => {
+    const f = all()
+    expect(withoutOutreach(f, false)).toBe(f)
+  })
+
+  test('⛔ its dated tickets, an ask and a feed with none of its tickets are untouched', () => {
+    const due = queued(6, { ...FUNNEL_ROW, due_at: new Date(NOW + 2 * HOUR).toISOString() })
+    const f = { ...all(), tickets: { internal_queue: rows, due_today: [due] } } as Feed
+    expect(withoutOutreach(f, true).tickets?.due_today).toEqual([due])
+    const none = queueFeed([queued(1)])
+    expect(withoutOutreach(none, true)).toBe(none)
+    const bare = { ...none, tickets: undefined } as Feed
+    expect(withoutOutreach(bare, true)).toBe(bare)
+  })
+})
+
 describe('0.7.160: a lane\'s ticket goes to the lane\'s thread, else to its department', () => {
   const live = threadsNow().map(t => t as unknown as AppThread)
   test('the dialer\'s to the dialer thread, off Sales and outreach\'s row; with no such thread, with Sales and outreach', () => {
@@ -309,82 +342,6 @@ describe('0.7.160: a lane\'s ticket goes to the lane\'s thread, else to its depa
   })
 })
 
-describe('0.7.160: Sales and outreach is woken for a queued ticket that names it, once per ticket', () => {
-  test('a ticket that names it, and a self-funnel one, go in one send an hour on; one that names nobody wakes nothing', LONG, async ($, on) => {
-    const w = queueWorld(on, [queued(3)])
-    await tickOnce($, w)
-    await minutes(w, 130)
-    // (0.7.151) still: its queue alone, naming nobody, is no news
-    expect(sends(w)).toEqual([])
-    w.setFeed(queueFeed([queued(3), queued(1, SALES_ROW), queued(2, FUNNEL_ROW)]))
-    await minutes(w, 75)
-    expect(into(w, SALES)).toHaveLength(1)
-    const text = said(w, SALES)[0] ?? ''
-    expect(text.startsWith('[mm-bridge] New for Sales and outreach')).toBe(true)
-    expect(text).toContain('Meeting item 1')
-    expect(text).toContain('Meeting item 2')
-    expect(text).not.toContain('Meeting item 3')
-    expect(text).not.toContain('[mm-link')
-  })
-
-  test('⛔ never again for a new order, a new wording, or a ticket that left and came back; once more for a ticket it was never given', LONG, async ($, on) => {
-    const a = queued(1, SALES_ROW)
-    const b = queued(2, SALES_ROW)
-    const w = queueWorld(on, [a, b])
-    await tickOnce($, w)
-    await minutes(w, 65)
-    expect(into(w, SALES)).toHaveLength(1)
-    w.setFeed(queueFeed([queued(2, { ...SALES_ROW, queue_rank: 1 }), queued(1, { ...SALES_ROW, queue_rank: 2, queue_reason: 'said again', title: 'Meeting item 1, reworded' })]))
-    await minutes(w, 80)
-    w.setFeed(queueFeed([b]))
-    await minutes(w, 80)
-    w.setFeed(queueFeed([a, b]))
-    await minutes(w, 80)
-    expect(into(w, SALES)).toHaveLength(1)
-    w.setFeed(queueFeed([a, b, queued(4, SALES_ROW)]))
-    await minutes(w, 80)
-    expect(into(w, SALES)).toHaveLength(2)
-    expect(said(w, SALES)[1]).toContain('Meeting item 4')
-  })
-
-  test('⛔ the same holds for a department\'s thread and a lane\'s', LONG, async ($, on) => {
-    const it = (n: number, over: Record<string, unknown> = {}) => queued(n, { department: 'Team, IT and security', lane: 'team_it', ...over })
-    const w = queueWorld(on, [it(1), it(2), queued(3, DIALER_ROW), queued(4, DIALER_ROW)])
-    await tickOnce($, w)
-    await minutes(w, 70)
-    expect([into(w, TEAM).length, into(w, DIALER).length]).toEqual([1, 1])
-    w.setFeed(queueFeed([it(2, { queue_rank: 1 }), it(1, { queue_rank: 2 }), queued(4, { ...DIALER_ROW, queue_rank: 3 }), queued(3, { ...DIALER_ROW, queue_rank: 4 })]))
-    await minutes(w, 130)
-    expect([into(w, TEAM).length, into(w, DIALER).length]).toEqual([1, 1])
-  })
-
-  test('⛔ a ticket an update of the thread already carried is not sent to it again by itself', LONG, async ($, on) => {
-    const w = queueWorld(on, [queued(1, SALES_ROW), queued(5, DIALER_ROW)])
-    await tickOnce($, w)
-    await mm($, 'update Massmarket AI')
-    // one message into Sales and outreach, the update pressed; the dialer's part went at once too
-    expect(into(w, SALES)).toHaveLength(1)
-    expect(said(w, SALES)[0]).toContain('Meeting item 1')
-    expect(into(w, DIALER)).toHaveLength(1)
-    await minutes(w, 130)
-    expect(into(w, SALES)).toHaveLength(1)
-    expect(into(w, DIALER)).toHaveLength(1)
-  })
-
-  test('a record an older bridge wrote is read by its whole signature: nothing new, nothing sent', LONG, async ($, on) => {
-    const row = queued(1, { department: 'Team, IT and security' })
-    const w = queueWorld(on, [row])
-    await tickOnce($, w)
-    await minutes(w, 70)
-    expect(into(w, TEAM)).toHaveLength(1)
-    const all = w.stored['mm.deptSent'] as Record<string, Record<string, unknown>>
-    const { ids: _ids, core: _core, ...old } = all['Team, IT and security'] ?? {}
-    expect(typeof old.sig).toBe('string')
-    w.stored['mm.deptSent'] = { 'Team, IT and security': old }
-    await minutes(w, 130)
-    expect(into(w, TEAM)).toHaveLength(1)
-  })
-})
 
 // ⛔ (0.7.160, its review) What each of these would have done: a ticket past the tenth reached nobody, a ticket still queued was
 // forgotten and sent again, a new thread was sent what it opened with, and a client's "Ads: ..." thread got our tickets.

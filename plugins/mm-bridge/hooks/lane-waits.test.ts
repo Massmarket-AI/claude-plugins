@@ -1,6 +1,7 @@
 // (0.7.181) A question asked in one of the person's own server threads (Remote Control on, no desktop app) is kept, answered and dropped
 // there. Until now every one was refused, since the app had no id for the thread.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { LANE_RUNS, LANE_WAIT_CLEARED, LANE_WAIT_MS, LANE_WAIT_NOT_KEPT, LANE_WAITS, laneRunNoted, laneRunsOf, laneWaitNoted, laneWaitsOf } from './lane-waits'
 import { ANSWER_NO_THREAD, ANSWER_REFUSED, RUN_WAIT_REFUSED, dueText } from './threads'
 import { NOW, SELF_CLI, mm, person, tool, turnEnds, world } from './register-world.test-helper'
