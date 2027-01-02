@@ -5,7 +5,8 @@
 //
 // Every client, person, account and device below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { PinDevice } from './devices'
 import { SERVER_KNOWN_MS, SERVER_SEEN_MS, heldThere, holdOf, markLine, markWords, readHome, readMark, serverLink, serverRows, serverThreads } from './server-home'
 import type { ServerHome, ServerThread } from './server-home'

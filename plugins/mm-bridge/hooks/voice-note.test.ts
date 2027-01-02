@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { MmCard, MmCardTree } from '../types'
 import { VOICE_ASK_RE, drawCard, pressAsk, readTree, type CardDraw } from './card'

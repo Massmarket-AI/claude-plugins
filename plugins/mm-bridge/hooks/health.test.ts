@@ -1,6 +1,7 @@
 // (0.7.73) The "You" strip's indicators, each at and around its thresholds (health.ts). Every client is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { TIERS, WEEK_MS, compactLine, lateDot, paceDot, pinsDot, rcDot, repliesDot, sessionsDot, strip, tierDot, tierOf, trackDot } from './health'
 
 const NOW = Date.parse('2026-11-24T15:00:00Z')

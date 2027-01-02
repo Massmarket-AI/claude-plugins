@@ -2,7 +2,8 @@
 // OW's pickup read lists them (`inbound_media`), the bridge fetches them through the media route and writes the page of them in the
 // thread's folder, and the answer has the thread open that page with SendUserFile before its line. Every other answer, and every
 // answer with nothing to show, is word for word what it was.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 
 import { SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'

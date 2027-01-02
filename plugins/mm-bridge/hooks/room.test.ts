@@ -6,7 +6,8 @@
 //
 // Every client, person, process and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { CapHeld } from './load'
 import { DISK_LOW_BYTES, LOAD_EVERY_MS, SERVER_MAX_LOAD, computerShort, routeFor, serverRoomNow, serverRoomOf } from './load'
 import { ageOf, isRoot, orphanTrees, procsOf, treeLine } from './reap'

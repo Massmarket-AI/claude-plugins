@@ -1,5 +1,6 @@
 // 0.7.158: the pane's System health (Rob, 2026-12-22): OW's `GET /api/ext/system-health`, and what does not answer.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Drawing } from './register-world.test-helper'
 import { LONG, NOW, buttons, feed, onlyReads, pane, tickOnce, tree, world } from './register-world.test-helper'
 import { VERSION } from './register'

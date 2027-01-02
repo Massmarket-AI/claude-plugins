@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import {
   INTERNAL_NOTE, NOT_AVAILABLE, TIME_ROWS, WEEK_EVERY_MS, afterPersonClose, clientName, displayName, fmtHours, fmtMin, fmtX, kindOf, mergeCurrent, mergeTime, numbersNote, opensBySelf,

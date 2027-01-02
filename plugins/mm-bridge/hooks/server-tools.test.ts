@@ -3,7 +3,8 @@
 //
 // Every client and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { EngineInterface } from 'claude-code'
 import { buildQueue } from './queue'
 import type { Feed } from './queue'

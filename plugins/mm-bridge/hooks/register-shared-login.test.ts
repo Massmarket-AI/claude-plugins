@@ -7,7 +7,8 @@
 //
 // The world, the feed and the helpers are register-world.test-helper.ts's, as in register-links-starts.test.ts.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { SHARED_NO_FOLDER, SHARED_NOT_HERE, SHARED_NOT_SYNCED } from './register'
 import type { WorldOptions } from './register-world.test-helper'
 import { NOW, ACME, ME, thread, world, mm, tool, kicksIn, kickoffsOf, starts, sessionCalls, tickOnce, cedarAlone, START_ALL, FILLED_ALL, filledOne } from './register-world.test-helper'

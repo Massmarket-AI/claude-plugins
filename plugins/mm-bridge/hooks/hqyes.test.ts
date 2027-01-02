@@ -4,7 +4,8 @@
 // Rob, 2026-12-25: "When I hit "Yes, do it" on the dashboard, it should pin a thread here for the person that clicked "Yes, do it"
 // in their app to pick up the work on the suggestions page."
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { HQ_YES_AGAIN_MS, YES_PIN_STEP, yesCount, yesDone, yesItem, yesPrompt } from './hqyes'
 import { CARD_SELF_STEP } from './threads'
 import { LONG, NOW, ago, feed, proposals, starts, tickOnce, world } from './register-world.test-helper'

@@ -2,7 +2,8 @@
 //
 // (2026-12-29) A client's thread stayed pinned for four minutes after its reply went out and its tickets were closed: "Why is this still
 // pinned for me?" Every client and person below is made up.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import { LOOK_AGAIN_MS, LOOK_AGAIN_TRIES, stillWaits } from './look-again'
 import { isClosingRoute, isHandSend, isTicketRoute } from './queue'

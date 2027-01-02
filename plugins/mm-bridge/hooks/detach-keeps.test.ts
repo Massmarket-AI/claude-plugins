@@ -10,7 +10,8 @@
 //
 // Every client and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { SOLE_UNPROVEN_MIN, withSoleKnown } from './threads'
 import { SHARED_REPAIR_FROM, SHARED_REPAIR_TO } from './register'
 import type { Thread } from './register-world.test-helper'

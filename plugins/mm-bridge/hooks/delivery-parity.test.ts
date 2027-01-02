@@ -2,7 +2,8 @@
 // ensure we have checked the qa video, walkthrough video, and documentation for completeness against the approved plan").
 // A delivery package's page carries "### Delivery check"; the card must hold every line of it, or `mm card` answers not
 // ready and the thread prints the whole page instead.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { MmCardTree } from '../types'
 import { readTree } from './card'

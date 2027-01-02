@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import { HANDOFF_TICKETS_MAX, askHandoff, askViaOf, buildLists, buildQueue, handoffOf, openAsks, pinsFor, threadTitleShort, titleFor } from './queue'
 import type { AskRef, Feed, FeedAsk, FeedQueueTicket, FeedThread, QueueItem } from './queue'

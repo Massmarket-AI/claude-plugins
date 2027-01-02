@@ -1,6 +1,7 @@
 // 0.7.175: a scroll of the side pane (Rob, 2026-12-26: "Side panel keeps getting stuck when I try to scroll down. It jumps back up").
 // Each store read takes the whole file, and the engine asks for the pane again at every step of a scroll. Every client is made up.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { LONG, PANE, buttons, feed, lines, mm, pane, tickOnce, world } from './register-world.test-helper'
 import { PANE_KEPT_MS, paneAsk } from './register-state'
 import { SEEN_PACKAGES_MAX, keptPackages, packageArrived } from './threads'

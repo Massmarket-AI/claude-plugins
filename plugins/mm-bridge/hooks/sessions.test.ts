@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import { readTree } from './card'
 import { SMS_PAGE, SMS_TREE } from './card-fixture.test-helper'

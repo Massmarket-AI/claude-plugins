@@ -6,7 +6,8 @@
 // sent, and the thread waits for no press.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import {
   CARDS_BACKGROUND, CARD_NO_FOLDER, CARD_PIN_NOTE, CARD_SELF_STEP, TOP_LEVEL_STEP, cardPrompt, cardsAnswer, readCardsFile,
   switchPlanFiles, switchPromptLine, withTopLevelStep,

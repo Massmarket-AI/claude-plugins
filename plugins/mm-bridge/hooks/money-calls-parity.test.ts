@@ -1,6 +1,7 @@
 // (0.7.177) Money calls (2026-12-27). The page prints "### Money calls" and the card draws it, but the check did not know the heading, so a
 // package with money calls answered "card not ready" and the thread printed the whole page.
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 
 import type { MmCardNode, MmCardTree } from '../types'
 import { readTree } from './card'

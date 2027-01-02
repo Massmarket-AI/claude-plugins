@@ -9,7 +9,8 @@
 //
 // Every client and thread below is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import { DETACH_SELF_NOTE, TOP_LEVEL_STEP } from './threads'
 import type { Thread } from './register-world.test-helper'
 import { NOW, HOUR, DAYS, LONG, ago, ACME, BOLT, SELF, INTERNAL, ACME_KICKOFF, BOLT_AUTO_UPDATE, thread, feed, world, sends, mm, steppedUpdate, tickOnce } from './register-world.test-helper'

@@ -1,7 +1,8 @@
 // (0.7.71) The right-click rows in the desktop app's transcript, and (0.7.73) no Ship row in the band. The bridge against a pretend desktop
 // app, feed and store (register-world.test-helper.ts), with `git` and `gh` answered by the test; every client and folder is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Engine } from 'claude-code/testing'
 import { MENU_LINK, MENU_LINK_DRAFT, MENU_LINK_SUB, MENU_LINK_TYPE, MENU_UPDATE, MENU_UPDATE_SUB, MENU_VIEW, MENU_VIEW_SUB } from './register'
 import type { WorldOptions } from './register-world.test-helper'

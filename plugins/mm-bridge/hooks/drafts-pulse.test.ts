@@ -12,7 +12,8 @@
 // without the pulse changes nothing. Every client below is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { Feed } from './queue'
 import { AUTO_QUIET_MS, BUILD_HOLD_MS, packageGiven, readyPackage, selfUpdateAt, updatePace } from './threads'
 import { buildLists } from './queue'

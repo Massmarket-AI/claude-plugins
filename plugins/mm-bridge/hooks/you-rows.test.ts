@@ -1,7 +1,8 @@
 // (0.7.73) The You section's client rows and the band's "next" (you.ts): what is needed, by when in business days, why, the pin, and the
 // order. Pure functions over made-up items; every client is made up.
 
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { QueueItem } from './queue'
 import { YOU_DETAIL_MAX, agoWords, subjectOf, withWaits, youAsk, youClock, youDetails, youPage, youPin, youRow, youRows } from './you'
 

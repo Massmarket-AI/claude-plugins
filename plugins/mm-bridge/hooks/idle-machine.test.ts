@@ -3,7 +3,8 @@
 // here until the computer reports again, and learns that from a read-only setup report every 5 minutes. Every client is made up.
 
 import type { On } from 'claude-code'
-import { describe, expect, test } from 'claude-code/testing'
+import { describe, expect } from 'claude-code/testing'
+import { test } from './test-limit.test-helper'
 import type { WorldOptions } from './register-world.test-helper'
 import { ACME, LONG, ME, SELF, closeouts, feed, minutesOn, tickOnce, tool, world } from './register-world.test-helper'
 import { MACHINE_ID, MACHINE_ID_BLOCK } from './machine'
