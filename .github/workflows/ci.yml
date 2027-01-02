@@ -96,7 +96,9 @@ jobs:
     # 2.6-3.5 s on an M-series Mac and hit the test runner's 5 s limit on the
     # Linux runners (x64 and arm64). macOS runners are free on public repositories.
     runs-on: macos-latest
-    timeout-minutes: 20
+    # A full run takes 11 to 19 minutes on GitHub's Mac. At 20, two runs were cancelled before their last tests
+    # (2026-12-31 and 2027-01-02), one of them main's own. 35 still stops a run that hangs.
+    timeout-minutes: 35
     env:
       # Pinned so a run is reproducible. Bump it when a plugin needs a newer
       # Claude Code (npm view @anthropic-ai/claude-code dist-tags). 2.1.330
